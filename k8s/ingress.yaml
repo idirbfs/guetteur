@@ -2,13 +2,13 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: app
-  namespace: app
+  namespace: APP0000
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: "10m"
 spec:
   ingressClassName: nginx
   rules:
-    - host: app.idir-belfares.fr
+    - host: app0000.idir-belfares.fr
       http:
         paths:
           - path: /

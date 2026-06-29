@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: app
-  namespace: app
+  namespace: APP0000
 spec:
   replicas: 1
   selector:
