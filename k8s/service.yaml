@@ -2,7 +2,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: app
-  namespace: APP0000
+  namespace: app0000
 spec:
   selector:
     app: app
