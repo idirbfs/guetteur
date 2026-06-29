@@ -75,7 +75,7 @@ jobs:
           apiVersion: argoproj.io/v1alpha1
           kind: Application
           metadata:
-            name: ${SERVICE}
+            name: $(echo ${SERVICE} | tr A-Z a-z)
             namespace: argocd
           spec:
             project: default
