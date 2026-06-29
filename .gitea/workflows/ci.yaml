@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches-ignore:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install kubectl
+        run: |
+          wget -q https://dl.k8s.io/release/v1.36.2/bin/linux/amd64/kubectl \
+            -O /usr/local/bin/kubectl
+          chmod +x /usr/local/bin/kubectl
+
+      - name: Build and test
+        run: |
+          SHORT_SHA=$(echo "${{ gitea.sha }}" | cut -c1-8)
+          REPO="${{ gitea.repository }}"
+
+          kubectl run kaniko-ci-${SHORT_SHA} \
+            --restart=Never \
+            --rm -i \
+            --namespace=gitea-runner \
+            --image=gcr.io/kaniko-project/executor:latest \
+            --overrides="{
+              \"spec\": {
+                \"containers\": [{
+                  \"name\": \"kaniko\",
+                  \"image\": \"gcr.io/kaniko-project/executor:latest\",
+                  \"args\": [
+                    \"--context=git://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.idir-belfares.fr/${REPO}.git#refs/heads/${{ gitea.ref_name }}\",
+                    \"--dockerfile=Dockerfile\",
+                    \"--no-push\",
+                    \"--skip-tls-verify\"
+                  ]
+                }]
+              }
+            }"

@@ -1,0 +1,95 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install kubectl
+        run: |
+          wget -q https://dl.k8s.io/release/v1.36.2/bin/linux/amd64/kubectl \
+            -O /usr/local/bin/kubectl
+          chmod +x /usr/local/bin/kubectl
+
+      - name: Build and push image
+        run: |
+          SHORT_SHA=$(echo "${{ gitea.sha }}" | cut -c1-8)
+          REPO="${{ gitea.repository }}"
+          IMAGE="registry.homelab.local/${REPO}:${SHORT_SHA}"
+
+          kubectl run kaniko-deploy-${SHORT_SHA} \
+            --restart=Never \
+            --rm -i \
+            --namespace=gitea-runner \
+            --image=gcr.io/kaniko-project/executor:latest \
+            --overrides="{
+              \"spec\": {
+                \"containers\": [{
+                  \"name\": \"kaniko\",
+                  \"image\": \"gcr.io/kaniko-project/executor:latest\",
+                  \"args\": [
+                    \"--context=git://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.idir-belfares.fr/${REPO}.git\",
+                    \"--dockerfile=Dockerfile\",
+                    \"--destination=${IMAGE}\",
+                    \"--skip-tls-verify\"
+                  ],
+                  \"volumeMounts\": [{
+                    \"name\": \"docker-config\",
+                    \"mountPath\": \"/kaniko/.docker\"
+                  }]
+                }],
+                \"volumes\": [{
+                  \"name\": \"docker-config\",
+                  \"secret\": {
+                    \"secretName\": \"gitea-registry-secret\",
+                    \"items\": [{
+                      \"key\": \".dockerconfigjson\",
+                      \"path\": \"config.json\"
+                    }]
+                  }
+                }]
+              }
+            }"
+
+      - name: Update manifest and deploy
+        run: |
+          SHORT_SHA=$(echo "${{ gitea.sha }}" | cut -c1-8)
+          REPO="${{ gitea.repository }}"
+          SERVICE=$(echo "$REPO" | cut -d'/' -f2)
+          IMAGE="registry.homelab.local/${REPO}:${SHORT_SHA}"
+
+          rm -rf /tmp/repo && git clone https://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.idir-belfares.fr/${REPO}.git /tmp/repo
+          cd /tmp/repo
+          sed -i "s|image: registry.homelab.local/.*|image: ${IMAGE}|g" k8s/deployment.yaml
+          git config user.email "bot@homelab.local"
+          git config user.name "homelab-bot"
+          git add k8s/deployment.yaml
+          git commit -m "chore: deploy ${SHORT_SHA} [skip ci]"
+          git push
+
+          kubectl apply -f - <<ARGOAPP
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata:
+            name: ${SERVICE}
+            namespace: argocd
+          spec:
+            project: default
+            source:
+              repoURL: https://gitea.idir-belfares.fr/${REPO}.git
+              path: k8s
+              targetRevision: HEAD
+            destination:
+              server: https://kubernetes.default.svc
+              namespace: ${SERVICE}
+            syncPolicy:
+              automated:
+                prune: true
+                selfHeal: true
+              syncOptions:
+                - CreateNamespace=true
+          ARGOAPP
