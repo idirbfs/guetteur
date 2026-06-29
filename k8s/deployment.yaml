@@ -17,7 +17,7 @@ spec:
         - name: gitea-registry
       containers:
         - name: app
-          image: registry.homelab.local/spring-boot/spring-boot-template:bbf09545
+          image: registry.homelab.local/spring-boot/app0000:667df4c2
           ports:
             - containerPort: 8080
           readinessProbe:
