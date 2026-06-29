@@ -19,7 +19,7 @@ jobs:
         run: |
           SHORT_SHA=$(echo "${{ gitea.sha }}" | cut -c1-8)
           REPO="${{ gitea.repository }}"
-          IMAGE="registry.homelab.local/${REPO}:${SHORT_SHA}"
+          IMAGE="registry.homelab.local/$(echo ${REPO} | tr A-Z a-z):${SHORT_SHA}"
 
           kubectl run kaniko-deploy-${SHORT_SHA} \
             --restart=Never \
@@ -60,7 +60,7 @@ jobs:
           SHORT_SHA=$(echo "${{ gitea.sha }}" | cut -c1-8)
           REPO="${{ gitea.repository }}"
           SERVICE=$(echo "$REPO" | cut -d'/' -f2)
-          IMAGE="registry.homelab.local/${REPO}:${SHORT_SHA}"
+          IMAGE="registry.homelab.local/$(echo ${REPO} | tr A-Z a-z):${SHORT_SHA}"
 
           rm -rf /tmp/repo && git clone https://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.idir-belfares.fr/${REPO}.git /tmp/repo
           cd /tmp/repo
