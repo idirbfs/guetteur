@@ -34,7 +34,7 @@ jobs:
                   \"name\": \"kaniko\",
                   \"image\": \"gcr.io/kaniko-project/executor:latest\",
                   \"args\": [
-                    \"--context=git://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.idir-belfares.fr/${REPO}.git#refs/heads/${{ gitea.ref_name }}\",
+                    \"--context=git://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.homelab.local/${REPO}.git#refs/heads/${{ gitea.ref_name }}\",
                     \"--dockerfile=Dockerfile\",
                     \"--no-push\",
                     \"--skip-tls-verify\"
