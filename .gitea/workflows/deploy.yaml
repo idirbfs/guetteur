@@ -32,7 +32,7 @@ jobs:
                   \"name\": \"kaniko\",
                   \"image\": \"gcr.io/kaniko-project/executor:latest\",
                   \"args\": [
-                    \"--context=git://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.idir-belfares.fr/${REPO}.git\",
+                    \"--context=git://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.homelab.local/${REPO}.git\",
                     \"--dockerfile=Dockerfile\",
                     \"--destination=${IMAGE}\",
                     \"--skip-tls-verify\"
@@ -62,7 +62,7 @@ jobs:
           SERVICE=$(echo "$REPO" | cut -d'/' -f2)
           IMAGE="registry.homelab.local/$(echo ${REPO} | tr A-Z a-z):${SHORT_SHA}"
 
-          rm -rf /tmp/repo && git clone https://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.idir-belfares.fr/${REPO}.git /tmp/repo
+          rm -rf /tmp/repo && git clone https://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.homelab.local/${REPO}.git /tmp/repo
           cd /tmp/repo
           sed -i "s|image: registry.homelab.local/.*|image: ${IMAGE}|g" k8s/deployment.yaml
           git config user.email "bot@homelab.local"
@@ -80,7 +80,7 @@ jobs:
           spec:
             project: default
             source:
-              repoURL: https://gitea.idir-belfares.fr/${REPO}.git
+              repoURL: https://gitea.homelab.local/${REPO}.git
               path: k8s
               targetRevision: HEAD
             destination:

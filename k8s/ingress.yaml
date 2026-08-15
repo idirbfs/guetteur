@@ -8,7 +8,7 @@ metadata:
 spec:
   ingressClassName: nginx
   rules:
-    - host: app0000.idir-belfares.fr
+    - host: app0000.homelab.local
       http:
         paths:
           - path: /
