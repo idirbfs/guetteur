@@ -37,9 +37,17 @@ jobs:
                     \"--destination=${IMAGE}\",
                     \"--skip-tls-verify\"
                   ],
+                  \"env\": [{
+                    \"name\": \"SSL_CERT_FILE\",
+                    \"value\": \"/kaniko/ssl/certs/mkcert-ca.crt\"
+                  }],
                   \"volumeMounts\": [{
                     \"name\": \"docker-config\",
                     \"mountPath\": \"/kaniko/.docker\"
+                  }, {
+                    \"name\": \"mkcert-ca\",
+                    \"mountPath\": \"/kaniko/ssl/certs/mkcert-ca.crt\",
+                    \"subPath\": \"ca.crt\"
                   }]
                 }],
                 \"volumes\": [{
@@ -50,6 +58,11 @@ jobs:
                       \"key\": \".dockerconfigjson\",
                       \"path\": \"config.json\"
                     }]
+                  }
+                }, {
+                  \"name\": \"mkcert-ca\",
+                  \"configMap\": {
+                    \"name\": \"mkcert-ca\"
                   }
                 }]
               }
