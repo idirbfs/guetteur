@@ -17,6 +17,7 @@ public class SchedulerMetrics {
     private final AtomicLong lastTickEpochMs = new AtomicLong(0);
     private final Counter runsDispatched;
     private final Counter runsAborted;
+    private final Counter productionsKo;
 
     public SchedulerMetrics(MeterRegistry registry) {
         GaugeAgeLastTick gauge = new GaugeAgeLastTick();
@@ -28,6 +29,9 @@ public class SchedulerMetrics {
                 .register(registry);
         this.runsAborted = Counter.builder("scheduler_runs_aborted_total")
                 .description("Runs terminés par une action opérateur (abort)")
+                .register(registry);
+        this.productionsKo = Counter.builder("scheduler_productions_ko_total")
+                .description("Productions terminées en échec (DONE_KO)")
                 .register(registry);
     }
 
@@ -42,6 +46,10 @@ public class SchedulerMetrics {
 
     public void runAborted() {
         runsAborted.increment();
+    }
+
+    public void productionKo() {
+        productionsKo.increment();
     }
 
     private class GaugeAgeLastTick {
