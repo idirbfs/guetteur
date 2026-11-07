@@ -15,11 +15,21 @@ spec:
     spec:
       imagePullSecrets:
         - name: gitea-registry
+      initContainers:
+        - name: wait-for-db
+          image: postgres:16-alpine
+          command: ["sh", "-c", "until pg_isready -h postgres -U scheduler; do sleep 2; done"]
       containers:
         - name: app
           image: registry.homelab.local/spring-boot/app0000:cd3ef988
           ports:
             - containerPort: 8080
+          envFrom:
+            - secretRef:
+                name: scheduler-db
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres.app0000.svc.cluster.local:5432/scheduler
           readinessProbe:
             httpGet:
               path: /actuator/health

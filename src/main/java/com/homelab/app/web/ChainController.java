@@ -1,0 +1,178 @@
+package com.homelab.app.web;
+
+import com.homelab.app.domain.*;
+import com.homelab.app.repository.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/chains")
+public class ChainController {
+
+    public record ChainRequest(@NotNull Long applicationId, @NotBlank String name, String description) {
+    }
+
+    public record StepRequest(@NotNull Long jobId, @NotBlank String name, Integer orderHint) {
+    }
+
+    public record DependencyRequest(@NotNull Long stepId, @NotNull Long dependsOnStepId, DependencyCondition condition) {
+    }
+
+    private final ChainRepository chainRepository;
+    private final ChainStepRepository stepRepository;
+    private final ChainDependencyRepository dependencyRepository;
+    private final JobRepository jobRepository;
+    private final ApplicationRepository applicationRepository;
+
+    public ChainController(ChainRepository chainRepository, ChainStepRepository stepRepository,
+                           ChainDependencyRepository dependencyRepository, JobRepository jobRepository,
+                           ApplicationRepository applicationRepository) {
+        this.chainRepository = chainRepository;
+        this.stepRepository = stepRepository;
+        this.dependencyRepository = dependencyRepository;
+        this.jobRepository = jobRepository;
+        this.applicationRepository = applicationRepository;
+    }
+
+    // ---- Chaînes ----
+
+    @GetMapping
+    public List<Chain> list(@RequestParam(required = false) Long applicationId) {
+        if (applicationId != null) {
+            return chainRepository.findByApplicationIdOrderByName(applicationId);
+        }
+        return chainRepository.findAll();
+    }
+
+    @GetMapping("/{id}")
+    public Chain get(@PathVariable Long id) {
+        return findChain(id);
+    }
+
+    @PostMapping
+    public Chain create(@Valid @RequestBody ChainRequest req) {
+        Chain chain = new Chain();
+        chain.setApplication(applicationRepository.findById(req.applicationId())
+                .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId())));
+        chain.setName(req.name());
+        chain.setDescription(req.description());
+        return chainRepository.save(chain);
+    }
+
+    @PutMapping("/{id}")
+    public Chain update(@PathVariable Long id, @Valid @RequestBody ChainRequest req) {
+        Chain chain = findChain(id);
+        if (!chain.getApplication().getId().equals(req.applicationId())) {
+            chain.setApplication(applicationRepository.findById(req.applicationId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId())));
+        }
+        chain.setName(req.name());
+        chain.setDescription(req.description());
+        return chainRepository.save(chain);
+    }
+
+    @DeleteMapping("/{id}")
+    @Transactional
+    public void delete(@PathVariable Long id) {
+        dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id));
+        stepRepository.deleteAll(stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id));
+        chainRepository.deleteById(id);
+    }
+
+    // ---- Étapes ----
+
+    @GetMapping("/{id}/steps")
+    public List<ChainStep> steps(@PathVariable Long id) {
+        findChain(id);
+        return stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id);
+    }
+
+    @PostMapping("/{id}/steps")
+    public ChainStep addStep(@PathVariable Long id, @Valid @RequestBody StepRequest req) {
+        Chain chain = findChain(id);
+        Job job = jobRepository.findById(req.jobId())
+                .orElseThrow(() -> new ResourceNotFoundException("Job introuvable : " + req.jobId()));
+        ChainStep step = new ChainStep();
+        step.setChain(chain);
+        step.setJob(job);
+        step.setName(req.name());
+        step.setOrderHint(req.orderHint() != null ? req.orderHint() : 0);
+        return stepRepository.save(step);
+    }
+
+    @PutMapping("/{id}/steps/{stepId}")
+    public ChainStep updateStep(@PathVariable Long id, @PathVariable Long stepId, @Valid @RequestBody StepRequest req) {
+        ChainStep step = findStep(id, stepId);
+        if (!step.getJob().getId().equals(req.jobId())) {
+            Job job = jobRepository.findById(req.jobId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Job introuvable : " + req.jobId()));
+            step.setJob(job);
+        }
+        step.setName(req.name());
+        if (req.orderHint() != null) {
+            step.setOrderHint(req.orderHint());
+        }
+        return stepRepository.save(step);
+    }
+
+    @DeleteMapping("/{id}/steps/{stepId}")
+    @Transactional
+    public void deleteStep(@PathVariable Long id, @PathVariable Long stepId) {
+        ChainStep step = findStep(id, stepId);
+        dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id).stream()
+                .filter(dep -> dep.getStep().getId().equals(stepId) || dep.getDependsOnStep().getId().equals(stepId))
+                .toList());
+        stepRepository.delete(step);
+    }
+
+    // ---- Dépendances ----
+
+    @GetMapping("/{id}/dependencies")
+    public List<ChainDependency> dependencies(@PathVariable Long id) {
+        findChain(id);
+        return dependencyRepository.findByStepChainId(id);
+    }
+
+    @PostMapping("/{id}/dependencies")
+    public ChainDependency addDependency(@PathVariable Long id, @Valid @RequestBody DependencyRequest req) {
+        findChain(id);
+        ChainStep step = findStep(id, req.stepId());
+        ChainStep dependsOn = findStep(id, req.dependsOnStepId());
+        if (step.getId().equals(dependsOn.getId())) {
+            throw new IllegalArgumentException("Une étape ne peut pas dépendre d'elle-même");
+        }
+        ChainDependency dep = new ChainDependency();
+        dep.setStep(step);
+        dep.setDependsOnStep(dependsOn);
+        dep.setCondition(req.condition() != null ? req.condition() : DependencyCondition.ON_SUCCESS);
+        return dependencyRepository.save(dep);
+    }
+
+    @DeleteMapping("/{id}/dependencies/{depId}")
+    @Transactional
+    public void deleteDependency(@PathVariable Long id, @PathVariable Long depId) {
+        findChain(id);
+        ChainDependency dep = dependencyRepository.findById(depId)
+                .orElseThrow(() -> new ResourceNotFoundException("Dépendance introuvable : " + depId));
+        dependencyRepository.delete(dep);
+    }
+
+    private Chain findChain(Long id) {
+        return chainRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + id));
+    }
+
+    private ChainStep findStep(Long chainId, Long stepId) {
+        ChainStep step = stepRepository.findById(stepId)
+                .orElseThrow(() -> new ResourceNotFoundException("Étape introuvable : " + stepId));
+        if (!step.getChain().getId().equals(chainId)) {
+            throw new ResourceNotFoundException("Étape " + stepId + " n'appartient pas à la chaîne " + chainId);
+        }
+        return step;
+    }
+}
