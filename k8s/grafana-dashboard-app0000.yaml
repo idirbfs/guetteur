@@ -1,0 +1,101 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app0000-ordonnanceur-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  ordonnanceur.json: |-
+    {
+      "uid": "ordonnanceur-app0000",
+      "title": "APP0000 — Ordonnanceur",
+      "tags": ["app0000", "ordonnanceur"],
+      "schemaVersion": 39,
+      "time": { "from": "now-24h", "to": "now" },
+      "templating": {
+        "list": [
+          {
+            "name": "datasource",
+            "label": "Datasource",
+            "type": "datasource",
+            "query": "prometheus",
+            "current": { "text": "Prometheus", "value": "prometheus" }
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "gauge",
+          "title": "Âge du dernier tick du moteur (s)",
+          "description": "Tick normal : ≤ 35 s. Au-delà : le moteur a un souci (alerte SchedulerHeartbeatLost à 95 s).",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "targets": [
+            { "expr": "max(scheduler_last_tick_seconds_ago)", "legendFormat": "tick il y a {{xs}}" }
+          ],
+          "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  { "color": "green", "value": null },
+                  { "color": "yellow", "value": 45 },
+                  { "color": "red", "value": 95 }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "Runs lancés sur 24 h",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "targets": [
+            { "expr": "increase(scheduler_runs_dispatched_total[24h])" }
+          ],
+          "gridPos": { "h": 6, "w": 4, "x": 6, "y": 0 },
+          "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] }
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "Productions KO (24 h)",
+          "description": "Counteur DONE_KO. > 0 = quelque chose a échoué : voir l'UI onglet Historique.",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "targets": [
+            { "expr": "increase(scheduler_productions_ko_total[24h])" }
+          ],
+          "gridPos": { "h": 6, "w": 4, "x": 10, "y": 0 },
+          "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } }, "overrides": [] }
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "Runs arrêtés par un opérateur (7 j)",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "targets": [
+            { "expr": "increase(scheduler_runs_aborted_total[7d])" }
+          ],
+          "gridPos": { "h": 6, "w": 4, "x": 14, "y": 0 },
+          "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "purple", "value": null }] } }, "overrides": [] }
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "Productions KO — évolution",
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "targets": [
+            { "expr": "increase(scheduler_productions_ko_total[30m])", "legendFormat": "KO /30min" },
+            { "expr": "increase(scheduler_runs_dispatched_total[30m])", "legendFormat": "runs dispatchés /30min" }
+          ],
+          "gridPos": { "h": 8, "w": 18, "x": 0, "y": 6 },
+          "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+          "options": { "legend": { "displayMode": "table", "placement": "bottom" } }
+        }
+      ]
+    }
