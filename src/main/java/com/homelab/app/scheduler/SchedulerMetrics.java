@@ -18,9 +18,12 @@ public class SchedulerMetrics {
     private final Counter runsDispatched;
     private final Counter runsAborted;
     private final Counter productionsKo;
+    /** conservé : Micrometer garde une weak référence à l'objet de la jauge. */
+    private final GaugeAgeLastTick gaugeRef;
 
     public SchedulerMetrics(MeterRegistry registry) {
         GaugeAgeLastTick gauge = new GaugeAgeLastTick();
+        this.gaugeRef = gauge;
         io.micrometer.core.instrument.Gauge.builder("scheduler_last_tick_seconds_ago", gauge, GaugeAgeLastTick::ageOf)
                 .description("Âge du dernier tick du moteur en secondes")
                 .register(registry);
