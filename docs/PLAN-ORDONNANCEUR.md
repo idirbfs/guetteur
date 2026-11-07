@@ -137,10 +137,14 @@ run ( id, production_id, chain_step_id, job_id,
 - [ ] RBAC appliqué sur le cluster (manifests prêts : `k8s/rbac.yaml`).
 
 ### Jalon 3 — Web UI
-- [ ] Tableau de bord production (live).
-- [ ] Écran calendriers (édition annuelle).
-- [ ] Éditeur jobs / chaînes / triggers.
-- [ ] Planning J+14 + historique avec recherche.
+- [x] Tableau de bord production (live : productions par date, statuts, runs, auto-refresh 5 s).
+- [x] Écran calendriers (édition annuelle cliquable, sauvegarde par année).
+- [x] Éditeur jobs / chaînes (étapes + dépendances) / triggers (+ fire manuel).
+- [ ] Planning J+14 (croisement pipeline × calendriers) — restant.
+- [ ] Historique avec recherche multi-critères — restant.
+
+> Front : repo `nodejs/APP0000-UI` (Angular 21, build kaniko → nginx + proxy /api),
+> host `app0000-ui.homelab.local`. Le déploiement passe par le même pattern ArgoCD.
 
 ### Jalon 4 — Confort d'exploitation
 - [ ] Maintien / relance / arrêt d'urgence / redémarrage à froid d'une chaîne.

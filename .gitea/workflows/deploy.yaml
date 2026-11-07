@@ -98,7 +98,7 @@ jobs:
               targetRevision: HEAD
             destination:
               server: https://kubernetes.default.svc
-              namespace: ${SERVICE}
+              namespace: $(echo ${SERVICE} | tr A-Z a-z)
             syncPolicy:
               automated:
                 prune: true
