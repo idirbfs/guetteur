@@ -7,6 +7,7 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
+import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
 import com.homelab.app.scheduler.run.RunScheduler;
@@ -18,7 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Map;
+import com.homelab.app.domain.ChainStep;
 import java.util.function.Function;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -33,6 +36,7 @@ public class OperatorService {
 
     private final RunRepository runRepository;
     private final ProductionRepository productionRepository;
+    private final ChainStepRepository stepRepository;
     private final RunScheduler runScheduler;
     private final RunStateService runState;
     private final AuditService audit;
@@ -40,11 +44,13 @@ public class OperatorService {
     private final Map<JobType, RunExecutor> executors;
 
     public OperatorService(RunRepository runRepository, ProductionRepository productionRepository,
+                           ChainStepRepository stepRepository,
                            RunScheduler runScheduler, RunStateService runState, AuditService audit,
                            com.homelab.app.scheduler.SchedulerMetrics metrics,
                            java.util.List<RunExecutor> executorList) {
         this.runRepository = runRepository;
         this.productionRepository = productionRepository;
+        this.stepRepository = stepRepository;
         this.runScheduler = runScheduler;
         this.runState = runState;
         this.audit = audit;
@@ -129,6 +135,25 @@ public class OperatorService {
             run.setOutputRef(null);
             run.setNextAttemptAt(null);
             runRepository.save(run);
+        }
+        // les étapes ajoutées à la chaîne depuis la création de la production
+        // n'ont pas de run : on les crée
+        Set<Long> stepsWithRun = runRepository.findByProductionId(productionId).stream()
+                .filter(r -> r.getChainStep() != null)
+                .map(r -> r.getChainStep().getId())
+                .collect(Collectors.toSet());
+        for (ChainStep step : stepRepository.findByChainIdOrderByOrderHintAscNameAsc(production.getChain().getId())) {
+            if (!stepsWithRun.contains(step.getId())) {
+                Run run = new Run();
+                run.setProduction(production);
+                run.setChainStep(step);
+                run.setJob(step.getJob());
+                run.setStatus(RunStatus.WAITING);
+                run.setAttempt(0);
+                run.setScheduledAt(Instant.now());
+                runRepository.save(run);
+                log.info("Run créé pour la nouvelle étape {} (production {})", step.getName(), productionId);
+            }
         }
         production.setStatus(ProductionStatus.PENDING);
         production.setStartedAt(null);
