@@ -49,6 +49,21 @@ public class SchedulerProperties {
         }
     }
 
+    public static class Notifications {
+        /** URL d'un webhook notifié en cas d'échec (vide = désactivé). */
+        private String webhookUrl = "";
+
+        public String getWebhookUrl() {
+            return webhookUrl;
+        }
+
+        public void setWebhookUrl(String webhookUrl) {
+            this.webhookUrl = webhookUrl;
+        }
+    }
+
+    private final Notifications notifications = new Notifications();
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -99,5 +114,9 @@ public class SchedulerProperties {
 
     public K8s getK8s() {
         return k8s;
+    }
+
+    public Notifications getNotifications() {
+        return notifications;
     }
 }

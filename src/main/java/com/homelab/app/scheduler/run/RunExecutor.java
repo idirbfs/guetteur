@@ -20,4 +20,12 @@ public interface RunExecutor {
     default boolean poll(Run run) {
         return false;
     }
+
+    /**
+     * best effort : termine réellement le process de fond si possible.
+     * Retourne true si quelque chose a été interrompu.
+     */
+    default boolean abort(Run run) {
+        return false;
+    }
 }

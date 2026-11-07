@@ -1,0 +1,56 @@
+package com.homelab.app.scheduler;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.springframework.stereotype.Component;
+
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Métriques du moteur (Prometheus via /actuator/prometheus) :
+ * âge du dernier tick, compteurs de dispatch et de terminaisons.
+ */
+@Component
+public class SchedulerMetrics {
+
+    private final AtomicLong lastTickEpochMs = new AtomicLong(0);
+    private final Counter runsDispatched;
+    private final Counter runsAborted;
+
+    public SchedulerMetrics(MeterRegistry registry) {
+        GaugeAgeLastTick gauge = new GaugeAgeLastTick();
+        io.micrometer.core.instrument.Gauge.builder("scheduler_last_tick_seconds_ago", gauge, GaugeAgeLastTick::ageOf)
+                .description("Âge du dernier tick du moteur en secondes")
+                .register(registry);
+        this.runsDispatched = Counter.builder("scheduler_runs_dispatched_total")
+                .description("Runs lancés par le moteur")
+                .register(registry);
+        this.runsAborted = Counter.builder("scheduler_runs_aborted_total")
+                .description("Runs terminés par une action opérateur (abort)")
+                .register(registry);
+    }
+
+    /** Appelé après chaque tick (dans tickDone). */
+    public void tickDone() {
+        lastTickEpochMs.set(Instant.now().toEpochMilli());
+    }
+
+    public void runDispatched() {
+        runsDispatched.increment();
+    }
+
+    public void runAborted() {
+        runsAborted.increment();
+    }
+
+    private class GaugeAgeLastTick {
+        double ageOf() {
+            long last = lastTickEpochMs.get();
+            if (last == 0) {
+                return 0;
+            }
+            return Math.max(0, (Instant.now().toEpochMilli() - last) / 1000.0);
+        }
+    }
+}

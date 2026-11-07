@@ -1,0 +1,188 @@
+package com.homelab.app.scheduler;
+
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.Production;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.Run;
+import com.homelab.app.domain.RunStatus;
+import com.homelab.app.repository.ProductionRepository;
+import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.run.RunExecutor;
+import com.homelab.app.scheduler.run.RunStateService;
+import com.homelab.app.scheduler.run.RunScheduler;
+import com.homelab.app.web.ResourceNotFoundException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Actions opérateur sur les runs et productions :
+ * relance, maintien (hold), libération, arrêt (abort réel).
+ * Toute action est journalisée dans l'audit.
+ */
+@Service
+public class OperatorService {
+
+    private static final Logger log = LoggerFactory.getLogger(OperatorService.class);
+
+    private final RunRepository runRepository;
+    private final ProductionRepository productionRepository;
+    private final RunScheduler runScheduler;
+    private final RunStateService runState;
+    private final AuditService audit;
+    private final com.homelab.app.scheduler.SchedulerMetrics metrics;
+    private final Map<JobType, RunExecutor> executors;
+
+    public OperatorService(RunRepository runRepository, ProductionRepository productionRepository,
+                           RunScheduler runScheduler, RunStateService runState, AuditService audit,
+                           com.homelab.app.scheduler.SchedulerMetrics metrics,
+                           java.util.List<RunExecutor> executorList) {
+        this.runRepository = runRepository;
+        this.productionRepository = productionRepository;
+        this.runScheduler = runScheduler;
+        this.runState = runState;
+        this.audit = audit;
+        this.metrics = metrics;
+        this.executors = executorList.stream()
+                .collect(Collectors.toMap(RunExecutor::type, Function.identity()));
+    }
+
+    /** Relance un run : nouveau run identique dans la même production. */
+    @Transactional
+    public Run rerunRun(Long runId, String who) {
+        Run source = findRun(runId);
+        Run fresh = new Run();
+        fresh.setProduction(source.getProduction());
+        fresh.setChainStep(source.getChainStep());
+        fresh.setJob(source.getJob());
+        fresh.setStatus(RunStatus.PENDING);
+        fresh.setAttempt(0);
+        fresh.setScheduledAt(source.getScheduledAt());
+        Run saved = runRepository.save(fresh);
+        wakeProduction(source.getProduction(), who, "RERUN_RUN", "run " + runId);
+        log.info("Relance du run {} -> nouveau run {}", runId, saved.getId());
+        runScheduler.advance();
+        return saved;
+    }
+
+    /** Maintien : stoppe un run WAITING / PENDING (à l'exécuteur près). */
+    @Transactional
+    public Run holdRun(Long runId, String who) {
+        Run run = findRun(runId);
+        if (run.getStatus() != RunStatus.WAITING && run.getStatus() != RunStatus.PENDING) {
+            throw new IllegalArgumentException(
+                    "Le maintien n'est possible que sur les runs WAITING/PENDING (statut actuel : " + run.getStatus() + ")");
+        }
+        run.setStatus(RunStatus.HELD);
+        runRepository.save(run);
+        audit.record("HOLD_RUN", "run " + runId, who, null);
+        runScheduler.advance();
+        return run;
+    }
+
+    /** Libère un run HELD (retour WAITING). */
+    @Transactional
+    public Run releaseRun(Long runId, String who) {
+        Run run = findRun(runId);
+        if (run.getStatus() != RunStatus.HELD) {
+            throw new IllegalArgumentException("Seuls les runs HELD peuvent être libérés (statut actuel : " + run.getStatus() + ")");
+        }
+        run.setStatus(RunStatus.WAITING);
+        runRepository.save(run);
+        audit.record("RELEASE_RUN", "run " + runId, who, null);
+        runScheduler.advance();
+        return run;
+    }
+
+    /** Arrêt : interrompt réellement l'exécution en cours et clos le run ABORTED. */
+    @Transactional
+    public Run abortRun(Long runId, String who) {
+        Run run = findRun(runId);
+        RunExecutor executor = executors.get(run.getJob().getType());
+        boolean killed = executor != null && executor.abort(run);
+        run.setStatus(RunStatus.ABORTED);
+        run.setEndedAt(Instant.now());
+        run.setDetails((run.getDetails() == null ? "" : run.getDetails() + " | ") + "ABORTED par opérateur" + (killed ? " (process tué)" : ""));
+        runRepository.save(run);
+        metrics.runAborted();
+        audit.record("ABORT_RUN", "run " + runId, who, killed ? "process interrompu réellement" : null);
+        log.info("Run {} ABORTED par {} (killed={})", runId, who, killed);
+        runScheduler.advance();
+        return run;
+    }
+
+    /** Relance l'intégralité d'une production (tous les runs repartent de zéro). */
+    @Transactional
+    public Production rerunProduction(Long productionId, String who) {
+        Production production = findProduction(productionId);
+        for (Run run : runRepository.findByProductionId(productionId)) {
+            run.setStatus(RunStatus.WAITING);
+            run.setAttempt(0);
+            run.setExitCode(null);
+            run.setEndedAt(null);
+            run.setOutputRef(null);
+            run.setNextAttemptAt(null);
+            runRepository.save(run);
+        }
+        production.setStatus(ProductionStatus.PENDING);
+        production.setStartedAt(null);
+        production.setEndedAt(null);
+        productionRepository.save(production);
+        audit.record("RERUN_PRODUCTION", "production " + productionId, who, null);
+        log.info("Relance complète de la production {}", productionId);
+        runScheduler.advance();
+        return production;
+    }
+
+    /** Arrête tous les runs actifs de la production et clos cette dernière. */
+    @Transactional
+    public Production abortProduction(Long productionId, String who) {
+        Production production = findProduction(productionId);
+        for (Run run : runRepository.findByProductionId(productionId)) {
+            if (run.getStatus() == RunStatus.RUNNING || run.getStatus() == RunStatus.PENDING
+                    || run.getStatus() == RunStatus.WAITING || run.getStatus() == RunStatus.HELD) {
+                RunExecutor executor = executors.get(run.getJob().getType());
+                boolean killed = executor != null && executor.abort(run);
+                run.setStatus(RunStatus.ABORTED);
+                run.setEndedAt(Instant.now());
+                run.setDetails((run.getDetails() == null ? "" : run.getDetails() + " | ") + "ABORTED par opérateur" + (killed ? " (process tué)" : ""));
+                runRepository.save(run);
+                metrics.runAborted();
+            }
+        }
+        production.setStatus(ProductionStatus.ABORTED);
+        production.setEndedAt(Instant.now());
+        productionRepository.save(production);
+        audit.record("ABORT_PRODUCTION", "production " + productionId, who, null);
+        log.info("Production {} ABORTED par {}", productionId, who);
+        runScheduler.advance();
+        return production;
+    }
+
+    /** Redémarre l'ordre quand une production relancée passe au statut RUNNING. */
+    private void wakeProduction(Production production, String who, String action, String detail) {
+        if (production.getStatus() == ProductionStatus.DONE_OK || production.getStatus() == ProductionStatus.DONE_KO
+                || production.getStatus() == ProductionStatus.ABORTED) {
+            production.setStatus(ProductionStatus.RUNNING);
+            production.setEndedAt(null);
+            productionRepository.save(production);
+        }
+        audit.record(action, "production " + production.getId(), who, detail);
+    }
+
+    private Run findRun(Long runId) {
+        return runRepository.findById(runId)
+                .orElseThrow(() -> new ResourceNotFoundException("Run introuvable : " + runId));
+    }
+
+    private Production findProduction(Long productionId) {
+        return productionRepository.findById(productionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + productionId));
+    }
+}

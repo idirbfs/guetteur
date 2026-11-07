@@ -13,10 +13,12 @@ public class SchedulerTickRunner {
 
     private final Engine engine;
     private final SchedulerProperties properties;
+    private final SchedulerMetrics metrics;
 
-    public SchedulerTickRunner(Engine engine, SchedulerProperties properties) {
+    public SchedulerTickRunner(Engine engine, SchedulerProperties properties, SchedulerMetrics metrics) {
         this.engine = engine;
         this.properties = properties;
+        this.metrics = metrics;
     }
 
     @Scheduled(fixedDelayString = "${scheduler.tick-ms:30000}", initialDelay = 5000)
@@ -24,6 +26,10 @@ public class SchedulerTickRunner {
         if (!properties.isEnabled()) {
             return;
         }
-        engine.tick();
+        try {
+            engine.tick();
+        } finally {
+            metrics.tickDone();
+        }
     }
 }

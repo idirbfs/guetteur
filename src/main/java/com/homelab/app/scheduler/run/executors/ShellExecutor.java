@@ -5,33 +5,35 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
-import com.homelab.app.scheduler.run.RunStateService;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /** Exécution locale : le payload du job est passé à /bin/sh -c <payload>. */
 @Component
 public class ShellExecutor extends ExecutorSupport implements RunExecutor {
 
-    public static final Logger LOG = LoggerFactory.getLogger(ShellExecutor.class);
+    public static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ShellExecutor.class);
 
-    private final ExecutorService workers;
+    // Registre des process vivants pour abort réel (run id -> process)
+    private final Map<Long, Process> processes = new ConcurrentHashMap<>();
+
+    private final ExecutorService workers = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "shell-executor");
+        t.setDaemon(true);
+        return t;
+    });
 
     public ShellExecutor(RunStateService runState) {
         super(runState);
-        this.workers = Executors.newFixedThreadPool(4, r -> {
-            Thread t = new Thread(r, "shell-executor");
-            t.setDaemon(true);
-            return t;
-        });
     }
 
     @Override
@@ -51,6 +53,11 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                 ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", payload == null ? "" : payload);
                 pb.redirectErrorStream(true);
                 Process process = pb.start();
+                if (run.getId() != null) {
+                    processes.put(run.getId(), process);
+                } else {
+                    LOG.warn("Run sans identifiant, abort impossible pour {} ", run.getJob().getName());
+                }
 
                 StringBuilder output = new StringBuilder();
                 try (Reader reader = new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
@@ -64,7 +71,7 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                     }
                 }
 
-                boolean finished = process.waitFor(Math.max(1, timeoutSeconds), java.util.concurrent.TimeUnit.SECONDS);
+                boolean finished = process.waitFor(Math.max(1, timeoutSeconds), TimeUnit.SECONDS);
                 if (!finished) {
                     process.destroyForcibly();
                     fail(run, 124, "Timeout d'exécution (" + Duration.ofSeconds(timeoutSeconds) + ")");
@@ -82,7 +89,26 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                 fail(run, null, "Interrompu");
             } catch (Exception e) {
                 fail(run, null, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            } finally {
+                if (run.getId() != null) {
+                    processes.remove(run.getId());
+                }
             }
         });
+    }
+
+    /** Arrêt réel du shell en cours (si encore vivant). */
+    @Override
+    public boolean abort(Run run) {
+        if (run.getId() == null) {
+            return false;
+        }
+        Process process = processes.remove(run.getId());
+        if (process == null || !process.isAlive()) {
+            return false;
+        }
+        process.destroyForcibly();
+        LOG.info("Abort réel du shell du run {} ", run.getId());
+        return true;
     }
 }

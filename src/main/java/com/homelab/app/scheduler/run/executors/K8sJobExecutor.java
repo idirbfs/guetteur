@@ -12,6 +12,8 @@ import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -31,6 +33,7 @@ import java.util.stream.Collectors;
 @ConditionalOnProperty(name = "scheduler.k8s.enabled", havingValue = "true")
 public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
 
+    public static final Logger LOG = LoggerFactory.getLogger(K8sJobExecutor.class);
     public static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final KubernetesClient client;
@@ -138,6 +141,26 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
             return false;
         } catch (Exception e) {
             run.setDetails("Consultation du job k8s impossible : " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** Suppression réelle du Job Kubernetes en cours. */
+    @Override
+    public boolean abort(Run run) {
+        String ref = run.getOutputRef();
+        if (ref == null || !ref.startsWith("k8s-job:")) {
+            return false;
+        }
+        String jobName = ref.substring("k8s-job:".length()).split("/", 2)[1];
+        try {
+            boolean deleted = client.batch().jobs().inNamespace(namespace).withName(jobName).delete().size() > 0;
+            if (deleted) {
+                LOG.info("Abort réel du job k8s {} du run {}", jobName, run.getId());
+            }
+            return deleted;
+        } catch (Exception e) {
+            LOG.warn("Suppression impossible du job k8s {}", jobName, e);
             return false;
         }
     }
