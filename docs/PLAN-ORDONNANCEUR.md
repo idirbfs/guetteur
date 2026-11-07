@@ -147,10 +147,13 @@ run ( id, production_id, chain_step_id, job_id,
 > host `app0000-ui.homelab.local`. Le déploiement passe par le même pattern ArgoCD.
 
 ### Jalon 4 — Confort d'exploitation
-- [ ] Maintien / relance / arrêt d'urgence / redémarrage à froid d'une chaîne.
-- [ ] Notifications (mail/webhook) sur échec.
-- [ ] Audit log des actions opérateur.
-- [ ] Prometheus + alerting Grafana Progress/Alertmanager.
+- [x] Maintien / relance / arrêt d'urgence d'un run / d'une production (kill réel shell / job k8s) + API + UI.
+- [x] Notifications webhook sur échec (`scheduler.notifications.webhook-url`).
+- [x] Audit log des actions opérateur (table, endpoints, écran).
+- [x] Heartbeat Prometheus (âge du dernier tick, compteurs runs).
+- [ ] RBAC k8s appliqué au cluster (manifests prêts : `k8s/rbac.yaml`).
+- [ ] Notifications mail (au-delà du webhook).
+- [ ] Grafana Alertmanager branché sur les métriques.
 
 ## 8. Risques & points de décision
 
