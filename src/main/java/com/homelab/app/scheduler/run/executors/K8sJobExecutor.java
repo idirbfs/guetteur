@@ -7,6 +7,7 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
+import com.homelab.app.repository.RunRepository;
 import com.homelab.app.scheduler.run.RunStateService;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
@@ -38,11 +39,13 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
 
     private final KubernetesClient client;
     private final String namespace;
+    private final RunRepository runRepository;
 
-    public K8sJobExecutor(RunStateService runState, SchedulerProperties properties) {
+    public K8sJobExecutor(RunStateService runState, SchedulerProperties properties, RunRepository runRepository) {
         super(runState);
         this.client = new KubernetesClientBuilder().build();
         this.namespace = properties.getK8s().getNamespace();
+        this.runRepository = runRepository;
     }
 
     @Override
@@ -109,7 +112,9 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
                     .build();
 
             client.batch().jobs().inNamespace(namespace).resource(job).create();
+            // la référence DOIT être persistée : le poll la relit depuis la base à chaque tick
             run.setOutputRef("k8s-job:" + namespace + "/" + jobName);
+            runRepository.save(run);
         } catch (Exception e) {
             fail(run, 500, "Création du job k8s impossible : " + e.getMessage());
         }
