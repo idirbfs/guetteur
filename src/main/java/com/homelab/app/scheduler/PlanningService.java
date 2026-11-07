@@ -77,10 +77,14 @@ public class PlanningService {
                 LocalDateTime dayStart = day.atStartOfDay();
                 LocalDateTime dayEnd = day.plusDays(1).atStartOfDay();
                 boolean planned = false;
+                boolean closed = false;
+                String label = null;
                 LocalDate bestProd = null;
 
                 for (JobTrigger trigger : triggers) {
                     try {
+                        boolean calOpen = trigger.getCalendar() == null
+                                || calendarService.isOpen(trigger.getCalendar(), day);
                         if (trigger.getScheduleType() == ScheduleType.CRON) {
                             CronExpression cron = CronExpression.parse(trigger.getCronExpression());
                             ZonedDateTime cursor = ZonedDateTime.of(dayStart.minusHours(24), zone);
@@ -92,32 +96,31 @@ public class PlanningService {
                                 if (next == null || next.isAfter(limit)) break;
                                 if (!next.toLocalDateTime().isBefore(dayEnd)) break;
                                 if (!next.toLocalDateTime().isBefore(dayStart)) {
-                                    planned = true;
-                                    LocalDate prod = resolveProd(next.toInstant(), cronTrigger, zone);
-                                    if (bestProd == null || bestProd.isBefore(prod)) bestProd = prod;
+                                    planned = planned || calOpen;
+                                    if (!calOpen) {
+                                        closed = true;
+                                        label = cronTrigger.getCalendar() != null ? cronTrigger.getCalendar().getName() : null;
+                                    } else {
+                                        LocalDate prod = resolveProd(next.toInstant(), cronTrigger, zone);
+                                        if (bestProd == null || bestProd.isBefore(prod)) bestProd = prod;
+                                    }
                                 }
                                 cursor = next;
                             }
                         } else if (trigger.getScheduleType() == ScheduleType.CYCLIC) {
                             // cyclique : de la fenêtre du jour
-                            planned = true;
-                            final JobTrigger cyclicTrigger = trigger;
-                            LocalDate prod = resolveProd(ZonedDateTime.of(dayStart, zone).toInstant(), cyclicTrigger, zone);
-                            if (bestProd == null || bestProd.isBefore(prod)) bestProd = prod;
+                            if (calOpen) {
+                                planned = true;
+                                final JobTrigger cyclicTrigger = trigger;
+                                LocalDate prod = resolveProd(ZonedDateTime.of(dayStart, zone).toInstant(), cyclicTrigger, zone);
+                                if (bestProd == null || bestProd.isBefore(prod)) bestProd = prod;
+                            } else {
+                                closed = true;
+                                label = trigger.getCalendar() != null ? trigger.getCalendar().getName() : null;
+                            }
                         }
                     } catch (IllegalArgumentException ignored) {
                         // cron ou fenêtre invalide : cellule simplement non planifiée
-                    }
-                }
-
-                boolean closed = false;
-                String label = null;
-                if (bestProd == null && !triggers.isEmpty() && !triggers.get(0).getProductionDateOffset().equals(0)) {
-                    // pas de tirage prévu ce jour : peut être fermé pour info
-                    var first = triggers.get(0);
-                    if (first.getCalendar() != null && !calendarService.isOpen(first.getCalendar(), day)) {
-                        closed = true;
-                        label = first.getCalendar().getName();
                     }
                 }
 
