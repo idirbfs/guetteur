@@ -3,9 +3,12 @@ kind: Service
 metadata:
   name: app
   namespace: app0000
+  labels:
+    app.kubernetes.io/name: app0000-ordonnanceur
 spec:
   selector:
     app: app
   ports:
-    - port: 80
+    - name: http
+      port: 80
       targetPort: 8080

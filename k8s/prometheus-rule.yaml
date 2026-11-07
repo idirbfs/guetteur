@@ -4,9 +4,10 @@ apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
   name: app0000-scheduler
-  namespace: kube-system
+  namespace: monitoring
   labels:
     app.kubernetes.io/name: app0000-ordonnanceur
+    release: monitoring
 spec:
   groups:
     - name: app0000-scheduler

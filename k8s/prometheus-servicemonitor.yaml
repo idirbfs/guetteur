@@ -1,0 +1,20 @@
+# Scraping des métriques de l'ordonnanceur par kube-prometheus
+# (nécessite le label release=monitoring pour être sélectionné par l'opérateur)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: app0000-scheduler
+  namespace: app0000
+  labels:
+    release: monitoring
+spec:
+  namespaceSelector:
+    matchNames:
+      - app0000
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: app0000-ordonnanceur
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      interval: 30s
