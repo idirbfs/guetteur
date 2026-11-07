@@ -3,7 +3,9 @@ package com.homelab.app.web;
 import com.homelab.app.domain.CatchUpPolicy;
 import com.homelab.app.domain.Calendar;
 import com.homelab.app.domain.JobTrigger;
+import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ScheduleType;
+import com.homelab.app.scheduler.Engine;
 import com.homelab.app.repository.CalendarRepository;
 import com.homelab.app.repository.JobTriggerRepository;
 import jakarta.validation.Valid;
@@ -27,10 +29,12 @@ public class TriggerController {
 
     private final JobTriggerRepository repository;
     private final CalendarRepository calendarRepository;
+    private final Engine engine;
 
-    public TriggerController(JobTriggerRepository repository, CalendarRepository calendarRepository) {
+    public TriggerController(JobTriggerRepository repository, CalendarRepository calendarRepository, Engine engine) {
         this.repository = repository;
         this.calendarRepository = calendarRepository;
+        this.engine = engine;
     }
 
     @GetMapping
@@ -63,6 +67,12 @@ public class TriggerController {
     @DeleteMapping("/{id}")
     public void delete(@PathVariable Long id) {
         repository.deleteById(id);
+    }
+
+    /** Lancement manuel immédiat (contourne calendrier et créneaux). */
+    @PostMapping("/{id}/fire")
+    public Production fire(@PathVariable Long id) {
+        return engine.fire(id);
     }
 
     private void apply(JobTrigger trigger, TriggerRequest req) {

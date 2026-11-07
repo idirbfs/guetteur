@@ -2,6 +2,7 @@ package com.homelab.app.domain;
 
 import jakarta.persistence.*;
 
+import java.time.Instant;
 import java.time.LocalTime;
 
 @Entity
@@ -55,6 +56,10 @@ public class JobTrigger {
 
     @Column(nullable = false)
     private Boolean enabled = Boolean.TRUE;
+
+    /** Dernier créneau (fire time) traité par le moteur — base du rattrapage. */
+    @Column(name = "last_fired_at")
+    private Instant lastFiredAt;
 
     public JobTrigger() {
     }
@@ -149,5 +154,13 @@ public class JobTrigger {
 
     public void setEnabled(Boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public Instant getLastFiredAt() {
+        return lastFiredAt;
+    }
+
+    public void setLastFiredAt(Instant lastFiredAt) {
+        this.lastFiredAt = lastFiredAt;
     }
 }

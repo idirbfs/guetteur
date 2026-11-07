@@ -28,6 +28,10 @@ public class Run {
     @Column(name = "scheduled_at")
     private Instant scheduledAt;
 
+    /** Date de la prochaine tentative (retry différé). */
+    @Column(name = "next_attempt_at")
+    private Instant nextAttemptAt;
+
     @Column(name = "started_at")
     private Instant startedAt;
 
@@ -89,6 +93,14 @@ public class Run {
 
     public void setScheduledAt(Instant scheduledAt) {
         this.scheduledAt = scheduledAt;
+    }
+
+    public Instant getNextAttemptAt() {
+        return nextAttemptAt;
+    }
+
+    public void setNextAttemptAt(Instant nextAttemptAt) {
+        this.nextAttemptAt = nextAttemptAt;
     }
 
     public Instant getStartedAt() {

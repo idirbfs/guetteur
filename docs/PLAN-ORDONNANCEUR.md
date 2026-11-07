@@ -126,13 +126,15 @@ run ( id, production_id, chain_step_id, job_id,
 - [x] Déploiement Postgres sur le cluster + wiring (manifests `k8s/postgres.yaml`, câblage `deployment.yaml`).
 
 ### Jalon 2 — Moteur d'ordonnancement (le cœur)
-- [ ] Tick 30 s : évaluation calendriers → génération de productions/exécutions.
-- [ ] Machine à états des `run` : WAITING → PENDING → RUNNING → DONE_OK / DONE_KO…
-- [ ] Résolution des dépendances DAG.
-- [ ] Exécution `K8S_JOB` (fabric8) + récupération statut/log.
-- [ ] Exécution `SHELL` + `HTTP`.
-- [ ] Timeouts, retries, verrou de tick.
-- [ ] Date de production + rattrapage (`catch_up_policy`).
+- [x] Tick 30 s : évaluation calendriers → génération de productions/exécutions.
+- [x] Machine à états des `run` : WAITING → PENDING → RUNNING → DONE_OK / DONE_KO…
+- [x] Résolution des dépendances DAG (ON_SUCCESS / ON_FAILURE / ALWAYS).
+- [x] Exécution `K8S_JOB` (fabric8) + récupération statut/log.
+- [x] Exécution `SHELL` + `HTTP`.
+- [x] Timeouts, retries, verrou de tick.
+- [x] Date de production + rattrapage (`catch_up_policy`).
+- [x] Lancement manuel : `POST /api/triggers/{id}/fire`.
+- [ ] RBAC appliqué sur le cluster (manifests prêts : `k8s/rbac.yaml`).
 
 ### Jalon 3 — Web UI
 - [ ] Tableau de bord production (live).

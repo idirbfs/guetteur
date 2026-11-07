@@ -1,0 +1,154 @@
+package com.homelab.app.scheduler.run.executors;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.Run;
+import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.scheduler.run.ExecutorSupport;
+import com.homelab.app.scheduler.run.RunExecutor;
+import com.homelab.app.scheduler.run.RunStateService;
+import io.fabric8.kubernetes.api.model.batch.v1.Job;
+import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/**
+ * Exécuteur Kubernetes : lance un Job (batch/v1) dans le namespace
+ * configuré et consulte son état à chaque tick.
+ * Payload attendu (JSON) :
+ * {"image":"busybox:1","command":["/bin/sh","-c"],"args":["echo hello"],"env":{"K":"V"}}
+ * (l'image est obligatoire).
+ */
+@Component
+@ConditionalOnProperty(name = "scheduler.k8s.enabled", havingValue = "true")
+public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
+
+    public static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final KubernetesClient client;
+    private final String namespace;
+
+    public K8sJobExecutor(RunStateService runState, SchedulerProperties properties) {
+        super(runState);
+        this.client = new KubernetesClientBuilder().build();
+        this.namespace = properties.getK8s().getNamespace();
+    }
+
+    @Override
+    public JobType type() {
+        return JobType.K8S_JOB;
+    }
+
+    @Override
+    public void dispatch(Run run) {
+        String payload = run.getJob().getTaskPayload();
+        JsonNode spec;
+        try {
+            spec = MAPPER.readTree(payload == null || payload.isBlank() ? "{}" : payload);
+        } catch (Exception e) {
+            start(run);
+            fail(run, 400, "Payload K8S_JOB invalide (JSON attendu) : " + e.getMessage());
+            return;
+        }
+        String image = spec.hasNonNull("image") ? spec.get("image").asText() : null;
+        if (image == null || image.isBlank()) {
+            start(run);
+            fail(run, 400, "Champ 'image' obligatoire dans le payload du job K8S_JOB");
+            return;
+        }
+
+        String jobName = "sched-run-" + run.getId();
+        try {
+            start(run);
+
+            Map<String, String> env = new HashMap<>();
+            if (spec.hasNonNull("env") && spec.get("env").isObject()) {
+                spec.get("env").fields().forEachRemaining(f -> env.put(f.getKey(), f.getValue().asText()));
+            }
+            List<io.fabric8.kubernetes.api.model.EnvVar> envVars = env.entrySet().stream()
+                    .map(e -> new io.fabric8.kubernetes.api.model.EnvVar(e.getKey(), e.getValue(), null))
+                    .collect(Collectors.toList());
+
+            Job job = new JobBuilder()
+                    .withNewMetadata()
+                    .withName(jobName)
+                    .withNamespace(namespace)
+                    .addToLabels("app.kubernetes.io/managed-by", "app0000-ordonnanceur")
+                    .addToLabels("ordonnanceur/run-id", String.valueOf(run.getId()))
+                    .addToLabels("ordonnanceur/job-id", String.valueOf(run.getJob().getId()))
+                    .endMetadata()
+                    .withNewSpec()
+                    .withBackoffLimit(0)
+                    .withActiveDeadlineSeconds(deadlineSeconds(run))
+                    .withNewTemplate()
+                    .withNewSpec()
+                    .addNewContainer()
+                    .withName("task")
+                    .withImage(image)
+                    .withCommand(spec.hasNonNull("command")
+                            ? toStringList(spec.get("command")) : null)
+                    .withArgs(spec.hasNonNull("args")
+                            ? toStringList(spec.get("args")) : null)
+                    .withEnv(envVars)
+                    .endContainer()
+                    .withRestartPolicy("Never")
+                    .endSpec()
+                    .endTemplate()
+                    .endSpec()
+                    .build();
+
+            client.batch().jobs().inNamespace(namespace).resource(job).create();
+            run.setOutputRef("k8s-job:" + namespace + "/" + jobName);
+        } catch (Exception e) {
+            fail(run, 500, "Création du job k8s impossible : " + e.getMessage());
+        }
+    }
+
+    @Override
+    public boolean poll(Run run) {
+        String ref = run.getOutputRef();
+        if (ref == null || !ref.startsWith("k8s-job:")) {
+            return false;
+        }
+        String jobName = ref.substring("k8s-job:".length()).split("/", 2)[1];
+        try {
+            Job job = client.batch().jobs().inNamespace(namespace).withName(jobName).get();
+            if (job == null) {
+                run.setDetails("Job k8s introuvable : " + jobName);
+                return false;
+            }
+            Integer succeeded = job.getStatus() != null ? job.getStatus().getSucceeded() : null;
+            Integer failed = job.getStatus() != null ? job.getStatus().getFailed() : null;
+            if (succeeded != null && succeeded >= 1) {
+                succeed(run, 0, run.getOutputRef(), "Job k8s terminé avec succès");
+                return true;
+            }
+            if (failed != null && failed >= 1) {
+                fail(run, 1, "Job k8s en échec");
+                return true;
+            }
+            return false;
+        } catch (Exception e) {
+            run.setDetails("Consultation du job k8s impossible : " + e.getMessage());
+            return false;
+        }
+    }
+
+    private long deadlineSeconds(Run run) {
+        return run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds().longValue() : 3600L;
+    }
+
+    private List<String> toStringList(JsonNode array) {
+        List<String> values = new java.util.ArrayList<>();
+        array.forEach(item -> values.add(item.asText()));
+        return values;
+    }
+}

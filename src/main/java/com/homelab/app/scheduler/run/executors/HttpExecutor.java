@@ -1,0 +1,98 @@
+package com.homelab.app.scheduler.run.executors;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.Run;
+import com.homelab.app.scheduler.run.ExecutorSupport;
+import com.homelab.app.scheduler.run.RunExecutor;
+import com.homelab.app.scheduler.run.RunStateService;
+import org.springframework.stereotype.Component;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Appel HTTP : le payload est soit une URL (GET), soit un JSON
+ * {"url":"...","method":"POST","headers":{"k":"v"},"body":"..."}.
+ * Succès = code 2xx.
+ */
+@Component
+public class HttpExecutor extends ExecutorSupport implements RunExecutor {
+
+    public static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final ExecutorService workers = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "http-executor");
+        t.setDaemon(true);
+        return t;
+    });
+
+    public HttpExecutor(RunStateService runState) {
+        super(runState);
+    }
+
+    @Override
+    public JobType type() {
+        return JobType.HTTP;
+    }
+
+    @Override
+    public void dispatch(Run run) {
+        start(run);
+        workers.submit(() -> {
+            try {
+                String payload = run.getJob().getTaskPayload() != null ? run.getJob().getTaskPayload() : "";
+                String url;
+                String method = "GET";
+                String body = null;
+                String payloadTrimmed = payload.trim();
+                if (payloadTrimmed.startsWith("{")) {
+                    JsonNode spec = MAPPER.readTree(payloadTrimmed);
+                    if (spec.hasNonNull("url")) {
+                        url = spec.get("url").asText();
+                    } else {
+                        fail(run, null, "Payload HTTP sans champ 'url'");
+                        return;
+                    }
+                    if (spec.hasNonNull("method")) {
+                        method = spec.get("method").asText();
+                    }
+                    if (spec.hasNonNull("body")) {
+                        body = spec.get("body").asText();
+                    }
+                } else {
+                    url = payloadTrimmed;
+                }
+
+                HttpRequest.Builder builder = HttpRequest.newBuilder()
+                        .uri(URI.create(url))
+                        .timeout(Duration.ofSeconds(Math.max(1,
+                                run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 60)));
+                if ("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method)) {
+                    builder.method(method.toUpperCase(),
+                            HttpRequest.BodyPublishers.ofString(body != null ? body : ""));
+                } else {
+                    builder.method(method.toUpperCase(), HttpRequest.BodyPublishers.noBody());
+                }
+
+                HttpResponse<String> response = HttpClient.newHttpClient()
+                        .send(builder.build(), HttpResponse.BodyHandlers.ofString());
+                int status = response.statusCode();
+                if (status >= 200 && status < 300) {
+                    succeed(run, status, "http-status:" + status,
+                            response.body().length() > 8000 ? response.body().substring(0, 8000) : response.body());
+                } else {
+                    fail(run, status, "HTTP " + status + " : " + response.body());
+                }
+            } catch (Exception e) {
+                fail(run, null, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            }
+        });
+    }
+}
