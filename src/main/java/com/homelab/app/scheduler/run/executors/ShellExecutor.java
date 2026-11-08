@@ -75,8 +75,11 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
 
                 // La sortie est lue dans un thread dédié : la lecture bloquante ne doit jamais
                 // empêcher l'application du timeout (script silencieux type « sleep »).
+                // marge au-delà de MAX_OUTPUT : un secret à cheval sur la limite est lu en entier,
+                // masqué, puis la troncature à MAX_OUTPUT a lieu (dans succeed / fail)
+                int capacite = MAX_OUTPUT + margeSecrets(run);
                 StringBuilder output = new StringBuilder();
-                Thread outputReader = new Thread(() -> drain(process, output), "shell-output");
+                Thread outputReader = new Thread(() -> drain(process, output, capacite), "shell-output");
                 outputReader.setDaemon(true);
                 outputReader.start();
 
@@ -95,9 +98,9 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                     out = output.toString();
                 }
                 if (exit == 0) {
-                    succeed(run, exit, "stdout:" + out.length(), out);
+                    succeed(run, exit, "stdout:" + Math.min(out.length(), MAX_OUTPUT), out, MAX_OUTPUT);
                 } else {
-                    fail(run, exit, out.isEmpty() ? "exit code " + exit : out);
+                    fail(run, exit, out.isEmpty() ? "exit code " + exit : out, MAX_OUTPUT);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -113,16 +116,17 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     /**
-     * Lit toute la sortie du process mais n'en conserve que {@link #MAX_OUTPUT} caractères :
+     * Lit toute la sortie du process mais n'en conserve que {@code capacite} caractères
+     * ({@link #MAX_OUTPUT} + marge de masquage des secrets) :
      * l'excédent est jeté sans fermer le flux (fermer le tube provoquerait un SIGPIPE côté script).
      */
-    private static void drain(Process process, StringBuilder output) {
+    private static void drain(Process process, StringBuilder output, int capacite) {
         try (Reader reader = new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
             char[] buf = new char[1024];
             int n;
             while ((n = reader.read(buf)) != -1) {
                 synchronized (output) {
-                    int room = MAX_OUTPUT - output.length();
+                    int room = capacite - output.length();
                     if (room > 0) {
                         output.append(buf, 0, Math.min(n, room));
                     }

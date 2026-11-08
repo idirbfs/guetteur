@@ -33,6 +33,9 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
 
     public static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** Taille maximale du corps de réponse conservé en cas de succès (caractères). */
+    private static final int MAX_BODY = 8000;
+
     private final ExecutorService workers;
 
     public HttpExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService) {
@@ -102,8 +105,8 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
                         .send(builder.build(), HttpResponse.BodyHandlers.ofString());
                 int status = response.statusCode();
                 if (status >= 200 && status < 300) {
-                    succeed(run, status, "http-status:" + status,
-                            response.body().length() > 8000 ? response.body().substring(0, 8000) : response.body());
+                    // corps entier masqué PUIS coupé à MAX_BODY (dans succeed)
+                    succeed(run, status, "http-status:" + status, response.body(), MAX_BODY);
                 } else {
                     fail(run, status, "HTTP " + status + " : " + response.body());
                 }

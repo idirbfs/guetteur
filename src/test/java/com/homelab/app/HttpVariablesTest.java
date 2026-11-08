@@ -114,6 +114,21 @@ class HttpVariablesTest {
         assertThat(run.getDetails()).contains("***").doesNotContain("passe");
     }
 
+    @Test
+    void secretCoupeALaLimiteEstQuandMemeMasque() throws Exception {
+        String secret = "SECRET-CHEVAUCHANT-0123456789";
+        // réponse = "echo:" + {"p":"<remplissage><secret>"} : le secret commence 10 caractères avant
+        // la limite de 8 000 caractères conservés du corps HTTP et se termine après
+        String remplissage = "x".repeat(8000 - 10 - "echo:{\"p\":\"".length());
+        Run run = executer("{\"url\":\"{{URL_BASE}}/long\",\"method\":\"POST\","
+                        + "\"body\":{\"p\":\"" + remplissage + "{{MDP}}\"}}",
+                Map.of("URL_BASE", base), Map.of("MDP", secret));
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        ShellVariablesTest.assertAucunMorceauDuSecret(run.getDetails(), secret);
+        assertThat(run.getDetails()).startsWith("echo:").contains("***");
+    }
+
     private Run executer(String payload, Map<String, String> vars, Map<String, String> secrets) throws Exception {
         int n = SEQ.incrementAndGet();
         long appId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")

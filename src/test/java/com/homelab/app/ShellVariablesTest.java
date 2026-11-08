@@ -66,6 +66,28 @@ class ShellVariablesTest {
     }
 
     @Test
+    void secretCoupeALaLimiteEstQuandMemeMasque() throws Exception {
+        String secret = "SECRET-CHEVAUCHANT-0123456789";
+        // 23 990 caractères de remplissage : le secret commence 10 caractères avant la limite de
+        // 24 000 conservés et se termine après
+        Run run = executer("printf '%23990s' '' | tr ' ' x; printf '%s' \"$JETON\"",
+                Map.of(), Map.of("JETON", secret));
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertAucunMorceauDuSecret(run.getDetails(), secret);
+        assertThat(run.getDetails()).startsWith("xxxx").contains("***");
+    }
+
+    /** Ni le secret entier, ni un préfixe de plus de 2 caractères laissé en fin de texte (troncature). */
+    static void assertAucunMorceauDuSecret(String stocke, String secret) {
+        assertThat(stocke).doesNotContain(secret);
+        for (int k = 3; k < secret.length(); k++) {
+            assertThat(stocke).as("préfixe de %d caractères du secret visible en fin de texte", k)
+                    .doesNotEndWith(secret.substring(0, k));
+        }
+    }
+
+    @Test
     void scriptAvecDollarAccoladesInchange() throws Exception {
         Run run = executer("A=locale; echo \"a=${A} v=${MA_VAR} h=${HOME:+defini}\"",
                 Map.of("MA_VAR", "x"), Map.of());

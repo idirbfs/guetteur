@@ -72,14 +72,47 @@ public abstract class ExecutorSupport {
     }
 
     protected void succeed(Run run, Integer exitCode, String outputRef, String details) {
+        succeed(run, exitCode, outputRef, details, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Succès dont les détails sont limités à {@code maxDetails} caractères : le masquage porte sur
+     * le texte COMPLET, la troncature vient ensuite (un secret à cheval sur la limite ne laisse
+     * jamais son début visible).
+     */
+    protected void succeed(Run run, Integer exitCode, String outputRef, String details, int maxDetails) {
         Set<String> secrets = secretsDuRun(run);
         runState.markTerminal(run, RunStatus.DONE_OK, exitCode,
-                masquer(outputRef, secrets), masquer(details, secrets));
+                masquer(outputRef, secrets), couper(masquer(details, secrets), maxDetails));
     }
 
     /** Échec : le RunStateService gère les retries (run repassé en PENDING différé) ou le KO. */
     protected void fail(Run run, Integer exitCode, String details) {
-        runState.handleFailure(run, exitCode, masquer(details, secretsDuRun(run)));
+        fail(run, exitCode, details, Integer.MAX_VALUE);
+    }
+
+    /** Échec avec détails limités à {@code maxDetails} caractères : masquage puis troncature. */
+    protected void fail(Run run, Integer exitCode, String details, int maxDetails) {
+        runState.handleFailure(run, exitCode, couper(masquer(details, secretsDuRun(run)), maxDetails));
+    }
+
+    /**
+     * Marge à lire au-delà d'une limite de conservation pour que {@link #redact} voie en entier un
+     * secret commencé avant la limite : longueur du plus long secret mémorisé (formes échappées
+     * comprises) moins 1. À appeler après {@link #variables(Run)}.
+     */
+    protected int margeSecrets(Run run) {
+        Set<String> memorises = run.getId() == null ? null : secretsInjectes.get(run.getId());
+        if (memorises == null) {
+            return 0;
+        }
+        return memorises.stream()
+                .mapToInt(s -> Math.max(s.length(), TemplateRenderer.echapperJson(s).length()) - 1)
+                .max().orElse(0);
+    }
+
+    private static String couper(String text, int max) {
+        return text == null || text.length() <= max ? text : text.substring(0, max);
     }
 
     /** Masque les secrets du run dans un texte qui va être conservé (hors succeed/fail). */
@@ -94,6 +127,8 @@ public abstract class ExecutorSupport {
     /**
      * Remplace chaque occurrence de chaque secret par {@code ***}, les plus longs d'abord (un secret
      * contenu dans un autre ne laisse pas de reste visible). Texte ou secrets null/vides : sans effet.
+     * Seules les formes fournies sont masquées : une valeur réencodée par le job (encodage URL,
+     * base64, découpage…) n'est pas reconnue et reste visible. Toujours masquer AVANT de tronquer.
      */
     public static String redact(String text, Set<String> secrets) {
         if (text == null || text.isEmpty() || secrets == null || secrets.isEmpty()) {
