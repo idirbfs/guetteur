@@ -30,6 +30,8 @@ jobs:
           COMMIT="${{ gitea.sha }}"
           SHORT_SHA=$(echo "${COMMIT}" | cut -c1-8)
           REPO="${{ gitea.repository }}"
+          # Le registre n'accepte que des minuscules (APP0000 -> app0000)
+          CACHE_REPO="registry.homelab.local/kaniko-cache/$(echo ${REPO} | tr A-Z a-z)"
 
           kubectl run kaniko-ci-${SHORT_SHA}-${{ gitea.run_id }} \
             --restart=Never \
@@ -47,7 +49,7 @@ jobs:
                     \"--no-push\",
                     \"--skip-tls-verify\",
                     \"--cache=true\",
-                    \"--cache-repo=registry.homelab.local/kaniko-cache/${REPO}\"
+                    \"--cache-repo=${CACHE_REPO}\"
                   ],
                   \"env\": [{
                     \"name\": \"SSL_CERT_FILE\",
