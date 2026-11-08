@@ -15,8 +15,13 @@ public abstract class ExecutorSupport {
         this.runState = runState;
     }
 
-    protected void start(Run run) {
-        runState.markRunning(run);
+    /**
+     * Passe le run en RUNNING (CAS PENDING -> RUNNING). Renvoie {@code false} si le CAS est perdu
+     * (run annulé, mis en attente ou déjà pris par une autre instance) : l'exécuteur ne doit alors
+     * RIEN lancer.
+     */
+    protected boolean start(Run run) {
+        return runState.markRunning(run);
     }
 
     protected void succeed(Run run, Integer exitCode, String outputRef, String details) {

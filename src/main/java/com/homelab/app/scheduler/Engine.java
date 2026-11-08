@@ -68,7 +68,7 @@ public class Engine {
                 .orElseThrow(() -> new com.homelab.app.web.ResourceNotFoundException(
                         "Déclencheur introuvable : " + triggerId));
         Production production = triggerScheduler.fireNow(trigger, clock.now());
-        runScheduler.advance();
+        runScheduler.advanceAfterCommit();
         return production;
     }
 }

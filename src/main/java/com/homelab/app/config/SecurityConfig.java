@@ -40,27 +40,20 @@ public class SecurityConfig {
         return http.build();
     }
 
-    /** Décodeur de jetons : issuer OIDC si configuré, sinon décodage non vérifié (homelab/test forcé). */
+    /**
+     * Décodeur de jetons : issuer OIDC obligatoire quand la sécurité est activée.
+     * Sans issuer, la signature ne serait pas vérifiée et n'importe qui pourrait forger un jeton
+     * « admin » (donc lancer des scripts SHELL) : on refuse de démarrer plutôt que d'ouvrir l'API.
+     */
     @Bean
     @ConditionalOnProperty(name = "scheduler.security.enabled", havingValue = "true")
     org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder(SchedulerProperties properties) {
         String issuer = properties.getSecurity().getIssuerUri();
-        if (issuer != null && !issuer.isBlank()) {
-            return org.springframework.security.oauth2.jwt.JwtDecoders.fromIssuerLocation(issuer);
+        if (issuer == null || issuer.isBlank()) {
+            throw new IllegalStateException(
+                    "scheduler.security.enabled=true exige scheduler.security.issuer-uri (OIDC) : "
+                            + "les jetons ne peuvent pas être acceptés sans vérification de signature");
         }
-        log.warn("[SÉCURITÉ] enabled=true sans issuer-uri : jetons acceptés SANS vérification de signature (homelab/tests).");
-        return token -> {
-            try {
-                com.nimbusds.jwt.JWT parsed = com.nimbusds.jwt.JWTParser.parse(token);
-                java.util.Map<String, Object> claims = parsed.getJWTClaimsSet().getClaims();
-                java.util.Map<String, Object> headers = parsed.getHeader().toJSONObject();
-                return org.springframework.security.oauth2.jwt.Jwt.withTokenValue(token)
-                        .headers(h -> h.putAll(headers))
-                        .claims(c -> c.putAll(claims))
-                        .build();
-            } catch (java.text.ParseException e) {
-                throw new org.springframework.security.oauth2.jwt.JwtException("jeton illisible", e);
-            }
-        };
+        return org.springframework.security.oauth2.jwt.JwtDecoders.fromIssuerLocation(issuer);
     }
 }

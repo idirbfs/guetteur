@@ -15,6 +15,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.List;
@@ -77,6 +79,30 @@ public class RunScheduler {
                 log.error("Echec d'avancement de la production {}", production.getId(), e);
             }
         }
+    }
+
+    /**
+     * À appeler depuis une méthode {@code @Transactional} qui vient de modifier des runs : les CAS de
+     * {@link RunStateService} s'exécutent en REQUIRES_NEW et ne voient pas les modifications non
+     * commitées de la transaction englobante (ils ne trouvent aucune ligne et ne font rien, l'effet
+     * n'arrive alors qu'au tick suivant). L'avancement est donc différé après le commit.
+     * Sans transaction active, il s'exécute immédiatement.
+     */
+    public void advanceAfterCommit() {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            advance();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    advance();
+                } catch (Exception e) {
+                    log.error("Echec de l'avancement après commit", e);
+                }
+            }
+        });
     }
 
     private void advanceProduction(Production production) {
