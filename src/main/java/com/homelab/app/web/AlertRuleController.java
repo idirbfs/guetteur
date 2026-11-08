@@ -10,8 +10,10 @@ import java.math.BigDecimal;
 import java.net.URI;
 
 /**
- * Règle d'alerte d'une chaîne. GET renvoie la règle, ou les valeurs par défaut s'il n'y en a pas
- * (sans la créer) ; PUT crée ou remplace la règle.
+ * Règle d'alerte d'une chaîne. GET renvoie la règle ({@code configured = true}), ou, s'il n'y en a pas
+ * et sans la créer, le comportement effectif d'une chaîne sans règle ({@code configured = false}) :
+ * échecs notifiés au webhook global ({@code onFailure = true}), pas d'alerte de dépassement.
+ * PUT crée ou remplace la règle.
  */
 @RestController
 @RequestMapping({"/api/v1/chains", "/api/chains"})
@@ -25,11 +27,17 @@ public class AlertRuleController {
     public record AlertRuleRequest(Boolean onFailure, Boolean onOverrun, BigDecimal overrunFactor, String webhookUrl) {
     }
 
+    /** {@code configured} : une règle est enregistrée pour la chaîne. */
     public record AlertRuleView(Long chainId, boolean onFailure, boolean onOverrun, BigDecimal overrunFactor,
-                                String webhookUrl) {
+                                String webhookUrl, boolean configured) {
         static AlertRuleView of(AlertRule r) {
             return new AlertRuleView(r.getChainId(), r.isOnFailure(), r.isOnOverrun(), r.getOverrunFactor(),
-                    r.getWebhookUrl());
+                    r.getWebhookUrl(), true);
+        }
+
+        /** Sans règle : échecs vers le webhook global (comportement historique), pas de dépassement. */
+        static AlertRuleView sansRegle(Long chainId) {
+            return new AlertRuleView(chainId, true, false, AlertRule.FACTEUR_PAR_DEFAUT, null, false);
         }
     }
 
@@ -48,7 +56,7 @@ public class AlertRuleController {
         Chain chain = findChain(id);
         auth.assertRead(chain.getApplication());
         return repository.findById(id).map(AlertRuleView::of)
-                .orElseGet(() -> new AlertRuleView(id, false, false, AlertRule.FACTEUR_PAR_DEFAUT, null));
+                .orElseGet(() -> AlertRuleView.sansRegle(id));
     }
 
     @PutMapping("/{id}/alert-rule")

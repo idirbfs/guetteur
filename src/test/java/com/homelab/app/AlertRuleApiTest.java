@@ -39,10 +39,12 @@ class AlertRuleApiTest {
         mvc.perform(get("/api/v1/chains/" + chainId + "/alert-rule"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.chainId").value(chainId))
-                .andExpect(jsonPath("$.onFailure").value(false))
+                // comportement effectif sans règle : les échecs partent vers le webhook global
+                .andExpect(jsonPath("$.onFailure").value(true))
                 .andExpect(jsonPath("$.onOverrun").value(false))
                 .andExpect(jsonPath("$.overrunFactor").value(2.0))
-                .andExpect(jsonPath("$.webhookUrl").isEmpty());
+                .andExpect(jsonPath("$.webhookUrl").isEmpty())
+                .andExpect(jsonPath("$.configured").value(false));
         assertThat(ruleRepository.findById(chainId)).as("un GET ne crée pas de règle").isEmpty();
     }
 
@@ -57,6 +59,7 @@ class AlertRuleApiTest {
                 .andExpect(jsonPath("$.overrunFactor").value(3.5));
         mvc.perform(get("/api/chains/" + chainId + "/alert-rule"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.configured").value(true))
                 .andExpect(jsonPath("$.onFailure").value(true))
                 .andExpect(jsonPath("$.onOverrun").value(true))
                 .andExpect(jsonPath("$.overrunFactor").value(3.5))
@@ -67,6 +70,7 @@ class AlertRuleApiTest {
                         .content("{\"onFailure\":false,\"onOverrun\":true,\"webhookUrl\":\"  \"}"))
                 .andExpect(status().isOk());
         mvc.perform(get("/api/v1/chains/" + chainId + "/alert-rule"))
+                .andExpect(jsonPath("$.configured").value(true))
                 .andExpect(jsonPath("$.onFailure").value(false))
                 .andExpect(jsonPath("$.onOverrun").value(true))
                 .andExpect(jsonPath("$.overrunFactor").value(2.0))
