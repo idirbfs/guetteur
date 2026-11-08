@@ -37,18 +37,20 @@ public class ChainController {
     private final JobRepository jobRepository;
     private final ApplicationRepository applicationRepository;
     private final JobTriggerRepository triggerRepository;
+    private final VariableRepository variableRepository;
     private final AppAuth auth;
 
     public ChainController(ChainRepository chainRepository, ChainStepRepository stepRepository,
                            ChainDependencyRepository dependencyRepository, JobRepository jobRepository,
                            ApplicationRepository applicationRepository, JobTriggerRepository triggerRepository,
-                           AppAuth auth) {
+                           VariableRepository variableRepository, AppAuth auth) {
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.dependencyRepository = dependencyRepository;
         this.jobRepository = jobRepository;
         this.applicationRepository = applicationRepository;
         this.triggerRepository = triggerRepository;
+        this.variableRepository = variableRepository;
         this.auth = auth;
     }
 
@@ -107,6 +109,7 @@ public class ChainController {
         triggerRepository.deleteAll(triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, id));
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id));
         stepRepository.deleteAll(stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id));
+        variableRepository.deleteByScopeAndScopeId(VariableScope.CHAIN, id);
         chainRepository.deleteById(id);
     }
 
