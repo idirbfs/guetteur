@@ -18,6 +18,18 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByStatusIn(List<RunStatus> statuses);
 
+    /**
+     * Reprise : remet en WAITING les runs de la production dont le statut figure dans {@code statuts},
+     * compteurs remis à zéro (tentative, code retour, dates, prochain essai, sortie).
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
+           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null" +
+           " where r.production.id = :productionId and r.status in :statuts")
+    int resetForResume(@Param("productionId") Long productionId,
+                       @Param("statuts") List<RunStatus> statuts,
+                       @Param("waiting") RunStatus waiting);
+
     /** Transition compare-and-swap (jalon 2). Retourne 1 si l'état attendu était actuel. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :target," +

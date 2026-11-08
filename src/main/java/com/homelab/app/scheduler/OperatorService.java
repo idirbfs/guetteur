@@ -11,6 +11,7 @@ import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
 import com.homelab.app.scheduler.run.RunScheduler;
+import com.homelab.app.web.ConflictException;
 import com.homelab.app.web.ResourceNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import com.homelab.app.domain.ChainStep;
 import java.util.function.Function;
@@ -163,6 +165,50 @@ public class OperatorService {
         log.info("Relance complète de la production {}", productionId);
         runScheduler.advanceAfterCommit();
         return production;
+    }
+
+    /**
+     * Reprise à partir des runs en échec : les runs DONE_KO / ABORTED et les SKIPPED repassent en
+     * WAITING (compteurs remis à zéro), les DONE_OK et les runs encore actifs sont conservés, la
+     * production repasse RUNNING (même date de production). Le moteur réévalue ensuite les
+     * dépendances : un SKIPPED dû à une condition non remplie (ex. ON_FAILURE) est de nouveau sauté.
+     *
+     * <p>La ligne de production est verrouillée (FOR UPDATE) le temps de la transaction : deux
+     * reprises simultanées sont sérialisées, la seconde relit les runs déjà remis en WAITING et
+     * reçoit un 409. Les runs sont modifiés dans cette transaction ; l'avancement (CAS REQUIRES_NEW)
+     * n'est lancé qu'après commit.
+     *
+     * @throws ConflictException si un run de la production est RUNNING ou si aucun run n'a échoué
+     */
+    @Transactional
+    public Production resumeProduction(Long productionId, String who) {
+        Production production = productionRepository.findByIdForUpdate(productionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + productionId));
+        List<Run> runs = runRepository.findByProductionId(productionId);
+        if (runs.stream().anyMatch(r -> r.getStatus() == RunStatus.RUNNING)) {
+            throw new ConflictException("Reprise impossible : un run de la production " + productionId
+                    + " est en cours d'exécution");
+        }
+        long enEchec = runs.stream()
+                .filter(r -> r.getStatus() == RunStatus.DONE_KO || r.getStatus() == RunStatus.ABORTED)
+                .count();
+        if (enEchec == 0) {
+            throw new ConflictException("Reprise impossible : aucun run en échec dans la production "
+                    + productionId + " (statut " + production.getStatus() + ")");
+        }
+        production.setStatus(ProductionStatus.RUNNING);
+        production.setEndedAt(null);
+        if (production.getStartedAt() == null) {
+            production.setStartedAt(Instant.now());
+        }
+        // la requête ciblée flushe d'abord la production modifiée
+        int repris = runRepository.resetForResume(productionId,
+                List.of(RunStatus.DONE_KO, RunStatus.ABORTED, RunStatus.SKIPPED), RunStatus.WAITING);
+        audit.record("RESUME_PRODUCTION", "production " + productionId, who,
+                repris + " run(s) repris dont " + enEchec + " en échec");
+        log.info("Reprise de la production {} par {} : {} run(s) remis en WAITING", productionId, who, repris);
+        runScheduler.advanceAfterCommit();
+        return productionRepository.findById(productionId).orElseThrow();
     }
 
     /** Arrête tous les runs actifs de la production et clos cette dernière. */

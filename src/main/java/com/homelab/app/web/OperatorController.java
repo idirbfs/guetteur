@@ -77,6 +77,14 @@ public class OperatorController {
         return operatorService.rerunProduction(id, op(who));
     }
 
+    /** Reprise à partir des runs en échec (409 si un run tourne ou si rien n'a échoué). */
+    @PostMapping("/productions/{id}/resume")
+    public Production resumeProduction(@PathVariable Long id,
+                                       @RequestHeader(value = "X-Operator", required = false) String who) {
+        assertOperateProduction(id);
+        return operatorService.resumeProduction(id, op(who));
+    }
+
     @PostMapping("/productions/{id}/abort")
     public Production abortProduction(@PathVariable Long id,
                                       @RequestHeader(value = "X-Operator", required = false) String who) {
