@@ -64,6 +64,7 @@ class AlertServiceTest {
     private static final Instant DEBUT = Instant.parse("2026-03-01T10:00:00Z");
 
     @Autowired AlertService alertService;
+    @Autowired com.homelab.app.scheduler.OperatorService operatorService;
     @Autowired com.homelab.app.scheduler.Engine engine;
     @Autowired NotificationService notifications;
     @Autowired SchedulerProperties properties;
@@ -210,6 +211,89 @@ class AlertServiceTest {
         assertThat(corps.get("production").asLong()).isEqualTo(prod.getId());
         assertThat(corps.get("etat").asText()).isEqualTo("DONE_KO");
         assertThat(corps.get("message").asText()).contains("Production " + prod.getId());
+    }
+
+    // ---- Échec de production clos par une action opérateur (avancement après commit) ----
+
+    @Test
+    void arretDuDernierRunAlerteLEchecDeProduction() throws Exception {
+        Chain chain = nouvelleChaine();
+        regle(chain, true, false, base + "/regle");
+        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        Long prodId = run.getProduction().getId();
+
+        operatorService.abortRun(run.getId(), "alice");
+
+        assertThat(productionRepository.findById(prodId).orElseThrow().getStatus())
+                .isEqualTo(ProductionStatus.DONE_KO);
+        assertThat(attendreProduction(prodId, 1)).as("une alerte d'échec de production via la règle")
+                .hasSize(1).allMatch(r -> r.startsWith("/regle|"));
+    }
+
+    @Test
+    void arretDuDernierRunSansRegleNotifieLeWebhookGlobal() throws Exception {
+        properties.getNotifications().setWebhookUrl(base + "/global");
+        Chain chain = nouvelleChaine();
+        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        Long prodId = run.getProduction().getId();
+
+        operatorService.abortRun(run.getId(), "alice");
+
+        assertThat(productionRepository.findById(prodId).orElseThrow().getStatus())
+                .isEqualTo(ProductionStatus.DONE_KO);
+        List<String> recu = attendreProduction(prodId, 1);
+        assertThat(recu).as("notification historique de la production").hasSize(1);
+        assertThat(recu.get(0)).startsWith("/global|").contains("[ORDONNANCEUR]");
+    }
+
+    @Test
+    void forcageQuiClotLaProductionEnEchecAlerte() throws Exception {
+        Chain chain = nouvelleChaine();
+        regle(chain, true, false, base + "/regle");
+        Job job = nouveauJob(chain.getApplication());
+        Run a = runEnCours(chain, job, DEBUT);
+        Production prod = a.getProduction();
+        a.setStatus(RunStatus.DONE_KO);
+        a.setEndedAt(DEBUT.plusSeconds(5));
+        runRepository.save(a);
+        Run b = new Run();
+        b.setProduction(prod);
+        b.setJob(job);
+        b.setStatus(RunStatus.DONE_KO);
+        b.setAttempt(1);
+        b.setStartedAt(DEBUT);
+        b.setEndedAt(DEBUT.plusSeconds(5));
+        runRepository.save(b);
+
+        operatorService.forceOk(a.getId(), "alice");
+
+        assertThat(productionRepository.findById(prod.getId()).orElseThrow().getStatus())
+                .as("B reste en échec : la production se clôt DONE_KO").isEqualTo(ProductionStatus.DONE_KO);
+        assertThat(attendreProduction(prod.getId(), 1)).hasSize(1).allMatch(r -> r.startsWith("/regle|"));
+    }
+
+    /**
+     * Attend au moins {@code n} requêtes concernant la production (10 s max), laisse la file se vider
+     * puis renvoie ces requêtes (la base H2 est partagée : d'autres productions peuvent notifier).
+     */
+    private List<String> attendreProduction(Long prodId, int n) throws Exception {
+        long limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (pourProduction(prodId).size() < n && System.nanoTime() < limite) {
+            Thread.sleep(20);
+        }
+        assertThat(notifications.attendreFileVide(Duration.ofSeconds(10))).isTrue();
+        return pourProduction(prodId);
+    }
+
+    private List<String> pourProduction(Long prodId) throws Exception {
+        List<String> res = new ArrayList<>();
+        for (String r : recues) {
+            JsonNode corps = MAPPER.readTree(r.substring(r.indexOf('|') + 1));
+            if (corps.has("production") && corps.get("production").asLong() == prodId && corps.path("run").asLong() == 0L) {
+                res.add(r);
+            }
+        }
+        return res;
     }
 
     // ---- Envoi ----

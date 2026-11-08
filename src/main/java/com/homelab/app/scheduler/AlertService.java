@@ -81,13 +81,19 @@ public class AlertService {
     /**
      * Production terminée en échec ({@code statut} = statut final posé par le CAS, l'entité pouvant
      * porter encore l'ancien). Ne lève jamais d'exception.
+     * <p>
+     * Soumission directe, sans attendre de commit : le CAS de fin de production est déjà commité
+     * (REQUIRES_NEW). Surtout, cet appel a lieu depuis {@code RunScheduler.advance()}, lequel peut
+     * tourner dans le rappel {@code afterCommit} d'une action opérateur : la synchronisation y est
+     * encore « active » mais Spring a déjà copié la liste des synchronisations, une synchronisation
+     * enregistrée à ce moment ne serait jamais exécutée (alerte perdue en silence).
      */
     public void productionFailed(Production production, ProductionStatus statut) {
         try {
             Long chainId = production.getChain().getId();
             AlertPayload p = NotificationService.payloadProduction(production, statut, clock.now());
-            apresCommit(() -> notifications.soumettre(() -> aiguillerEchec(chainId, p,
-                    () -> notifications.historiqueProduction(p))));
+            notifications.soumettre(() -> aiguillerEchec(chainId, p,
+                    () -> notifications.historiqueProduction(p)));
         } catch (Exception e) {
             log.warn("Alerte d'échec de la production {} non émise : {}",
                     production.getId(), e.getClass().getSimpleName());
@@ -179,7 +185,12 @@ public class AlertService {
         notifications.send(webhook, p);
     }
 
-    /** Exécute l'action après le commit de la transaction courante (tout de suite s'il n'y en a pas). */
+    /**
+     * Exécute l'action après le commit de la transaction courante (tout de suite s'il n'y en a pas).
+     * À n'utiliser que depuis une transaction réellement en cours (ex. le REQUIRES_NEW de
+     * {@code RunStateService.markTerminal}) : appelée pendant un rappel {@code afterCommit}, la
+     * synchronisation enregistrée serait ignorée.
+     */
     private static void apresCommit(Runnable action) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
