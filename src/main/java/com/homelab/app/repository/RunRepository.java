@@ -19,6 +19,18 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByStatusIn(List<RunStatus> statuses);
 
+    /** Runs dans l'état donné dont le dépassement de durée n'a pas encore été alerté. */
+    List<Run> findByStatusAndOverrunAlertedFalse(RunStatus status);
+
+    /**
+     * Réserve l'alerte de dépassement d'un run : 1 si ce appel a posé le drapeau, 0 s'il l'était déjà
+     * (seul l'appelant qui obtient 1 envoie l'alerte, y compris entre deux répliques).
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE run SET overrun_alerted = TRUE WHERE id = :id AND overrun_alerted = FALSE",
+           nativeQuery = true)
+    int claimOverrunAlert(@Param("id") Long id);
+
     /**
      * Reprise : remet en WAITING les runs de la production dont le statut figure dans {@code statuts},
      * compteurs remis à zéro (tentative, code retour, dates, prochain essai, sortie).

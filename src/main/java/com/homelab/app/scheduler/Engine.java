@@ -27,20 +27,22 @@ public class Engine {
     private final LeaseService leaseService;
     private final ClockService clock;
     private final SchedulerProperties properties;
+    private final AlertService alertService;
     private final ReentrantLock tickLock = new ReentrantLock();
 
     public Engine(TriggerScheduler triggerScheduler, RunScheduler runScheduler,
                   JobTriggerRepository triggerRepository, LeaseService leaseService,
-                  ClockService clock, SchedulerProperties properties) {
+                  ClockService clock, SchedulerProperties properties, AlertService alertService) {
         this.triggerScheduler = triggerScheduler;
         this.runScheduler = runScheduler;
         this.triggerRepository = triggerRepository;
         this.leaseService = leaseService;
         this.clock = clock;
         this.properties = properties;
+        this.alertService = alertService;
     }
 
-    /** Un tick du moteur (appelé par le runner planifié et par les tests) : lease + génération + DAG + réconciliation. */
+    /** Un tick du moteur (appelé par le runner planifié et par les tests) : lease + génération + DAG + dépassements + réconciliation. */
     public void tick() {
         if (!tickLock.tryLock()) {
             return; // un tick est déjà en cours sur cette instance
@@ -53,6 +55,12 @@ public class Engine {
             Instant now = clock.now();
             triggerScheduler.computeProductions(now);
             runScheduler.advance();
+            try {
+                // détection des dépassements de durée : rapide, envoi asynchrone, ne doit pas interrompre le tick
+                alertService.checkOverruns(clock.now());
+            } catch (Exception e) {
+                log.warn("Contrôle des dépassements de durée en échec", e);
+            }
             runScheduler.reconcileOrphans();
         } catch (Exception e) {
             log.error("Echec du tick", e);

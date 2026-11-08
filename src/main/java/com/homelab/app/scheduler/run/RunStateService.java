@@ -7,7 +7,7 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
 import com.homelab.app.scheduler.ClockService;
-import com.homelab.app.scheduler.NotificationService;
+import com.homelab.app.scheduler.AlertService;
 import com.homelab.app.scheduler.SchedulerMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,15 +31,15 @@ public class RunStateService {
     private final RunRepository runRepository;
     private final ProductionRepository productionRepository;
     private final SchedulerMetrics metrics;
-    private final NotificationService notifications;
+    private final AlertService alerts;
     private final ClockService clock;
 
     public RunStateService(RunRepository runRepository, ProductionRepository productionRepository,
-                           SchedulerMetrics metrics, NotificationService notifications, ClockService clock) {
+                           SchedulerMetrics metrics, AlertService alerts, ClockService clock) {
         this.runRepository = runRepository;
         this.productionRepository = productionRepository;
         this.metrics = metrics;
-        this.notifications = notifications;
+        this.alerts = alerts;
         this.clock = clock;
     }
 
@@ -90,7 +90,8 @@ public class RunStateService {
         runRepository.saveAndFlush(saved);
         log.info("Run {} (production {}) -> {}", run.getId(), saved.getProduction().getId(), finalStatus);
         if (finalStatus == RunStatus.DONE_KO) {
-            notifications.runFailed(saved);
+            // aiguillage et envoi après le commit, hors de cette transaction ; ne lève jamais d'exception
+            alerts.runFailed(saved);
         }
     }
 

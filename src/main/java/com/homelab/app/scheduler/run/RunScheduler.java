@@ -42,7 +42,7 @@ public class RunScheduler {
     public RunScheduler(ProductionRepository productionRepository, RunRepository runRepository,
                         ChainDependencyRepository dependencyRepository, List<RunExecutor> executorList,
                         com.homelab.app.scheduler.SchedulerMetrics metrics,
-                        com.homelab.app.scheduler.NotificationService notifications,
+                        com.homelab.app.scheduler.AlertService alerts,
                         com.homelab.app.scheduler.run.RunStateService runState,
                         com.homelab.app.scheduler.ClockService clock,
                         com.homelab.app.scheduler.SchedulerProperties properties) {
@@ -53,7 +53,7 @@ public class RunScheduler {
         this.clock = clock;
         this.properties = properties;
         this.metrics = metrics;
-        this.notifications = notifications;
+        this.alerts = alerts;
         this.executors = executorList.stream()
                 .collect(Collectors.toMap(RunExecutor::type, Function.identity()));
     }
@@ -62,7 +62,7 @@ public class RunScheduler {
     private final com.homelab.app.scheduler.ClockService clock;
     private final com.homelab.app.scheduler.SchedulerProperties properties;
     private final com.homelab.app.scheduler.SchedulerMetrics metrics;
-    private final com.homelab.app.scheduler.NotificationService notifications;
+    private final com.homelab.app.scheduler.AlertService alerts;
 
     /**
      * Avance les productions actives d'un cran. Synchronisé (sans transaction englobante :
@@ -227,7 +227,7 @@ public class RunScheduler {
                 log.info("Production {} terminée : {}", production.getId(), target);
                 if (target == ProductionStatus.DONE_KO) {
                     metrics.productionKo();
-                    notifications.productionFailed(production);
+                    alerts.productionFailed(production, target);
                 }
             }
             return;

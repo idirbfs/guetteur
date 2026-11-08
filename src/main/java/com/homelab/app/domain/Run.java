@@ -56,6 +56,14 @@ public class Run {
     @Column(columnDefinition = "text")
     private String details;
 
+    /**
+     * Alerte de dépassement de durée déjà envoyée. Écrit uniquement par l'UPDATE conditionnel
+     * {@code RunRepository.claimOverrunAlert} (jamais par la sauvegarde de l'entité, qui écraserait
+     * le drapeau posé entre-temps par une autre réplique).
+     */
+    @Column(name = "overrun_alerted", nullable = false, insertable = false, updatable = false)
+    private boolean overrunAlerted;
+
     public Run() {
     }
 
@@ -157,5 +165,9 @@ public class Run {
 
     public void setDetails(String details) {
         this.details = details;
+    }
+
+    public boolean isOverrunAlerted() {
+        return overrunAlerted;
     }
 }
