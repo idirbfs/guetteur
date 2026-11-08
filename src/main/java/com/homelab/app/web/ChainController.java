@@ -29,16 +29,19 @@ public class ChainController {
     private final ChainDependencyRepository dependencyRepository;
     private final JobRepository jobRepository;
     private final ApplicationRepository applicationRepository;
+    private final JobTriggerRepository triggerRepository;
     private final AppAuth auth;
 
     public ChainController(ChainRepository chainRepository, ChainStepRepository stepRepository,
                            ChainDependencyRepository dependencyRepository, JobRepository jobRepository,
-                           ApplicationRepository applicationRepository, AppAuth auth) {
+                           ApplicationRepository applicationRepository, JobTriggerRepository triggerRepository,
+                           AppAuth auth) {
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.dependencyRepository = dependencyRepository;
         this.jobRepository = jobRepository;
         this.applicationRepository = applicationRepository;
+        this.triggerRepository = triggerRepository;
         this.auth = auth;
     }
 
@@ -93,6 +96,8 @@ public class ChainController {
     @Transactional
     public void delete(@PathVariable Long id) {
         auth.assertOperate(findChain(id).getApplication());
+        // les déclencheurs de la chaîne ne survivent pas (pas de clé étrangère : ils deviendraient orphelins)
+        triggerRepository.deleteAll(triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, id));
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id));
         stepRepository.deleteAll(stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id));
         chainRepository.deleteById(id);
