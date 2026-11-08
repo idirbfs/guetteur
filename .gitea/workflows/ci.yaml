@@ -21,7 +21,8 @@ jobs:
           fi
 
       # Les tests (unitaires + Postgres embarqué) tournent dans le stage « test » du Dockerfile :
-      # un test en échec fait échouer cette étape. Rien n'est publié (--no-push).
+      # un test en échec fait échouer cette étape. Aucune image n'est publiée (--no-push) ;
+      # les couches intermédiaires sont mises en cache (partagé avec deploy.yaml) pour accélérer les builds.
       - name: Tests et build (sans push)
         run: |
           # Commit exact testé (et non la tête de branche, qui peut avoir avancé).
@@ -44,19 +45,33 @@ jobs:
                     \"--context=git://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.homelab.local/${REPO}.git#refs/heads/${BRANCH}#${COMMIT}\",
                     \"--dockerfile=Dockerfile\",
                     \"--no-push\",
-                    \"--skip-tls-verify\"
+                    \"--skip-tls-verify\",
+                    \"--cache=true\",
+                    \"--cache-repo=registry.homelab.local/kaniko-cache/${REPO}\"
                   ],
                   \"env\": [{
                     \"name\": \"SSL_CERT_FILE\",
                     \"value\": \"/kaniko/ssl/certs/mkcert-ca.crt\"
                   }],
                   \"volumeMounts\": [{
+                    \"name\": \"docker-config\",
+                    \"mountPath\": \"/kaniko/.docker\"
+                  }, {
                     \"name\": \"mkcert-ca\",
                     \"mountPath\": \"/kaniko/ssl/certs/mkcert-ca.crt\",
                     \"subPath\": \"ca.crt\"
                   }]
                 }],
                 \"volumes\": [{
+                  \"name\": \"docker-config\",
+                  \"secret\": {
+                    \"secretName\": \"gitea-registry-secret\",
+                    \"items\": [{
+                      \"key\": \".dockerconfigjson\",
+                      \"path\": \"config.json\"
+                    }]
+                  }
+                }, {
                   \"name\": \"mkcert-ca\",
                   \"configMap\": {
                     \"name\": \"mkcert-ca\"
