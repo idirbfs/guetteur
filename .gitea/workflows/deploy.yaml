@@ -28,6 +28,8 @@ jobs:
           SHORT_SHA=$(echo "${{ gitea.sha }}" | cut -c1-8)
           REPO="${{ gitea.repository }}"
           IMAGE="registry.homelab.local/$(echo ${REPO} | tr A-Z a-z):${SHORT_SHA}"
+          # Le registre n'accepte que des minuscules : avec « APP0000 » le cache échouait en silence (WARN)
+          CACHE_REPO="registry.homelab.local/kaniko-cache/$(echo ${REPO} | tr A-Z a-z)"
 
           kubectl run kaniko-deploy-${SHORT_SHA} \
             --restart=Never \
@@ -45,7 +47,7 @@ jobs:
                     \"--destination=${IMAGE}\",
                     \"--skip-tls-verify\",
                     \"--cache=true\",
-                    \"--cache-repo=registry.homelab.local/kaniko-cache/${REPO}\"
+                    \"--cache-repo=${CACHE_REPO}\"
                   ],
                   \"env\": [{
                     \"name\": \"SSL_CERT_FILE\",
