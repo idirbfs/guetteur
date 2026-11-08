@@ -116,8 +116,19 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
             run.setOutputRef("k8s-job:" + namespace + "/" + jobName);
             runRepository.save(run);
         } catch (Exception e) {
-            fail(run, 500, "Création du job k8s impossible : " + e.getMessage());
+            String msg = e.getMessage() == null ? "" : e.getMessage();
+            if (msg.contains("already exists")) {
+                // 409 : un dispatch antérieur (restart du pod) a déjà créé ce job
+                // => on l'adopte au lieu d'échouer
+                LOG.warn("Job {} déjà présent (dispatch antérieur), adoption", jobName);
+                run.setOutputRef("k8s-job:" + namespace + "/" + jobName);
+                runRepository.save(run);
+                return;
+            }
+            fail(run, 500, "Création du job k8s impossible : " + msg);
+            return;
         }
+        // pas de fail ici : le job est créé ; le poll s'occupe de son état
     }
 
     @Override

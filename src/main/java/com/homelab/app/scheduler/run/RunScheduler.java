@@ -96,6 +96,13 @@ public class RunScheduler {
                 if (run.getNextAttemptAt() != null && now.isBefore(run.getNextAttemptAt())) {
                     return false; // retry différé
                 }
+                // garde-fou anti double-dispatch : le run peut avoir été
+                // marqué RUNNING par un autre chemin (restart du pod, op reprise...)
+                Optional<Run> fresh = runRepository.findById(run.getId());
+                if (fresh.isPresent() && fresh.get().getStatus() != RunStatus.PENDING) {
+                    log.info("Run {} n'est plus PENDING ({}), dispatch annulé", run.getId(), fresh.get().getStatus());
+                    return false;
+                }
                 RunExecutor executor = executors.get(run.getJob().getType());
                 if (executor == null) {
                     return transition(run, RunStatus.DONE_KO, now,
