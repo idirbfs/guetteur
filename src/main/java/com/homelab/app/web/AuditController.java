@@ -2,12 +2,20 @@ package com.homelab.app.web;
 
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.repository.AuditLogRepository;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @RestController
 @RequestMapping({"/api/v1/audit", "/api/audit"})
@@ -21,14 +29,45 @@ public class AuditController {
         this.auth = auth;
     }
 
+    /**
+     * Sans paramètre {@code page} : ancien format (tableau JSON, paramètre {@code limit}).
+     * Avec {@code page} : enveloppe paginée {items,page,size,total}, filtres {@code action} (exact),
+     * {@code q} (contient, insensible à la casse, dans target/details) et {@code from}/{@code to} (sur ts, inclusifs).
+     */
     @GetMapping
-    public List<AuditLog> list(@RequestParam(defaultValue = "100") int limit) {
+    public Object list(@RequestParam(defaultValue = "100") int limit,
+                       @RequestParam(required = false) Integer page,
+                       @RequestParam(required = false) Integer size,
+                       @RequestParam(required = false) String action,
+                       @RequestParam(required = false) String q,
+                       @RequestParam(required = false) Instant from,
+                       @RequestParam(required = false) Instant to) {
         auth.assertOperator();
-        List<AuditLog> logs = repository.findAll();
-        // tri desc par ts, limité
-        return logs.stream()
-                .sorted((a, b) -> b.getTs().compareTo(a.getTs()))
-                .limit(Math.max(1, Math.min(limit, 500)))
-                .toList();
+        if (page == null) {
+            List<AuditLog> logs = repository.findAll();
+            // tri desc par ts, limité
+            return logs.stream()
+                    .sorted((a, b) -> b.getTs().compareTo(a.getTs()))
+                    .limit(Math.max(1, Math.min(limit, 500)))
+                    .toList();
+        }
+        Pageable pageable = PageResponse.pageable(page, size,
+                Sort.by(Sort.Order.desc("ts"), Sort.Order.desc("id")));
+        Specification<AuditLog> spec = (root, query, cb) -> {
+            List<Predicate> preds = new ArrayList<>();
+            if (action != null && !action.isBlank()) preds.add(cb.equal(root.get("action"), action));
+            if (from != null) preds.add(cb.greaterThanOrEqualTo(root.get("ts"), from));
+            if (to != null) preds.add(cb.lessThanOrEqualTo(root.get("ts"), to));
+            if (q != null && !q.isBlank()) {
+                String motif = "%" + q.trim().toLowerCase(Locale.ROOT)
+                        .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+                preds.add(cb.or(
+                        cb.like(cb.lower(root.get("target")), motif, '\\'),
+                        cb.like(cb.lower(root.<String>get("details")), motif, '\\')));
+            }
+            return cb.and(preds.toArray(new Predicate[0]));
+        };
+        Page<AuditLog> result = repository.findAll(spec, pageable);
+        return PageResponse.of(result);
     }
 }
