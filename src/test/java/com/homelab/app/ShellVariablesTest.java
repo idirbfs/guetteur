@@ -78,6 +78,29 @@ class ShellVariablesTest {
         assertThat(run.getDetails()).startsWith("xxxx").contains("***");
     }
 
+    @Test
+    void secretRepeteAuDelaDeLaLimiteNeLaissePasDePrefixe() throws Exception {
+        String secret = "JETON-REPETE-ABCDEFGHIJ"; // 23 caractères
+        // 1 100 exemplaires = 25 300 caractères : la lecture déborde (capacité 24 000 + 22) et le
+        // dernier exemplaire conservé est coupé ; les « *** » qui précèdent raccourcissent le texte
+        Run run = executer("i=0; while [ $i -lt 1100 ]; do printf '%s' \"$JETON\"; i=$((i+1)); done",
+                Map.of(), Map.of("JETON", secret));
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(run.getDetails()).startsWith("***");
+        assertAucunMorceauDuSecret(run.getDetails(), secret);
+    }
+
+    @Test
+    void sortieCompleteSansDebordementResteIntacte() throws Exception {
+        // sortie complète (pas de débordement) : une fin qui ressemble au début du secret est conservée
+        Run run = executer("printf 'debut %s fin JETON-COM' \"$JETON\"",
+                Map.of(), Map.of("JETON", "JETON-COMPLET-XYZ"));
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(run.getDetails()).isEqualTo("debut *** fin JETON-COM");
+    }
+
     /** Ni le secret entier, ni un préfixe de plus de 2 caractères laissé en fin de texte (troncature). */
     static void assertAucunMorceauDuSecret(String stocke, String secret) {
         assertThat(stocke).doesNotContain(secret);

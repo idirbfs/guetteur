@@ -71,6 +71,28 @@ class TemplateRendererTest {
     }
 
     @Test
+    void retirerPrefixeFinalEnleveLeDebutDeSecretCoupe() {
+        Set<String> secrets = Set.of("ABCDEFGHIJ", "mot\\\"passe", "Z");
+        // préfixe propre du premier secret : retiré
+        assertThat(ExecutorSupport.retirerPrefixeFinal("sortie *** ABCDEFG", secrets)).isEqualTo("sortie *** ");
+        // préfixe d'un autre secret (forme échappée JSON fournie telle quelle)
+        assertThat(ExecutorSupport.retirerPrefixeFinal("x mot\\\"pa", secrets)).isEqualTo("x ");
+        // un seul caractère de préfixe suffit
+        assertThat(ExecutorSupport.retirerPrefixeFinal("fin A", secrets)).isEqualTo("fin ");
+        // le plus long préfixe trouvé l'emporte
+        assertThat(ExecutorSupport.retirerPrefixeFinal("ABCABCDE", Set.of("ABCDEFGH", "ABCX")))
+                .isEqualTo("ABC");
+        // aucun préfixe : intact ; secret d'un caractère : aucun préfixe propre possible
+        assertThat(ExecutorSupport.retirerPrefixeFinal("sortie normale", secrets)).isEqualTo("sortie normale");
+        assertThat(ExecutorSupport.retirerPrefixeFinal("fin Z", Set.of("Z"))).isEqualTo("fin Z");
+        // texte entièrement préfixe, vide, null
+        assertThat(ExecutorSupport.retirerPrefixeFinal("ABC", secrets)).isEmpty();
+        assertThat(ExecutorSupport.retirerPrefixeFinal("", secrets)).isEmpty();
+        assertThat(ExecutorSupport.retirerPrefixeFinal(null, secrets)).isNull();
+        assertThat(ExecutorSupport.retirerPrefixeFinal("ABC", Set.of())).isEqualTo("ABC");
+    }
+
+    @Test
     void redactMasqueLesPlusLongsDAbord() {
         // "abc" est contenu dans "abcdef" : traité après, il ne laisse pas "***def" visible
         assertThat(ExecutorSupport.redact("x=abcdef y=abc", Set.of("abc", "abcdef")))

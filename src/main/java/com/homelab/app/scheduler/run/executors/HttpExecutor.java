@@ -106,7 +106,7 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
                 int status = response.statusCode();
                 if (status >= 200 && status < 300) {
                     // corps entier masqué PUIS coupé à MAX_BODY (dans succeed)
-                    succeed(run, status, "http-status:" + status, response.body(), MAX_BODY);
+                    succeed(run, status, "http-status:" + status, response.body(), MAX_BODY, false);
                 } else {
                     fail(run, status, "HTTP " + status + " : " + response.body());
                 }

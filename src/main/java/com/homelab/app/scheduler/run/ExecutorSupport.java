@@ -72,28 +72,43 @@ public abstract class ExecutorSupport {
     }
 
     protected void succeed(Run run, Integer exitCode, String outputRef, String details) {
-        succeed(run, exitCode, outputRef, details, Integer.MAX_VALUE);
+        succeed(run, exitCode, outputRef, details, Integer.MAX_VALUE, false);
     }
 
     /**
      * Succès dont les détails sont limités à {@code maxDetails} caractères : le masquage porte sur
      * le texte COMPLET, la troncature vient ensuite (un secret à cheval sur la limite ne laisse
-     * jamais son début visible).
+     * jamais son début visible). {@code fluxDeborde} : les détails sont un tampon de lecture plein
+     * dont la suite a été jetée ; un début de secret coupé en fin de tampon est alors retiré.
      */
-    protected void succeed(Run run, Integer exitCode, String outputRef, String details, int maxDetails) {
+    protected void succeed(Run run, Integer exitCode, String outputRef, String details, int maxDetails,
+                           boolean fluxDeborde) {
         Set<String> secrets = secretsDuRun(run);
         runState.markTerminal(run, RunStatus.DONE_OK, exitCode,
-                masquer(outputRef, secrets), couper(masquer(details, secrets), maxDetails));
+                masquer(outputRef, secrets), proteger(details, secrets, maxDetails, fluxDeborde));
     }
 
     /** Échec : le RunStateService gère les retries (run repassé en PENDING différé) ou le KO. */
     protected void fail(Run run, Integer exitCode, String details) {
-        fail(run, exitCode, details, Integer.MAX_VALUE);
+        fail(run, exitCode, details, Integer.MAX_VALUE, false);
     }
 
-    /** Échec avec détails limités à {@code maxDetails} caractères : masquage puis troncature. */
-    protected void fail(Run run, Integer exitCode, String details, int maxDetails) {
-        runState.handleFailure(run, exitCode, couper(masquer(details, secretsDuRun(run)), maxDetails));
+    /** Échec avec détails limités à {@code maxDetails} caractères : voir {@link #succeed(Run, Integer, String, String, int, boolean)}. */
+    protected void fail(Run run, Integer exitCode, String details, int maxDetails, boolean fluxDeborde) {
+        runState.handleFailure(run, exitCode, proteger(details, secretsDuRun(run), maxDetails, fluxDeborde));
+    }
+
+    /**
+     * Masquage du texte complet, puis (flux tronqué seulement) retrait d'un début de secret coupé en
+     * fin de tampon, puis coupe à {@code max}. L'ordre compte : chaque « *** » raccourcit le texte,
+     * la coupe finale ne suffit donc pas à éliminer la marge de lecture.
+     */
+    private static String proteger(String details, Set<String> secrets, int max, boolean fluxDeborde) {
+        String masque = masquer(details, secrets);
+        if (fluxDeborde && secrets != null) {
+            masque = retirerPrefixeFinal(masque, secrets);
+        }
+        return couper(masque, max);
     }
 
     /**
@@ -109,6 +124,32 @@ public abstract class ExecutorSupport {
         return memorises.stream()
                 .mapToInt(s -> Math.max(s.length(), TemplateRenderer.echapperJson(s).length()) - 1)
                 .max().orElse(0);
+    }
+
+    /**
+     * Pour un texte DÉJÀ masqué issu d'un flux tronqué : retire de sa fin le plus long suffixe qui est
+     * un préfixe propre (longueur 1 à longueur − 1) d'un des secrets — le début d'un secret coupé par
+     * la limite de lecture, que {@link #redact} ne peut pas reconnaître. Les formes à prendre en
+     * compte (échappées JSON…) doivent figurer dans {@code secrets}. À ne PAS appliquer à une sortie
+     * complète : une fin qui ressemble au début d'un secret y est du texte légitime.
+     */
+    public static String retirerPrefixeFinal(String texte, Set<String> secrets) {
+        if (texte == null || texte.isEmpty() || secrets == null) {
+            return texte;
+        }
+        int plusLong = 0;
+        for (String secret : secrets) {
+            if (secret == null) {
+                continue;
+            }
+            for (int k = Math.min(secret.length() - 1, texte.length()); k > plusLong; k--) {
+                if (texte.regionMatches(texte.length() - k, secret, 0, k)) {
+                    plusLong = k;
+                    break;
+                }
+            }
+        }
+        return texte.substring(0, texte.length() - plusLong);
     }
 
     private static String couper(String text, int max) {

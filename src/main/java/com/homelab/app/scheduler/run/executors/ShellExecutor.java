@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Exécution locale : le payload du job est passé à /bin/sh -c <payload>. */
 @Component
@@ -79,7 +80,8 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                 // masqué, puis la troncature à MAX_OUTPUT a lieu (dans succeed / fail)
                 int capacite = MAX_OUTPUT + margeSecrets(run);
                 StringBuilder output = new StringBuilder();
-                Thread outputReader = new Thread(() -> drain(process, output, capacite), "shell-output");
+                AtomicBoolean deborde = new AtomicBoolean();
+                Thread outputReader = new Thread(() -> drain(process, output, capacite, deborde), "shell-output");
                 outputReader.setDaemon(true);
                 outputReader.start();
 
@@ -98,9 +100,9 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                     out = output.toString();
                 }
                 if (exit == 0) {
-                    succeed(run, exit, "stdout:" + Math.min(out.length(), MAX_OUTPUT), out, MAX_OUTPUT);
+                    succeed(run, exit, "stdout:" + Math.min(out.length(), MAX_OUTPUT), out, MAX_OUTPUT, deborde.get());
                 } else {
-                    fail(run, exit, out.isEmpty() ? "exit code " + exit : out, MAX_OUTPUT);
+                    fail(run, exit, out.isEmpty() ? "exit code " + exit : out, MAX_OUTPUT, deborde.get());
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -117,10 +119,11 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
 
     /**
      * Lit toute la sortie du process mais n'en conserve que {@code capacite} caractères
-     * ({@link #MAX_OUTPUT} + marge de masquage des secrets) :
+     * ({@link #MAX_OUTPUT} + marge de masquage des secrets), {@code deborde} passant à vrai si du
+     * texte a été jeté :
      * l'excédent est jeté sans fermer le flux (fermer le tube provoquerait un SIGPIPE côté script).
      */
-    private static void drain(Process process, StringBuilder output, int capacite) {
+    private static void drain(Process process, StringBuilder output, int capacite, AtomicBoolean deborde) {
         try (Reader reader = new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
             char[] buf = new char[1024];
             int n;
@@ -129,6 +132,9 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                     int room = capacite - output.length();
                     if (room > 0) {
                         output.append(buf, 0, Math.min(n, room));
+                    }
+                    if (n > room) {
+                        deborde.set(true);
                     }
                 }
             }
