@@ -2,6 +2,7 @@ package com.homelab.app.repository;
 
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -60,4 +61,26 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.endedAt = :endedAt where r.id = :id and r.endedAt is null")
     int setEndedAtIfNull(@Param("id") Long id, @Param("endedAt") Instant endedAt);
+
+    /** Bornes d'un run terminé (projection interne de {@link #findRecentDurationsSeconds}). */
+    record Bornes(Instant startedAt, Instant endedAt) {
+    }
+
+    /**
+     * Bornes des derniers runs DONE_OK du job, les plus récents d'abord (date de fin, puis id).
+     * Seuls les runs avec début et fin et une durée strictement positive sont retenus ; le filtre est
+     * dans la requête pour que la limite de la page porte sur des échantillons valides.
+     */
+    @Query("select new com.homelab.app.repository.RunRepository$Bornes(r.startedAt, r.endedAt) from Run r" +
+           " where r.job.id = :jobId and r.status = com.homelab.app.domain.RunStatus.DONE_OK" +
+           " and r.startedAt is not null and r.endedAt is not null and r.endedAt > r.startedAt" +
+           " order by r.endedAt desc, r.id desc")
+    List<Bornes> findRecentBornes(@Param("jobId") Long jobId, Pageable page);
+
+    /** Durées en secondes (fractionnaires, précision milliseconde) calculées en Java, portable H2/PostgreSQL. */
+    default List<Double> findRecentDurationsSeconds(Long jobId, Pageable page) {
+        return findRecentBornes(jobId, page).stream()
+                .map(b -> java.time.Duration.between(b.startedAt(), b.endedAt()).toMillis() / 1000.0)
+                .toList();
+    }
 }

@@ -5,6 +5,7 @@ import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.JobRepository;
+import com.homelab.app.scheduler.ExpectedDurationService;
 import java.util.stream.Collectors;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -27,8 +28,11 @@ public class JobController {
     private final JobRepository jobRepository;
     private final ApplicationRepository applicationRepository;
     private final AppAuth auth;
+    private final ExpectedDurationService expectedDuration;
 
-    public JobController(JobRepository jobRepository, ApplicationRepository applicationRepository, AppAuth auth) {
+    public JobController(JobRepository jobRepository, ApplicationRepository applicationRepository, AppAuth auth,
+                         ExpectedDurationService expectedDuration) {
+        this.expectedDuration = expectedDuration;
         this.jobRepository = jobRepository;
         this.applicationRepository = applicationRepository;
         this.auth = auth;
@@ -48,6 +52,18 @@ public class JobController {
     @GetMapping("/{id}")
     public Job get(@PathVariable Long id) {
         return find(id);
+    }
+
+    /** Durée prévue (moyenne des 10 derniers DONE_OK, null sous 3 échantillons) et nombre d'échantillons utilisés. */
+    public record JobStats(Long expectedSeconds, int samples) {
+    }
+
+    @GetMapping("/{id}/stats")
+    public JobStats stats(@PathVariable Long id) {
+        Job job = find(id);
+        auth.assertRead(job.getApplication());
+        ExpectedDurationService.Stats s = expectedDuration.stats(id);
+        return new JobStats(s.expectedSeconds().orElse(null), s.samples());
     }
 
     @PostMapping
