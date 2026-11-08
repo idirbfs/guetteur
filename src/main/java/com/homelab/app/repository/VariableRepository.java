@@ -10,5 +10,7 @@ public interface VariableRepository extends JpaRepository<Variable, Long> {
 
     List<Variable> findByScopeAndScopeIdOrderByName(VariableScope scope, Long scopeId);
 
+    void deleteByScopeAndScopeId(VariableScope scope, Long scopeId);
+
     boolean existsByScopeAndScopeIdAndName(VariableScope scope, Long scopeId, String name);
 }

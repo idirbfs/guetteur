@@ -10,6 +10,8 @@ import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
+import com.homelab.app.repository.VariableRepository;
+import com.homelab.app.domain.VariableScope;
 import com.homelab.app.scheduler.VariableService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,6 +44,7 @@ class VariableApiTest {
     @Autowired JobRepository jobRepository;
     @Autowired ProductionRepository productionRepository;
     @Autowired RunRepository runRepository;
+    @Autowired VariableRepository variableRepository;
 
     private long applicationId;
     private long chainId;
@@ -161,6 +164,67 @@ class VariableApiTest {
 
         mockMvc.perform(delete("/api/v1/variables/" + id)).andExpect(status().isOk());
         mockMvc.perform(get("/api/variables/" + id)).andExpect(status().isNotFound());
+    }
+
+    private MvcResult maj(long id, String scope, long scopeId, String nom, String valeur, boolean secret) throws Exception {
+        return mockMvc.perform(put("/api/v1/variables/" + id).contentType("application/json")
+                .content(json(Map.of("scope", scope, "scopeId", scopeId, "name", nom,
+                        "value", valeur, "secret", secret)))).andReturn();
+    }
+
+    @Test
+    void retirerLeSecretSansNouvelleValeurRefuse() throws Exception {
+        creerApplicationEtChaine();
+        long id = id(creer("APPLICATION", applicationId, "JETON", "s3cr3t", true));
+        MvcResult r = maj(id, "APPLICATION", applicationId, "JETON", "***", false);
+        assertThat(r.getResponse().getStatus()).isEqualTo(400);
+        assertThat(r.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .contains("fournir la nouvelle valeur pour retirer le secret");
+        Run run = nouveauRun(LocalDate.of(2026, 3, 9));
+        assertThat(variableService.resolve(run)).containsEntry("JETON", "s3cr3t");
+        assertThat(variableService.secretValues(run)).containsExactly("s3cr3t");
+    }
+
+    @Test
+    void retirerLeSecretAvecNouvelleValeurFonctionne() throws Exception {
+        creerApplicationEtChaine();
+        long id = id(creer("APPLICATION", applicationId, "JETON", "s3cr3t", true));
+        assertThat(maj(id, "APPLICATION", applicationId, "JETON", "clair", false).getResponse().getStatus())
+                .isEqualTo(200);
+        mockMvc.perform(get("/api/v1/variables/" + id))
+                .andExpect(jsonPath("$.value").value("clair")).andExpect(jsonPath("$.secret").value(false));
+    }
+
+    @Test
+    void supprimerUneChaineSupprimeSesVariables() throws Exception {
+        creerApplicationEtChaine();
+        creer("CHAIN", chainId, "LOCALE", "v", true);
+        mockMvc.perform(delete("/api/v1/chains/" + chainId)).andExpect(status().isOk());
+        assertThat(variableRepository.findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, chainId)).isEmpty();
+    }
+
+    @Test
+    void supprimerUneApplicationSupprimeSesVariablesEtCellesDeSesChaines() throws Exception {
+        // une application qui a encore une chaîne ne peut pas être supprimée (clé étrangère) :
+        // on supprime d'abord la chaîne, puis l'application vide
+        creerApplicationEtChaine();
+        creer("APPLICATION", applicationId, "GLOBALE", "v", false);
+        creer("CHAIN", chainId, "LOCALE", "v", false);
+        mockMvc.perform(delete("/api/v1/chains/" + chainId)).andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/applications/" + applicationId)).andExpect(status().isOk());
+        assertThat(variableRepository.findByScopeAndScopeIdOrderByName(VariableScope.APPLICATION, applicationId))
+                .isEmpty();
+        assertThat(variableRepository.findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, chainId)).isEmpty();
+    }
+
+    @Test
+    void secretValuesExclutUnSecretMasqueParUneVariableDeChaineNonSecrete() throws Exception {
+        creerApplicationEtChaine();
+        creer("APPLICATION", applicationId, "JETON", "secret-app", true);
+        creer("CHAIN", chainId, "JETON", "clair-chaine", false);
+        Run run = nouveauRun(LocalDate.of(2026, 3, 9));
+        assertThat(variableService.resolve(run)).containsEntry("JETON", "clair-chaine");
+        assertThat(variableService.secretValues(run)).isEmpty();
     }
 
     private static long id(MvcResult r) throws Exception {

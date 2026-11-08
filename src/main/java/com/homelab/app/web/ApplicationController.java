@@ -2,8 +2,12 @@ package com.homelab.app.web;
 
 import com.homelab.app.domain.Application;
 import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.domain.VariableScope;
+import com.homelab.app.repository.ChainRepository;
+import com.homelab.app.repository.VariableRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -16,10 +20,15 @@ public class ApplicationController {
     }
 
     private final ApplicationRepository repository;
+    private final ChainRepository chainRepository;
+    private final VariableRepository variableRepository;
     private final AppAuth auth;
 
-    public ApplicationController(ApplicationRepository repository, AppAuth auth) {
+    public ApplicationController(ApplicationRepository repository, ChainRepository chainRepository,
+                                 VariableRepository variableRepository, AppAuth auth) {
         this.repository = repository;
+        this.chainRepository = chainRepository;
+        this.variableRepository = variableRepository;
         this.auth = auth;
     }
 
@@ -58,8 +67,13 @@ public class ApplicationController {
     }
 
     @DeleteMapping("/{id}")
+    @Transactional
     public void delete(@PathVariable Long id) {
         auth.assertAdmin();
+        // les variables n'ont pas de clé étrangère : elles ne doivent pas survivre à leur propriétaire
+        chainRepository.findByApplicationIdOrderByName(id)
+                .forEach(c -> variableRepository.deleteByScopeAndScopeId(VariableScope.CHAIN, c.getId()));
+        variableRepository.deleteByScopeAndScopeId(VariableScope.APPLICATION, id);
         repository.deleteById(id);
     }
 }

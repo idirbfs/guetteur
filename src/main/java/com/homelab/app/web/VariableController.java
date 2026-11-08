@@ -10,6 +10,7 @@ import com.homelab.app.repository.VariableRepository;
 import com.homelab.app.scheduler.VariableService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -72,7 +73,7 @@ public class VariableController {
         v.setName(req.name());
         v.setValue(req.value());
         v.setSecret(Boolean.TRUE.equals(req.secret()));
-        return VariableView.of(repository.save(v));
+        return VariableView.of(enregistrer(v));
     }
 
     /**
@@ -92,13 +93,25 @@ public class VariableController {
             throw new ConflictException("Variable déjà définie : " + req.name());
         }
         boolean secret = Boolean.TRUE.equals(req.secret());
+        if (v.isSecret() && !secret && MASQUE.equals(req.value())) {
+            throw new IllegalArgumentException("Variable secrète : fournir la nouvelle valeur pour retirer le secret");
+        }
         boolean inchangee = v.isSecret() && secret && MASQUE.equals(req.value());
         v.setName(req.name());
         v.setSecret(secret);
         if (!inchangee) {
             v.setValue(req.value());
         }
-        return VariableView.of(repository.save(v));
+        return VariableView.of(enregistrer(v));
+    }
+
+    /** Course entre deux créations du même nom : la contrainte unique devient un 409. */
+    private Variable enregistrer(Variable v) {
+        try {
+            return repository.saveAndFlush(v);
+        } catch (DataIntegrityViolationException e) {
+            throw new ConflictException("Variable déjà définie : " + v.getName());
+        }
     }
 
     @DeleteMapping("/{id}")
