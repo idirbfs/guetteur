@@ -234,6 +234,10 @@ public class OperatorService {
      */
     @Transactional
     public Run forceOk(Long runId, String who) {
+        Long productionId = findRun(runId).getProduction().getId();
+        // verrou de ligne sur la production avant les CAS : sérialise avec une reprise ou un autre forçage
+        Production production = productionRepository.findByIdForUpdate(productionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + productionId));
         Run run = findRun(runId);
         RunStatus avant = run.getStatus();
         if (avant != RunStatus.DONE_KO && avant != RunStatus.ABORTED) {
@@ -246,6 +250,17 @@ public class OperatorService {
                         RunStatus.DONE_OK);
         if (!force) {
             throw new ConflictException("Forçage impossible : le run " + runId + " a changé d'état entre-temps");
+        }
+        runRepository.setEndedAtIfNull(runId, clock.now());
+        boolean rouverte = production.getStatus() == ProductionStatus.DONE_KO
+                || production.getStatus() == ProductionStatus.ABORTED;
+        if (rouverte) {
+            // production close : on la rouvre, les runs sautés repartent en WAITING et le moteur réévalue
+            // les dépendances ; les autres runs en échec ne sont pas touchés
+            production.setStatus(ProductionStatus.RUNNING);
+            production.setEndedAt(null);
+            productionRepository.save(production);
+            runRepository.resetSkippedForResume(production.getId(), RunStatus.SKIPPED, RunStatus.WAITING);
         }
         Run fresh = findRun(runId);
         String trace = "forcé par " + who + " le " + clock.now();

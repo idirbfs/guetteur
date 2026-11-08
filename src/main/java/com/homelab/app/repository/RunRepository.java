@@ -46,4 +46,18 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.details = :details where r.id = :id")
     int updateDetails(@Param("id") Long id, @Param("details") String details);
+
+    /** Forçage OK d'un run en production close : seuls les runs SKIPPED repartent en WAITING (compteurs remis à zéro). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
+           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null" +
+           " where r.production.id = :productionId and r.status = :skipped")
+    int resetSkippedForResume(@Param("productionId") Long productionId,
+                              @Param("skipped") RunStatus skipped,
+                              @Param("waiting") RunStatus waiting);
+
+    /** Renseigne la date de fin d'un run qui n'en a pas (requête ciblée). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.endedAt = :endedAt where r.id = :id and r.endedAt is null")
+    int setEndedAtIfNull(@Param("id") Long id, @Param("endedAt") Instant endedAt);
 }

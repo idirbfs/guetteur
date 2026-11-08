@@ -56,7 +56,7 @@ class ForceOkTest extends AbstractPostgresTest {
     void forceOkDebloqueLAval() throws Exception {
         Fixture f = new Fixture("FORCE-AVAL", ProductionStatus.RUNNING);
         ChainStep b = f.step("B", "exit 1");
-        ChainStep c = f.step("C", "sleep 5");
+        ChainStep c = f.step("C", "true");
         f.dep(c, b, DependencyCondition.ON_SUCCESS);
         Run runB = f.run(b, RunStatus.DONE_KO, 1, 1);
         Run runC = f.run(c, RunStatus.WAITING, 0, null);
@@ -70,6 +70,60 @@ class ForceOkTest extends AbstractPostgresTest {
         assertThat(runRepository.findById(runC.getId()).orElseThrow().getStatus())
                 .as("l'aval ON_SUCCESS n'attend plus")
                 .isIn(RunStatus.PENDING, RunStatus.RUNNING);
+    }
+
+    @Test
+    void forceOkSurProductionTermineeDebloqueLAval() throws Exception {
+        Fixture f = new Fixture("FORCE-TERMINEE", ProductionStatus.DONE_KO);
+        ChainStep a = f.step("A", "true");
+        ChainStep b = f.step("B", "exit 1");
+        ChainStep c = f.step("C", "true");
+        f.dep(b, a, DependencyCondition.ON_SUCCESS);
+        f.dep(c, b, DependencyCondition.ON_SUCCESS);
+        f.run(a, RunStatus.DONE_OK, 1, 0);
+        Run runB = f.run(b, RunStatus.DONE_KO, 1, 1);
+        Run runC = f.run(c, RunStatus.SKIPPED, 0, null);
+
+        operatorService.forceOk(runB.getId(), "alice");
+
+        assertThat(productionRepository.findById(f.production.getId()).orElseThrow().getStatus())
+                .as("la production close est rouverte").isNotEqualTo(ProductionStatus.DONE_KO);
+        assertThat(runRepository.findById(runC.getId()).orElseThrow().getStatus())
+                .as("l'aval n'est plus sauté")
+                .isIn(RunStatus.WAITING, RunStatus.PENDING, RunStatus.RUNNING, RunStatus.DONE_OK);
+        attendreProduction(f, ProductionStatus.DONE_OK);
+        assertThat(runRepository.findById(runC.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.DONE_OK);
+    }
+
+    @Test
+    void forceOkSurProductionTermineeGardeLesAutresEchecs() throws Exception {
+        Fixture f = new Fixture("FORCE-AUTRES-KO", ProductionStatus.DONE_KO);
+        ChainStep b1 = f.step("B1", "exit 1");
+        ChainStep b2 = f.step("B2", "exit 1");
+        ChainStep c = f.step("C", "true");
+        f.dep(c, b1, DependencyCondition.ON_SUCCESS);
+        f.dep(c, b2, DependencyCondition.ON_SUCCESS);
+        Run runB1 = f.run(b1, RunStatus.DONE_KO, 1, 1);
+        Run runB2 = f.run(b2, RunStatus.DONE_KO, 1, 1);
+        Run runC = f.run(c, RunStatus.SKIPPED, 0, null);
+
+        operatorService.forceOk(runB1.getId(), "alice");
+
+        attendreProduction(f, ProductionStatus.DONE_KO);
+        assertThat(runRepository.findById(runB1.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(runRepository.findById(runB2.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(runRepository.findById(runC.getId()).orElseThrow().getStatus())
+                .as("B2 est toujours en échec : C reste sauté").isEqualTo(RunStatus.SKIPPED);
+    }
+
+    private void attendreProduction(Fixture f, ProductionStatus attendu) throws InterruptedException {
+        long limite = System.currentTimeMillis() + 15_000;
+        while (System.currentTimeMillis() < limite
+                && productionRepository.findById(f.production.getId()).orElseThrow().getStatus() != attendu) {
+            Thread.sleep(200);
+            runScheduler.advance();
+        }
+        assertThat(productionRepository.findById(f.production.getId()).orElseThrow().getStatus()).isEqualTo(attendu);
     }
 
     @Test
