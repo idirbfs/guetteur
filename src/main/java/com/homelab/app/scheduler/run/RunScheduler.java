@@ -267,8 +267,9 @@ public class RunScheduler {
     /**
      * Un run RUNNING sans exécuteur vivant est un orphelin :
      *  - SHELL / HTTP : exécution in-JVM, perdue si le pod a redémarré → DONE_KO au-delà du seuil ;
-     *  - K8S_JOB : le poll gère proprement le job présent ; s'il a disparu.Definitivement, poll
-     *    dispose déjà de sa logique : on néglige ces runs ici.
+     *  - K8S_JOB : le poll gère le job présent et dispose déjà de sa logique s'il a définitivement
+     *    disparu : on ignore ces runs ici.
+     * L'âge est mesuré depuis le début de la tentative en cours ({@code startedAt}).
      */
     @Transactional
     public void reconcileOrphans() {
@@ -294,7 +295,7 @@ public class RunScheduler {
                 fresh.ifPresent(r -> {
                     r.setExitCode(500);
                     r.setDetails((r.getDetails() == null ? "" : r.getDetails() + " | ")
-                            + "Réconcilié : orchestrateur redémarré, vêtements d'exécution local perdu après "
+                            + "Réconcilié : l'orchestrateur a redémarré, l'exécution locale est considérée perdue après "
                             + seuilMinutes + " min");
                     runRepository.save(r);
                     log.warn("Run {} ORPHELIN réconcilié (type {}, age {} s) -> DONE_KO",

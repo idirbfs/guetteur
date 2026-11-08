@@ -30,21 +30,25 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     List<Run> findByStatusAndOverrunAlertedFalse(RunStatus status);
 
     /**
-     * Réserve l'alerte de dépassement d'un run : 1 si ce appel a posé le drapeau, 0 s'il l'était déjà
-     * (seul l'appelant qui obtient 1 envoie l'alerte, y compris entre deux répliques).
+     * Réserve l'alerte de dépassement d'un run : 1 si cet appel a posé le drapeau, 0 s'il l'était déjà
+     * ou si le run n'est plus RUNNING (terminé entre la lecture et la réservation) ; seul l'appelant qui
+     * obtient 1 envoie l'alerte, y compris entre deux répliques.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query(value = "UPDATE run SET overrun_alerted = TRUE WHERE id = :id AND overrun_alerted = FALSE",
+    @Query(value = "UPDATE run SET overrun_alerted = TRUE WHERE id = :id AND overrun_alerted = FALSE"
+           + " AND status = 'RUNNING'",
            nativeQuery = true)
     int claimOverrunAlert(@Param("id") Long id);
 
     /**
      * Reprise : remet en WAITING les runs de la production dont le statut figure dans {@code statuts},
-     * compteurs remis à zéro (tentative, code retour, dates, prochain essai, sortie).
+     * compteurs remis à zéro (tentative, code retour, dates, prochain essai, sortie) et alerte de
+     * dépassement réarmée ; le marquage « forcé » (historique) est conservé.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
-           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null" +
+           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null," +
+           " r.overrunAlerted = false" +
            " where r.production.id = :productionId and r.status in :statuts")
     int resetForResume(@Param("productionId") Long productionId,
                        @Param("statuts") List<RunStatus> statuts,
@@ -67,10 +71,14 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("update Run r set r.details = :details where r.id = :id")
     int updateDetails(@Param("id") Long id, @Param("details") String details);
 
-    /** Forçage OK d'un run en production close : seuls les runs SKIPPED repartent en WAITING (compteurs remis à zéro). */
+    /**
+     * Forçage OK d'un run : les runs SKIPPED de la production repartent en WAITING (compteurs remis à zéro,
+     * alerte de dépassement réarmée).
+     */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
-           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null" +
+           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null," +
+           " r.overrunAlerted = false" +
            " where r.production.id = :productionId and r.status = :skipped")
     int resetSkippedForResume(@Param("productionId") Long productionId,
                               @Param("skipped") RunStatus skipped,

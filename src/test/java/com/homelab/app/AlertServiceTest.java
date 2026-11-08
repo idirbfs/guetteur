@@ -64,6 +64,7 @@ class AlertServiceTest {
     private static final Instant DEBUT = Instant.parse("2026-03-01T10:00:00Z");
 
     @Autowired AlertService alertService;
+    @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @Autowired com.homelab.app.scheduler.OperatorService operatorService;
     @Autowired com.homelab.app.scheduler.Engine engine;
     @Autowired NotificationService notifications;
@@ -497,6 +498,46 @@ class AlertServiceTest {
         assertThat(attendre(3)).allMatch(r -> r.startsWith("/muet|"));
         assertThat(notifications.attendreFileVide(Duration.ofSeconds(15))).isTrue();
         assertThat(recues).hasSize(3);
+    }
+
+    @Test
+    void reservationRefuseeSurRunQuiNEstPlusEnCours() {
+        // un run terminé entre la lecture des RUNNING et la réservation n'est pas alerté
+        Chain chain = nouvelleChaine();
+        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        run.setStatus(RunStatus.DONE_OK);
+        run.setEndedAt(DEBUT.plusSeconds(30));
+        runRepository.save(run);
+
+        assertThat(tx.<Integer>execute(s -> runRepository.claimOverrunAlert(run.getId()))).isZero();
+        assertThat(runRepository.findById(run.getId()).orElseThrow().isOverrunAlerted()).isFalse();
+    }
+
+    @Test
+    void repriseEtReouvertureRearmentLAlerteDeDepassement() {
+        Chain chain = nouvelleChaine();
+        Job job = nouveauJob(chain.getApplication());
+        Run enEchec = runEnCours(chain, job, DEBUT);
+        Run saute = runEnCours(chain, job, DEBUT);
+        for (Run r : List.of(enEchec, saute)) {
+            assertThat(tx.<Integer>execute(s -> runRepository.claimOverrunAlert(r.getId()))).isEqualTo(1);
+        }
+        Run ko = runRepository.findById(enEchec.getId()).orElseThrow();
+        ko.setStatus(RunStatus.DONE_KO);
+        runRepository.save(ko);
+        Run sk = runRepository.findById(saute.getId()).orElseThrow();
+        sk.setStatus(RunStatus.SKIPPED);
+        runRepository.save(sk);
+
+        tx.executeWithoutResult(s -> runRepository.resetSkippedForResume(
+                saute.getProduction().getId(), RunStatus.SKIPPED, RunStatus.WAITING));
+        assertThat(runRepository.findById(saute.getId()).orElseThrow().isOverrunAlerted()).isFalse();
+
+        tx.executeWithoutResult(s -> runRepository.resetForResume(
+                enEchec.getProduction().getId(), List.of(RunStatus.DONE_KO), RunStatus.WAITING));
+        Run repris = runRepository.findById(enEchec.getId()).orElseThrow();
+        assertThat(repris.getStatus()).isEqualTo(RunStatus.WAITING);
+        assertThat(repris.isOverrunAlerted()).isFalse();
     }
 
     // ---- Outils ----

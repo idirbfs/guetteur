@@ -77,7 +77,8 @@ class OrphanReconciliationTest {
         Run after = runRepository.findById(running.getId()).orElseThrow();
         assertThat(after.getStatus()).isEqualTo(RunStatus.DONE_KO);
         assertThat(after.getExitCode()).isEqualTo(500);
-        assertThat(after.getDetails()).contains("Réconcilié");
+        assertThat(after.getDetails()).contains("Réconcilié : l'orchestrateur a redémarré, l'exécution locale"
+                + " est considérée perdue après 65 min");
     }
 
     @Test
