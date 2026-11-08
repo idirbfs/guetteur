@@ -2,6 +2,7 @@ package com.homelab.app.repository;
 
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -19,12 +20,35 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     List<Run> findByStatusIn(List<RunStatus> statuses);
 
     /**
+     * Statuts des runs d'une production, lus en base (projection scalaire : jamais servie par le cache
+     * de premier niveau, contrairement aux entités déjà chargées dans le contexte de persistance).
+     */
+    @Query("select r.status from Run r where r.production.id = :productionId")
+    List<RunStatus> findStatusesByProductionId(@Param("productionId") Long productionId);
+
+    /** Runs dans l'état donné dont le dépassement de durée n'a pas encore été alerté. */
+    List<Run> findByStatusAndOverrunAlertedFalse(RunStatus status);
+
+    /**
+     * Réserve l'alerte de dépassement d'un run : 1 si cet appel a posé le drapeau, 0 s'il l'était déjà
+     * ou si le run n'est plus RUNNING (terminé entre la lecture et la réservation) ; seul l'appelant qui
+     * obtient 1 envoie l'alerte, y compris entre deux répliques.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE run SET overrun_alerted = TRUE WHERE id = :id AND overrun_alerted = FALSE"
+           + " AND status = 'RUNNING'",
+           nativeQuery = true)
+    int claimOverrunAlert(@Param("id") Long id);
+
+    /**
      * Reprise : remet en WAITING les runs de la production dont le statut figure dans {@code statuts},
-     * compteurs remis à zéro (tentative, code retour, dates, prochain essai, sortie).
+     * compteurs remis à zéro (tentative, code retour, dates, prochain essai, sortie) et alerte de
+     * dépassement réarmée ; le marquage « forcé » (historique) est conservé.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
-           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null" +
+           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null," +
+           " r.overrunAlerted = false" +
            " where r.production.id = :productionId and r.status in :statuts")
     int resetForResume(@Param("productionId") Long productionId,
                        @Param("statuts") List<RunStatus> statuts,
@@ -47,17 +71,49 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("update Run r set r.details = :details where r.id = :id")
     int updateDetails(@Param("id") Long id, @Param("details") String details);
 
-    /** Forçage OK d'un run en production close : seuls les runs SKIPPED repartent en WAITING (compteurs remis à zéro). */
+    /**
+     * Forçage OK d'un run : les runs SKIPPED de la production repartent en WAITING (compteurs remis à zéro,
+     * alerte de dépassement réarmée).
+     */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
-           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null" +
+           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null," +
+           " r.overrunAlerted = false" +
            " where r.production.id = :productionId and r.status = :skipped")
     int resetSkippedForResume(@Param("productionId") Long productionId,
                               @Param("skipped") RunStatus skipped,
                               @Param("waiting") RunStatus waiting);
 
+    /** Marque un run comme forcé OK par un opérateur (requête ciblée ; jamais remis à zéro). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE run SET forced = TRUE WHERE id = :id", nativeQuery = true)
+    int markForced(@Param("id") Long id);
+
     /** Renseigne la date de fin d'un run qui n'en a pas (requête ciblée). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.endedAt = :endedAt where r.id = :id and r.endedAt is null")
     int setEndedAtIfNull(@Param("id") Long id, @Param("endedAt") Instant endedAt);
+
+    /** Bornes d'un run terminé (projection interne de {@link #findRecentDurationsSeconds}). */
+    record Bornes(Instant startedAt, Instant endedAt) {
+    }
+
+    /**
+     * Bornes des derniers runs DONE_OK du job, les plus récents d'abord (date de fin, puis id).
+     * Seuls les runs avec début et fin et une durée strictement positive sont retenus, et pas les runs
+     * forcés OK (leur durée est celle d'un échec) ; le filtre est dans la requête pour que la limite de
+     * la page porte sur des échantillons valides.
+     */
+    @Query("select new com.homelab.app.repository.RunRepository$Bornes(r.startedAt, r.endedAt) from Run r" +
+           " where r.job.id = :jobId and r.status = com.homelab.app.domain.RunStatus.DONE_OK and r.forced = false" +
+           " and r.startedAt is not null and r.endedAt is not null and r.endedAt > r.startedAt" +
+           " order by r.endedAt desc, r.id desc")
+    List<Bornes> findRecentBornes(@Param("jobId") Long jobId, Pageable page);
+
+    /** Durées en secondes (fractionnaires, précision milliseconde) calculées en Java, portable H2/PostgreSQL. */
+    default List<Double> findRecentDurationsSeconds(Long jobId, Pageable page) {
+        return findRecentBornes(jobId, page).stream()
+                .map(b -> java.time.Duration.between(b.startedAt(), b.endedAt()).toMillis() / 1000.0)
+                .toList();
+    }
 }

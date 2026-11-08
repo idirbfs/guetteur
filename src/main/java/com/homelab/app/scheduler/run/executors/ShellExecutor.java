@@ -3,6 +3,7 @@ package com.homelab.app.scheduler.run.executors;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.Run;
 import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
@@ -18,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Exécution locale : le payload du job est passé à /bin/sh -c <payload>. */
 @Component
@@ -33,8 +35,8 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
 
     private final ExecutorService workers;
 
-    public ShellExecutor(RunStateService runState, SchedulerProperties properties) {
-        super(runState);
+    public ShellExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService) {
+        super(runState, variableService);
         this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
             Thread t = new Thread(r, "shell-executor");
             t.setDaemon(true);
@@ -59,7 +61,11 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
 
         workers.submit(() -> {
             try {
+                // Variables passées en ENVIRONNEMENT, jamais substituées dans le texte de la commande
+                // (risque d'injection) : $NOM / ${NOM} sont développés par le shell lui-même.
+                Map<String, String> vars = variables(run);
                 ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", payload == null ? "" : payload);
+                pb.environment().putAll(vars);
                 pb.redirectErrorStream(true);
                 Process process = pb.start();
                 if (run.getId() != null) {
@@ -70,8 +76,12 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
 
                 // La sortie est lue dans un thread dédié : la lecture bloquante ne doit jamais
                 // empêcher l'application du timeout (script silencieux type « sleep »).
+                // marge au-delà de MAX_OUTPUT : un secret à cheval sur la limite est lu en entier,
+                // masqué, puis la troncature à MAX_OUTPUT a lieu (dans succeed / fail)
+                int capacite = MAX_OUTPUT + margeSecrets(run);
                 StringBuilder output = new StringBuilder();
-                Thread outputReader = new Thread(() -> drain(process, output), "shell-output");
+                AtomicBoolean deborde = new AtomicBoolean();
+                Thread outputReader = new Thread(() -> drain(process, output, capacite, deborde), "shell-output");
                 outputReader.setDaemon(true);
                 outputReader.start();
 
@@ -86,13 +96,17 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                 outputReader.join(2_000);
                 int exit = process.exitValue();
                 String out;
+                boolean coupe;
                 synchronized (output) {
                     out = output.toString();
+                    // lecteur encore vivant (un petit-fils garde le tube) : flux coupé par le temps,
+                    // traité comme un débordement (la fin du tampon peut être un début de secret)
+                    coupe = deborde.get() || outputReader.isAlive();
                 }
                 if (exit == 0) {
-                    succeed(run, exit, "stdout:" + out.length(), out);
+                    succeed(run, exit, "stdout:" + Math.min(out.length(), MAX_OUTPUT), out, MAX_OUTPUT, coupe);
                 } else {
-                    fail(run, exit, out.isEmpty() ? "exit code " + exit : out);
+                    fail(run, exit, out.isEmpty() ? "exit code " + exit : out, MAX_OUTPUT, coupe);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -108,18 +122,23 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     /**
-     * Lit toute la sortie du process mais n'en conserve que {@link #MAX_OUTPUT} caractères :
+     * Lit toute la sortie du process mais n'en conserve que {@code capacite} caractères
+     * ({@link #MAX_OUTPUT} + marge de masquage des secrets), {@code deborde} passant à vrai si du
+     * texte a été jeté :
      * l'excédent est jeté sans fermer le flux (fermer le tube provoquerait un SIGPIPE côté script).
      */
-    private static void drain(Process process, StringBuilder output) {
+    private static void drain(Process process, StringBuilder output, int capacite, AtomicBoolean deborde) {
         try (Reader reader = new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
             char[] buf = new char[1024];
             int n;
             while ((n = reader.read(buf)) != -1) {
                 synchronized (output) {
-                    int room = MAX_OUTPUT - output.length();
+                    int room = capacite - output.length();
                     if (room > 0) {
                         output.append(buf, 0, Math.min(n, room));
+                    }
+                    if (n > room) {
+                        deborde.set(true);
                     }
                 }
             }

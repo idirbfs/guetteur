@@ -59,6 +59,28 @@ public class SchedulerProperties {
         /** URL d'un webhook notifié en cas d'échec (vide = désactivé). */
         private String webhookUrl = "";
 
+        /** Délai maximal d'une tentative d'envoi (connexion + réponse), en ms. */
+        private long timeoutMs = 5000;
+
+        /** Pause avant la 2e tentative (doublée avant la 3e), en ms. */
+        private long retryPauseMs = 500;
+
+        public long getTimeoutMs() {
+            return timeoutMs;
+        }
+
+        public void setTimeoutMs(long timeoutMs) {
+            this.timeoutMs = timeoutMs;
+        }
+
+        public long getRetryPauseMs() {
+            return retryPauseMs;
+        }
+
+        public void setRetryPauseMs(long retryPauseMs) {
+            this.retryPauseMs = retryPauseMs;
+        }
+
         public String getWebhookUrl() {
             return webhookUrl;
         }

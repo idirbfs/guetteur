@@ -20,6 +20,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /** Consultation seule pour l'instant : la création est réservée au moteur (dashboard). */
@@ -69,7 +70,7 @@ public class MonitoringController {
             if (chainId != null) preds.add(cb.equal(root.get("chain").get("id"), chainId));
             if (applicationId != null) preds.add(cb.equal(root.get("chain").get("application").get("id"), applicationId));
             if (q != null && !q.isBlank()) {
-                String motif = "%" + q.trim().toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+                String motif = "%" + q.trim().toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
                 preds.add(cb.like(cb.lower(root.get("chain").get("name")), motif, '\\'));
             }
             return cb.and(preds.toArray(new Predicate[0]));

@@ -7,7 +7,7 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
 import com.homelab.app.scheduler.ClockService;
-import com.homelab.app.scheduler.NotificationService;
+import com.homelab.app.scheduler.AlertService;
 import com.homelab.app.scheduler.SchedulerMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -31,19 +32,24 @@ public class RunStateService {
     private final RunRepository runRepository;
     private final ProductionRepository productionRepository;
     private final SchedulerMetrics metrics;
-    private final NotificationService notifications;
+    private final AlertService alerts;
     private final ClockService clock;
 
     public RunStateService(RunRepository runRepository, ProductionRepository productionRepository,
-                           SchedulerMetrics metrics, NotificationService notifications, ClockService clock) {
+                           SchedulerMetrics metrics, AlertService alerts, ClockService clock) {
         this.runRepository = runRepository;
         this.productionRepository = productionRepository;
         this.metrics = metrics;
-        this.notifications = notifications;
+        this.alerts = alerts;
         this.clock = clock;
     }
 
-    /** PENDING -> RUNNING (CAS). Commité immédiatement avant le lancement du worker. */
+    /**
+     * PENDING -> RUNNING (CAS). Commité immédiatement avant le lancement du worker.
+     * {@code startedAt} = début de la tentative en cours (remplacé à chaque tentative) : le seuil
+     * d'orphelin, le dépassement de durée et la durée prévue portent sur la tentative, sans les
+     * tentatives précédentes ni les délais de relance.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean markRunning(Run run) {
         Instant now = clock.now();
@@ -51,6 +57,7 @@ public class RunStateService {
         if (rows == 1) {
             Optional<Run> fresh = runRepository.findById(run.getId());
             fresh.ifPresent(r -> {
+                r.setStartedAt(now);
                 r.setAttempt((r.getAttempt() == null ? 0 : r.getAttempt()) + 1);
                 r.setNextAttemptAt(null);
                 runRepository.saveAndFlush(r);
@@ -90,7 +97,8 @@ public class RunStateService {
         runRepository.saveAndFlush(saved);
         log.info("Run {} (production {}) -> {}", run.getId(), saved.getProduction().getId(), finalStatus);
         if (finalStatus == RunStatus.DONE_KO) {
-            notifications.runFailed(saved);
+            // aiguillage et envoi après le commit, hors de cette transaction ; ne lève jamais d'exception
+            alerts.runFailed(saved);
         }
     }
 
@@ -143,10 +151,29 @@ public class RunStateService {
         return rows == 1;
     }
 
-    /** Transition CAS sur une production (PENDING->RUNNING, RUNNING->DONE_OK/DONE_KO). */
+    /** Statuts d'un run non terminé : leur présence interdit la fin de la production. */
+    static final List<RunStatus> RUNS_ACTIFS =
+            List.of(RunStatus.WAITING, RunStatus.PENDING, RunStatus.RUNNING, RunStatus.HELD);
+
+    /**
+     * Transition CAS sur une production (PENDING->RUNNING, RUNNING->DONE_OK/DONE_KO).
+     * <p>
+     * Vers un statut terminal, le CAS n'aboutit que si aucun run de la production n'est encore
+     * WAITING / PENDING / RUNNING / HELD ({@link ProductionRepository#casTerminal}). La ligne de
+     * production est d'abord verrouillée (FOR UPDATE, le même verrou que la reprise et le forçage) :
+     * l'UPDATE conditionnel est ensuite une nouvelle instruction, dont l'instantané (READ COMMITTED)
+     * voit les runs remis en WAITING par une action opérateur commitée pendant l'attente du verrou.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int casProduction(Long prodId, ProductionStatus expected, ProductionStatus target,
                              Instant startedAt, Instant endedAt) {
+        if (target == ProductionStatus.DONE_OK || target == ProductionStatus.DONE_KO
+                || target == ProductionStatus.ABORTED) {
+            if (productionRepository.findByIdForUpdate(prodId).isEmpty()) {
+                return 0;
+            }
+            return productionRepository.casTerminal(prodId, expected, target, startedAt, endedAt, RUNS_ACTIFS);
+        }
         return productionRepository.cas(prodId, expected, target, startedAt, endedAt);
     }
 

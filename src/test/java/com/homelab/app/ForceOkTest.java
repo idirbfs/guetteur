@@ -43,6 +43,7 @@ class ForceOkTest extends AbstractPostgresTest {
     @Autowired OperatorService operatorService;
     @Autowired MockMvc mockMvc;
     @Autowired RunScheduler runScheduler;
+    @Autowired com.homelab.app.scheduler.run.RunStateService runState;
     @Autowired RunRepository runRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ApplicationRepository applicationRepository;
@@ -114,6 +115,86 @@ class ForceOkTest extends AbstractPostgresTest {
         assertThat(runRepository.findById(runB2.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.DONE_KO);
         assertThat(runRepository.findById(runC.getId()).orElseThrow().getStatus())
                 .as("B2 est toujours en échec : C reste sauté").isEqualTo(RunStatus.SKIPPED);
+
+        // la reprise remet B2 et C en jeu mais ne touche pas au marquage « forcé » de B1 (historique)
+        operatorService.resumeProduction(f.production.getId(), "alice");
+        Run forceB1 = runRepository.findById(runB1.getId()).orElseThrow();
+        assertThat(forceB1.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(forceB1.isForced()).isTrue();
+    }
+
+    @Test
+    void forceOkSurProductionEnCoursDebloqueUnAvalDejaSaute() throws Exception {
+        // branche longue X encore RUNNING (production RUNNING) ; A a échoué et B (ON_SUCCESS) est déjà sauté :
+        // le moment normal où l'opérateur force A
+        Fixture f = new Fixture("FORCE-ENCOURS", ProductionStatus.RUNNING);
+        ChainStep a = f.step("A", "exit 1");
+        ChainStep b = f.step("B", "true");
+        ChainStep x = f.step("X", "true");
+        f.dep(b, a, DependencyCondition.ON_SUCCESS);
+        Run runA = f.run(a, RunStatus.DONE_KO, 1, 1);
+        Run runB = f.run(b, RunStatus.SKIPPED, 0, null);
+        Run runX = f.run(x, RunStatus.RUNNING, 1, null); // sans process : seul le test le termine
+
+        operatorService.forceOk(runA.getId(), "alice");
+
+        assertThat(runRepository.findById(runB.getId()).orElseThrow().getStatus())
+                .as("l'aval sauté repart").isNotEqualTo(RunStatus.SKIPPED);
+        attendreRun(runB, RunStatus.DONE_OK);
+        assertThat(productionRepository.findById(f.production.getId()).orElseThrow().getStatus())
+                .as("X tourne encore : la production n'est pas close").isEqualTo(ProductionStatus.RUNNING);
+
+        runState.markTerminal(runX, RunStatus.DONE_OK, 0, null, null);
+        attendreProduction(f, ProductionStatus.DONE_OK);
+        assertThat(runRepository.findById(runB.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.DONE_OK);
+    }
+
+    @Test
+    void finDeProductionConditionneeParLAbsenceDeRunActif() {
+        Fixture f = new Fixture("CAS-TERMINAL", ProductionStatus.RUNNING);
+        ChainStep a = f.step("A", "true");
+        ChainStep b = f.step("B", "true");
+        f.run(a, RunStatus.DONE_OK, 1, 0);
+        Run runB = f.run(b, RunStatus.WAITING, 0, null);
+        Long id = f.production.getId();
+
+        for (RunStatus actif : List.of(RunStatus.WAITING, RunStatus.PENDING, RunStatus.RUNNING, RunStatus.HELD)) {
+            runB.setStatus(actif);
+            runB = runRepository.save(runB);
+            assertThat(runState.casProduction(id, ProductionStatus.RUNNING, ProductionStatus.DONE_OK, null, Instant.now()))
+                    .as("run " + actif + " : pas de fin de production").isZero();
+            assertThat(runState.casProduction(id, ProductionStatus.RUNNING, ProductionStatus.DONE_KO, null, Instant.now()))
+                    .isZero();
+        }
+        assertThat(productionRepository.findById(id).orElseThrow().getStatus()).isEqualTo(ProductionStatus.RUNNING);
+
+        runB.setStatus(RunStatus.SKIPPED);
+        runRepository.save(runB);
+        assertThat(runState.casProduction(id, ProductionStatus.RUNNING, ProductionStatus.DONE_OK, null, Instant.now()))
+                .as("tous les runs terminés").isEqualTo(1);
+        Production close = productionRepository.findById(id).orElseThrow();
+        assertThat(close.getStatus()).isEqualTo(ProductionStatus.DONE_OK);
+        assertThat(close.getEndedAt()).isNotNull();
+    }
+
+    @Test
+    void passageEnCoursNonConditionne() {
+        Fixture f = new Fixture("CAS-NONTERMINAL", ProductionStatus.PENDING);
+        ChainStep a = f.step("A", "true");
+        f.run(a, RunStatus.WAITING, 0, null);
+
+        assertThat(runState.casProduction(f.production.getId(), ProductionStatus.PENDING, ProductionStatus.RUNNING,
+                Instant.now(), null)).isEqualTo(1);
+    }
+
+    private void attendreRun(Run run, RunStatus attendu) throws InterruptedException {
+        long limite = System.currentTimeMillis() + 15_000;
+        while (System.currentTimeMillis() < limite
+                && runRepository.findById(run.getId()).orElseThrow().getStatus() != attendu) {
+            Thread.sleep(200);
+            runScheduler.advance();
+        }
+        assertThat(runRepository.findById(run.getId()).orElseThrow().getStatus()).isEqualTo(attendu);
     }
 
     private void attendreProduction(Fixture f, ProductionStatus attendu) throws InterruptedException {
@@ -154,6 +235,7 @@ class ForceOkTest extends AbstractPostgresTest {
 
         Run apres = runRepository.findById(runB.getId()).orElseThrow();
         assertThat(apres.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(apres.isForced()).as("le run est marqué forcé").isTrue();
         assertThat(apres.getDetails()).contains("ABORTED par opérateur").contains("forcé par bob");
         assertThat(auditRepository.findAll()).anySatisfy(log -> {
             assertThat(log.getAction()).isEqualTo("FORCE_OK_RUN");

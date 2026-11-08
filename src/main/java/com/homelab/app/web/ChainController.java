@@ -38,12 +38,14 @@ public class ChainController {
     private final ApplicationRepository applicationRepository;
     private final JobTriggerRepository triggerRepository;
     private final VariableRepository variableRepository;
+    private final AlertRuleRepository alertRuleRepository;
     private final AppAuth auth;
 
     public ChainController(ChainRepository chainRepository, ChainStepRepository stepRepository,
                            ChainDependencyRepository dependencyRepository, JobRepository jobRepository,
                            ApplicationRepository applicationRepository, JobTriggerRepository triggerRepository,
-                           VariableRepository variableRepository, AppAuth auth) {
+                           VariableRepository variableRepository, AlertRuleRepository alertRuleRepository,
+                           AppAuth auth) {
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.dependencyRepository = dependencyRepository;
@@ -51,6 +53,7 @@ public class ChainController {
         this.applicationRepository = applicationRepository;
         this.triggerRepository = triggerRepository;
         this.variableRepository = variableRepository;
+        this.alertRuleRepository = alertRuleRepository;
         this.auth = auth;
     }
 
@@ -110,6 +113,8 @@ public class ChainController {
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id));
         stepRepository.deleteAll(stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id));
         variableRepository.deleteByScopeAndScopeId(VariableScope.CHAIN, id);
+        // clé étrangère sans cascade : la règle d'alerte bloquerait sinon la suppression
+        alertRuleRepository.deleteById(id);
         chainRepository.deleteById(id);
     }
 

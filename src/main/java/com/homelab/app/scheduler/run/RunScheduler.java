@@ -42,7 +42,7 @@ public class RunScheduler {
     public RunScheduler(ProductionRepository productionRepository, RunRepository runRepository,
                         ChainDependencyRepository dependencyRepository, List<RunExecutor> executorList,
                         com.homelab.app.scheduler.SchedulerMetrics metrics,
-                        com.homelab.app.scheduler.NotificationService notifications,
+                        com.homelab.app.scheduler.AlertService alerts,
                         com.homelab.app.scheduler.run.RunStateService runState,
                         com.homelab.app.scheduler.ClockService clock,
                         com.homelab.app.scheduler.SchedulerProperties properties) {
@@ -53,7 +53,7 @@ public class RunScheduler {
         this.clock = clock;
         this.properties = properties;
         this.metrics = metrics;
-        this.notifications = notifications;
+        this.alerts = alerts;
         this.executors = executorList.stream()
                 .collect(Collectors.toMap(RunExecutor::type, Function.identity()));
     }
@@ -62,7 +62,7 @@ public class RunScheduler {
     private final com.homelab.app.scheduler.ClockService clock;
     private final com.homelab.app.scheduler.SchedulerProperties properties;
     private final com.homelab.app.scheduler.SchedulerMetrics metrics;
-    private final com.homelab.app.scheduler.NotificationService notifications;
+    private final com.homelab.app.scheduler.AlertService alerts;
 
     /**
      * Avance les productions actives d'un cran. Synchronisé (sans transaction englobante :
@@ -112,8 +112,10 @@ public class RunScheduler {
         for (Run run : runs) {
             processRun(run, now);
         }
-        List<Run> freshRuns = runRepository.findByProductionId(production.getId());
-        reconcile(production, freshRuns, now);
+        // statuts relus en base : dans le rappel afterCommit d'une action opérateur, le contexte de
+        // persistance de la transaction close sert encore les entités Run dans leur état d'avant les CAS
+        // (REQUIRES_NEW) de cet avancement
+        reconcile(production, runRepository.findStatusesByProductionId(production.getId()));
     }
 
     private boolean processRun(Run run, Instant now) {
@@ -209,15 +211,18 @@ public class RunScheduler {
         return toutesSatisfaites ? DependencyOutcome.SATISFIED : DependencyOutcome.FAIL_PROPAGATE;
     }
 
-    /** Réévalue le statut global de la production (CAS : PENDING→RUNNING, RUNNING→terminal). */
-    private void reconcile(Production production, List<Run> runs, Instant now) {
-        boolean allTerminal = runs.stream()
-                .allMatch(r -> r.getStatus() == RunStatus.DONE_OK || r.getStatus() == RunStatus.DONE_KO
-                        || r.getStatus() == RunStatus.ABORTED || r.getStatus() == RunStatus.SKIPPED);
+    /**
+     * Réévalue le statut global de la production (CAS : PENDING→RUNNING, RUNNING→terminal). Le CAS
+     * terminal ne passe que si aucun run n'est redevenu actif depuis la lecture des statuts.
+     */
+    private void reconcile(Production production, List<RunStatus> statuts) {
+        boolean allTerminal = statuts.stream()
+                .allMatch(st -> st == RunStatus.DONE_OK || st == RunStatus.DONE_KO
+                        || st == RunStatus.ABORTED || st == RunStatus.SKIPPED);
         Instant nowC = clock.now();
-        if (allTerminal && !runs.isEmpty()) {
-            boolean ko = runs.stream()
-                    .anyMatch(r -> r.getStatus() == RunStatus.DONE_KO || r.getStatus() == RunStatus.ABORTED);
+        if (allTerminal && !statuts.isEmpty()) {
+            boolean ko = statuts.stream()
+                    .anyMatch(st -> st == RunStatus.DONE_KO || st == RunStatus.ABORTED);
             ProductionStatus target = ko ? ProductionStatus.DONE_KO : ProductionStatus.DONE_OK;
             int rows = runState.casProduction(production.getId(), ProductionStatus.RUNNING, target, null, nowC);
             if (rows == 0) {
@@ -227,7 +232,7 @@ public class RunScheduler {
                 log.info("Production {} terminée : {}", production.getId(), target);
                 if (target == ProductionStatus.DONE_KO) {
                     metrics.productionKo();
-                    notifications.productionFailed(production);
+                    alerts.productionFailed(production, target);
                 }
             }
             return;
@@ -262,8 +267,9 @@ public class RunScheduler {
     /**
      * Un run RUNNING sans exécuteur vivant est un orphelin :
      *  - SHELL / HTTP : exécution in-JVM, perdue si le pod a redémarré → DONE_KO au-delà du seuil ;
-     *  - K8S_JOB : le poll gère proprement le job présent ; s'il a disparu.Definitivement, poll
-     *    dispose déjà de sa logique : on néglige ces runs ici.
+     *  - K8S_JOB : le poll gère le job présent et dispose déjà de sa logique s'il a définitivement
+     *    disparu : on ignore ces runs ici.
+     * L'âge est mesuré depuis le début de la tentative en cours ({@code startedAt}).
      */
     @Transactional
     public void reconcileOrphans() {
@@ -289,7 +295,7 @@ public class RunScheduler {
                 fresh.ifPresent(r -> {
                     r.setExitCode(500);
                     r.setDetails((r.getDetails() == null ? "" : r.getDetails() + " | ")
-                            + "Réconcilié : orchestrateur redémarré, vêtements d'exécution local perdu après "
+                            + "Réconcilié : l'orchestrateur a redémarré, l'exécution locale est considérée perdue après "
                             + seuilMinutes + " min");
                     runRepository.save(r);
                     log.warn("Run {} ORPHELIN réconcilié (type {}, age {} s) -> DONE_KO",
