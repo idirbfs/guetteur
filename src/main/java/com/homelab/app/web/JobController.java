@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/v1/jobs")
+@RequestMapping({"/api/v1/jobs", "/api/jobs"})
 public class JobController {
 
     public record JobRequest(@NotNull Long applicationId, @NotBlank String name, String description,

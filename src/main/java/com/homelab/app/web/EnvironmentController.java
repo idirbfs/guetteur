@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/v1/environments")
+@RequestMapping({"/api/v1/environments", "/api/environments"})
 public class EnvironmentController {
 
     public record EnvironmentRequest(@NotBlank String code, String description) {

@@ -15,9 +15,11 @@ jobs:
     steps:
       - name: Install kubectl
         run: |
-          wget -q https://dl.k8s.io/release/v1.36.2/bin/linux/amd64/kubectl \
-            -O /usr/local/bin/kubectl
-          chmod +x /usr/local/bin/kubectl
+          if ! command -v kubectl >/dev/null 2>&1; then
+            wget -q https://dl.k8s.io/release/v1.36.2/bin/linux/amd64/kubectl -O /usr/local/bin/kubectl.tmp
+            chmod +x /usr/local/bin/kubectl.tmp
+            mv /usr/local/bin/kubectl.tmp /usr/local/bin/kubectl
+          fi
 
       - name: Build and push image
         run: |

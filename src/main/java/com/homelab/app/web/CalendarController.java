@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 @RestController
-@RequestMapping("/api/v1/calendars")
+@RequestMapping({"/api/v1/calendars", "/api/calendars"})
 public class CalendarController {
 
     public record CalendarRequest(@NotNull Long applicationId, @NotBlank String name, CalendarKind kind,

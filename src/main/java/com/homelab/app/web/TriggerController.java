@@ -19,7 +19,7 @@ import java.time.LocalTime;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/v1/triggers")
+@RequestMapping({"/api/v1/triggers", "/api/triggers"})
 public class TriggerController {
 
     public record TriggerRequest(@NotNull Long targetId, Long calendarId, @Min(-365) @Max(0) Integer productionDateOffset,

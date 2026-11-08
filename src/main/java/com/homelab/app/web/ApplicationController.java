@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/v1/applications")
+@RequestMapping({"/api/v1/applications", "/api/applications"})
 public class ApplicationController {
 
     public record ApplicationRequest(@NotBlank String code, @NotBlank String name, String description) {

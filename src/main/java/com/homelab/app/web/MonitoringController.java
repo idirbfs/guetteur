@@ -15,7 +15,7 @@ import java.util.List;
 
 /** Consultation seule pour l'instant : la création est réservée au moteur (dashboard). */
 @RestController
-@RequestMapping("/api/v1")
+@RequestMapping({"/api/v1", "/api"})
 public class MonitoringController {
 
     private final ProductionRepository productionRepository;

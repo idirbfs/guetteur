@@ -63,10 +63,10 @@ public class RunScheduler {
     private final com.homelab.app.scheduler.NotificationService notifications;
 
     /**
-     * Avance les productions actives d'un cran. Synchronisé + transactionnel
-     * (les transitions CAS réclament une transaction active).
+     * Avance les productions actives d'un cran. Synchronisé (sans transaction englobante :
+     * chaque transition CAS de RunStateService commite immédiatement en REQUIRES_NEW avant
+     * le lancement des threads asynchrones des exécuteurs).
      */
-    @org.springframework.transaction.annotation.Transactional
     public synchronized void advance() {
         List<Production> active = productionRepository
                 .findByStatusIn(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
@@ -83,11 +83,11 @@ public class RunScheduler {
         Instant now = Instant.now();
         List<Run> runs = runRepository.findByProductionId(production.getId());
 
-        boolean progress = false;
         for (Run run : runs) {
-            progress |= processRun(run, now);
+            processRun(run, now);
         }
-        reconcile(production, runs, now);
+        List<Run> freshRuns = runRepository.findByProductionId(production.getId());
+        reconcile(production, freshRuns, now);
     }
 
     private boolean processRun(Run run, Instant now) {
@@ -190,18 +190,20 @@ public class RunScheduler {
             boolean ko = runs.stream()
                     .anyMatch(r -> r.getStatus() == RunStatus.DONE_KO || r.getStatus() == RunStatus.ABORTED);
             ProductionStatus target = ko ? ProductionStatus.DONE_KO : ProductionStatus.DONE_OK;
-            int rows = productionRepository.cas(production.getId(), ProductionStatus.RUNNING, target, null, nowC);
+            int rows = runState.casProduction(production.getId(), ProductionStatus.RUNNING, target, null, nowC);
             if (rows == 0) {
-                productionRepository.cas(production.getId(), ProductionStatus.PENDING, target, nowC, nowC);
+                rows = runState.casProduction(production.getId(), ProductionStatus.PENDING, target, nowC, nowC);
             }
-            log.info("Production {} terminée : {}", production.getId(), target);
-            if (target == ProductionStatus.DONE_KO) {
-                metrics.productionKo();
-                notifications.productionFailed(production);
+            if (rows > 0) {
+                log.info("Production {} terminée : {}", production.getId(), target);
+                if (target == ProductionStatus.DONE_KO) {
+                    metrics.productionKo();
+                    notifications.productionFailed(production);
+                }
             }
             return;
         }
-        productionRepository.cas(production.getId(), ProductionStatus.PENDING, ProductionStatus.RUNNING, nowC, null);
+        runState.casProduction(production.getId(), ProductionStatus.PENDING, ProductionStatus.RUNNING, nowC, null);
     }
 
     // ---- Points d'entrée des exécuteurs ----

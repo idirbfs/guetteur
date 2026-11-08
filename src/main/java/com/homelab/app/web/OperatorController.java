@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** Actions opérateur sur runs / productions (journalisées dans l'audit). */
 @RestController
-@RequestMapping("/api/v1")
+@RequestMapping({"/api/v1", "/api"})
 public class OperatorController {
 
     private final OperatorService operatorService;

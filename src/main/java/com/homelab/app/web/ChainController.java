@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 @RestController
-@RequestMapping("/api/v1/chains")
+@RequestMapping({"/api/v1/chains", "/api/chains"})
 public class ChainController {
 
     public record ChainRequest(@NotNull Long applicationId, @NotBlank String name, String description) {
