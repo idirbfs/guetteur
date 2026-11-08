@@ -13,7 +13,20 @@
   <version>0.0.1-SNAPSHOT</version>
   <properties>
     <java.version>21</java.version>
+    <!-- Version des binaires Postgres embarqués : alignée sur postgres:16-alpine (k8s/postgres.yaml) -->
+    <embedded-postgres-binaries.version>16.15.0</embedded-postgres-binaries.version>
   </properties>
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>io.zonky.test.postgres</groupId>
+        <artifactId>embedded-postgres-binaries-bom</artifactId>
+        <version>${embedded-postgres-binaries.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
   <dependencies>
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -77,6 +90,13 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- Vrai PostgreSQL pour les tests (verrous, types de dates, migrations), sans Docker -->
+    <dependency>
+      <groupId>io.zonky.test</groupId>
+      <artifactId>embedded-postgres</artifactId>
+      <version>2.2.2</version>
       <scope>test</scope>
     </dependency>
   </dependencies>
