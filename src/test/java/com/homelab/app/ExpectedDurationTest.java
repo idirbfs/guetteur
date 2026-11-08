@@ -41,6 +41,7 @@ class ExpectedDurationTest {
     private static final Instant BASE = Instant.parse("2026-01-01T00:00:00Z");
 
     @Autowired ExpectedDurationService service;
+    @Autowired com.homelab.app.scheduler.run.RunStateService runState;
     @Autowired MockMvc mvc;
     @Autowired RunRepository runRepository;
     @Autowired JobRepository jobRepository;
@@ -180,6 +181,23 @@ class ExpectedDurationTest {
         assertThat(service.expectedSeconds(job.getId())).isEmpty();
         ok(job, 4, 30);
         assertThat(service.expectedSeconds(job.getId())).contains(20L);
+    }
+
+    @Test
+    void dureeDUnRunReussiEnDeuxiemeTentativeSansLeDelaiDeRelance() throws Exception {
+        // 1re tentative commencée il y a 10 min (puis échec et délai de relance) ; la 2e réussit en
+        // une fraction de seconde : la durée retenue est celle de la 2e tentative seulement
+        Job job = nouveauJob();
+        for (int i = 0; i < 3; i++) {
+            Run r = run(job, RunStatus.PENDING, i, null, false, false);
+            r.setStartedAt(Instant.now().minusSeconds(600));
+            r = runRepository.save(r);
+            assertThat(runState.markRunning(r)).isTrue();
+            Thread.sleep(20);
+            runState.markTerminal(r, RunStatus.DONE_OK, 0, null, null);
+        }
+        assertThat(service.stats(job.getId()).samples()).isEqualTo(3);
+        assertThat(service.expectedSeconds(job.getId())).contains(0L);
     }
 
     @Test

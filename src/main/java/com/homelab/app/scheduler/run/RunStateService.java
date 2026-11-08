@@ -44,7 +44,12 @@ public class RunStateService {
         this.clock = clock;
     }
 
-    /** PENDING -> RUNNING (CAS). Commité immédiatement avant le lancement du worker. */
+    /**
+     * PENDING -> RUNNING (CAS). Commité immédiatement avant le lancement du worker.
+     * {@code startedAt} = début de la tentative en cours (remplacé à chaque tentative) : le seuil
+     * d'orphelin, le dépassement de durée et la durée prévue portent sur la tentative, sans les
+     * tentatives précédentes ni les délais de relance.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean markRunning(Run run) {
         Instant now = clock.now();
@@ -52,6 +57,7 @@ public class RunStateService {
         if (rows == 1) {
             Optional<Run> fresh = runRepository.findById(run.getId());
             fresh.ifPresent(r -> {
+                r.setStartedAt(now);
                 r.setAttempt((r.getAttempt() == null ? 0 : r.getAttempt()) + 1);
                 r.setNextAttemptAt(null);
                 runRepository.saveAndFlush(r);
