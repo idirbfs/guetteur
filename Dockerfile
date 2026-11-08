@@ -3,7 +3,7 @@
 # Postgres refuse de démarrer en root, or Kaniko exécute les RUN en root par défaut :
 # tout le build Maven tourne donc sous l'utilisateur « builder ».
 FROM maven:3.9-eclipse-temurin-21 AS deps
-RUN useradd --create-home --uid 1000 builder && mkdir /app && chown builder:builder /app
+RUN useradd --create-home --uid 10001 builder && mkdir /app && chown builder:builder /app
 USER builder
 WORKDIR /app
 COPY --chown=builder:builder pom.xml .
