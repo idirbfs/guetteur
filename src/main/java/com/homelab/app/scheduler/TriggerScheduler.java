@@ -9,7 +9,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.*;
 import java.util.ArrayList;
@@ -33,11 +36,13 @@ public class TriggerScheduler {
     private final CalendarService calendarService;
     private final ProductionDateResolver dateResolver;
     private final SchedulerProperties properties;
+    /** Une transaction indépendante par déclencheur : l'échec de l'un n'annule pas les autres. */
+    private final TransactionTemplate perTriggerTx;
 
     public TriggerScheduler(JobTriggerRepository triggerRepository, ProductionRepository productionRepository,
                             RunRepository runRepository, ChainStepRepository stepRepository,
                             CalendarService calendarService, ProductionDateResolver dateResolver,
-                            SchedulerProperties properties) {
+                            SchedulerProperties properties, PlatformTransactionManager txManager) {
         this.triggerRepository = triggerRepository;
         this.productionRepository = productionRepository;
         this.runRepository = runRepository;
@@ -45,17 +50,25 @@ public class TriggerScheduler {
         this.calendarService = calendarService;
         this.dateResolver = dateResolver;
         this.properties = properties;
+        this.perTriggerTx = new TransactionTemplate(txManager);
+        this.perTriggerTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    /** Appelé à chaque tick. */
-    @Transactional
+    /**
+     * Appelé à chaque tick. Chaque déclencheur est traité dans sa propre transaction : une violation
+     * de contrainte (chaîne supprimée, collision avec un lancement manuel…) marquerait sinon toute la
+     * transaction du tick en rollback-only et ferait perdre les productions de tous les autres.
+     */
     public void computeProductions(Instant now) {
         ZoneId zone = ZoneId.of(properties.getTimezone());
-        for (JobTrigger trigger : triggerRepository.findByEnabledTrue()) {
+        for (Long triggerId : triggerRepository.findByEnabledTrue().stream().map(JobTrigger::getId).toList()) {
             try {
-                processTrigger(trigger, now, zone);
+                perTriggerTx.executeWithoutResult(status ->
+                        triggerRepository.findById(triggerId)
+                                .filter(t -> Boolean.TRUE.equals(t.getEnabled()))
+                                .ifPresent(t -> processTrigger(t, now, zone)));
             } catch (Exception e) {
-                log.error("Erreur sur le déclencheur {} ({})", trigger.getId(), trigger.getScheduleType(), e);
+                log.error("Erreur sur le déclencheur {}, les autres déclencheurs ne sont pas affectés", triggerId, e);
             }
         }
     }

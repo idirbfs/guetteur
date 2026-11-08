@@ -73,7 +73,7 @@ public class OperatorService {
         Run saved = runRepository.save(fresh);
         wakeProduction(source.getProduction(), who, "RERUN_RUN", "run " + runId);
         log.info("Relance du run {} -> nouveau run {}", runId, saved.getId());
-        runScheduler.advance();
+        runScheduler.advanceAfterCommit();
         return saved;
     }
 
@@ -88,7 +88,7 @@ public class OperatorService {
         run.setStatus(RunStatus.HELD);
         runRepository.save(run);
         audit.record("HOLD_RUN", "run " + runId, who, null);
-        runScheduler.advance();
+        runScheduler.advanceAfterCommit();
         return run;
     }
 
@@ -102,7 +102,7 @@ public class OperatorService {
         run.setStatus(RunStatus.WAITING);
         runRepository.save(run);
         audit.record("RELEASE_RUN", "run " + runId, who, null);
-        runScheduler.advance();
+        runScheduler.advanceAfterCommit();
         return run;
     }
 
@@ -119,7 +119,7 @@ public class OperatorService {
         metrics.runAborted();
         audit.record("ABORT_RUN", "run " + runId, who, killed ? "process interrompu réellement" : null);
         log.info("Run {} ABORTED par {} (killed={})", runId, who, killed);
-        runScheduler.advance();
+        runScheduler.advanceAfterCommit();
         return run;
     }
 
@@ -161,7 +161,7 @@ public class OperatorService {
         productionRepository.save(production);
         audit.record("RERUN_PRODUCTION", "production " + productionId, who, null);
         log.info("Relance complète de la production {}", productionId);
-        runScheduler.advance();
+        runScheduler.advanceAfterCommit();
         return production;
     }
 
@@ -186,7 +186,7 @@ public class OperatorService {
         productionRepository.save(production);
         audit.record("ABORT_PRODUCTION", "production " + productionId, who, null);
         log.info("Production {} ABORTED par {}", productionId, who);
-        runScheduler.advance();
+        runScheduler.advanceAfterCommit();
         return production;
     }
 

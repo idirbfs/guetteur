@@ -2,6 +2,7 @@ package com.homelab.app.scheduler.run.executors;
 
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.Run;
+import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
@@ -30,14 +31,15 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
     // Registre des process vivants pour abort réel (run id -> process)
     private final Map<Long, Process> processes = new ConcurrentHashMap<>();
 
-    private final ExecutorService workers = Executors.newFixedThreadPool(4, r -> {
-        Thread t = new Thread(r, "shell-executor");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ExecutorService workers;
 
-    public ShellExecutor(RunStateService runState) {
+    public ShellExecutor(RunStateService runState, SchedulerProperties properties) {
         super(runState);
+        this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
+            Thread t = new Thread(r, "shell-executor");
+            t.setDaemon(true);
+            return t;
+        });
     }
 
     @Override
@@ -47,7 +49,10 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
 
     @Override
     public void dispatch(Run run) {
-        start(run);
+        if (!start(run)) {
+            LOG.info("Run {} : CAS PENDING -> RUNNING perdu, aucun shell lancé", run.getId());
+            return;
+        }
         String payload = run.getJob().getTaskPayload();
         int timeoutSeconds = run.getJob().getTimeoutSeconds() != null
                 ? run.getJob().getTimeoutSeconds() : 3600;
