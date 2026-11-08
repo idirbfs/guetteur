@@ -174,6 +174,9 @@ public class RunScheduler {
                 .filter(dep -> dep.getStep().getId().equals(run.getChainStep().getId()))
                 .toList();
 
+        // jointure : toutes les dépendances sont évaluées (un prérequis non terminal fait attendre,
+        // sinon l'étape n'est lancée que si chaque dépendance est satisfaite)
+        boolean toutesSatisfaites = true;
         for (ChainDependency dep : deps) {
             List<Run> prereqRuns = runRepository.findByProductionIdAndChainStepId(
                     run.getProduction().getId(), dep.getDependsOnStep().getId());
@@ -185,25 +188,25 @@ public class RunScheduler {
                 return DependencyOutcome.NOT_YET;
             }
             boolean ok = st == RunStatus.DONE_OK;
-            boolean failed = st == RunStatus.DONE_KO || st == RunStatus.ABORTED;
-            boolean skipped = st == RunStatus.SKIPPED;
+            boolean failed = st == RunStatus.DONE_KO || st == RunStatus.ABORTED || st == RunStatus.SKIPPED;
 
             DependencyCondition condition =
                     dep.getCondition() != null ? dep.getCondition() : DependencyCondition.ON_SUCCESS;
+            boolean satisfaite;
             switch (condition) {
                 case ON_SUCCESS:
-                    // enchaîner seulement si le prérequis a bien fini ; sinon on saute l'étape
-                    return ok ? DependencyOutcome.SATISFIED : DependencyOutcome.FAIL_PROPAGATE;
+                    satisfaite = ok;
+                    break;
                 case ON_FAILURE:
-                    // enchaîner seulement sur échec / saut du prérequis
-                    return (failed || skipped) ? DependencyOutcome.SATISFIED : DependencyOutcome.FAIL_PROPAGATE;
+                    satisfaite = failed;
+                    break;
                 case ALWAYS:
                 default:
-                    // s'enchaîne quel que soit le sort du prérequis
-                    continue;
+                    satisfaite = true;
             }
+            toutesSatisfaites &= satisfaite;
         }
-        return DependencyOutcome.SATISFIED;
+        return toutesSatisfaites ? DependencyOutcome.SATISFIED : DependencyOutcome.FAIL_PROPAGATE;
     }
 
     /** Réévalue le statut global de la production (CAS : PENDING→RUNNING, RUNNING→terminal). */
@@ -265,10 +268,14 @@ public class RunScheduler {
     @Transactional
     public void reconcileOrphans() {
         Instant now = clock.now();
-        java.time.Duration seuil = java.time.Duration.ofMinutes(properties.getMaxReconciliationMinutes());
         List<Run> running = runRepository.findByStatusIn(List.of(RunStatus.RUNNING));
         for (Run run : running) {
             if (run.getStartedAt() == null) continue;
+            // seuil par run : un job long (timeout élevé) n'est pas un orphelin avant son timeout + 5 min
+            Integer timeout = run.getJob().getTimeoutSeconds();
+            long seuilMinutes = Math.max(properties.getMaxReconciliationMinutes(),
+                    (timeout == null ? 3600 : timeout) / 60 + 5L);
+            java.time.Duration seuil = java.time.Duration.ofMinutes(seuilMinutes);
             java.time.Duration age = java.time.Duration.between(run.getStartedAt(), now);
             if (age.compareTo(seuil) <= 0) {
                 continue;
@@ -283,7 +290,7 @@ public class RunScheduler {
                     r.setExitCode(500);
                     r.setDetails((r.getDetails() == null ? "" : r.getDetails() + " | ")
                             + "Réconcilié : orchestrateur redémarré, vêtements d'exécution local perdu après "
-                            + properties.getMaxReconciliationMinutes() + " min");
+                            + seuilMinutes + " min");
                     runRepository.save(r);
                     log.warn("Run {} ORPHELIN réconcilié (type {}, age {} s) -> DONE_KO",
                             r.getId(), r.getJob().getType(), age.toSeconds());
