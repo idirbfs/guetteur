@@ -21,7 +21,9 @@ jobs:
             mv /usr/local/bin/kubectl.tmp /usr/local/bin/kubectl
           fi
 
-      - name: Build and push image
+      # Les tests (unitaires + Postgres embarqué) tournent dans le stage « test » du Dockerfile :
+      # un test en échec arrête le build, donc aucune image n'est publiée ni déployée.
+      - name: Tests, build et push de l'image
         run: |
           SHORT_SHA=$(echo "${{ gitea.sha }}" | cut -c1-8)
           REPO="${{ gitea.repository }}"
@@ -38,7 +40,7 @@ jobs:
                   \"name\": \"kaniko\",
                   \"image\": \"gcr.io/kaniko-project/executor:latest\",
                   \"args\": [
-                    \"--context=git://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.homelab.local/${REPO}.git\",
+                    \"--context=git://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.homelab.local/${REPO}.git#refs/heads/main#${{ gitea.sha }}\",
                     \"--dockerfile=Dockerfile\",
                     \"--destination=${IMAGE}\",
                     \"--skip-tls-verify\",
