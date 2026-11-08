@@ -32,5 +32,7 @@ public abstract class AbstractPostgresTest {
         registry.add("spring.datasource.username", () -> "postgres");
         registry.add("spring.datasource.password", () -> "postgres");
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        // Un verrou qui ne se libère pas échoue au bout de 5 s au lieu de bloquer le test indéfiniment
+        registry.add("spring.datasource.hikari.connection-init-sql", () -> "SET lock_timeout = '5s'");
     }
 }
