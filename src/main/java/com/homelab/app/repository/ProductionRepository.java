@@ -48,4 +48,23 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
             @Param("target") ProductionStatus target,
             @Param("startedAt") java.time.Instant startedAt,
             @Param("endedAt") java.time.Instant endedAt);
+
+    /**
+     * CAS de fin de production : comme {@link #cas}, mais seulement si aucun run de la production n'est
+     * dans un des statuts {@code actifs} (non terminaux). La condition est évaluée dans la même requête :
+     * une décision de fin prise sur une lecture périmée des runs (ex. un run sauté remis en WAITING par
+     * un forçage entre-temps) ne clôt pas la production.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Production p set p.status = :target," +
+           " p.startedAt = coalesce(p.startedAt, :startedAt)," +
+           " p.endedAt = coalesce(:endedAt, p.endedAt)" +
+           " where p.id = :id and p.status = :expected" +
+           " and not exists (select r.id from Run r where r.production.id = :id and r.status in :actifs)")
+    int casTerminal(@Param("id") Long id,
+                    @Param("expected") ProductionStatus expected,
+                    @Param("target") ProductionStatus target,
+                    @Param("startedAt") java.time.Instant startedAt,
+                    @Param("endedAt") java.time.Instant endedAt,
+                    @Param("actifs") java.util.Collection<com.homelab.app.domain.RunStatus> actifs);
 }

@@ -227,6 +227,7 @@ public class OperatorService {
     /**
      * Force OK un run en échec (DONE_KO ou ABORTED) : il compte désormais comme DONE_OK pour
      * l'évaluation des dépendances aval, y compris les conditions ON_FAILURE (qui ne seront donc pas jouées).
+     * Les runs SKIPPED de la production repassent WAITING (production close rouverte en RUNNING).
      * Les transitions passent par le CAS (REQUIRES_NEW) : aucune modification n'est laissée en attente
      * dans la transaction englobante, le détail est complété par une requête ciblée après le CAS.
      *
@@ -255,13 +256,17 @@ public class OperatorService {
         boolean rouverte = production.getStatus() == ProductionStatus.DONE_KO
                 || production.getStatus() == ProductionStatus.ABORTED;
         if (rouverte) {
-            // production close : on la rouvre, les runs sautés repartent en WAITING et le moteur réévalue
-            // les dépendances ; les autres runs en échec ne sont pas touchés
+            // production close : on la rouvre ; les autres runs en échec ne sont pas touchés
             production.setStatus(ProductionStatus.RUNNING);
             production.setEndedAt(null);
             productionRepository.save(production);
-            runRepository.resetSkippedForResume(production.getId(), RunStatus.SKIPPED, RunStatus.WAITING);
         }
+        // quel que soit le statut de la production (un aval a pu être sauté alors qu'une autre branche
+        // tourne encore), les runs sautés repartent en WAITING : le moteur réévalue les dépendances et
+        // saute de nouveau ceux qui ne peuvent toujours pas être joués. La fin de production étant
+        // conditionnée à l'absence de run non terminé, elle ne peut pas se conclure sur une lecture
+        // antérieure à cette remise en WAITING.
+        runRepository.resetSkippedForResume(production.getId(), RunStatus.SKIPPED, RunStatus.WAITING);
         Run fresh = findRun(runId);
         String trace = "forcé par " + who + " le " + clock.now();
         runRepository.updateDetails(runId,

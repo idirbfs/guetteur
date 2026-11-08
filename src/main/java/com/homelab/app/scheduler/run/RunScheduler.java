@@ -112,8 +112,10 @@ public class RunScheduler {
         for (Run run : runs) {
             processRun(run, now);
         }
-        List<Run> freshRuns = runRepository.findByProductionId(production.getId());
-        reconcile(production, freshRuns, now);
+        // statuts relus en base : dans le rappel afterCommit d'une action opérateur, le contexte de
+        // persistance de la transaction close sert encore les entités Run dans leur état d'avant les CAS
+        // (REQUIRES_NEW) de cet avancement
+        reconcile(production, runRepository.findStatusesByProductionId(production.getId()));
     }
 
     private boolean processRun(Run run, Instant now) {
@@ -209,15 +211,18 @@ public class RunScheduler {
         return toutesSatisfaites ? DependencyOutcome.SATISFIED : DependencyOutcome.FAIL_PROPAGATE;
     }
 
-    /** Réévalue le statut global de la production (CAS : PENDING→RUNNING, RUNNING→terminal). */
-    private void reconcile(Production production, List<Run> runs, Instant now) {
-        boolean allTerminal = runs.stream()
-                .allMatch(r -> r.getStatus() == RunStatus.DONE_OK || r.getStatus() == RunStatus.DONE_KO
-                        || r.getStatus() == RunStatus.ABORTED || r.getStatus() == RunStatus.SKIPPED);
+    /**
+     * Réévalue le statut global de la production (CAS : PENDING→RUNNING, RUNNING→terminal). Le CAS
+     * terminal ne passe que si aucun run n'est redevenu actif depuis la lecture des statuts.
+     */
+    private void reconcile(Production production, List<RunStatus> statuts) {
+        boolean allTerminal = statuts.stream()
+                .allMatch(st -> st == RunStatus.DONE_OK || st == RunStatus.DONE_KO
+                        || st == RunStatus.ABORTED || st == RunStatus.SKIPPED);
         Instant nowC = clock.now();
-        if (allTerminal && !runs.isEmpty()) {
-            boolean ko = runs.stream()
-                    .anyMatch(r -> r.getStatus() == RunStatus.DONE_KO || r.getStatus() == RunStatus.ABORTED);
+        if (allTerminal && !statuts.isEmpty()) {
+            boolean ko = statuts.stream()
+                    .anyMatch(st -> st == RunStatus.DONE_KO || st == RunStatus.ABORTED);
             ProductionStatus target = ko ? ProductionStatus.DONE_KO : ProductionStatus.DONE_OK;
             int rows = runState.casProduction(production.getId(), ProductionStatus.RUNNING, target, null, nowC);
             if (rows == 0) {

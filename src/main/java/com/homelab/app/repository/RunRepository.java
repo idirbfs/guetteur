@@ -19,6 +19,13 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByStatusIn(List<RunStatus> statuses);
 
+    /**
+     * Statuts des runs d'une production, lus en base (projection scalaire : jamais servie par le cache
+     * de premier niveau, contrairement aux entités déjà chargées dans le contexte de persistance).
+     */
+    @Query("select r.status from Run r where r.production.id = :productionId")
+    List<RunStatus> findStatusesByProductionId(@Param("productionId") Long productionId);
+
     /** Runs dans l'état donné dont le dépassement de durée n'a pas encore été alerté. */
     List<Run> findByStatusAndOverrunAlertedFalse(RunStatus status);
 

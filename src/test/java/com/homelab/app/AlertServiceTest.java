@@ -272,6 +272,31 @@ class AlertServiceTest {
         assertThat(attendreProduction(prod.getId(), 1)).hasSize(1).allMatch(r -> r.startsWith("/regle|"));
     }
 
+    @Test
+    void relanceSansExecuteurAlerteLeRunEtLaProduction() throws Exception {
+        // K8S_JOB sans exécuteur (scheduler.k8s.enabled absent) : la relance passe DONE_KO dans
+        // l'avancement après commit ; l'alerte du run (markTerminal, REQUIRES_NEW) et celle de la
+        // production doivent toutes deux partir
+        Chain chain = nouvelleChaine();
+        regle(chain, true, false, base + "/regle");
+        Job job = nouveauJob(chain.getApplication());
+        job.setType(JobType.K8S_JOB);
+        job = jobRepository.save(job);
+        Run source = runEnCours(chain, job, DEBUT);
+        source.setStatus(RunStatus.DONE_KO);
+        source.setEndedAt(DEBUT.plusSeconds(1));
+        runRepository.save(source);
+        Long prodId = source.getProduction().getId();
+
+        Run relance = operatorService.rerunRun(source.getId(), "alice");
+
+        assertThat(runRepository.findById(relance.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(productionRepository.findById(prodId).orElseThrow().getStatus()).isEqualTo(ProductionStatus.DONE_KO);
+        assertThat(attendreProduction(prodId, 1)).as("alerte de production").hasSize(1);
+        assertThat(recues).as("alerte du run relancé")
+                .anyMatch(r -> r.startsWith("/regle|") && r.contains("\"run\":" + relance.getId()));
+    }
+
     /**
      * Attend au moins {@code n} requêtes concernant la production (10 s max), laisse la file se vider
      * puis renvoie ces requêtes (la base H2 est partagée : d'autres productions peuvent notifier).

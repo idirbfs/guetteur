@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -144,10 +145,29 @@ public class RunStateService {
         return rows == 1;
     }
 
-    /** Transition CAS sur une production (PENDING->RUNNING, RUNNING->DONE_OK/DONE_KO). */
+    /** Statuts d'un run non terminé : leur présence interdit la fin de la production. */
+    static final List<RunStatus> RUNS_ACTIFS =
+            List.of(RunStatus.WAITING, RunStatus.PENDING, RunStatus.RUNNING, RunStatus.HELD);
+
+    /**
+     * Transition CAS sur une production (PENDING->RUNNING, RUNNING->DONE_OK/DONE_KO).
+     * <p>
+     * Vers un statut terminal, le CAS n'aboutit que si aucun run de la production n'est encore
+     * WAITING / PENDING / RUNNING / HELD ({@link ProductionRepository#casTerminal}). La ligne de
+     * production est d'abord verrouillée (FOR UPDATE, le même verrou que la reprise et le forçage) :
+     * l'UPDATE conditionnel est ensuite une nouvelle instruction, dont l'instantané (READ COMMITTED)
+     * voit les runs remis en WAITING par une action opérateur commitée pendant l'attente du verrou.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int casProduction(Long prodId, ProductionStatus expected, ProductionStatus target,
                              Instant startedAt, Instant endedAt) {
+        if (target == ProductionStatus.DONE_OK || target == ProductionStatus.DONE_KO
+                || target == ProductionStatus.ABORTED) {
+            if (productionRepository.findByIdForUpdate(prodId).isEmpty()) {
+                return 0;
+            }
+            return productionRepository.casTerminal(prodId, expected, target, startedAt, endedAt, RUNS_ACTIFS);
+        }
         return productionRepository.cas(prodId, expected, target, startedAt, endedAt);
     }
 
