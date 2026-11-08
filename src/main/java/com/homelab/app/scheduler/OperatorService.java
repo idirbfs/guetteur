@@ -44,12 +44,13 @@ public class OperatorService {
     private final AuditService audit;
     private final com.homelab.app.scheduler.SchedulerMetrics metrics;
     private final Map<JobType, RunExecutor> executors;
+    private final ClockService clock;
 
     public OperatorService(RunRepository runRepository, ProductionRepository productionRepository,
                            ChainStepRepository stepRepository,
                            RunScheduler runScheduler, RunStateService runState, AuditService audit,
                            com.homelab.app.scheduler.SchedulerMetrics metrics,
-                           java.util.List<RunExecutor> executorList) {
+                           java.util.List<RunExecutor> executorList, ClockService clock) {
         this.runRepository = runRepository;
         this.productionRepository = productionRepository;
         this.stepRepository = stepRepository;
@@ -57,6 +58,7 @@ public class OperatorService {
         this.runState = runState;
         this.audit = audit;
         this.metrics = metrics;
+        this.clock = clock;
         this.executors = executorList.stream()
                 .collect(Collectors.toMap(RunExecutor::type, Function.identity()));
     }
@@ -168,9 +170,11 @@ public class OperatorService {
     }
 
     /**
-     * Reprise à partir des runs en échec : les runs DONE_KO / ABORTED et les SKIPPED repassent en
-     * WAITING (compteurs remis à zéro), les DONE_OK et les runs encore actifs sont conservés, la
-     * production repasse RUNNING (même date de production). Le moteur réévalue ensuite les
+     * Reprise à partir des runs en échec, réservée aux productions closes DONE_KO ou ABORTED :
+     * les runs DONE_KO / ABORTED et les SKIPPED repassent en WAITING (compteurs remis à zéro), les
+     * DONE_OK et les runs HELD sont conservés, la production repasse RUNNING (même date de production).
+     * Une production encore PENDING / RUNNING est refusée : la reprise entrerait en course avec sa
+     * clôture par le moteur (reconcile RUNNING -> DONE_KO), qui laisserait des runs WAITING orphelins. Le moteur réévalue ensuite les
      * dépendances : un SKIPPED dû à une condition non remplie (ex. ON_FAILURE) est de nouveau sauté.
      *
      * <p>La ligne de production est verrouillée (FOR UPDATE) le temps de la transaction : deux
@@ -178,7 +182,8 @@ public class OperatorService {
      * reçoit un 409. Les runs sont modifiés dans cette transaction ; l'avancement (CAS REQUIRES_NEW)
      * n'est lancé qu'après commit.
      *
-     * @throws ConflictException si un run de la production est RUNNING ou si aucun run n'a échoué
+     * @throws ConflictException si un run de la production est RUNNING, si la production n'est pas
+     *         DONE_KO / ABORTED, ou si aucun run n'a échoué
      */
     @Transactional
     public Production resumeProduction(Long productionId, String who) {
@@ -188,6 +193,14 @@ public class OperatorService {
         if (runs.stream().anyMatch(r -> r.getStatus() == RunStatus.RUNNING)) {
             throw new ConflictException("Reprise impossible : un run de la production " + productionId
                     + " est en cours d'exécution");
+        }
+        if (production.getStatus() == ProductionStatus.PENDING || production.getStatus() == ProductionStatus.RUNNING) {
+            throw new ConflictException("Reprise impossible : la production " + productionId + " est encore "
+                    + production.getStatus() + " ; attendre la fin de la production avant de la reprendre");
+        }
+        if (production.getStatus() != ProductionStatus.DONE_KO && production.getStatus() != ProductionStatus.ABORTED) {
+            throw new ConflictException("Reprise impossible : seule une production DONE_KO ou ABORTED peut être"
+                    + " reprise (production " + productionId + " au statut " + production.getStatus() + ")");
         }
         long enEchec = runs.stream()
                 .filter(r -> r.getStatus() == RunStatus.DONE_KO || r.getStatus() == RunStatus.ABORTED)
@@ -199,7 +212,7 @@ public class OperatorService {
         production.setStatus(ProductionStatus.RUNNING);
         production.setEndedAt(null);
         if (production.getStartedAt() == null) {
-            production.setStartedAt(Instant.now());
+            production.setStartedAt(clock.now());
         }
         // la requête ciblée flushe d'abord la production modifiée
         int repris = runRepository.resetForResume(productionId,

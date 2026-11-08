@@ -159,6 +159,30 @@ class ResumeProductionTest extends AbstractPostgresTest {
     }
 
     @Test
+    void repriseRefuseeSurProductionEnCours() throws Exception {
+        // run DONE_KO, aucun RUNNING, mais la production n'est pas encore close par le moteur :
+        // la reprise entrerait en course avec sa fin de production (reconcile RUNNING -> DONE_KO)
+        Fixture f = new Fixture("RESUME-PRODENCOURS", ProductionStatus.RUNNING);
+        ChainStep a = f.step("A", "exit 1");
+        ChainStep b = f.step("B", "true");
+        f.dep(b, a, DependencyCondition.ON_SUCCESS);
+        Run runA = f.run(a, RunStatus.DONE_KO, 1, 1);
+        Run runB = f.run(b, RunStatus.SKIPPED, 0, null);
+
+        mockMvc.perform(post("/api/v1/productions/{id}/resume", f.production.getId()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").isNotEmpty());
+
+        Run apresA = runRepository.findById(runA.getId()).orElseThrow();
+        assertThat(apresA.getStatus()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(apresA.getAttempt()).isEqualTo(1);
+        assertThat(apresA.getExitCode()).isEqualTo(1);
+        assertThat(runRepository.findById(runB.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.SKIPPED);
+        assertThat(productionRepository.findById(f.production.getId()).orElseThrow().getStatus())
+                .isEqualTo(ProductionStatus.RUNNING);
+    }
+
+    @Test
     void repriseRefuseeSiRienNaEchoue() throws Exception {
         Fixture f = new Fixture("RESUME-RIEN", ProductionStatus.DONE_OK);
         ChainStep a = f.step("A", "true");
