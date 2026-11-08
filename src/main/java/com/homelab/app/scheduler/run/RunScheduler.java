@@ -268,10 +268,14 @@ public class RunScheduler {
     @Transactional
     public void reconcileOrphans() {
         Instant now = clock.now();
-        java.time.Duration seuil = java.time.Duration.ofMinutes(properties.getMaxReconciliationMinutes());
         List<Run> running = runRepository.findByStatusIn(List.of(RunStatus.RUNNING));
         for (Run run : running) {
             if (run.getStartedAt() == null) continue;
+            // seuil par run : un job long (timeout élevé) n'est pas un orphelin avant son timeout + 5 min
+            Integer timeout = run.getJob().getTimeoutSeconds();
+            long seuilMinutes = Math.max(properties.getMaxReconciliationMinutes(),
+                    (timeout == null ? 3600 : timeout) / 60 + 5L);
+            java.time.Duration seuil = java.time.Duration.ofMinutes(seuilMinutes);
             java.time.Duration age = java.time.Duration.between(run.getStartedAt(), now);
             if (age.compareTo(seuil) <= 0) {
                 continue;
@@ -286,7 +290,7 @@ public class RunScheduler {
                     r.setExitCode(500);
                     r.setDetails((r.getDetails() == null ? "" : r.getDetails() + " | ")
                             + "Réconcilié : orchestrateur redémarré, vêtements d'exécution local perdu après "
-                            + properties.getMaxReconciliationMinutes() + " min");
+                            + seuilMinutes + " min");
                     runRepository.save(r);
                     log.warn("Run {} ORPHELIN réconcilié (type {}, age {} s) -> DONE_KO",
                             r.getId(), r.getJob().getType(), age.toSeconds());
