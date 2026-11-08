@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.Run;
 import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
+import com.homelab.app.scheduler.run.UnknownVariableException;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -21,6 +23,9 @@ import java.util.concurrent.Executors;
 /**
  * Appel HTTP : le payload est soit une URL (GET), soit un JSON
  * {"url":"...","method":"POST","headers":{"k":"v"},"body":"..."}.
+ * Le corps peut aussi être un objet ou un tableau JSON, envoyé sérialisé.
+ * Le payload est rendu avec les variables du run ({{NOM}}, voir {@link com.homelab.app.scheduler.run.TemplateRenderer})
+ * AVANT son analyse ; variable inconnue : échec du run (code 400).
  * Succès = code 2xx.
  */
 @Component
@@ -30,8 +35,8 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
 
     private final ExecutorService workers;
 
-    public HttpExecutor(RunStateService runState, SchedulerProperties properties) {
-        super(runState);
+    public HttpExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService) {
+        super(runState, variableService);
         this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
             Thread t = new Thread(r, "http-executor");
             t.setDaemon(true);
@@ -51,7 +56,14 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
         }
         workers.submit(() -> {
             try {
-                String payload = run.getJob().getTaskPayload() != null ? run.getJob().getTaskPayload() : "";
+                String rendu;
+                try {
+                    rendu = renderPayload(run);
+                } catch (UnknownVariableException e) {
+                    fail(run, 400, e.getMessage());
+                    return;
+                }
+                String payload = rendu != null ? rendu : "";
                 String url;
                 String method = "GET";
                 String body = null;
@@ -68,7 +80,8 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
                         method = spec.get("method").asText();
                     }
                     if (spec.hasNonNull("body")) {
-                        body = spec.get("body").asText();
+                        JsonNode corps = spec.get("body");
+                        body = corps.isContainerNode() ? MAPPER.writeValueAsString(corps) : corps.asText();
                     }
                 } else {
                     url = payloadTrimmed;

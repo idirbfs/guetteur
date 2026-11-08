@@ -3,6 +3,7 @@ package com.homelab.app.scheduler.run.executors;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.Run;
 import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
@@ -33,8 +34,8 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
 
     private final ExecutorService workers;
 
-    public ShellExecutor(RunStateService runState, SchedulerProperties properties) {
-        super(runState);
+    public ShellExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService) {
+        super(runState, variableService);
         this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
             Thread t = new Thread(r, "shell-executor");
             t.setDaemon(true);
@@ -59,7 +60,11 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
 
         workers.submit(() -> {
             try {
+                // Variables passées en ENVIRONNEMENT, jamais substituées dans le texte de la commande
+                // (risque d'injection) : $NOM / ${NOM} sont développés par le shell lui-même.
+                Map<String, String> vars = variables(run);
                 ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", payload == null ? "" : payload);
+                pb.environment().putAll(vars);
                 pb.redirectErrorStream(true);
                 Process process = pb.start();
                 if (run.getId() != null) {

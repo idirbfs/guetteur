@@ -1,0 +1,132 @@
+package com.homelab.app;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.homelab.app.domain.Production;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.Run;
+import com.homelab.app.domain.RunStatus;
+import com.homelab.app.repository.ProductionRepository;
+import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.run.RunScheduler;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Jobs SHELL : les variables arrivent en variables d'environnement (jamais par substitution dans
+ * le texte de la commande) et les valeurs secrètes sont masquées dans la sortie conservée.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+class ShellVariablesTest {
+
+    private static final AtomicInteger SEQ = new AtomicInteger();
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    @Autowired MockMvc mockMvc;
+    @Autowired ProductionRepository productionRepository;
+    @Autowired RunRepository runRepository;
+    @Autowired RunScheduler runScheduler;
+
+    @Test
+    void shellRecoitLesVariablesEnEnvironnement() throws Exception {
+        Run run = executer("echo \"valeur=$MA_VAR chaine=$CHAINE\"; echo '{{MA_VAR}}'",
+                Map.of("MA_VAR", "bonjour le monde"), Map.of());
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(run.getDetails()).contains("valeur=bonjour le monde chaine=chaine-shellvar-");
+        // le texte de la commande n'est jamais rendu : {{MA_VAR}} reste littéral pour le shell
+        assertThat(run.getDetails()).contains("{{MA_VAR}}");
+    }
+
+    @Test
+    void secretJamaisDansLaSortie() throws Exception {
+        Run ok = executer("echo \"jeton=$JETON\"; echo \"$JETON\" >&2",
+                Map.of(), Map.of("JETON", "s3cr3t-tres-long"));
+        assertThat(ok.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(ok.getDetails()).contains("jeton=***").doesNotContain("s3cr3t-tres-long");
+
+        Run ko = executer("echo \"erreur avec $JETON\" >&2; exit 3",
+                Map.of(), Map.of("JETON", "s3cr3t-tres-long"));
+        assertThat(ko.getStatus()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(ko.getExitCode()).isEqualTo(3);
+        assertThat(ko.getDetails()).contains("erreur avec ***").doesNotContain("s3cr3t-tres-long");
+    }
+
+    @Test
+    void scriptAvecDollarAccoladesInchange() throws Exception {
+        Run run = executer("A=locale; echo \"a=${A} v=${MA_VAR} h=${HOME:+defini}\"",
+                Map.of("MA_VAR", "x"), Map.of());
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(run.getDetails()).contains("a=locale v=x h=defini");
+    }
+
+    /** Crée application, variables (secrètes ou non, portée application), job, chaîne, et exécute. */
+    private Run executer(String script, Map<String, String> vars, Map<String, String> secrets) throws Exception {
+        int n = SEQ.incrementAndGet();
+        long appId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
+                .content(json(Map.of("code", "SHELLVAR" + n, "name", "Shell var " + n))))
+                .andExpect(status().isOk()).andReturn());
+        for (Map.Entry<String, String> v : vars.entrySet()) {
+            creerVariable(appId, v.getKey(), v.getValue(), false);
+        }
+        for (Map.Entry<String, String> v : secrets.entrySet()) {
+            creerVariable(appId, v.getKey(), v.getValue(), true);
+        }
+        long jobId = id(mockMvc.perform(post("/api/v1/jobs").contentType("application/json")
+                .content(json(Map.of("applicationId", appId, "name", "shellvar-" + n, "type", "SHELL",
+                        "taskPayload", script, "timeoutSeconds", 20, "retryCount", 0))))
+                .andExpect(status().isOk()).andReturn());
+        long chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
+                .content(json(Map.of("applicationId", appId, "name", "chaine-shellvar-" + n))))
+                .andExpect(status().isOk()).andReturn());
+        mockMvc.perform(post("/api/v1/chains/" + chainId + "/steps").contentType("application/json")
+                .content(json(Map.of("jobId", jobId, "name", "etape", "orderHint", 1))))
+                .andExpect(status().isOk());
+        long triggerId = id(mockMvc.perform(post("/api/v1/triggers").contentType("application/json")
+                .content(json(Map.of("targetId", chainId, "scheduleType", "MANUAL", "productionDateOffset", 0))))
+                .andExpect(status().isOk()).andReturn());
+        long productionId = id(mockMvc.perform(post("/api/v1/triggers/" + triggerId + "/fire"))
+                .andExpect(status().isOk()).andReturn());
+
+        for (int i = 0; i < 40; i++) {
+            runScheduler.advance();
+            Production prod = productionRepository.findById(productionId).orElseThrow();
+            if (prod.getStatus() == ProductionStatus.DONE_OK || prod.getStatus() == ProductionStatus.DONE_KO) {
+                break;
+            }
+            Thread.sleep(250);
+        }
+        List<Run> runs = runRepository.findByProductionId(productionId);
+        assertThat(runs).hasSize(1);
+        return runs.get(0);
+    }
+
+    private void creerVariable(long appId, String name, String value, boolean secret) throws Exception {
+        mockMvc.perform(post("/api/v1/variables").contentType("application/json")
+                .content(json(Map.of("scope", "APPLICATION", "scopeId", appId, "name", name,
+                        "value", value, "secret", secret))))
+                .andExpect(status().isOk());
+    }
+
+    private static String json(Object o) throws Exception {
+        return MAPPER.writeValueAsString(o);
+    }
+
+    private static long id(MvcResult result) throws Exception {
+        return MAPPER.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).get("id").asLong();
+    }
+}

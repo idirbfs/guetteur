@@ -5,10 +5,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.Run;
 import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.repository.RunRepository;
 import com.homelab.app.scheduler.run.RunStateService;
+import com.homelab.app.scheduler.run.UnknownVariableException;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -28,7 +30,9 @@ import java.util.stream.Collectors;
  * configuré et consulte son état à chaque tick.
  * Payload attendu (JSON) :
  * {"image":"busybox:1","command":["/bin/sh","-c"],"args":["echo hello"],"env":{"K":"V"}}
- * (l'image est obligatoire).
+ * (l'image est obligatoire). Le payload est rendu avec les variables du run ({{NOM}}, voir
+ * {@link com.homelab.app.scheduler.run.TemplateRenderer}) AVANT son analyse ; variable inconnue :
+ * échec du run (code 400).
  */
 @Component
 @ConditionalOnProperty(name = "scheduler.k8s.enabled", havingValue = "true")
@@ -41,8 +45,9 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
     private final String namespace;
     private final RunRepository runRepository;
 
-    public K8sJobExecutor(RunStateService runState, SchedulerProperties properties, RunRepository runRepository) {
-        super(runState);
+    public K8sJobExecutor(RunStateService runState, SchedulerProperties properties, RunRepository runRepository,
+                          VariableService variableService) {
+        super(runState, variableService);
         this.client = new KubernetesClientBuilder().build();
         this.namespace = properties.getK8s().getNamespace();
         this.runRepository = runRepository;
@@ -55,31 +60,34 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
 
     @Override
     public void dispatch(Run run) {
-        String payload = run.getJob().getTaskPayload();
+        if (!start(run)) {
+            return; // CAS PENDING -> RUNNING perdu : aucun job k8s créé
+        }
+        String payload;
+        try {
+            payload = renderPayload(run);
+        } catch (UnknownVariableException e) {
+            fail(run, 400, e.getMessage());
+            return;
+        } catch (RuntimeException e) {
+            fail(run, 500, "Résolution des variables impossible : " + e.getMessage());
+            return;
+        }
         JsonNode spec;
         try {
             spec = MAPPER.readTree(payload == null || payload.isBlank() ? "{}" : payload);
         } catch (Exception e) {
-            if (!start(run)) {
-                return;
-            }
             fail(run, 400, "Payload K8S_JOB invalide (JSON attendu) : " + e.getMessage());
             return;
         }
         String image = spec.hasNonNull("image") ? spec.get("image").asText() : null;
         if (image == null || image.isBlank()) {
-            if (!start(run)) {
-                return;
-            }
             fail(run, 400, "Champ 'image' obligatoire dans le payload du job K8S_JOB");
             return;
         }
 
         String jobName = "sched-run-" + run.getId();
         try {
-            if (!start(run)) {
-                return; // CAS PENDING -> RUNNING perdu : aucun job k8s créé
-            }
 
             Map<String, String> env = new HashMap<>();
             if (spec.hasNonNull("env") && spec.get("env").isObject()) {
@@ -162,7 +170,7 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
             }
             return false;
         } catch (Exception e) {
-            run.setDetails("Consultation du job k8s impossible : " + e.getMessage());
+            run.setDetails(redactForRun(run, "Consultation du job k8s impossible : " + e.getMessage()));
             return false;
         }
     }
