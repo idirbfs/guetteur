@@ -107,7 +107,21 @@ class ProductionPaginationTest {
         mockMvc.perform(get("/api/v1/productions?applicationId="+appId+"&page=0&from=2031-01-01&to=2031-01-03"))
                 .andExpect(jsonPath("$.total").value(4))
                 .andExpect(jsonPath("$.items[0].dateProduction").value("2031-01-03"));
-        mockMvc.perform(get("/api/v1/productions?applicationId="+appId+"&page=0&q=%25"))
+        // Caractères spéciaux LIKE : une chaîne dont le nom contient réellement « _ » et « % ».
+        // .param() évite le double encodage de « %25 » par MockMvc.
+        Chain speciale = chain(applications.findById(appId).orElseThrow(), "Gamma_50%");
+        prod(speciale, BASE, ProductionStatus.DONE_OK);
+        // positifs : seul le nom contenant le caractère littéral est retourné
+        mockMvc.perform(get("/api/v1/productions").param("applicationId", appId.toString()).param("page", "0").param("q", "%"))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].chain.name").value("Gamma_50%"));
+        mockMvc.perform(get("/api/v1/productions").param("applicationId", appId.toString()).param("page", "0").param("q", "_"))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].chain.name").value("Gamma_50%"));
+        // négatifs : « % » et « _ » ne sont pas des jokers
+        mockMvc.perform(get("/api/v1/productions").param("applicationId", appId.toString()).param("page", "0").param("q", "Alpha%Compta"))
+                .andExpect(jsonPath("$.total").value(0));
+        mockMvc.perform(get("/api/v1/productions").param("applicationId", appId.toString()).param("page", "0").param("q", "G_mma"))
                 .andExpect(jsonPath("$.total").value(0));
     }
 
