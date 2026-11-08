@@ -60,20 +60,26 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
         try {
             spec = MAPPER.readTree(payload == null || payload.isBlank() ? "{}" : payload);
         } catch (Exception e) {
-            start(run);
+            if (!start(run)) {
+                return;
+            }
             fail(run, 400, "Payload K8S_JOB invalide (JSON attendu) : " + e.getMessage());
             return;
         }
         String image = spec.hasNonNull("image") ? spec.get("image").asText() : null;
         if (image == null || image.isBlank()) {
-            start(run);
+            if (!start(run)) {
+                return;
+            }
             fail(run, 400, "Champ 'image' obligatoire dans le payload du job K8S_JOB");
             return;
         }
 
         String jobName = "sched-run-" + run.getId();
         try {
-            start(run);
+            if (!start(run)) {
+                return; // CAS PENDING -> RUNNING perdu : aucun job k8s créé
+            }
 
             Map<String, String> env = new HashMap<>();
             if (spec.hasNonNull("env") && spec.get("env").isObject()) {

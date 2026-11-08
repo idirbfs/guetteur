@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.Run;
+import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
@@ -27,14 +28,15 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
 
     public static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private final ExecutorService workers = Executors.newFixedThreadPool(4, r -> {
-        Thread t = new Thread(r, "http-executor");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ExecutorService workers;
 
-    public HttpExecutor(RunStateService runState) {
+    public HttpExecutor(RunStateService runState, SchedulerProperties properties) {
         super(runState);
+        this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
+            Thread t = new Thread(r, "http-executor");
+            t.setDaemon(true);
+            return t;
+        });
     }
 
     @Override
@@ -44,7 +46,9 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
 
     @Override
     public void dispatch(Run run) {
-        start(run);
+        if (!start(run)) {
+            return; // CAS PENDING -> RUNNING perdu : aucun appel HTTP
+        }
         workers.submit(() -> {
             try {
                 String payload = run.getJob().getTaskPayload() != null ? run.getJob().getTaskPayload() : "";
