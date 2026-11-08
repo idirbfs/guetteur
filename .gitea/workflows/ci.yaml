@@ -1,11 +1,11 @@
 name: CI
 
+# Déclenchement sur push uniquement : le statut du commit s'affiche aussi sur la PR.
+# Avec en plus « pull_request », chaque push sur une branche à PR ouverte lançait deux runs
+# identiques qui se disputaient le même pod Kaniko (AlreadyExists).
 on:
   push:
     branches-ignore:
-      - main
-  pull_request:
-    branches:
       - main
 
 jobs:
@@ -24,16 +24,13 @@ jobs:
       # un test en échec fait échouer cette étape. Rien n'est publié (--no-push).
       - name: Tests et build (sans push)
         run: |
-          # Commit exact testé (et non la tête de branche, qui peut avoir avancé) ;
-          # sur une PR, on teste le commit de la branche source.
-          BRANCH="${{ gitea.head_ref }}"
-          [ -z "$BRANCH" ] && BRANCH="${{ gitea.ref_name }}"
-          COMMIT="${{ gitea.event.pull_request.head.sha }}"
-          [ -z "$COMMIT" ] && COMMIT="${{ gitea.sha }}"
+          # Commit exact testé (et non la tête de branche, qui peut avoir avancé).
+          BRANCH="${{ gitea.ref_name }}"
+          COMMIT="${{ gitea.sha }}"
           SHORT_SHA=$(echo "${COMMIT}" | cut -c1-8)
           REPO="${{ gitea.repository }}"
 
-          kubectl run kaniko-ci-${SHORT_SHA} \
+          kubectl run kaniko-ci-${SHORT_SHA}-${{ gitea.run_id }} \
             --restart=Never \
             --rm -i \
             --namespace=gitea-runner \
