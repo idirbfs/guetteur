@@ -1,0 +1,23 @@
+# Application ArgoCD de l'ordonnanceur — versionnée dans Git
+# L'API Gitea webhook pousse chaque commit ; ce manifest est la référence
+# (appliqué une puis géré par Argo ; toute divergence se resynchronise seule).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: app0000
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://gitea.homelab.local/spring-boot/APP0000.git
+    path: k8s
+    targetRevision: HEAD
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: app0000
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

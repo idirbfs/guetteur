@@ -39,7 +39,9 @@ jobs:
                     \"--context=git://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.homelab.local/${REPO}.git\",
                     \"--dockerfile=Dockerfile\",
                     \"--destination=${IMAGE}\",
-                    \"--skip-tls-verify\"
+                    \"--skip-tls-verify\",
+                    \"--cache=true\",
+                    \"--cache-repo=registry.homelab.local/kaniko-cache/${REPO}\"
                   ],
                   \"env\": [{
                     \"name\": \"SSL_CERT_FILE\",
