@@ -42,7 +42,7 @@ class ChainDefinitionApiTest {
     @Test
     @Order(1)
     void createApplication() throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/applications")
+        MvcResult result = mockMvc.perform(post("/api/v1/applications")
                         .contentType("application/json")
                         .content("{\"code\":\"FIN\",\"name\":\"Finance\",\"description\":\"Batch comptable\"}"))
                 .andExpect(status().isOk())
@@ -54,7 +54,7 @@ class ChainDefinitionApiTest {
     @Test
     @Order(2)
     void createJobs() throws Exception {
-        MvcResult a = mockMvc.perform(post("/api/jobs")
+        MvcResult a = mockMvc.perform(post("/api/v1/jobs")
                         .contentType("application/json")
                         .content(json(Map.of("applicationId", applicationId, "name", "import-comptes",
                                 "type", "SHELL", "taskPayload", "echo import",
@@ -64,7 +64,7 @@ class ChainDefinitionApiTest {
                 .andReturn();
         jobAId = extractId(a);
 
-        MvcResult b = mockMvc.perform(post("/api/jobs")
+        MvcResult b = mockMvc.perform(post("/api/v1/jobs")
                         .contentType("application/json")
                         .content(json(Map.of("applicationId", applicationId, "name", "calcul-balances",
                                 "type", "K8S_JOB", "taskPayload", "{\"args\":[\"/bin/sh\"]}"))))
@@ -73,7 +73,7 @@ class ChainDefinitionApiTest {
         jobBId = extractId(b);
 
         // ko : application inconnue
-        mockMvc.perform(post("/api/jobs")
+        mockMvc.perform(post("/api/v1/jobs")
                         .contentType("application/json")
                         .content(json(Map.of("applicationId", 99999, "name", "orphelin", "type", "HTTP"))))
                 .andExpect(status().isNotFound());
@@ -82,50 +82,50 @@ class ChainDefinitionApiTest {
     @Test
     @Order(3)
     void createChainWithStepsAndDependency() throws Exception {
-        MvcResult c = mockMvc.perform(post("/api/chains")
+        MvcResult c = mockMvc.perform(post("/api/v1/chains")
                         .contentType("application/json")
                         .content(json(Map.of("applicationId", applicationId, "name", "nuit-comptable"))))
                 .andExpect(status().isOk())
                 .andReturn();
         chainId = extractId(c);
 
-        MvcResult s1 = mockMvc.perform(post("/api/chains/" + chainId + "/steps")
+        MvcResult s1 = mockMvc.perform(post("/api/v1/chains/" + chainId + "/steps")
                         .contentType("application/json")
                         .content(json(Map.of("jobId", jobAId, "name", "etape-import", "orderHint", 1))))
                 .andExpect(status().isOk())
                 .andReturn();
         stepAId = extractId(s1);
 
-        MvcResult s2 = mockMvc.perform(post("/api/chains/" + chainId + "/steps")
+        MvcResult s2 = mockMvc.perform(post("/api/v1/chains/" + chainId + "/steps")
                         .contentType("application/json")
                         .content(json(Map.of("jobId", jobBId, "name", "etape-balances", "orderHint", 2))))
                 .andExpect(status().isOk())
                 .andReturn();
         stepBId = extractId(s2);
 
-        mockMvc.perform(post("/api/chains/" + chainId + "/dependencies")
+        mockMvc.perform(post("/api/v1/chains/" + chainId + "/dependencies")
                         .contentType("application/json")
                         .content(json(Map.of("stepId", stepBId, "dependsOnStepId", stepAId, "condition", "ON_SUCCESS"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.condition").value("ON_SUCCESS"));
 
         // ko : auto-dépendance
-        mockMvc.perform(post("/api/chains/" + chainId + "/dependencies")
+        mockMvc.perform(post("/api/v1/chains/" + chainId + "/dependencies")
                         .contentType("application/json")
                         .content(json(Map.of("stepId", stepAId, "dependsOnStepId", stepAId))))
                 .andExpect(status().isBadRequest());
 
         // ko : étape d'une autre chaîne
-        mockMvc.perform(post("/api/chains/" + chainId + "/dependencies")
+        mockMvc.perform(post("/api/v1/chains/" + chainId + "/dependencies")
                         .contentType("application/json")
                         .content(json(Map.of("stepId", stepBId, "dependsOnStepId", 99999))))
                 .andExpect(status().isNotFound());
 
-        mockMvc.perform(get("/api/chains/" + chainId + "/steps"))
+        mockMvc.perform(get("/api/v1/chains/" + chainId + "/steps"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2));
 
-        mockMvc.perform(get("/api/chains/" + chainId + "/dependencies"))
+        mockMvc.perform(get("/api/v1/chains/" + chainId + "/dependencies"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1));
     }
@@ -133,14 +133,14 @@ class ChainDefinitionApiTest {
     @Test
     @Order(4)
     void createCalendarWithDays() throws Exception {
-        MvcResult c = mockMvc.perform(post("/api/calendars")
+        MvcResult c = mockMvc.perform(post("/api/v1/calendars")
                         .contentType("application/json")
                         .content(json(Map.of("applicationId", applicationId, "name", "jours-ouvres", "kind", "STANDARD"))))
                 .andExpect(status().isOk())
                 .andReturn();
         calendarId = extractId(c);
 
-        mockMvc.perform(put("/api/calendars/" + calendarId + "/days?year=2026")
+        mockMvc.perform(put("/api/v1/calendars/" + calendarId + "/days?year=2026")
                         .contentType("application/json")
                         .content(json(List.of(
                                 Map.of("dayDate", "2026-01-01", "status", "CLOSED", "label", "Jour de l'an"),
@@ -149,7 +149,7 @@ class ChainDefinitionApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(3));
 
-        mockMvc.perform(get("/api/calendars/" + calendarId + "/days?year=2026"))
+        mockMvc.perform(get("/api/v1/calendars/" + calendarId + "/days?year=2026"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(3));
     }
@@ -158,7 +158,7 @@ class ChainDefinitionApiTest {
     @Order(5)
     void createTriggers() throws Exception {
         // CRON avec calendrier et J-1
-        mockMvc.perform(post("/api/triggers")
+        mockMvc.perform(post("/api/v1/triggers")
                         .contentType("application/json")
                         .content(json(Map.of("targetId", chainId, "scheduleType", "CRON",
                                 "cronExpression", "0 0 2 * * *", "calendarId", calendarId,
@@ -168,19 +168,19 @@ class ChainDefinitionApiTest {
                 .andExpect(jsonPath("$.productionDateOffset").value(-1));
 
         // ko : CRON sans expression
-        mockMvc.perform(post("/api/triggers")
+        mockMvc.perform(post("/api/v1/triggers")
                         .contentType("application/json")
                         .content(json(Map.of("targetId", chainId, "scheduleType", "CRON"))))
                 .andExpect(status().isBadRequest());
 
         // ko : CYCLIC sans cycleSeconds
-        mockMvc.perform(post("/api/triggers")
+        mockMvc.perform(post("/api/v1/triggers")
                         .contentType("application/json")
                         .content(json(Map.of("targetId", chainId, "scheduleType", "CYCLIC"))))
                 .andExpect(status().isBadRequest());
 
         // CYCLIC avec fenêtre
-        mockMvc.perform(post("/api/triggers")
+        mockMvc.perform(post("/api/v1/triggers")
                         .contentType("application/json")
                         .content(json(Map.of("targetId", chainId, "scheduleType", "CYCLIC", "cycleSeconds", 900,
                                 "windowStartTime", "06:00:00", "windowEndTime", "20:00:00"))))
@@ -191,7 +191,7 @@ class ChainDefinitionApiTest {
     @Test
     @Order(6)
     void monitoringEndpointsAreEmpty() throws Exception {
-        mockMvc.perform(get("/api/productions?date=2026-01-02"))
+        mockMvc.perform(get("/api/v1/productions?date=2026-01-02"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isEmpty());
     }

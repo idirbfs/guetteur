@@ -9,17 +9,22 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/planning")
+@RequestMapping("/api/v1/planning")
 public class PlanningController {
 
     private final PlanningService planningService;
+    private final AppAuth auth;
 
-    public PlanningController(PlanningService planningService) {
+    public PlanningController(PlanningService planningService, AppAuth auth) {
         this.planningService = planningService;
+        this.auth = auth;
     }
 
     @GetMapping
     public List<PlanningService.ChainPlan> planning(@RequestParam(defaultValue = "14") int days) {
-        return planningService.plan(days);
+        boolean openAll = auth.allowedAppsCodes().contains("*");
+        return planningService.plan(days).stream()
+                .filter(p -> openAll || auth.canAccessApplication(p.applicationCode()))
+                .toList();
     }
 }

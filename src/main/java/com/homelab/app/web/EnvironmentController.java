@@ -9,16 +9,18 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/environments")
+@RequestMapping("/api/v1/environments")
 public class EnvironmentController {
 
     public record EnvironmentRequest(@NotBlank String code, String description) {
     }
 
     private final EnvironmentRepository repository;
+    private final AppAuth auth;
 
-    public EnvironmentController(EnvironmentRepository repository) {
+    public EnvironmentController(EnvironmentRepository repository, AppAuth auth) {
         this.repository = repository;
+        this.auth = auth;
     }
 
     @GetMapping
@@ -34,6 +36,7 @@ public class EnvironmentController {
 
     @PostMapping
     public Environment create(@Valid @RequestBody EnvironmentRequest req) {
+        auth.assertAdmin();
         Environment env = new Environment();
         env.setCode(req.code());
         env.setDescription(req.description());
@@ -42,6 +45,7 @@ public class EnvironmentController {
 
     @PutMapping("/{id}")
     public Environment update(@PathVariable Long id, @Valid @RequestBody EnvironmentRequest req) {
+        auth.assertAdmin();
         Environment env = get(id);
         env.setCode(req.code());
         env.setDescription(req.description());
@@ -50,6 +54,7 @@ public class EnvironmentController {
 
     @DeleteMapping("/{id}")
     public void delete(@PathVariable Long id) {
+        auth.assertAdmin();
         repository.deleteById(id);
     }
 }

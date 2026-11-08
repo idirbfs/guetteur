@@ -13,29 +13,37 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.LocalDate;
 import java.util.List;
 
-/** Consultation seule pour l'instant : la création est réservée au moteur (jalon 2). */
+/** Consultation seule pour l'instant : la création est réservée au moteur (dashboard). */
 @RestController
-@RequestMapping("/api")
+@RequestMapping("/api/v1")
 public class MonitoringController {
 
     private final ProductionRepository productionRepository;
     private final RunRepository runRepository;
+    private final AppAuth auth;
 
-    public MonitoringController(ProductionRepository productionRepository, RunRepository runRepository) {
+    public MonitoringController(ProductionRepository productionRepository, RunRepository runRepository, AppAuth auth) {
         this.productionRepository = productionRepository;
         this.runRepository = runRepository;
+        this.auth = auth;
     }
 
     @GetMapping("/productions")
     public List<Production> productions(@RequestParam(required = false) LocalDate date,
                                         @RequestParam(required = false) Long chainId) {
-        if (date != null) {
-            return productionRepository.findByDateProductionOrderByChainAsc(date);
+        return filterAllowed(productionRepository.findAll().stream()
+                .filter(p -> date == null || date.equals(p.getDateProduction()))
+                .filter(p -> chainId == null || chainId.equals(p.getChain().getId()))
+                .toList());
+    }
+
+    private List<Production> filterAllowed(List<Production> list) {
+        if (auth.allowedAppsCodes().contains("*")) {
+            return list;
         }
-        if (chainId != null) {
-            return productionRepository.findByChainIdOrderByDateProductionDesc(chainId);
-        }
-        return productionRepository.findAll();
+        return list.stream()
+                .filter(p -> auth.canAccessApplication(p.getChain().getApplication().getCode()))
+                .toList();
     }
 
     @GetMapping("/productions/{id}/runs")

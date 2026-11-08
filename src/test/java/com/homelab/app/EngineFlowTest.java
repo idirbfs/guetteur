@@ -57,47 +57,47 @@ class EngineFlowTest {
     @Test
     @Order(1)
     void setupDefinitions() throws Exception {
-        Long appId = extractId(mockMvc.perform(post("/api/applications")
+        Long appId = extractId(mockMvc.perform(post("/api/v1/applications")
                         .contentType("application/json")
                         .content("{\"code\":\"TEST-ENGINE\",\"name\":\"Moteur\"}"))
                 .andExpect(status().isOk()).andReturn());
 
-        koJobId = extractId(mockMvc.perform(post("/api/jobs")
+        koJobId = extractId(mockMvc.perform(post("/api/v1/jobs")
                         .contentType("application/json")
                         .content(json(Map.of("applicationId", appId, "name", "echo-ko",
                                 "type", "SHELL", "taskPayload", "echo plante; exit 1",
                                 "retryCount", 1, "retryDelaySeconds", 1))))
                 .andExpect(status().isOk()).andReturn());
 
-        okJobId = extractId(mockMvc.perform(post("/api/jobs")
+        okJobId = extractId(mockMvc.perform(post("/api/v1/jobs")
                         .contentType("application/json")
                         .content(json(Map.of("applicationId", appId, "name", "echo-ok",
                                 "type", "SHELL", "taskPayload", "echo tout-va-bien"))))
                 .andExpect(status().isOk()).andReturn());
 
-        chainId = extractId(mockMvc.perform(post("/api/chains")
+        chainId = extractId(mockMvc.perform(post("/api/v1/chains")
                         .contentType("application/json")
                         .content(json(Map.of("applicationId", appId, "name", "chaine-moteur"))))
                 .andExpect(status().isOk()).andReturn());
 
-        step1Id = extractId(mockMvc.perform(post("/api/chains/" + chainId + "/steps")
+        step1Id = extractId(mockMvc.perform(post("/api/v1/chains/" + chainId + "/steps")
                         .contentType("application/json")
                         .content(json(Map.of("jobId", koJobId, "name", "etape-1", "orderHint", 1))))
                 .andExpect(status().isOk()).andReturn());
 
-        step2Id = extractId(mockMvc.perform(post("/api/chains/" + chainId + "/steps")
+        step2Id = extractId(mockMvc.perform(post("/api/v1/chains/" + chainId + "/steps")
                         .contentType("application/json")
                         .content(json(Map.of("jobId", okJobId, "name", "etape-2", "orderHint", 2))))
                 .andExpect(status().isOk()).andReturn());
 
         // etape-2 ne s'exécute que si etape-1 est OK
-        mockMvc.perform(post("/api/chains/" + chainId + "/dependencies")
+        mockMvc.perform(post("/api/v1/chains/" + chainId + "/dependencies")
                         .contentType("application/json")
                         .content(json(Map.of("stepId", step2Id, "dependsOnStepId", step1Id, "condition", "ON_SUCCESS"))))
                 .andExpect(status().isOk());
 
         // Déclencheur manuel (le test pilote le moteur lui-même)
-        triggerId = extractId(mockMvc.perform(post("/api/triggers")
+        triggerId = extractId(mockMvc.perform(post("/api/v1/triggers")
                         .contentType("application/json")
                         .content(json(Map.of("targetId", chainId, "scheduleType", "MANUAL",
                                 "productionDateOffset", -1))))
@@ -107,7 +107,7 @@ class EngineFlowTest {
     @Test
     @Order(2)
     void runFullCycle() throws Exception {
-        MvcResult fire = mockMvc.perform(post("/api/triggers/" + triggerId + "/fire"))
+        MvcResult fire = mockMvc.perform(post("/api/v1/triggers/" + triggerId + "/fire"))
                 .andExpect(status().isOk())
                 .andReturn();
         Long productionId = extractId(fire);

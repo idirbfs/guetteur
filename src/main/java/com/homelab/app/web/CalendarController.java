@@ -10,9 +10,10 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @RestController
-@RequestMapping("/api/calendars")
+@RequestMapping("/api/v1/calendars")
 public class CalendarController {
 
     public record CalendarRequest(@NotNull Long applicationId, @NotBlank String name, CalendarKind kind,
@@ -25,34 +26,41 @@ public class CalendarController {
     private final CalendarRepository calendarRepository;
     private final CalendarDayRepository dayRepository;
     private final ApplicationRepository applicationRepository;
+    private final AppAuth auth;
 
     public CalendarController(CalendarRepository calendarRepository, CalendarDayRepository dayRepository,
-                              ApplicationRepository applicationRepository) {
+                              ApplicationRepository applicationRepository, AppAuth auth) {
         this.calendarRepository = calendarRepository;
         this.dayRepository = dayRepository;
         this.applicationRepository = applicationRepository;
+        this.auth = auth;
     }
 
     // ---- Calendriers ----
 
     @GetMapping
     public List<Calendar> list(@RequestParam(required = false) Long applicationId) {
-        if (applicationId != null) {
-            return calendarRepository.findByApplicationIdOrderByName(applicationId);
-        }
-        return calendarRepository.findAll();
+        var stream = applicationId != null
+                ? calendarRepository.findByApplicationIdOrderByName(applicationId).stream()
+                : calendarRepository.findAll().stream();
+        return stream.filter(c -> auth.canAccessApplication(c.getApplication().getCode()))
+                .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
     public Calendar get(@PathVariable Long id) {
-        return find(id);
+        Calendar calendar = find(id);
+        auth.assertRead(calendar.getApplication());
+        return calendar;
     }
 
     @PostMapping
     public Calendar create(@Valid @RequestBody CalendarRequest req) {
+        Application app = applicationRepository.findById(req.applicationId())
+                .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
+        auth.assertOperate(app);
         Calendar calendar = new Calendar();
-        calendar.setApplication(applicationRepository.findById(req.applicationId())
-                .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId())));
+        calendar.setApplication(app);
         calendar.setName(req.name());
         calendar.setKind(req.kind() != null ? req.kind() : CalendarKind.STANDARD);
         applyBase(calendar, req);
@@ -63,6 +71,7 @@ public class CalendarController {
     @PutMapping("/{id}")
     public Calendar update(@PathVariable Long id, @Valid @RequestBody CalendarRequest req) {
         Calendar calendar = find(id);
+        auth.assertOperate(calendar.getApplication());
         calendar.setName(req.name());
         if (req.kind() != null) {
             calendar.setKind(req.kind());
@@ -75,6 +84,7 @@ public class CalendarController {
     @DeleteMapping("/{id}")
     @Transactional
     public void delete(@PathVariable Long id) {
+        auth.assertOperate(find(id).getApplication());
         dayRepository.deleteAll(dayRepository.findByCalendarIdAndDayDateBetweenOrderByDayDateAsc(id, LocalDate.MIN, LocalDate.MAX));
         calendarRepository.deleteById(id);
     }

@@ -10,17 +10,20 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/audit")
+@RequestMapping("/api/v1/audit")
 public class AuditController {
 
     private final AuditLogRepository repository;
+    private final AppAuth auth;
 
-    public AuditController(AuditLogRepository repository) {
+    public AuditController(AuditLogRepository repository, AppAuth auth) {
         this.repository = repository;
+        this.auth = auth;
     }
 
     @GetMapping
     public List<AuditLog> list(@RequestParam(defaultValue = "100") int limit) {
+        auth.assertOperator();
         List<AuditLog> logs = repository.findAll();
         // tri desc par ts, limité
         return logs.stream()

@@ -7,6 +7,7 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.scheduler.Engine;
 import com.homelab.app.repository.CalendarRepository;
+import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobTriggerRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -18,7 +19,7 @@ import java.time.LocalTime;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/triggers")
+@RequestMapping("/api/v1/triggers")
 public class TriggerController {
 
     public record TriggerRequest(@NotNull Long targetId, Long calendarId, @Min(-365) @Max(0) Integer productionDateOffset,
@@ -30,11 +31,16 @@ public class TriggerController {
     private final JobTriggerRepository repository;
     private final CalendarRepository calendarRepository;
     private final Engine engine;
+    private final AppAuth auth;
+    private final ChainRepository chainRepository;
 
-    public TriggerController(JobTriggerRepository repository, CalendarRepository calendarRepository, Engine engine) {
+    public TriggerController(JobTriggerRepository repository, CalendarRepository calendarRepository,
+                             Engine engine, AppAuth auth, ChainRepository chainRepository) {
         this.repository = repository;
         this.calendarRepository = calendarRepository;
         this.engine = engine;
+        this.auth = auth;
+        this.chainRepository = chainRepository;
     }
 
     @GetMapping
@@ -52,6 +58,7 @@ public class TriggerController {
 
     @PostMapping
     public JobTrigger create(@Valid @RequestBody TriggerRequest req) {
+        assertOperateTarget(req.targetId());
         JobTrigger trigger = new JobTrigger();
         apply(trigger, req);
         return repository.save(trigger);
@@ -60,12 +67,14 @@ public class TriggerController {
     @PutMapping("/{id}")
     public JobTrigger update(@PathVariable Long id, @Valid @RequestBody TriggerRequest req) {
         JobTrigger trigger = find(id);
+        assertOperateTarget(req.targetId());
         apply(trigger, req);
         return repository.save(trigger);
     }
 
     @DeleteMapping("/{id}")
     public void delete(@PathVariable Long id) {
+        assertOperateTarget(find(id).getTargetId());
         repository.deleteById(id);
     }
 
@@ -118,5 +127,12 @@ public class TriggerController {
     private JobTrigger find(Long id) {
         return repository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Déclencheur introuvable : " + id));
+    }
+
+    /** L'application d'une cible CHAIN est déduite de la chaîne ; lecture filtrée/faible tolérés. */
+    private void assertOperateTarget(Long chainId) {
+        chainRepository.findById(chainId).ifPresentOrElse(
+                chain -> auth.assertOperate(chain.getApplication()),
+                () -> { throw new ResourceNotFoundException("Chaîne introuvable : " + chainId); });
     }
 }

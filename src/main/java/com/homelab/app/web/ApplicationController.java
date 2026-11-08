@@ -9,21 +9,26 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/applications")
+@RequestMapping("/api/v1/applications")
 public class ApplicationController {
 
     public record ApplicationRequest(@NotBlank String code, @NotBlank String name, String description) {
     }
 
     private final ApplicationRepository repository;
+    private final AppAuth auth;
 
-    public ApplicationController(ApplicationRepository repository) {
+    public ApplicationController(ApplicationRepository repository, AppAuth auth) {
         this.repository = repository;
+        this.auth = auth;
     }
 
     @GetMapping
     public List<Application> list() {
-        return repository.findAll();
+        var allowed = auth.allowedAppsCodes();
+        return repository.findAll().stream()
+                .filter(a -> allowed.contains("*") || allowed.contains(a.getCode()))
+                .toList();
     }
 
     @GetMapping("/{id}")
@@ -34,6 +39,7 @@ public class ApplicationController {
 
     @PostMapping
     public Application create(@Valid @RequestBody ApplicationRequest req) {
+        auth.assertAdmin();
         Application app = new Application();
         app.setCode(req.code());
         app.setName(req.name());
@@ -43,6 +49,7 @@ public class ApplicationController {
 
     @PutMapping("/{id}")
     public Application update(@PathVariable Long id, @Valid @RequestBody ApplicationRequest req) {
+        auth.assertAdmin();
         Application app = get(id);
         app.setCode(req.code());
         app.setName(req.name());
@@ -52,6 +59,7 @@ public class ApplicationController {
 
     @DeleteMapping("/{id}")
     public void delete(@PathVariable Long id) {
+        auth.assertAdmin();
         repository.deleteById(id);
     }
 }

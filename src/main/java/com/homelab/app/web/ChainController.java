@@ -9,9 +9,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
 @RestController
-@RequestMapping("/api/chains")
+@RequestMapping("/api/v1/chains")
 public class ChainController {
 
     public record ChainRequest(@NotNull Long applicationId, @NotBlank String name, String description) {
@@ -28,15 +29,17 @@ public class ChainController {
     private final ChainDependencyRepository dependencyRepository;
     private final JobRepository jobRepository;
     private final ApplicationRepository applicationRepository;
+    private final AppAuth auth;
 
     public ChainController(ChainRepository chainRepository, ChainStepRepository stepRepository,
                            ChainDependencyRepository dependencyRepository, JobRepository jobRepository,
-                           ApplicationRepository applicationRepository) {
+                           ApplicationRepository applicationRepository, AppAuth auth) {
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.dependencyRepository = dependencyRepository;
         this.jobRepository = jobRepository;
         this.applicationRepository = applicationRepository;
+        this.auth = auth;
     }
 
     // ---- Chaînes ----
@@ -44,21 +47,30 @@ public class ChainController {
     @GetMapping
     public List<Chain> list(@RequestParam(required = false) Long applicationId) {
         if (applicationId != null) {
-            return chainRepository.findByApplicationIdOrderByName(applicationId);
+            Application app = applicationRepository.findById(applicationId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + applicationId));
+            auth.assertRead(app);
+            return chainRepository.findByApplicationIdOrderByName(app.getId());
         }
-        return chainRepository.findAll();
+        return chainRepository.findAll().stream()
+                .filter(c -> auth.canAccessApplication(c.getApplication().getCode()))
+                .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
     public Chain get(@PathVariable Long id) {
-        return findChain(id);
+        Chain chain = findChain(id);
+        auth.assertRead(chain.getApplication());
+        return chain;
     }
 
     @PostMapping
     public Chain create(@Valid @RequestBody ChainRequest req) {
+        Application app = applicationRepository.findById(req.applicationId())
+                .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
+        auth.assertOperate(app);
         Chain chain = new Chain();
-        chain.setApplication(applicationRepository.findById(req.applicationId())
-                .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId())));
+        chain.setApplication(app);
         chain.setName(req.name());
         chain.setDescription(req.description());
         return chainRepository.save(chain);
@@ -67,6 +79,7 @@ public class ChainController {
     @PutMapping("/{id}")
     public Chain update(@PathVariable Long id, @Valid @RequestBody ChainRequest req) {
         Chain chain = findChain(id);
+        auth.assertOperate(chain.getApplication());
         if (!chain.getApplication().getId().equals(req.applicationId())) {
             chain.setApplication(applicationRepository.findById(req.applicationId())
                     .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId())));
@@ -79,6 +92,7 @@ public class ChainController {
     @DeleteMapping("/{id}")
     @Transactional
     public void delete(@PathVariable Long id) {
+        auth.assertOperate(findChain(id).getApplication());
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id));
         stepRepository.deleteAll(stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id));
         chainRepository.deleteById(id);

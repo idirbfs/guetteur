@@ -5,6 +5,7 @@ import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.JobRepository;
+import java.util.stream.Collectors;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -14,7 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/jobs")
+@RequestMapping("/api/v1/jobs")
 public class JobController {
 
     public record JobRequest(@NotNull Long applicationId, @NotBlank String name, String description,
@@ -25,18 +26,23 @@ public class JobController {
 
     private final JobRepository jobRepository;
     private final ApplicationRepository applicationRepository;
+    private final AppAuth auth;
 
-    public JobController(JobRepository jobRepository, ApplicationRepository applicationRepository) {
+    public JobController(JobRepository jobRepository, ApplicationRepository applicationRepository, AppAuth auth) {
         this.jobRepository = jobRepository;
         this.applicationRepository = applicationRepository;
+        this.auth = auth;
     }
 
     @GetMapping
     public List<Job> list(@RequestParam(required = false) Long applicationId) {
         if (applicationId != null) {
-            return jobRepository.findByApplicationIdOrderByName(applicationId);
+            Application app = lookupApplicationForRead(applicationId);
+            return jobRepository.findByApplicationIdOrderByName(app.getId());
         }
-        return jobRepository.findAll();
+        return jobRepository.findAll().stream()
+                .filter(j -> auth.canAccessApplication(j.getApplication().getCode()))
+                .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
@@ -46,8 +52,10 @@ public class JobController {
 
     @PostMapping
     public Job create(@Valid @RequestBody JobRequest req) {
+        Application app = lookupApplication(req.applicationId());
+        auth.assertOperate(app);
         Job job = new Job();
-        job.setApplication(lookupApplication(req.applicationId()));
+        job.setApplication(app);
         apply(job, req);
         return jobRepository.save(job);
     }
@@ -55,6 +63,7 @@ public class JobController {
     @PutMapping("/{id}")
     public Job update(@PathVariable Long id, @Valid @RequestBody JobRequest req) {
         Job job = find(id);
+        auth.assertOperate(job.getApplication());
         if (!job.getApplication().getId().equals(req.applicationId())) {
             job.setApplication(lookupApplication(req.applicationId()));
         }
@@ -64,6 +73,8 @@ public class JobController {
 
     @DeleteMapping("/{id}")
     public void delete(@PathVariable Long id) {
+        Job job = find(id);
+        auth.assertOperate(job.getApplication());
         jobRepository.deleteById(id);
     }
 
@@ -94,5 +105,11 @@ public class JobController {
     private Application lookupApplication(Long applicationId) {
         return applicationRepository.findById(applicationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + applicationId));
+    }
+
+    private Application lookupApplicationForRead(Long applicationId) {
+        Application app = lookupApplication(applicationId);
+        auth.assertRead(app);
+        return app;
     }
 }
