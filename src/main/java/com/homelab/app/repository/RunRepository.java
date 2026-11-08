@@ -76,6 +76,11 @@ public interface RunRepository extends JpaRepository<Run, Long> {
                               @Param("skipped") RunStatus skipped,
                               @Param("waiting") RunStatus waiting);
 
+    /** Marque un run comme forcé OK par un opérateur (requête ciblée ; jamais remis à zéro). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE run SET forced = TRUE WHERE id = :id", nativeQuery = true)
+    int markForced(@Param("id") Long id);
+
     /** Renseigne la date de fin d'un run qui n'en a pas (requête ciblée). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.endedAt = :endedAt where r.id = :id and r.endedAt is null")
@@ -87,11 +92,12 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     /**
      * Bornes des derniers runs DONE_OK du job, les plus récents d'abord (date de fin, puis id).
-     * Seuls les runs avec début et fin et une durée strictement positive sont retenus ; le filtre est
-     * dans la requête pour que la limite de la page porte sur des échantillons valides.
+     * Seuls les runs avec début et fin et une durée strictement positive sont retenus, et pas les runs
+     * forcés OK (leur durée est celle d'un échec) ; le filtre est dans la requête pour que la limite de
+     * la page porte sur des échantillons valides.
      */
     @Query("select new com.homelab.app.repository.RunRepository$Bornes(r.startedAt, r.endedAt) from Run r" +
-           " where r.job.id = :jobId and r.status = com.homelab.app.domain.RunStatus.DONE_OK" +
+           " where r.job.id = :jobId and r.status = com.homelab.app.domain.RunStatus.DONE_OK and r.forced = false" +
            " and r.startedAt is not null and r.endedAt is not null and r.endedAt > r.startedAt" +
            " order by r.endedAt desc, r.id desc")
     List<Bornes> findRecentBornes(@Param("jobId") Long jobId, Pageable page);

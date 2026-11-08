@@ -115,6 +115,12 @@ class ForceOkTest extends AbstractPostgresTest {
         assertThat(runRepository.findById(runB2.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.DONE_KO);
         assertThat(runRepository.findById(runC.getId()).orElseThrow().getStatus())
                 .as("B2 est toujours en échec : C reste sauté").isEqualTo(RunStatus.SKIPPED);
+
+        // la reprise remet B2 et C en jeu mais ne touche pas au marquage « forcé » de B1 (historique)
+        operatorService.resumeProduction(f.production.getId(), "alice");
+        Run forceB1 = runRepository.findById(runB1.getId()).orElseThrow();
+        assertThat(forceB1.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(forceB1.isForced()).isTrue();
     }
 
     @Test
@@ -229,6 +235,7 @@ class ForceOkTest extends AbstractPostgresTest {
 
         Run apres = runRepository.findById(runB.getId()).orElseThrow();
         assertThat(apres.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(apres.isForced()).as("le run est marqué forcé").isTrue();
         assertThat(apres.getDetails()).contains("ABORTED par opérateur").contains("forcé par bob");
         assertThat(auditRepository.findAll()).anySatisfy(log -> {
             assertThat(log.getAction()).isEqualTo("FORCE_OK_RUN");

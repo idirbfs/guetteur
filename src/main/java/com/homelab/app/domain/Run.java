@@ -64,6 +64,13 @@ public class Run {
     @Column(name = "overrun_alerted", nullable = false, insertable = false, updatable = false)
     private boolean overrunAlerted;
 
+    /**
+     * Run forcé OK par un opérateur (historique, conservé par les reprises). Écrit uniquement par
+     * {@code RunRepository.markForced} ; exclu des échantillons de la durée prévue.
+     */
+    @Column(name = "forced", nullable = false, insertable = false, updatable = false)
+    private boolean forced;
+
     public Run() {
     }
 
@@ -169,5 +176,9 @@ public class Run {
 
     public boolean isOverrunAlerted() {
         return overrunAlerted;
+    }
+
+    public boolean isForced() {
+        return forced;
     }
 }

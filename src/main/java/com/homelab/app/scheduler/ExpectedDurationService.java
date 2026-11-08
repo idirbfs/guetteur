@@ -12,8 +12,8 @@ import java.util.Optional;
  * (les plus récents d'abord, selon la date de fin). Absente tant qu'il y a moins de
  * {@value #MIN_ECHANTILLONS} échantillons exploitables.
  * <p>
- * Les runs sans date de début ou de fin, et ceux dont la durée est nulle ou négative (horloge
- * reculée), ne sont pas des échantillons : ils sont écartés par la requête, avant la limite des 10.
+ * Les runs forcés OK par un opérateur, ceux sans date de début ou de fin, et ceux dont la durée est
+ * nulle ou négative (horloge reculée), ne sont pas des échantillons : ils sont écartés par la requête, avant la limite des 10.
  * La moyenne est arrondie à la seconde la plus proche (demi vers le haut).
  */
 @Service

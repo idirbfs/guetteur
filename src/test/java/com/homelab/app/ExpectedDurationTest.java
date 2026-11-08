@@ -41,6 +41,7 @@ class ExpectedDurationTest {
     private static final Instant BASE = Instant.parse("2026-01-01T00:00:00Z");
 
     @Autowired ExpectedDurationService service;
+    @Autowired com.homelab.app.scheduler.OperatorService operatorService;
     @Autowired com.homelab.app.scheduler.run.RunStateService runState;
     @Autowired MockMvc mvc;
     @Autowired RunRepository runRepository;
@@ -198,6 +199,22 @@ class ExpectedDurationTest {
         }
         assertThat(service.stats(job.getId()).samples()).isEqualTo(3);
         assertThat(service.expectedSeconds(job.getId())).contains(0L);
+    }
+
+    @Test
+    void ignoreLesRunsForcesOk() {
+        // règle : un run forcé OK n'est pas un échantillon (sa durée est celle d'un échec, ex. un timeout)
+        Job job = nouveauJob();
+        for (int i = 0; i < 9; i++) {
+            ok(job, i, 60);
+        }
+        Run tueAuTimeout = run(job, RunStatus.DONE_KO, 9, 3_600_000L, true, true);
+        operatorService.forceOk(tueAuTimeout.getId(), "alice");
+        assertThat(runRepository.findById(tueAuTimeout.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.DONE_OK);
+
+        ExpectedDurationService.Stats stats = service.stats(job.getId());
+        assertThat(stats.expectedSeconds()).contains(60L);
+        assertThat(stats.samples()).isEqualTo(9);
     }
 
     @Test

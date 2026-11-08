@@ -253,6 +253,7 @@ public class OperatorService {
             throw new ConflictException("Forçage impossible : le run " + runId + " a changé d'état entre-temps");
         }
         runRepository.setEndedAtIfNull(runId, clock.now());
+        runRepository.markForced(runId);
         boolean rouverte = production.getStatus() == ProductionStatus.DONE_KO
                 || production.getStatus() == ProductionStatus.ABORTED;
         if (rouverte) {

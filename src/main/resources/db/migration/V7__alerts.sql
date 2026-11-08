@@ -12,5 +12,9 @@ CREATE TABLE alert_rule (
 -- Une alerte de dépassement au plus par run : drapeau posé par UPDATE conditionnel (sûr entre répliques).
 ALTER TABLE run ADD COLUMN overrun_alerted BOOLEAN NOT NULL DEFAULT FALSE;
 
--- La durée prévue (derniers DONE_OK d'un job) est recalculée à chaque tick pour les runs RUNNING.
-CREATE INDEX idx_run_job_status_ended ON run (job_id, status, ended_at);
+-- Run forcé OK par un opérateur (historique, jamais remis à zéro) : exclu du calcul de la durée prévue.
+ALTER TABLE run ADD COLUMN forced BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- La durée prévue (derniers DONE_OK d'un job) est recalculée à chaque tick pour les runs RUNNING :
+-- l'index couvre aussi le tri « ended_at desc, id desc limit 10 » (pas de tri de tous les DONE_OK).
+CREATE INDEX idx_run_job_status_ended ON run (job_id, status, ended_at, id);
