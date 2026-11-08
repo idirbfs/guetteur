@@ -41,4 +41,9 @@ public interface RunRepository extends JpaRepository<Run, Long> {
             @Param("target") RunStatus target,
             @Param("startedAt") Instant startedAt,
             @Param("endedAt") Instant endedAt);
+
+    /** Met à jour uniquement le détail d'un run (requête ciblée, sans écraser les autres colonnes). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.details = :details where r.id = :id")
+    int updateDetails(@Param("id") Long id, @Param("details") String details);
 }

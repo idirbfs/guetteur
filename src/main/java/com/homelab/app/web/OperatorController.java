@@ -70,6 +70,14 @@ public class OperatorController {
         return operatorService.abortRun(id, op(who));
     }
 
+    /** Force OK un run DONE_KO / ABORTED (409 sinon). */
+    @PostMapping("/runs/{id}/force-ok")
+    public Run forceOkRun(@PathVariable Long id,
+                          @RequestHeader(value = "X-Operator", required = false) String who) {
+        assertOperateRun(id);
+        return operatorService.forceOk(id, op(who));
+    }
+
     @PostMapping("/productions/{id}/rerun")
     public Production rerunProduction(@PathVariable Long id,
                                       @RequestHeader(value = "X-Operator", required = false) String who) {

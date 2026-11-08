@@ -224,6 +224,39 @@ public class OperatorService {
         return productionRepository.findById(productionId).orElseThrow();
     }
 
+    /**
+     * Force OK un run en échec (DONE_KO ou ABORTED) : il compte désormais comme DONE_OK pour
+     * l'évaluation des dépendances aval, y compris les conditions ON_FAILURE (qui ne seront donc pas jouées).
+     * Les transitions passent par le CAS (REQUIRES_NEW) : aucune modification n'est laissée en attente
+     * dans la transaction englobante, le détail est complété par une requête ciblée après le CAS.
+     *
+     * @throws ConflictException si le run n'est ni DONE_KO ni ABORTED (ou a changé d'état entre-temps)
+     */
+    @Transactional
+    public Run forceOk(Long runId, String who) {
+        Run run = findRun(runId);
+        RunStatus avant = run.getStatus();
+        if (avant != RunStatus.DONE_KO && avant != RunStatus.ABORTED) {
+            throw new ConflictException("Forçage impossible : seul un run DONE_KO ou ABORTED peut être forcé OK"
+                    + " (run " + runId + " au statut " + avant + ")");
+        }
+        // deux tentatives : le statut a pu passer de DONE_KO à ABORTED (ou l'inverse) entre la lecture et le CAS
+        boolean force = runState.casRun(runId, avant, RunStatus.DONE_OK)
+                || runState.casRun(runId, avant == RunStatus.DONE_KO ? RunStatus.ABORTED : RunStatus.DONE_KO,
+                        RunStatus.DONE_OK);
+        if (!force) {
+            throw new ConflictException("Forçage impossible : le run " + runId + " a changé d'état entre-temps");
+        }
+        Run fresh = findRun(runId);
+        String trace = "forcé par " + who + " le " + clock.now();
+        runRepository.updateDetails(runId,
+                (fresh.getDetails() == null || fresh.getDetails().isBlank() ? "" : fresh.getDetails() + " | ") + trace);
+        audit.record("FORCE_OK_RUN", "run " + runId, who, "statut précédent : " + avant);
+        log.info("Run {} forcé OK par {} (précédemment {})", runId, who, avant);
+        runScheduler.advanceAfterCommit();
+        return findRun(runId);
+    }
+
     /** Arrête tous les runs actifs de la production et clos cette dernière. */
     @Transactional
     public Production abortProduction(Long productionId, String who) {

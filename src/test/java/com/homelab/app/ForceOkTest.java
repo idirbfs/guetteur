@@ -1,0 +1,197 @@
+package com.homelab.app;
+
+import com.homelab.app.domain.Application;
+import com.homelab.app.domain.AuditLog;
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.ChainDependency;
+import com.homelab.app.domain.ChainStep;
+import com.homelab.app.domain.DependencyCondition;
+import com.homelab.app.domain.Job;
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.Production;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.Run;
+import com.homelab.app.domain.RunStatus;
+import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.repository.AuditLogRepository;
+import com.homelab.app.repository.ChainDependencyRepository;
+import com.homelab.app.repository.ChainRepository;
+import com.homelab.app.repository.ChainStepRepository;
+import com.homelab.app.repository.JobRepository;
+import com.homelab.app.repository.ProductionRepository;
+import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.OperatorService;
+import com.homelab.app.scheduler.run.RunScheduler;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/** Forcer OK un run en échec (spec §9 « Forcer OK »). */
+@AutoConfigureMockMvc
+class ForceOkTest extends AbstractPostgresTest {
+
+    @Autowired OperatorService operatorService;
+    @Autowired MockMvc mockMvc;
+    @Autowired RunScheduler runScheduler;
+    @Autowired RunRepository runRepository;
+    @Autowired JobRepository jobRepository;
+    @Autowired ApplicationRepository applicationRepository;
+    @Autowired ChainRepository chainRepository;
+    @Autowired ChainStepRepository stepRepository;
+    @Autowired ChainDependencyRepository dependencyRepository;
+    @Autowired ProductionRepository productionRepository;
+    @Autowired AuditLogRepository auditRepository;
+
+    @Test
+    void forceOkDebloqueLAval() throws Exception {
+        Fixture f = new Fixture("FORCE-AVAL", ProductionStatus.RUNNING);
+        ChainStep b = f.step("B", "exit 1");
+        ChainStep c = f.step("C", "sleep 5");
+        f.dep(c, b, DependencyCondition.ON_SUCCESS);
+        Run runB = f.run(b, RunStatus.DONE_KO, 1, 1);
+        Run runC = f.run(c, RunStatus.WAITING, 0, null);
+
+        mockMvc.perform(post("/api/v1/runs/{id}/force-ok", runB.getId()).header("X-Operator", "alice"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DONE_OK"));
+
+        assertThat(runRepository.findById(runB.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.DONE_OK);
+        runScheduler.advance();
+        assertThat(runRepository.findById(runC.getId()).orElseThrow().getStatus())
+                .as("l'aval ON_SUCCESS n'attend plus")
+                .isIn(RunStatus.PENDING, RunStatus.RUNNING);
+    }
+
+    @Test
+    void forceOkDebloqueUneDependanceOnFailure() {
+        // un run forcé compte comme DONE_OK : l'étape ON_FAILURE n'a plus lieu d'être jouée
+        Fixture f = new Fixture("FORCE-ONFAIL", ProductionStatus.RUNNING);
+        ChainStep b = f.step("B", "exit 1");
+        ChainStep x = f.step("X", "true");
+        f.dep(x, b, DependencyCondition.ON_FAILURE);
+        Run runB = f.run(b, RunStatus.DONE_KO, 1, 1);
+        Run runX = f.run(x, RunStatus.WAITING, 0, null);
+
+        operatorService.forceOk(runB.getId(), "alice");
+        runScheduler.advance();
+
+        assertThat(runRepository.findById(runX.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.SKIPPED);
+    }
+
+    @Test
+    void forceOkDetailTraceEtAudit() {
+        Fixture f = new Fixture("FORCE-AUDIT", ProductionStatus.RUNNING);
+        ChainStep b = f.step("B", "exit 1");
+        Run runB = f.run(b, RunStatus.ABORTED, 1, 1);
+        runB.setDetails("ABORTED par opérateur");
+        runRepository.save(runB);
+
+        operatorService.forceOk(runB.getId(), "bob");
+
+        Run apres = runRepository.findById(runB.getId()).orElseThrow();
+        assertThat(apres.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(apres.getDetails()).contains("ABORTED par opérateur").contains("forcé par bob");
+        assertThat(auditRepository.findAll()).anySatisfy(log -> {
+            assertThat(log.getAction()).isEqualTo("FORCE_OK_RUN");
+            assertThat(log.getTarget()).isEqualTo("run " + runB.getId());
+            assertThat(log.getWho()).isEqualTo("bob");
+        });
+    }
+
+    @Test
+    void forceOkRefuseSurRunReussi() throws Exception {
+        Fixture f = new Fixture("FORCE-REFUS", ProductionStatus.RUNNING);
+        ChainStep a = f.step("A", "true");
+        Run runA = f.run(a, RunStatus.DONE_OK, 1, 0);
+
+        mockMvc.perform(post("/api/runs/{id}/force-ok", runA.getId()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").isNotEmpty());
+
+        assertThat(runRepository.findById(runA.getId()).orElseThrow().getDetails()).isNull();
+        assertThat(auditRepository.findAll()).noneSatisfy(log ->
+                assertThat(log.getTarget()).isEqualTo("run " + runA.getId()));
+    }
+
+    /** Jeu de données : une application, une chaîne et sa production, des étapes SHELL. */
+    private class Fixture {
+        final Application app;
+        final Chain chain;
+        final Production production;
+        int ordre = 0;
+
+        Fixture(String code, ProductionStatus statut) {
+            Application a = new Application();
+            a.setCode(code);
+            a.setName(code);
+            app = applicationRepository.save(a);
+            Chain c = new Chain();
+            c.setApplication(app);
+            c.setName("chaine-" + code);
+            chain = chainRepository.save(c);
+            Production p = new Production();
+            p.setChain(chain);
+            p.setDateProduction(LocalDate.now());
+            p.setStatus(statut);
+            p.setStartedAt(Instant.now().minusSeconds(600));
+            if (statut == ProductionStatus.DONE_KO || statut == ProductionStatus.DONE_OK) {
+                p.setEndedAt(Instant.now().minusSeconds(60));
+            }
+            production = productionRepository.save(p);
+        }
+
+        ChainStep step(String nom, String commande) {
+            Job job = new Job();
+            job.setApplication(app);
+            job.setName(chain.getName() + "-" + nom);
+            job.setType(JobType.SHELL);
+            job.setTaskPayload(commande);
+            job = jobRepository.save(job);
+            ChainStep s = new ChainStep();
+            s.setChain(chain);
+            s.setJob(job);
+            s.setName(nom);
+            s.setOrderHint(ordre++);
+            return stepRepository.save(s);
+        }
+
+        void dep(ChainStep step, ChainStep prerequis, DependencyCondition condition) {
+            ChainDependency d = new ChainDependency();
+            d.setStep(step);
+            d.setDependsOnStep(prerequis);
+            d.setCondition(condition);
+            dependencyRepository.save(d);
+        }
+
+        Run run(ChainStep step, RunStatus statut, int tentative, Integer exitCode) {
+            Run r = new Run();
+            r.setProduction(production);
+            r.setChainStep(step);
+            r.setJob(step.getJob());
+            r.setStatus(statut);
+            r.setAttempt(tentative);
+            r.setExitCode(exitCode);
+            r.setScheduledAt(Instant.now().minusSeconds(600));
+            if (statut != RunStatus.WAITING && statut != RunStatus.PENDING) {
+                r.setStartedAt(Instant.now().minusSeconds(300));
+            }
+            if (statut == RunStatus.DONE_OK || statut == RunStatus.DONE_KO || statut == RunStatus.SKIPPED) {
+                r.setEndedAt(Instant.now().minusSeconds(120));
+                if (statut == RunStatus.DONE_KO) {
+                    r.setNextAttemptAt(Instant.now().minusSeconds(200));
+                }
+            }
+            return runRepository.save(r);
+        }
+    }
+}
