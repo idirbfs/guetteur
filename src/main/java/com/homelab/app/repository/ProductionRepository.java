@@ -3,15 +3,19 @@ package com.homelab.app.repository;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+
+import jakarta.persistence.LockModeType;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
-public interface ProductionRepository extends JpaRepository<Production, Long> {
+public interface ProductionRepository extends JpaRepository<Production, Long>, JpaSpecificationExecutor<Production> {
 
     List<Production> findByDateProductionOrderByChainAsc(LocalDate dateProduction);
 
@@ -20,6 +24,18 @@ public interface ProductionRepository extends JpaRepository<Production, Long> {
     List<Production> findByStatusIn(List<ProductionStatus> statuses);
 
     Optional<Production> findByChainIdAndDateProduction(Long chainId, LocalDate dateProduction);
+
+    /**
+     * Lecture avec verrou de ligne (SELECT ... FOR UPDATE) jusqu'à la fin de la transaction :
+     * sérialise les actions opérateur concurrentes sur une même production (double clic).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Production p where p.id = :id")
+    Optional<Production> findByIdForUpdate(@Param("id") Long id);
+
+    /** Nombre de productions par statut pour une date de production (group by SQL). */
+    @Query("select p.status, count(p) from Production p where p.dateProduction = :date group by p.status")
+    List<Object[]> countByStatusForDate(@Param("date") LocalDate date);
 
     /** Transition compare-and-swap (jalon 2) : 1 ligne modifiée si l'état attendu était actuel. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
