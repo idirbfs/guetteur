@@ -8,7 +8,14 @@ import jakarta.validation.constraints.NotNull;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @RestController
@@ -165,6 +172,9 @@ public class ChainController {
         if (step.getId().equals(dependsOn.getId())) {
             throw new IllegalArgumentException("Une étape ne peut pas dépendre d'elle-même");
         }
+        if (createsCycle(id, step.getId(), dependsOn.getId())) {
+            throw new IllegalArgumentException("Cette dépendance créerait un cycle dans la chaîne");
+        }
         ChainDependency dep = new ChainDependency();
         dep.setStep(step);
         dep.setDependsOnStep(dependsOn);
@@ -179,6 +189,31 @@ public class ChainController {
         ChainDependency dep = dependencyRepository.findById(depId)
                 .orElseThrow(() -> new ResourceNotFoundException("Dépendance introuvable : " + depId));
         dependencyRepository.delete(dep);
+    }
+
+    /**
+     * Vrai si ajouter « stepId dépend de dependsOnStepId » ferme un cycle, c'est-à-dire si
+     * dependsOnStepId dépend déjà (directement ou non) de stepId. Parcours en profondeur.
+     */
+    private boolean createsCycle(Long chainId, Long stepId, Long dependsOnStepId) {
+        Map<Long, List<Long>> prerequis = new HashMap<>();
+        for (ChainDependency d : dependencyRepository.findByStepChainId(chainId)) {
+            prerequis.computeIfAbsent(d.getStep().getId(), k -> new ArrayList<>())
+                    .add(d.getDependsOnStep().getId());
+        }
+        Set<Long> visites = new HashSet<>();
+        Deque<Long> pile = new ArrayDeque<>();
+        pile.push(dependsOnStepId);
+        while (!pile.isEmpty()) {
+            Long courant = pile.pop();
+            if (courant.equals(stepId)) {
+                return true;
+            }
+            if (visites.add(courant)) {
+                prerequis.getOrDefault(courant, List.of()).forEach(pile::push);
+            }
+        }
+        return false;
     }
 
     private Chain findChain(Long id) {

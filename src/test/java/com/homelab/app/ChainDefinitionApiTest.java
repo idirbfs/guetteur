@@ -196,6 +196,26 @@ class ChainDefinitionApiTest {
                 .andExpect(jsonPath("$").isEmpty());
     }
 
+    @Test
+    @Order(7)
+    void cycleEstRefuse() throws Exception {
+        // B dépend déjà de A : A dépendant de B fermerait un cycle
+        mockMvc.perform(post("/api/v1/chains/" + chainId + "/dependencies")
+                        .contentType("application/json")
+                        .content(json(Map.of("stepId", stepAId, "dependsOnStepId", stepBId))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("cycle")));
+    }
+
+    @Test
+    @Order(8)
+    void autoDependanceEstRefusee() throws Exception {
+        mockMvc.perform(post("/api/v1/chains/" + chainId + "/dependencies")
+                        .contentType("application/json")
+                        .content(json(Map.of("stepId", stepAId, "dependsOnStepId", stepAId))))
+                .andExpect(status().isBadRequest());
+    }
+
     private static String json(Object o) {
         try {
             return sharedMapper.writeValueAsString(o);
