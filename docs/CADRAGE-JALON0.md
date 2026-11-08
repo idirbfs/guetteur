@@ -158,20 +158,22 @@ CREATE TABLE calendar_opening (
 
 ## 9. GAP entre le moteur actuel et ce cadrage
 
+*(mis à jour 2026-11-08 : jalon 2 livré)*
+
 | Zone | Actuellement | À atteindre | Jalon |
 |---|---|---|---|
-| Transitions | écritures directes (pas de CAS) | CAS SQL + audit même transaction | 2 |
-| Multi-instance | verrou JVM (`ReentrantLock` + `synchronized`) | lease de leader + **fencing** (un réplica perdant le lease ne peut plus écrire) | 2 puis 5 |
-| Horloge | `Instant.now()` partout | `Clock` injecté | 2 |
-| Runs orphelins (Job k8s disparu) | reste RUNNING (bug observé le 07/11 avec outputRef) | réconciliation bornée en `max_reconciliation_minutes` | 2 |
-| Calendrier | évalué live à chaque tick | matérialisé `calendar_opening` (migration V4) | 2 — D2 |
-| `business_date` | recalculée défensivement par le resolver | faite une fois au tirage, stockée définitivement | 0 (petit refactor) |
-| Sécurité / rôles / OIDC | aucune auth | OIDC + rôles lecteur/opérateur/admin × application, `/api/v1` | 1 |
-| Tests | H2 en mémoire | Testcontainers Postgres + chaos tests (kill pod, perte PG, Job k8s disparu) — **⚠ blocker CI : kaniko n'a pas de daemon Docker** | 1→2 |
-| Dépendances DAG | ON_SUCCESS / ON_FAILURE / ALWAYS | + paramètres/variables, verrous de ressource, files/priorités, SSRF (HTTP en liste blanche) | 3 |
-| Exploitation | rerun/hold/release/abort/audit/métriques/alertes/planning | + forçage en succès, saut de job, SLA (retard de départ, durée anormale), anti-bruit notifications, simulation férié | 4 |
-| HA / données | 1 réplique, StatefulSet Postgres | CloudNativePG, sauvegardes continues + test de restauration, purge/partitionnement, test de charge | 5 |
-| Versions / GitOps | définitions en base | versioning (run → version de définition), import/export YAML, promotion, CLI `schedctl` | 6 |
+| Transitions | **CAS SQL livré, audit même transaction** | ✔ (régression à garder minimale) | 2 ✅ |
+| Multi-instance | **lease de leader + epoch** (fencing du tick) | ✔ (fencing applicatif complet par écriture si besoin) | 2 ✅ puis 5 |
+| Horloge | **`Clock` injecté** (`ClockService`) | ✔ | 2 ✅ |
+| Runs orphelins (Job k8s disparu) | **réconciliation DONE_KO à `max_reconciliation_minutes`** (SHELL/HTTP) ; k8s par son poll | ✔ | 2 ✅ |
+| Calendrier | **matérialisé `calendar_opening` (V5)** : le moteur lit | ✔ ; fenêtre glissante à surveiller par boot/édition | 2 ✅ — D2 |
+| `business_date` | faite une fois au tirage, stockée | ✔ (refactor fait) | 0 ✅ |
+| Sécurité / rôles / OIDC | **claims + ACL par application + `/api/v1` livrés** (jalon 1) | activer Keycloak realm en prod | 1 (reste infra) |
+| Tests | H2 + tests CAS/chaos unitaires (15 verts) | Testcontainers Postgres + chaos infra (⚠ blocker CI kaniko) | 1→2 |
+| Dépendances DAG | ON_SUCCESS/ON_FAILURE/ALREADY ✅ | paramètres/variables, verrous de ressource, queues/priorités, SSRF | 3 |
+| Exploitation | rerun/hold/release/abort/audit/métriques/alertes/planning ✅ | forçage succès, saut, SLA, anti-bruit, simulation férié | 4 |
+| HA / données | 1 réplique + lease, StatefulSet Postgres | CloudNativePG, sauvegardes, purge, test de charge | 5 |
+| Versions / GitOps | définitions en base | versioning run→définition, YAML, promotion, CLI | 6 |
 
 ---
 
