@@ -7,6 +7,7 @@ import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
@@ -22,6 +23,9 @@ import java.util.concurrent.TimeUnit;
 public class ShellExecutor extends ExecutorSupport implements RunExecutor {
 
     public static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ShellExecutor.class);
+
+    /** Taille maximale de sortie conservée par run (caractères). */
+    private static final int MAX_OUTPUT = 24_000;
 
     // Registre des process vivants pour abort réel (run id -> process)
     private final Map<Long, Process> processes = new ConcurrentHashMap<>();
@@ -59,26 +63,27 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                     LOG.warn("Run sans identifiant, abort impossible pour {} ", run.getJob().getName());
                 }
 
+                // La sortie est lue dans un thread dédié : la lecture bloquante ne doit jamais
+                // empêcher l'application du timeout (script silencieux type « sleep »).
                 StringBuilder output = new StringBuilder();
-                try (Reader reader = new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
-                    char[] buf = new char[1024];
-                    int n;
-                    while ((n = reader.read(buf)) != -1) {
-                        output.append(buf, 0, n);
-                        if (output.length() > 24_000) {
-                            break;
-                        }
-                    }
-                }
+                Thread outputReader = new Thread(() -> drain(process, output), "shell-output");
+                outputReader.setDaemon(true);
+                outputReader.start();
 
                 boolean finished = process.waitFor(Math.max(1, timeoutSeconds), TimeUnit.SECONDS);
                 if (!finished) {
-                    process.destroyForcibly();
+                    killTree(process);
+                    outputReader.join(2_000);
                     fail(run, 124, "Timeout d'exécution (" + Duration.ofSeconds(timeoutSeconds) + ")");
                     return;
                 }
+                // Le process est terminé : le flux atteint EOF (borné au cas où un petit-fils garde le tube).
+                outputReader.join(2_000);
                 int exit = process.exitValue();
-                String out = output.toString();
+                String out;
+                synchronized (output) {
+                    out = output.toString();
+                }
                 if (exit == 0) {
                     succeed(run, exit, "stdout:" + out.length(), out);
                 } else {
@@ -97,6 +102,33 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
         });
     }
 
+    /**
+     * Lit toute la sortie du process mais n'en conserve que {@link #MAX_OUTPUT} caractères :
+     * l'excédent est jeté sans fermer le flux (fermer le tube provoquerait un SIGPIPE côté script).
+     */
+    private static void drain(Process process, StringBuilder output) {
+        try (Reader reader = new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
+            char[] buf = new char[1024];
+            int n;
+            while ((n = reader.read(buf)) != -1) {
+                synchronized (output) {
+                    int room = MAX_OUTPUT - output.length();
+                    if (room > 0) {
+                        output.append(buf, 0, Math.min(n, room));
+                    }
+                }
+            }
+        } catch (IOException e) {
+            // flux fermé par la destruction du process : rien à faire
+        }
+    }
+
+    /** Tue le shell et ses descendants (un {@code sleep} lancé par le shell garderait sinon le tube ouvert). */
+    private static void killTree(Process process) {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
+    }
+
     /** Arrêt réel du shell en cours (si encore vivant). */
     @Override
     public boolean abort(Run run) {
@@ -107,7 +139,7 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
         if (process == null || !process.isAlive()) {
             return false;
         }
-        process.destroyForcibly();
+        killTree(process);
         LOG.info("Abort réel du shell du run {} ", run.getId());
         return true;
     }
