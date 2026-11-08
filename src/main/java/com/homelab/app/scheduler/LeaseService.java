@@ -1,0 +1,89 @@
+package com.homelab.app.scheduler;
+
+import com.homelab.app.domain.EngineLease;
+import com.homelab.app.repository.EngineLeaseRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.net.InetAddress;
+import java.time.Duration;
+import java.util.UUID;
+
+/**
+ * Lease de leader du tick (jalon 2) : une seule instance du moteur tick.
+ * L'epoch est un token de fencing : il augmente à chaque (re)prise, les écritures
+ * moteur et productions attendent d'être sous le holder courant.
+ */
+@Service
+public class LeaseService {
+
+    public static final String ENGINE_TICK = "engine-tick";
+
+    private static final Logger log = LoggerFactory.getLogger(LeaseService.class);
+
+    private final EngineLeaseRepository repository;
+    private final ClockService clock;
+    private final String instanceId;
+    private boolean lastAcquired = false;
+
+    public LeaseService(EngineLeaseRepository repository, ClockService clock) {
+        this.repository = repository;
+        this.clock = clock;
+        this.instanceId = instanceName() + "-" + UUID.randomUUID().toString().substring(0, 4);
+    }
+
+    private String instanceName() {
+        try {
+            return InetAddress.getLocalHost().getHostName();
+        } catch (Exception e) {
+            return "node";
+        }
+    }
+
+    /**
+     * Tente l'acquisition ou le renouvellement du lease.
+     * @return true si cette instance est porteuse à l'instant du tick
+     */
+    @Transactional
+    public boolean acquireEngineTick(long ttlMs) {
+        boolean ok = wasAcquired(ttlMs);
+        if (ok != lastAcquired) {
+            lastAcquired = ok;
+            log.info(ok ? "Lease moteur acquis par {}"
+                    : "Lease moteur perdu/recouvert par {}", instanceId);
+        }
+        return ok;
+    }
+
+    private boolean wasAcquired(long ttlMs) {
+        java.time.Instant now = clock.now();
+        java.time.Instant expiresAt = now.plus(Duration.ofMillis(ttlMs));
+        try {
+            // 1) prise/reprise atomique si le lease est périmé ou déjà à nous
+            int rows = repository.acquireOrRenew(ENGINE_TICK, instanceId, expiresAt, now);
+            if (rows == 0) {
+                // 2) création initiale (première instance du cluster) — peut perdre en course
+                EngineLease depart = new EngineLease();
+                depart.setLeaseName(ENGINE_TICK);
+                depart.setHolder(instanceId);
+                depart.setEpoch(1L);
+                depart.setExpiresAt(expiresAt);
+                depart.setUpdatedAt(now);
+                try {
+                    repository.save(depart);
+                } catch (org.springframework.dao.DataIntegrityViolationException dupe) {
+                    log.info("Lease #{}, déjà pris par une autre instance", ENGINE_TICK);
+                    return false;
+                }
+            }
+            return repository.findByLeaseName(ENGINE_TICK)
+                    .filter(l -> instanceId.equals(l.getHolder()) && l.getExpiresAt().isAfter(now))
+                    .isPresent();
+        } catch (Exception e) {
+            log.error("Lease indisponible : {}", e.getMessage());
+            return false;
+        }
+    }
+}

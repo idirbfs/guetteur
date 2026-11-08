@@ -20,6 +20,12 @@ public class SchedulerProperties {
     /** Nb max de créneaux traités par trigger et par tick (contrepoids au rattrapage massif). */
     private int maxSlotsPerTick = 64;
 
+    /** Durée au-delà de laquelle un run RUNNING local (SHELL/HTTP) est réconcilié DONE_KO (jalon 2). */
+    private int maxReconciliationMinutes = 15;
+
+    /** TTL du lease de leader du tick. */
+    private long leaseTtlMs = 90000;
+
     /** Threads d'exécution locale (SHELL / HTTP). */
     private int workerThreads = 8;
 
@@ -143,6 +149,22 @@ public class SchedulerProperties {
 
     public void setMaxSlotsPerTick(int maxSlotsPerTick) {
         this.maxSlotsPerTick = maxSlotsPerTick;
+    }
+
+    public int getMaxReconciliationMinutes() {
+        return maxReconciliationMinutes;
+    }
+
+    public void setMaxReconciliationMinutes(int maxReconciliationMinutes) {
+        this.maxReconciliationMinutes = maxReconciliationMinutes;
+    }
+
+    public long getLeaseTtlMs() {
+        return leaseTtlMs;
+    }
+
+    public void setLeaseTtlMs(long leaseTtlMs) {
+        this.leaseTtlMs = leaseTtlMs;
     }
 
     public int getWorkerThreads() {

@@ -24,24 +24,36 @@ public class Engine {
     private final TriggerScheduler triggerScheduler;
     private final RunScheduler runScheduler;
     private final JobTriggerRepository triggerRepository;
+    private final LeaseService leaseService;
+    private final ClockService clock;
+    private final SchedulerProperties properties;
     private final ReentrantLock tickLock = new ReentrantLock();
 
     public Engine(TriggerScheduler triggerScheduler, RunScheduler runScheduler,
-                  JobTriggerRepository triggerRepository) {
+                  JobTriggerRepository triggerRepository, LeaseService leaseService,
+                  ClockService clock, SchedulerProperties properties) {
         this.triggerScheduler = triggerScheduler;
         this.runScheduler = runScheduler;
         this.triggerRepository = triggerRepository;
+        this.leaseService = leaseService;
+        this.clock = clock;
+        this.properties = properties;
     }
 
-    /** Un tick du moteur (appelé par le runner planifié et pour les tests). */
+    /** Un tick du moteur (appelé par le runner planifié et par les tests) : lease + génération + DAG + réconciliation. */
     public void tick() {
         if (!tickLock.tryLock()) {
-            return; // un tick est déjà en cours
+            return; // un tick est déjà en cours sur cette instance
         }
         try {
-            Instant now = Instant.now();
+            // jalon 2 : seule l'instance porteuse du lease tick (2 répliques possibles)
+            if (!leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
+                return;
+            }
+            Instant now = clock.now();
             triggerScheduler.computeProductions(now);
             runScheduler.advance();
+            runScheduler.reconcileOrphans();
         } catch (Exception e) {
             log.error("Echec du tick", e);
         } finally {
@@ -55,7 +67,7 @@ public class Engine {
         JobTrigger trigger = triggerRepository.findById(triggerId)
                 .orElseThrow(() -> new com.homelab.app.web.ResourceNotFoundException(
                         "Déclencheur introuvable : " + triggerId));
-        Production production = triggerScheduler.fireNow(trigger, Instant.now());
+        Production production = triggerScheduler.fireNow(trigger, clock.now());
         runScheduler.advance();
         return production;
     }

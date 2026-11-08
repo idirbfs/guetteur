@@ -40,23 +40,33 @@ public class RunScheduler {
     public RunScheduler(ProductionRepository productionRepository, RunRepository runRepository,
                         ChainDependencyRepository dependencyRepository, List<RunExecutor> executorList,
                         com.homelab.app.scheduler.SchedulerMetrics metrics,
-                        com.homelab.app.scheduler.NotificationService notifications) {
+                        com.homelab.app.scheduler.NotificationService notifications,
+                        com.homelab.app.scheduler.run.RunStateService runState,
+                        com.homelab.app.scheduler.ClockService clock,
+                        com.homelab.app.scheduler.SchedulerProperties properties) {
         this.productionRepository = productionRepository;
         this.runRepository = runRepository;
         this.dependencyRepository = dependencyRepository;
+        this.runState = runState;
+        this.clock = clock;
+        this.properties = properties;
         this.metrics = metrics;
         this.notifications = notifications;
         this.executors = executorList.stream()
                 .collect(Collectors.toMap(RunExecutor::type, Function.identity()));
     }
 
+    private final com.homelab.app.scheduler.run.RunStateService runState;
+    private final com.homelab.app.scheduler.ClockService clock;
+    private final com.homelab.app.scheduler.SchedulerProperties properties;
     private final com.homelab.app.scheduler.SchedulerMetrics metrics;
     private final com.homelab.app.scheduler.NotificationService notifications;
 
     /**
-     * Avance les productions actives d'un cran. Synchronisé : appelé par le
-     * tick planifié ET par les lancements manuels / tests.
+     * Avance les productions actives d'un cran. Synchronisé + transactionnel
+     * (les transitions CAS réclament une transaction active).
      */
+    @org.springframework.transaction.annotation.Transactional
     public synchronized void advance() {
         List<Production> active = productionRepository
                 .findByStatusIn(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
@@ -88,16 +98,15 @@ public class RunScheduler {
                     return false;
                 }
                 if (outcome == DependencyOutcome.FAIL_PROPAGATE) {
-                    return transition(run, RunStatus.SKIPPED, now, "Étape prérequise non remplie");
+                    return runState.casRun(run.getId(), RunStatus.WAITING, RunStatus.SKIPPED);
                 }
-                return transition(run, RunStatus.PENDING, now, null);
+                return runState.casRun(run.getId(), RunStatus.WAITING, RunStatus.PENDING);
             }
             case PENDING: {
                 if (run.getNextAttemptAt() != null && now.isBefore(run.getNextAttemptAt())) {
                     return false; // retry différé
                 }
-                // garde-fou anti double-dispatch : le run peut avoir été
-                // marqué RUNNING par un autre chemin (restart du pod, op reprise...)
+                // garde-fou anti double-dispatch (reprend le run à la base)
                 Optional<Run> fresh = runRepository.findById(run.getId());
                 if (fresh.isPresent() && fresh.get().getStatus() != RunStatus.PENDING) {
                     log.info("Run {} n'est plus PENDING ({}), dispatch annulé", run.getId(), fresh.get().getStatus());
@@ -105,8 +114,9 @@ public class RunScheduler {
                 }
                 RunExecutor executor = executors.get(run.getJob().getType());
                 if (executor == null) {
-                    return transition(run, RunStatus.DONE_KO, now,
+                    runState.markTerminal(run, RunStatus.DONE_KO, null, null,
                             "Aucun exécuteur disponible pour le type " + run.getJob().getType());
+                    return false;
                 }
                 executor.dispatch(run);
                 return true;
@@ -170,32 +180,28 @@ public class RunScheduler {
         return DependencyOutcome.SATISFIED;
     }
 
-    /** Réévalue le statut global de la production. */
+    /** Réévalue le statut global de la production (CAS : PENDING→RUNNING, RUNNING→terminal). */
     private void reconcile(Production production, List<Run> runs, Instant now) {
         boolean allTerminal = runs.stream()
                 .allMatch(r -> r.getStatus() == RunStatus.DONE_OK || r.getStatus() == RunStatus.DONE_KO
                         || r.getStatus() == RunStatus.ABORTED || r.getStatus() == RunStatus.SKIPPED);
+        Instant nowC = clock.now();
         if (allTerminal && !runs.isEmpty()) {
             boolean ko = runs.stream()
                     .anyMatch(r -> r.getStatus() == RunStatus.DONE_KO || r.getStatus() == RunStatus.ABORTED);
             ProductionStatus target = ko ? ProductionStatus.DONE_KO : ProductionStatus.DONE_OK;
-            if (production.getStatus() != target) {
-                production.setStatus(target);
-                production.setEndedAt(now);
-                productionRepository.save(production);
-                log.info("Production {} terminée : {}", production.getId(), target);
-                if (target == ProductionStatus.DONE_KO) {
-                    metrics.productionKo();
-                    notifications.productionFailed(production);
-                }
+            int rows = productionRepository.cas(production.getId(), ProductionStatus.RUNNING, target, null, nowC);
+            if (rows == 0) {
+                productionRepository.cas(production.getId(), ProductionStatus.PENDING, target, nowC, nowC);
+            }
+            log.info("Production {} terminée : {}", production.getId(), target);
+            if (target == ProductionStatus.DONE_KO) {
+                metrics.productionKo();
+                notifications.productionFailed(production);
             }
             return;
         }
-        if (production.getStatus() == ProductionStatus.PENDING) {
-            production.setStatus(ProductionStatus.RUNNING);
-            production.setStartedAt(now);
-            productionRepository.save(production);
-        }
+        productionRepository.cas(production.getId(), ProductionStatus.PENDING, ProductionStatus.RUNNING, nowC, null);
     }
 
     // ---- Points d'entrée des exécuteurs ----
@@ -218,6 +224,44 @@ public class RunScheduler {
             return s;
         }
         return s.substring(0, max) + "... [tronqué]";
+    }
+
+    // ---- Réconciliation des orphelins (test de chaos #1) ----
+
+    /**
+     * Un run RUNNING sans exécuteur vivant est un orphelin :
+     *  - SHELL / HTTP : exécution in-JVM, perdue si le pod a redémarré → DONE_KO au-delà du seuil ;
+     *  - K8S_JOB : le poll gère proprement le job présent ; s'il a disparu.Definitivement, poll
+     *    dispose déjà de sa logique : on néglige ces runs ici.
+     */
+    @Transactional
+    public void reconcileOrphans() {
+        Instant now = clock.now();
+        java.time.Duration seuil = java.time.Duration.ofMinutes(properties.getMaxReconciliationMinutes());
+        List<Run> running = runRepository.findByStatusIn(List.of(RunStatus.RUNNING));
+        for (Run run : running) {
+            if (run.getStartedAt() == null) continue;
+            java.time.Duration age = java.time.Duration.between(run.getStartedAt(), now);
+            if (age.compareTo(seuil) <= 0) {
+                continue;
+            }
+            if (run.getJob().getType() == JobType.K8S_JOB) {
+                continue; // géré par le poll (job k8s vivant, avec deadline k8s)
+            }
+            int rows = runRepository.cas(run.getId(), RunStatus.RUNNING, RunStatus.DONE_KO, null, now);
+            if (rows == 1) {
+                Optional<Run> fresh = runRepository.findById(run.getId());
+                fresh.ifPresent(r -> {
+                    r.setExitCode(500);
+                    r.setDetails((r.getDetails() == null ? "" : r.getDetails() + " | ")
+                            + "Réconcilié : orchestrateur redémarré, vêtements d'exécution local perdu après "
+                            + properties.getMaxReconciliationMinutes() + " min");
+                    runRepository.save(r);
+                    log.warn("Run {} ORPHELIN réconcilié (type {}, age {} s) -> DONE_KO",
+                            r.getId(), r.getJob().getType(), age.toSeconds());
+                });
+            }
+        }
     }
 
     /** Utilitaire de lecture (UI) : run d'une étape donnée. */

@@ -27,13 +27,16 @@ public class CalendarController {
     private final CalendarDayRepository dayRepository;
     private final ApplicationRepository applicationRepository;
     private final AppAuth auth;
+    private final com.homelab.app.scheduler.material.CalendarMaterializationService materializer;
 
     public CalendarController(CalendarRepository calendarRepository, CalendarDayRepository dayRepository,
-                              ApplicationRepository applicationRepository, AppAuth auth) {
+                              ApplicationRepository applicationRepository, AppAuth auth,
+                              com.homelab.app.scheduler.material.CalendarMaterializationService materializer) {
         this.calendarRepository = calendarRepository;
         this.dayRepository = dayRepository;
         this.applicationRepository = applicationRepository;
         this.auth = auth;
+        this.materializer = materializer;
     }
 
     // ---- Calendriers ----
@@ -109,7 +112,7 @@ public class CalendarController {
         return dayRepository.findByCalendarIdAndDayDateBetweenOrderByDayDateAsc(id, LocalDate.MIN, LocalDate.MAX);
     }
 
-    /** Remplace tous les jours de l'année donnée (édition annuelle depuis l'UI). */
+    /** Remplace tous les jours de l'année donnée (édition annuelle depuis l'UI) + rematérialisation. */
     @PutMapping("/{id}/days")
     @Transactional
     public List<CalendarDay> replaceYear(@PathVariable Long id, @RequestParam Integer year,
@@ -132,8 +135,17 @@ public class CalendarController {
             day.setLabel(dreq.label());
             return day;
         }).toList();
-        return dayRepository.saveAll(newDays);
+        List<CalendarDay> saved = dayRepository.saveAll(newDays);
+        try {
+            materializer.materialize(calendar);
+        } catch (Exception e) {
+            // matérialisation : le board de planning tombera sur le fallback déjà présent
+            org.slf4j.LoggerFactory.getLogger(CalendarController.class)
+                    .warn("Rematérialisation du calendrier {} impossible en mode dégradé", id, e);
+        }
+        return saved;
     }
+
 
     private Calendar find(Long id) {
         return calendarRepository.findById(id)
