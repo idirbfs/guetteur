@@ -93,6 +93,20 @@ class TemplateRendererTest {
     }
 
     @Test
+    void masquerFluxTronqueRetireAussiSurLeBrut() {
+        // « bc » est le début de « bcd » coupé : retiré du brut (xxa), puis « a » début de « abc »
+        // retiré du masqué : xx (une seule passe à chaque étape)
+        assertThat(ExecutorSupport.retirerPrefixeFinal("xxabc", Set.of("abc", "bcd"))).isEqualTo("xxa");
+        assertThat(ExecutorSupport.masquerFluxTronque("xxabc", Set.of("abc", "bcd"))).isEqualTo("xx");
+        // secrets imbriqués : l'URL coupée juste après le mot de passe ne laisse aucun reste
+        Set<String> imbriques = Set.of("postgres://u:pw123@h/db", "pw123");
+        assertThat(ExecutorSupport.masquerFluxTronque("log pw123 url=postgres://u:pw123", imbriques))
+                .isEqualTo("log *** url=");
+        assertThat(ExecutorSupport.masquerFluxTronque("url=postgres://u:pw123@h", imbriques))
+                .isEqualTo("url=");
+    }
+
+    @Test
     void redactMasqueLesPlusLongsDAbord() {
         // "abc" est contenu dans "abcdef" : traité après, il ne laisse pas "***def" visible
         assertThat(ExecutorSupport.redact("x=abcdef y=abc", Set.of("abc", "abcdef")))

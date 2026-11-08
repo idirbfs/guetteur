@@ -92,6 +92,21 @@ class ShellVariablesTest {
     }
 
     @Test
+    void secretsImbriquesCoupesALaLimiteNeLaissentPasDeReste() throws Exception {
+        String url = "postgres://u:pw123@h/db"; // 23 caractères, contient le secret « pw123 »
+        // 10 URL (230 car., masquées en 30) + 23 774 « x » + URL : la capacité (24 000 + 22) coupe
+        // la dernière URL juste après « pw123 » ; les masquages précédents ramènent la fin sous 24 000
+        Run run = executer("i=0; while [ $i -lt 10 ]; do printf '%s' \"$URL_DB\"; i=$((i+1)); done; "
+                        + "printf '%23774s' '' | tr ' ' x; printf '%s%s' \"$URL_DB\" \"$URL_DB\"",
+                Map.of(), Map.of("URL_DB", url, "MDP", "pw123"));
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(run.getDetails()).startsWith("******").doesNotContain("postgres").doesNotContain("u:***");
+        assertAucunMorceauDuSecret(run.getDetails(), url);
+        assertAucunMorceauDuSecret(run.getDetails(), "pw123");
+    }
+
+    @Test
     void sortieCompleteSansDebordementResteIntacte() throws Exception {
         // sortie complète (pas de débordement) : une fin qui ressemble au début du secret est conservée
         Run run = executer("printf 'debut %s fin JETON-COM' \"$JETON\"",

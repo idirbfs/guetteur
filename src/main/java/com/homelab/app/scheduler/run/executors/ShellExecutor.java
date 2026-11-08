@@ -96,13 +96,17 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                 outputReader.join(2_000);
                 int exit = process.exitValue();
                 String out;
+                boolean coupe;
                 synchronized (output) {
                     out = output.toString();
+                    // lecteur encore vivant (un petit-fils garde le tube) : flux coupé par le temps,
+                    // traité comme un débordement (la fin du tampon peut être un début de secret)
+                    coupe = deborde.get() || outputReader.isAlive();
                 }
                 if (exit == 0) {
-                    succeed(run, exit, "stdout:" + Math.min(out.length(), MAX_OUTPUT), out, MAX_OUTPUT, deborde.get());
+                    succeed(run, exit, "stdout:" + Math.min(out.length(), MAX_OUTPUT), out, MAX_OUTPUT, coupe);
                 } else {
-                    fail(run, exit, out.isEmpty() ? "exit code " + exit : out, MAX_OUTPUT, deborde.get());
+                    fail(run, exit, out.isEmpty() ? "exit code " + exit : out, MAX_OUTPUT, coupe);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

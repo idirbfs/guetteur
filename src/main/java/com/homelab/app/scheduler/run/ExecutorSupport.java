@@ -99,16 +99,31 @@ public abstract class ExecutorSupport {
     }
 
     /**
-     * Masquage du texte complet, puis (flux tronqué seulement) retrait d'un début de secret coupé en
-     * fin de tampon, puis coupe à {@code max}. L'ordre compte : chaque « *** » raccourcit le texte,
-     * la coupe finale ne suffit donc pas à éliminer la marge de lecture.
+     * Masquage du texte complet (voir {@link #masquerFluxTronque} si le flux a débordé), puis coupe à
+     * {@code max}. L'ordre compte : chaque « *** » raccourcit le texte, la coupe finale ne suffit
+     * donc pas à éliminer la marge de lecture.
      */
     private static String proteger(String details, Set<String> secrets, int max, boolean fluxDeborde) {
-        String masque = masquer(details, secrets);
-        if (fluxDeborde && secrets != null) {
-            masque = retirerPrefixeFinal(masque, secrets);
-        }
+        String masque = fluxDeborde && secrets != null
+                ? masquerFluxTronque(details, secrets)
+                : masquer(details, secrets);
         return couper(masque, max);
+    }
+
+    /**
+     * Masquage d'un tampon de lecture dont la suite a été jetée, en trois temps (une seule passe
+     * chacun, donc retrait borné) :
+     * <ol>
+     *   <li>retrait sur le texte BRUT du début de secret coupé en fin de tampon — sinon un secret
+     *       contenu dans un autre (mot de passe dans une URL) serait masqué au milieu et le reste de
+     *       l'URL ne serait plus reconnaissable comme début de secret ;</li>
+     *   <li>{@link #redact} ;</li>
+     *   <li>nouveau retrait sur le texte masqué : la première coupe peut avoir entamé un secret
+     *       complet précédent (« xxabc », secrets abc/bcd : xxa puis xx).</li>
+     * </ol>
+     */
+    public static String masquerFluxTronque(String brut, Set<String> secrets) {
+        return retirerPrefixeFinal(redact(retirerPrefixeFinal(brut, secrets), secrets), secrets);
     }
 
     /**
