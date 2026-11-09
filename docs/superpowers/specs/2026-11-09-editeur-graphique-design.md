@@ -16,13 +16,13 @@ Décidé par le demandeur : périmètre « tout dans la fenêtre » (étapes + j
 
 Livraison en trois tranches, chacune utilisable seule :
 
-- **E0 — Back : publication atomique.** Endpoint unique de publication pour étapes, jobs et dépendances ; retrait d'étape sans suppression ; numéro de version de la chaîne ; refus si une production est en cours ; audit détaillé ; audit aussi des écrans CRUD existants.
+- **E0 — Back : publication atomique.** Endpoint unique de publication pour étapes, jobs et dépendances ; retrait d'étape sans suppression ; numéro de version de la chaîne et **instantané figé de chaque version publiée** (voir §6, point 16) ; refus si une production est en cours ; audit détaillé ; audit aussi des écrans CRUD existants.
 - **E1 — Front : l'éditeur.** Graphe, ajout d'étapes et de jobs, liens, tiroir de propriétés, brouillon local, annuler/rétablir, publier/abandonner.
 - **E2 — Déclencheur, variables, alertes dans l'éditeur + onglet Historique.** Le même endpoint de publication est étendu à ces sections.
 
 ### Hors périmètre
 
-- **Brouillons et versions stockés côté serveur, comparaison et retour arrière (approche C)** : prévus **après**, sans refonte (la publication atomique et son détail « avant / après » en sont la base).
+- **Versionnage et mise en production d'une version (approche C)** : brouillons côté serveur, liste et comparaison des versions, retour arrière, et « mise en production » d'une version. Prévus **après**, sans refonte : E0 laisse la place nécessaire (§6, point 16) mais ne construit ni écran de versions ni activation.
 - Édition à plusieurs en temps réel.
 - Agents d'exécution distants (gelés), sécurité et rôles (projet à part, préalable à tout client).
 - Modifier un job utilisé par une production en cours d'exécution (voir §6, point 6).
@@ -74,7 +74,8 @@ Livraison en trois tranches, chacune utilisable seule :
 12. **Périmètre des sections** (vérifié dans le code) : une étape n'a que `name`, `job` et `orderHint` (l'ordre est déduit de la disposition, pas saisi) ; timeout, tentatives, délai entre tentatives et payload sont des champs du **job**. Les **variables** ont une portée application ou chaîne : l'éditeur ne gère que celles de la chaîne (portée `CHAIN`), les variables d'application restent sur leur écran. Les **alertes** sont une règle par chaîne. Un **déclencheur** cible une chaîne ou un job (`TargetType`) : l'éditeur gère les déclencheurs dont la cible est cette chaîne, plusieurs possibles.
 13. **Audit des écrans existants** : actions `CREATE_`/`UPDATE_`/`DELETE_` + `JOB`, `CHAIN`, `STEP`, `DEPENDENCY`, `TRIGGER`, `VARIABLE`, même identité (`X-Operator`), `details` = résumé lisible (champ modifié, ancienne et nouvelle valeur ; secrets jamais en clair). Les lancements manuels et changements d'état des runs sont déjà audités par les actions opérateur. Les opérations sur étapes et dépendances de ces écrans **incrémentent aussi la version de la chaîne**, pour que le verrou de §6.4 ne soit pas contourné.
 14. **Lectures et étapes retirées** : tous les points de lecture qui listent les étapes ou les dépendances d'une chaîne pour la conception (liste d'étapes, validation de cycle, écran Chaînes) **excluent** les étapes retirées ; le graphe d'une production passée les inclut via ses runs (`includeRetired`).
-15. **`job.enabled`** n'est pas affiché : le moteur ne le lit pas (même règle que la spec d'exploitation).
+15. **Place réservée au versionnage et à la mise en production (demande du demandeur)** : chaque publication enregistre, dans une table `chain_version` (chaîne, numéro = `chain.version`, **instantané complet et immuable** de la conception — étapes, jobs référencés, dépendances, puis déclencheur/variables/alertes en E2 —, auteur, date, **commentaire de version** facultatif envoyé avec la publication, colonne `status` valant `PUBLISHED` pour l'instant). Les valeurs de secrets n'entrent **jamais** dans l'instantané (nom et indicateur « secret » seulement : un retour arrière devra les redemander). Les noms `/chains/{id}/versions` sont réservés pour la lecture ultérieure. L'audit renvoie au numéro de version. Rien d'autre n'est construit : pas d'écran de versions, pas de comparaison, pas d'activation. **Vocabulaire** : « version » = instantané numéroté et immuable ; la chaîne vivante est sa version courante.
+16. **`job.enabled`** n'est pas affiché : le moteur ne le lit pas (même règle que la spec d'exploitation).
 
 ## 7. À la charge du réalisateur
 
@@ -85,4 +86,5 @@ Schéma exact du corps de `PUT /chains/{id}/design` et de sa réponse (dont les 
 - La refonte de `TriggerScheduler` pour ignorer les étapes retirées touche le chemin critique du moteur : tests de non-régression obligatoires (`EngineFlowTest`).
 - Le brouillon dans `localStorage` est propre à un navigateur : l'avertir clairement ; la reprise depuis un autre poste est l'objet de l'approche C.
 - L'auteur d'audit est déclaratif tant que la sécurité est désactivée : à rappeler dans l'écran Historique.
+- **« Mise en production d'une version » non tranchée** : elle peut vouloir dire (a) activer sur la chaîne vivante une version déjà publiée (brouillon → publiée → active), ou (b) promouvoir une version d'un environnement à un autre (la table `environment` existe mais n'est reliée à rien aujourd'hui). Le choix se fait au moment de l'approche C ; l'instantané immuable de E0 sert aux deux.
 - Périmètre « tout » volumineux : d'où les trois tranches ; E2 peut glisser sans bloquer E0 et E1.
