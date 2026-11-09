@@ -4,6 +4,7 @@ import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.ExpectedDurationService;
@@ -32,9 +33,12 @@ public class JobController {
     private final AppAuth auth;
     private final ExpectedDurationService expectedDuration;
     private final AuditService audit;
+    private final ChainStepRepository stepRepository;
 
     public JobController(JobRepository jobRepository, ApplicationRepository applicationRepository, AppAuth auth,
-                         ExpectedDurationService expectedDuration, AuditService audit) {
+                         ExpectedDurationService expectedDuration, AuditService audit,
+                         ChainStepRepository stepRepository) {
+        this.stepRepository = stepRepository;
         this.audit = audit;
         this.expectedDuration = expectedDuration;
         this.jobRepository = jobRepository;
@@ -68,6 +72,17 @@ public class JobController {
         auth.assertRead(job.getApplication());
         ExpectedDurationService.Stats s = expectedDuration.stats(id);
         return new JobStats(s.expectedSeconds().orElse(null), s.samples());
+    }
+
+    /** Nombre de chaînes distinctes ayant une étape non retirée sur ce job (« utilisé par N chaînes »). */
+    public record JobUsage(int chains) {
+    }
+
+    @GetMapping("/{id}/usage")
+    public JobUsage usage(@PathVariable Long id) {
+        Job job = find(id);
+        auth.assertRead(job.getApplication());
+        return new JobUsage(stepRepository.findChainIdsUsingJob(id).size());
     }
 
     @PostMapping

@@ -20,7 +20,12 @@ public class Chain {
     @Column(columnDefinition = "text")
     private String description;
 
-    @Column(nullable = false)
+    /**
+     * Version de conception. Jamais écrite par un {@code save} (updatable = false) : une entité lue
+     * avant une publication concurrente ferait sinon reculer la version. Elle ne change que par les
+     * requêtes ciblées de {@code ChainRepository} (bumpVersion, compareAndBump).
+     */
+    @Column(nullable = false, updatable = false)
     private Long version = 0L;
 
     public Chain() {

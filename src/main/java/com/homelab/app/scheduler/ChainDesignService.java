@@ -1,0 +1,118 @@
+package com.homelab.app.scheduler;
+
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.Job;
+import com.homelab.app.domain.Production;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.repository.ChainRepository;
+import com.homelab.app.repository.ChainStepRepository;
+import com.homelab.app.repository.JobRepository;
+import com.homelab.app.repository.ProductionRepository;
+import com.homelab.app.web.AppAuth;
+import com.homelab.app.web.ConflictException;
+import com.homelab.app.web.DesignDto.DesignRequest;
+import com.homelab.app.web.DesignDto.DesignResult;
+import com.homelab.app.web.DesignDto.StepDesign;
+import com.homelab.app.web.DesignValidationException;
+import com.homelab.app.web.DesignValidationException.Problem;
+import com.homelab.app.web.ResourceNotFoundException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Publication atomique de la conception d'une chaîne : l'état voulu est appliqué en une seule
+ * transaction, ou pas du tout. Ordre des gardes : chargement, droits, verrou de version (CAS),
+ * puis refus si une production concernée est en cours. Toute exception annule la transaction,
+ * y compris l'incrément de version déjà fait par le CAS.
+ */
+@Service
+public class ChainDesignService {
+
+    /** Statuts non terminaux d'une production : le moteur relit la conception en direct. */
+    static final List<ProductionStatus> EN_COURS = List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING);
+
+    private final ChainRepository chainRepository;
+    private final ChainStepRepository stepRepository;
+    private final JobRepository jobRepository;
+    private final ProductionRepository productionRepository;
+    private final AppAuth auth;
+
+    public ChainDesignService(ChainRepository chainRepository, ChainStepRepository stepRepository,
+                              JobRepository jobRepository, ProductionRepository productionRepository,
+                              AppAuth auth) {
+        this.chainRepository = chainRepository;
+        this.stepRepository = stepRepository;
+        this.jobRepository = jobRepository;
+        this.productionRepository = productionRepository;
+        this.auth = auth;
+    }
+
+    @Transactional
+    public DesignResult publish(Long chainId, DesignRequest req, String who) {
+        Chain chain = chainRepository.findById(chainId)
+                .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
+        auth.assertOperate(chain.getApplication());
+        if (req.version() == null) {
+            throw new DesignValidationException(List.of(
+                    new Problem(null, "version", "La version attendue de la chaîne est obligatoire")));
+        }
+
+        // Verrou de version en premier : une version périmée donne toujours 409 « modifiée ailleurs »,
+        // et la ligne de la chaîne reste verrouillée jusqu'au commit (publications sérialisées).
+        if (chainRepository.compareAndBump(chainId, req.version()) == 0) {
+            throw new ConflictException("La chaîne a été modifiée ailleurs (version attendue " + req.version()
+                    + ", actuelle " + chainRepository.currentVersion(chainId) + ")");
+        }
+        long nouvelleVersion = req.version() + 1;
+
+        refuserSiProductionEnCours(chain);
+        refuserSiJobPartageEnCours(chain, req.steps());
+
+        // Application des étapes, jobs et liens : tâche 7. Instantané et audit détaillé : tâche 8.
+        return new DesignResult(nouvelleVersion, List.of());
+    }
+
+    private void refuserSiProductionEnCours(Chain chain) {
+        premiereEnCours(chain.getId()).ifPresent(p -> {
+            throw new ConflictException("Publication refusée : la production " + p.getId() + " de la chaîne « "
+                    + chain.getName() + " » (id " + chain.getId() + ") est en cours (" + p.getStatus()
+                    + ") ; attendre sa fin ou l'arrêter (POST /productions/" + p.getId() + "/abort)");
+        });
+    }
+
+    /** Un job existant modifié par la publication ne doit pas servir à une autre chaîne en cours d'exécution. */
+    private void refuserSiJobPartageEnCours(Chain chain, List<StepDesign> steps) {
+        Set<Long> jobsModifies = new LinkedHashSet<>();
+        for (StepDesign step : steps) {
+            if (step != null && step.job() != null && step.job().modifieUnJobExistant()) {
+                jobsModifies.add(step.job().id());
+            }
+        }
+        for (Long jobId : jobsModifies) {
+            for (Long autreChaineId : stepRepository.findChainIdsUsingJob(jobId)) {
+                if (autreChaineId.equals(chain.getId())) {
+                    continue;
+                }
+                premiereEnCours(autreChaineId).ifPresent(p -> {
+                    String nomJob = jobRepository.findById(jobId).map(Job::getName).orElse("?");
+                    Chain autre = p.getChain();
+                    throw new ConflictException("Publication refusée : le job « " + nomJob + " » (id " + jobId
+                            + ") est aussi utilisé par la chaîne « " + autre.getName() + " » (id " + autre.getId()
+                            + ") dont la production " + p.getId() + " est en cours (" + p.getStatus()
+                            + ") ; attendre sa fin, l'arrêter (POST /productions/" + p.getId()
+                            + "/abort) ou dupliquer le job pour cette étape");
+                });
+            }
+        }
+    }
+
+    private java.util.Optional<Production> premiereEnCours(Long chainId) {
+        return productionRepository.findByChainIdAndStatusIn(chainId, EN_COURS).stream()
+                .min(Comparator.comparing(Production::getId));
+    }
+}

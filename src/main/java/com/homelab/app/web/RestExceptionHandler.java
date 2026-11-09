@@ -21,6 +21,12 @@ public class RestExceptionHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", e.getMessage()));
     }
 
+    /** Conception refusée : message du premier problème + liste détaillée {ref, field, message}. */
+    @ExceptionHandler(DesignValidationException.class)
+    public ResponseEntity<Map<String, Object>> designInvalide(DesignValidationException e) {
+        return ResponseEntity.badRequest().body(Map.of("error", e.getMessage(), "problems", e.getProblems()));
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> badRequest(IllegalArgumentException e) {
         return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
