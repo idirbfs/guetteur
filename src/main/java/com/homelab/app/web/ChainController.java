@@ -41,6 +41,7 @@ public class ChainController {
     private final VariableRepository variableRepository;
     private final AlertRuleRepository alertRuleRepository;
     private final ChainVersionRepository versionRepository;
+    private final RunRepository runRepository;
     private final AppAuth auth;
     private final AuditService audit;
 
@@ -48,8 +49,9 @@ public class ChainController {
                            ChainDependencyRepository dependencyRepository, JobRepository jobRepository,
                            ApplicationRepository applicationRepository, JobTriggerRepository triggerRepository,
                            VariableRepository variableRepository, AlertRuleRepository alertRuleRepository,
-                           ChainVersionRepository versionRepository,
+                           ChainVersionRepository versionRepository, RunRepository runRepository,
                            AppAuth auth, AuditService audit) {
+        this.runRepository = runRepository;
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.dependencyRepository = dependencyRepository;
@@ -106,6 +108,9 @@ public class ChainController {
     public Chain update(@PathVariable Long id, @Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Chain chain = findChain(id);
         auth.assertOperate(chain.getApplication());
+        Long ancienneApplication = chain.getApplication().getId();
+        String ancienNom = chain.getName();
+        String ancienneDescription = chain.getDescription();
         if (!chain.getApplication().getId().equals(req.applicationId())) {
             chain.setApplication(applicationRepository.findById(req.applicationId())
                     .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId())));
@@ -113,8 +118,13 @@ public class ChainController {
         chain.setName(req.name());
         chain.setDescription(req.description());
         Chain saved = chainRepository.save(chain);
+        String details = new AuditDiff()
+                .champ("applicationId", ancienneApplication, saved.getApplication().getId())
+                .champ("name", ancienNom, saved.getName())
+                .champ("description", ancienneDescription, saved.getDescription())
+                .resume();
         audit.record("UPDATE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
-                "chaîne « " + saved.getName() + " » modifiée");
+                "chaîne « " + saved.getName() + " » modifiée : " + details);
         return saved;
     }
 
@@ -172,6 +182,10 @@ public class ChainController {
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
         findChainForUpdate(id);
         ChainStep step = findStep(id, stepId);
+        if (step.isRetired()) {
+            throw new IllegalArgumentException("L'étape « " + step.getName()
+                    + " » est retirée (conservée pour l'historique) : elle ne peut plus être modifiée");
+        }
         if (!step.getJob().getId().equals(req.jobId())) {
             Job job = jobRepository.findById(req.jobId())
                     .orElseThrow(() -> new ResourceNotFoundException("Job introuvable : " + req.jobId()));
@@ -193,10 +207,20 @@ public class ChainController {
     public void deleteStep(@PathVariable Long id, @PathVariable Long stepId, @RequestHeader(value = "X-Operator", required = false) String who) {
         findChainForUpdate(id);
         ChainStep step = findStep(id, stepId);
+        String nom = step.getName();
+        if (runRepository.existsByChainStepId(stepId)) {
+            // étape avec historique : retirée (comme à la publication), ses liens sont conservés pour le
+            // graphe des productions passées ; une suppression physique échouerait sur run.chain_step_id
+            step.setRetired(true);
+            stepRepository.save(step);
+            chainRepository.bumpVersion(id);
+            audit.record("DELETE_STEP", chainTarget(id), OperatorIdentity.resolve(who),
+                    "étape « " + nom + " » retirée (elle a des runs, conservée pour l'historique)");
+            return;
+        }
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id).stream()
                 .filter(dep -> dep.getStep().getId().equals(stepId) || dep.getDependsOnStep().getId().equals(stepId))
                 .toList());
-        String nom = step.getName();
         stepRepository.delete(step);
         chainRepository.bumpVersion(id);
         audit.record("DELETE_STEP", chainTarget(id), OperatorIdentity.resolve(who),
