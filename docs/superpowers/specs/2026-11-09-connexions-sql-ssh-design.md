@@ -155,3 +155,14 @@ serveur SSH de test ; ordre des tâches du plan.
   SSH.
 - `POST /connexions/{id}/test` inclus dès la v1 pour diagnostiquer sans lancer un job.
 - Transaction unique par script SQL.
+
+## 8. Addendum (revue finale, 2026-11-09)
+
+Décidé après la revue de la branche, non prévu à l'origine :
+- **Secrets cloisonnés par application** : le nom du secret d'une connexion commence par le code de
+  l'application suivi de `-` ou `_` (`ConnexionService.problemeDeReference`). Contrôlé à la création/modification
+  (400) et refait à chaque run et test (`verifierPourUsage`), sans lire le secret en cas d'écart.
+- **Options assainies** : aucun champ de secret (`password`, `pwd`, `token`, clé privée…) ni mot de passe dans
+  l'URL ; options de pilote dangereuses refusées (`allowLoadLocalInfile`, `autoDeserialize`, `socketFactory`,
+  `sslFactory`, intercepteurs, `INIT`…) ; seules les URL PostgreSQL, MySQL et Oracle (et H2 en test).
+- Création concurrente d'un même nom : 409 (et non 500).

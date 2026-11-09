@@ -53,7 +53,7 @@ class SqlScriptExecutorTest {
         @Bean
         @Primary
         SecretProvider secretsDeTest() {
-            return new EnvSecretProvider(Map.of("h2pwd", SECRET)::get);
+            return new EnvSecretProvider(nom -> nom != null && nom.endsWith("_h2pwd") ? SECRET : null);
         }
     }
 
@@ -97,7 +97,7 @@ class SqlScriptExecutorTest {
         p.setStartedAt(Instant.now());
         production = productionRepository.save(p);
         url = "jdbc:h2:mem:cible" + n + "_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1";
-        connexion(app, "cible", "h2pwd");
+        connexion(app, "cible", app.getCode() + "_h2pwd");
     }
 
     private Connexion connexion(Application a, String nom, String secretRef) {
@@ -221,10 +221,10 @@ class SqlScriptExecutorTest {
 
     @Test
     void secretRefIntrouvable() throws Exception {
-        connexion(app, "sans-secret", "absente");
+        connexion(app, "sans-secret", app.getCode() + "_absente");
         Run r = lancer(MAPPER.writeValueAsString(Map.of("connexion", "sans-secret", "sql", "SELECT 1")));
         assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_KO);
-        assertThat(r.getDetails()).contains("Secret introuvable : absente");
+        assertThat(r.getDetails()).contains("Secret introuvable : " + app.getCode() + "_absente");
     }
 
     @Test
@@ -247,7 +247,7 @@ class SqlScriptExecutorTest {
         autre.setCode("AUTRE" + System.nanoTime());
         autre.setName("Autre");
         autre = applicationRepository.save(autre);
-        connexion(autre, "etrangere", "h2pwd");
+        connexion(autre, "etrangere", autre.getCode() + "_h2pwd");
         Run r = lancer(MAPPER.writeValueAsString(Map.of("connexion", "etrangere", "sql", "SELECT 1")));
         assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_KO);
         assertThat(r.getDetails()).contains("Connexion introuvable : etrangere");
@@ -307,5 +307,24 @@ class SqlScriptExecutorTest {
 
     private Run lancerAvecDelai(String payload, int timeoutSeconds) throws Exception {
         return attendre(demarrer(payload, timeoutSeconds));
+    }
+
+    @Test
+    void referenceDeSecretHorsDeLApplicationRefuseeAuRun() throws Exception {
+        // connexion créée hors API (ex. import) : l'exécuteur refuse aussi, sans jamais lire le secret
+        connexion(app, "pirate", "DB_PASSWORD");
+        Run r = lancer(MAPPER.writeValueAsString(Map.of("connexion", "pirate", "sql", "SELECT 1")));
+        assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(r.getDetails()).contains("Référence de secret");
+    }
+
+    @Test
+    void optionDePiloteDangereuseRefuseeAuRun() throws Exception {
+        Connexion c = connexion(app, "dangereuse", app.getCode() + "_h2pwd");
+        c.setOptions("{\"url\":\"" + url + "\",\"driverProps\":{\"allowLoadLocalInfile\":\"true\"}}");
+        connexionRepository.save(c);
+        Run r = lancer(MAPPER.writeValueAsString(Map.of("connexion", "dangereuse", "sql", "SELECT 1")));
+        assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(r.getDetails()).contains("Option de pilote interdite");
     }
 }

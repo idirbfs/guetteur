@@ -74,7 +74,7 @@ class SshExecutorTest {
             String pem = "-----BEGIN PRIVATE KEY-----\n"
                     + Base64.getMimeEncoder(64, "\n".getBytes()).encodeToString(CLE_CLIENT.getPrivate().getEncoded())
                     + "\n-----END PRIVATE KEY-----\n";
-            return new EnvSecretProvider(Map.of("ssh-mdp", MDP, "ssh-cle", pem)::get);
+            return new EnvSecretProvider(nom -> nom == null ? null : nom.endsWith("_ssh-mdp") ? MDP : nom.endsWith("_ssh-cle") ? pem : null);
         }
     }
 
@@ -137,7 +137,7 @@ class SshExecutorTest {
         c.setHost("127.0.0.1");
         c.setPort(serveur.getPort());
         c.setUsername("scheduler");
-        c.setSecretRef(secretRef);
+        c.setSecretRef(app.getCode() + "_" + secretRef);
         c.setOptions(MAPPER.writeValueAsString(Map.of("hostKeySha256", hostKey, "auth", auth)));
         return connexionRepository.save(c);
     }
@@ -243,7 +243,7 @@ class SshExecutorTest {
         connexion("srv-sans", empreinte, "PASSWORD", "absente");
         Run r = lancer("srv-sans", "echo x", 20);
         assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_KO);
-        assertThat(r.getDetails()).contains("Secret introuvable : absente");
+        assertThat(r.getDetails()).contains("Secret introuvable : " + app.getCode() + "_absente");
     }
 
     @Test
@@ -270,5 +270,15 @@ class SshExecutorTest {
         attendre(r);
         Thread.sleep(500);
         assertThat(java.nio.file.Files.exists(temoin)).isFalse();
+    }
+
+    @Test
+    void referenceDeSecretHorsDeLApplicationRefuseeAuRun() throws Exception {
+        Connexion c = connexion("srv-pirate", empreinte, "PASSWORD", "ssh-mdp");
+        c.setSecretRef("DB_PASSWORD");
+        connexionRepository.save(c);
+        Run r = lancer("srv-pirate", "echo x", 20);
+        assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(r.getDetails()).contains("Référence de secret");
     }
 }
