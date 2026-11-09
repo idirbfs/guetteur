@@ -502,6 +502,36 @@ class ChainDesignApplyTest {
     }
 
     @Test
+    void dupliquerUnJobUtiliseParUneSeuleChaineCreeAussiUneCopie() throws Exception {
+        // job utilisé par deux étapes de la même chaîne et par aucune autre : « dupliquer pour cette
+        // étape » ne doit pas modifier le job en place (ce qui changerait aussi l'autre étape)
+        Application app = application("DA-COPIE-SEULE");
+        Job job = job(app, "job-local");
+        Chain chain = chaine(app, "seule");
+        ChainStep e1 = etape(chain, job, "E1");
+        ChainStep e2 = etape(chain, job, "E2");
+
+        JsonNode reponse = publier(chain, 0, List.of(
+                        etapeExistante("s1", e1, "E1", Map.of("id", job.getId(),
+                                "duplicate", true, "fields", champs(app, "job-local", "echo copie"))),
+                        etapeExistante("s2", e2, "E2", jobParId(job))),
+                List.of())
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString().transform(this::lire);
+
+        long copieId = reponse.at("/steps/0/jobId").asLong();
+        assertThat(copieId).isNotEqualTo(job.getId());
+        Job copie = jobRepository.findById(copieId).orElseThrow();
+        assertThat(copie.getName()).isEqualTo("job-local (copie)");
+        assertThat(copie.getTaskPayload()).isEqualTo("echo copie");
+        Job origine = jobRepository.findById(job.getId()).orElseThrow();
+        assertThat(origine.getName()).isEqualTo("job-local");
+        assertThat(origine.getTaskPayload()).isEqualTo("echo ok");
+        assertThat(stepRepository.findById(e1.getId()).orElseThrow().getJob().getId()).isEqualTo(copieId);
+        assertThat(stepRepository.findById(e2.getId()).orElseThrow().getJob().getId()).isEqualTo(job.getId());
+    }
+
+    @Test
     void jobRenvoyeInchangeNEstPasModifie() throws Exception {
         Application app = application("DA-INCHANGE");
         Job partage = job(app, "job-partage");

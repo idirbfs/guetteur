@@ -94,6 +94,11 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
     }
 
     @Test
+    void laPublicationVerrouilleLesJobsModifiesParIdCroissant() throws Exception {
+        scenario.jobsModifiesVerrouillesParIdCroissant("DL-PG-ORDRE-JOBS");
+    }
+
+    @Test
     void publicationCreeRetireSupprimeEtRelie() {
         Application app = new Application();
         app.setCode("DA-PG");

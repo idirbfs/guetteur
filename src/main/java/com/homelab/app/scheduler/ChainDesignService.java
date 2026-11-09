@@ -99,8 +99,9 @@ public class ChainDesignService {
                     "Le commentaire de version dépasse " + COMMENTAIRE_MAX + " caractères")));
         }
 
-        // Verrou de version en premier : une version périmée donne toujours 409 « modifiée ailleurs »,
-        // et la ligne de la chaîne reste verrouillée jusqu'au commit (publications sérialisées).
+        // Verrou de version dès que le corps a une version et un commentaire valides (sinon 400 ci-dessus) :
+        // une version périmée donne alors 409 « modifiée ailleurs » avant toute autre vérification, et la
+        // ligne de la chaîne reste verrouillée jusqu'au commit (publications sérialisées).
         if (chainRepository.compareAndBump(chainId, req.version()) == 0) {
             throw new ConflictException("La chaîne a été modifiée ailleurs (version attendue " + req.version()
                     + ", actuelle " + chainRepository.currentVersion(chainId) + ")");
@@ -111,10 +112,12 @@ public class ChainDesignService {
         chain.setVersion(nouvelleVersion);
 
         refuserSiProductionEnCours(chain);
-        refuserSiJobPartageEnCours(chain, req.steps());
 
         // Tout est validé avant la première écriture de conception ; une erreur annule aussi le CAS.
+        // Validation avant la garde des jobs partagés : un job d'une autre application qu'on tenterait de
+        // modifier donne 400 (job.id) et non un 409 nommant une chaîne de cette autre application.
         PlanDePublication plan = validator.valider(chain, req);
+        refuserSiJobPartageEnCours(chain, req.steps());
         ChangementsDePublication changements = new ChangementsDePublication();
         List<StepRef> etapes = applier.appliquer(chain, plan, changements);
 

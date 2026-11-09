@@ -85,6 +85,11 @@ class ChainDesignLockTest {
         scenario.ecransHeritesVerrouillentLaChaineEnPremier("DL-ECRANS");
     }
 
+    @Test
+    void laPublicationVerrouilleLesJobsModifiesParIdCroissant() throws Exception {
+        scenario.jobsModifiesVerrouillesParIdCroissant("DL-ORDRE-JOBS");
+    }
+
     /** Scénarios partagés avec {@link ChainDesignPostgresTest} (bean importé par chaque classe de test). */
     static class Scenario {
 
@@ -205,6 +210,89 @@ class ChainDesignLockTest {
                 liberer.countDown();
                 pool.shutdownNow();
             }
+        }
+
+        /**
+         * Une publication qui modifie deux jobs doit verrouiller leurs lignes par id croissant, quel que soit
+         * l'ordre des étapes du corps : deux publications qui modifient les deux mêmes jobs dans des ordres
+         * opposés ne peuvent alors pas s'interbloquer. Le job d'id le plus petit est tenu par une autre
+         * transaction ; la publication (corps : job d'id le plus grand d'abord) doit l'attendre SANS avoir
+         * pris le verrou du second : une sonde doit pouvoir verrouiller celui-ci.
+         */
+        void jobsModifiesVerrouillesParIdCroissant(String code) throws Exception {
+            Chain chain = chaineAvecUneEtape(code, "E1");
+            Job petit = etapes(chain).get(0).getJob();
+            Job grand = new Job();
+            grand.setApplication(chain.getApplication());
+            grand.setName("j2");
+            grand.setType(JobType.SHELL);
+            grand.setTaskPayload("echo ok");
+            Job grandSauve = jobRepository.save(grand);
+            ChainStep e1 = etapes(chain).get(0);
+            e1.setOrderHint(2);
+            e1 = stepRepository.save(e1);
+            // E2 (job d'id le plus grand) vient en premier partout : chargement, corps, écritures
+            ChainStep e2 = new ChainStep();
+            e2.setChain(chain);
+            e2.setJob(grandSauve);
+            e2.setName("E2");
+            e2.setOrderHint(1);
+            e2 = stepRepository.save(e2);
+            assertThat(petit.getId()).isLessThan(grandSauve.getId());
+            DesignRequest req = new DesignRequest(0L, null, List.of(
+                    new StepDesign("s2", e2.getId(), "E2", new JobDesign(grandSauve.getId(),
+                            champs(chain, "j2", "echo grand"), null, null)),
+                    new StepDesign("s1", e1.getId(), "E1", new JobDesign(petit.getId(),
+                            champs(chain, "j", "echo petit"), null, null))),
+                    List.of());
+
+            CountDownLatch tenu = new CountDownLatch(1);
+            CountDownLatch liberer = new CountDownLatch(1);
+            ExecutorService pool = Executors.newFixedThreadPool(3);
+            try {
+                Future<?> verrou = pool.submit(() -> transactions.executeWithoutResult(t -> {
+                    jobRepository.lockById(petit.getId());
+                    tenu.countDown();
+                    try {
+                        liberer.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
+                assertThat(tenu.await(5, TimeUnit.SECONDS)).isTrue();
+
+                Future<?> publication = pool.submit(() -> transactions.executeWithoutResult(
+                        t -> designService.publish(chain.getId(), req, "test")));
+                assertThatThrownBy(() -> publication.get(250, TimeUnit.MILLISECONDS))
+                        .as("la publication doit attendre le verrou du job d'id le plus petit")
+                        .isInstanceOf(TimeoutException.class);
+
+                Future<?> sonde = pool.submit(() -> transactions.executeWithoutResult(
+                        t -> em.createNativeQuery("SELECT id FROM job WHERE id = :id FOR UPDATE")
+                                .setParameter("id", grandSauve.getId()).getResultList()));
+                try {
+                    sonde.get(700, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException e) {
+                    fail("le job " + grandSauve.getId() + " est verrouillé avant le job " + petit.getId()
+                            + " (verrous des jobs pris dans l'ordre des étapes et non par id croissant)");
+                }
+                assertThat(publication.isDone()).as("la publication attend toujours").isFalse();
+
+                liberer.countDown();
+                verrou.get(5, TimeUnit.SECONDS);
+                publication.get(10, TimeUnit.SECONDS);
+            } finally {
+                liberer.countDown();
+                pool.shutdownNow();
+            }
+            assertThat(jobRepository.findById(petit.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo petit");
+            assertThat(jobRepository.findById(grandSauve.getId()).orElseThrow().getTaskPayload())
+                    .isEqualTo("echo grand");
+        }
+
+        private static com.homelab.app.web.JobController.JobRequest champs(Chain chain, String nom, String payload) {
+            return new com.homelab.app.web.JobController.JobRequest(chain.getApplication().getId(), nom, null,
+                    JobType.SHELL, payload, null, null, null, null);
         }
 
         private List<ChainStep> etapes(Chain chain) {

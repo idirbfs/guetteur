@@ -195,6 +195,32 @@ class ChainDesignGuardTest {
     }
 
     @Test
+    void modifierUnJobDUneAutreApplicationRefuse400MemeSiElleEstEnCours() throws Exception {
+        // le job d'une autre application ne peut pas être modifié d'ici : 400 sur job.id, et non un 409
+        // qui nommerait la chaîne (en cours) de cette autre application
+        Application app = application("DG-AUTRE-APP");
+        Application autreApp = application("DG-AUTRE-APP-2");
+        Job etranger = job(autreApp, "job-etranger");
+        Chain editee = chaine(app, "editee-app");
+        Chain autre = chaine(autreApp, "chaine-etrangere");
+        etape(autre, etranger, "A1");
+        production(autre, ProductionStatus.RUNNING);
+
+        mvc.perform(put("/api/v1/chains/" + editee.getId() + "/design")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":0,\"steps\":[{\"ref\":\"s1\",\"name\":\"E1\",\"job\":{\"id\":"
+                                + etranger.getId() + ",\"confirmShared\":true,\"fields\":{\"applicationId\":"
+                                + autreApp.getId() + ",\"name\":\"job-etranger\",\"type\":\"SHELL\","
+                                + "\"taskPayload\":\"echo modifie\"}}}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.problems[0].field").value("job.id"))
+                .andExpect(jsonPath("$.problems[0].message").value(containsString("autre application")));
+
+        assertThat(version(editee)).isZero();
+        assertThat(jobRepository.findById(etranger.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo ok");
+    }
+
+    @Test
     void jobPartageNonModifieNeBloquePas() throws Exception {
         Application app = application("DG-PARTAGE-RO");
         Job partage = job(app, "job-lu");

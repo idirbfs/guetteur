@@ -56,6 +56,7 @@ class ChainDesignApplier {
      */
     List<StepRef> appliquer(Chain chain, PlanDePublication plan, ChangementsDePublication changements) {
         Map<Long, Job> modifies = new HashMap<>();
+        verrouillerLesJobsModifies(plan);
         Map<String, ChainStep> parRef = new LinkedHashMap<>();
         for (EtapeVoulue e : plan.etapes()) {
             Job job = job(chain, e.job(), modifies, changements);
@@ -71,6 +72,22 @@ class ChainDesignApplier {
         return parRef.entrySet().stream()
                 .map(en -> new StepRef(en.getKey(), en.getValue().getId(), en.getValue().getJob().getId()))
                 .toList();
+    }
+
+    /**
+     * Verrouille d'abord, par id croissant, les jobs que la publication modifie en place : chaque publication
+     * prend ainsi les verrous de ligne des jobs dans le même ordre, et deux publications qui modifient les
+     * deux mêmes jobs partagés (dans des ordres d'étapes opposés) ne peuvent pas s'interbloquer. Les copies
+     * ne font que lire leur job d'origine (sans verrou de ligne) : rien à ordonner.
+     */
+    private void verrouillerLesJobsModifies(PlanDePublication plan) {
+        plan.etapes().stream()
+                .map(EtapeVoulue::job)
+                .filter(a -> a != null && a.mode() == PlanDePublication.ModeJob.MODIFIER)
+                .map(a -> a.existant().getId())
+                .distinct()
+                .sorted()
+                .forEach(jobRepository::lockById);
     }
 
     /** Avant écriture : étape ajoutée, renommée, ou qui change de job. */

@@ -162,11 +162,13 @@ class ChainDesignValidator {
                     + " » appartient à une autre application : il ne peut pas être modifié depuis cette chaîne"));
             return null;
         }
-        long autresChaines = stepRepository.findChainIdsUsingJob(existant.getId()).stream()
-                .filter(id -> !id.equals(chain.getId())).count();
-        if (autresChaines > 0 && Boolean.TRUE.equals(design.duplicate())) {
+        if (Boolean.TRUE.equals(design.duplicate())) {
+            // « dupliquer pour cette étape » : copie même si aucune autre chaîne n'utilise le job (il peut
+            // servir à d'autres étapes de cette chaîne, qui ne doivent pas changer)
             return new ActionJob(ModeJob.DUPLIQUER, existant, champs);
         }
+        long autresChaines = stepRepository.findChainIdsUsingJob(existant.getId()).stream()
+                .filter(id -> !id.equals(chain.getId())).count();
         if (autresChaines > 0 && !Boolean.TRUE.equals(design.confirmShared())) {
             problemes.add(new Problem(ref, "job.confirmShared", "Le job « " + existant.getName()
                     + " » est utilisé par " + autresChaines + " autre(s) chaîne(s) : confirmer la modification"
