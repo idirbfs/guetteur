@@ -174,6 +174,8 @@ public class RunScheduler {
         List<ChainDependency> deps = dependencyRepository
                 .findByStepChainId(run.getChainStep().getChain().getId()).stream()
                 .filter(dep -> dep.getStep().getId().equals(run.getChainStep().getId()))
+                // un prérequis retiré n'a plus de run dans les nouvelles productions : on l'ignore
+                .filter(dep -> !dep.getDependsOnStep().isRetired())
                 .toList();
 
         // jointure : toutes les dépendances sont évaluées (un prérequis non terminal fait attendre,

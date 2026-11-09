@@ -224,8 +224,8 @@ public class TriggerScheduler {
         production.setStartedAt(null);
         production = productionRepository.save(production);
 
-        // Une run par étape, à l'état WAITING
-        for (ChainStep step : stepRepository.findByChainIdOrderByOrderHintAscNameAsc(trigger.getTargetId())) {
+        // Une run par étape active (les étapes retirées ne sont pas copiées), à l'état WAITING
+        for (ChainStep step : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(trigger.getTargetId())) {
             Run run = new Run();
             run.setProduction(production);
             run.setChainStep(step);
