@@ -62,7 +62,9 @@ public class AlertRuleController {
     @PutMapping("/{id}/alert-rule")
     @Transactional
     public AlertRuleView put(@PathVariable Long id, @RequestBody AlertRuleRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
-        Chain chain = findChain(id);
+        // la règle fait partie de la conception de la chaîne : verrou de la chaîne d'abord, puis version incrémentée
+        Chain chain = chainRepository.lockById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + id));
         auth.assertOperate(chain.getApplication());
         BigDecimal facteur = ReglesDAlerte.validerFacteur(req.overrunFactor());
         String webhook = ReglesDAlerte.validerWebhook(req.webhookUrl());
@@ -75,6 +77,7 @@ public class AlertRuleController {
         r.setOverrunFactor(facteur);
         r.setWebhookUrl(webhook);
         AlertRule saved = repository.save(r);
+        chainRepository.bumpVersion(id);
         String details = avant.differences(ReglesDAlerte.Etat.de(saved));
         audit.record("UPDATE_ALERT_RULE", "chain " + id, OperatorIdentity.resolve(who),
                 (existait ? "règle d'alerte modifiée : " : "règle d'alerte créée : ") + details);

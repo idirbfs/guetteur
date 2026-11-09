@@ -503,6 +503,26 @@ class ChainDesignSectionsTest {
         assertThat(changements(chain)).containsExactly("variable modifiée : REGION (valeur eu → us)");
     }
 
+    @Test
+    void refsDEtapesReserveesAuxSectionsRefusees() throws Exception {
+        Application app = application("DSEC-REFS");
+        Job job = job(app, "j");
+        Chain chain = chaine(app, "refs");
+
+        Map<String, Object> corps = corps(0);
+        corps.put("steps", List.of(etape("trigger:0", "A", job), etape("variable:3", "B", job),
+                etape("alertRule", "C", job), etape("triggerA", "D", job)));
+        corps.put("dependencies", List.of());
+        publier(chain, corps)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.problems.length()").value(3))
+                .andExpect(jsonPath("$.problems[0].ref").value("trigger:0"))
+                .andExpect(jsonPath("$.problems[0].field").value("ref"))
+                .andExpect(jsonPath("$.problems[1].ref").value("variable:3"))
+                .andExpect(jsonPath("$.problems[2].ref").value("alertRule"));
+        assertThat(stepRepository.findByChainIdOrderByOrderHintAscNameAsc(chain.getId())).isEmpty();
+    }
+
     // ---- Outils ----
 
     private Map<String, Object> corps(long version) {

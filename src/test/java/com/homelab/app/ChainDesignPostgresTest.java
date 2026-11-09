@@ -35,6 +35,8 @@ import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
 import com.homelab.app.scheduler.ChainDesignService;
 import com.homelab.app.scheduler.ChainSnapshotService;
+import com.homelab.app.scheduler.TriggerScheduler;
+import org.springframework.transaction.support.TransactionTemplate;
 import com.homelab.app.web.DesignDto.AlertRuleDesign;
 import com.homelab.app.web.DesignDto.DependencyDesign;
 import com.homelab.app.web.DesignDto.TriggerDesign;
@@ -54,6 +56,12 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -87,6 +95,8 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
     @Autowired ChainSnapshotService snapshotService;
     @Autowired ObjectMapper json;
     @Autowired JobTriggerRepository triggerRepository;
+    @Autowired TriggerScheduler triggerScheduler;
+    @Autowired TransactionTemplate transactions;
     @Autowired VariableRepository variableRepository;
     @Autowired AlertRuleRepository alertRuleRepository;
 
@@ -311,6 +321,76 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
         assertThat(triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, chainId)).isEmpty();
         assertThat(variableRepository.findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, chainId)).isEmpty();
         assertThat(alertRuleRepository.findById(chainId)).isPresent();
+    }
+
+    /**
+     * Un tick qui a lu le déclencheur avant la publication puis attend le verrou de la chaîne (pour créer sa
+     * production) ne doit pas réécrire, après le commit de la publication, les anciens champs de
+     * planification : il ne marque que {@code last_fired_at}.
+     */
+    @Test
+    void unTickConcurrentNEcrasePasLeDeclencheurPublie() throws Exception {
+        Application app = new Application();
+        app.setCode("DSEC-PG-TICK");
+        app.setName("DSEC-PG-TICK");
+        app = applicationRepository.save(app);
+        Job job = new Job();
+        job.setApplication(app);
+        job.setName("j");
+        job.setType(JobType.SHELL);
+        job.setTaskPayload("echo ok");
+        job = jobRepository.save(job);
+        Chain chain = new Chain();
+        chain.setApplication(app);
+        chain.setName("pg-tick");
+        chain = chainRepository.save(chain);
+        etape(chain, job, "A");
+        Long chainId = chain.getId();
+        JobTrigger t = new JobTrigger();
+        t.setTargetId(chainId);
+        t.setScheduleType(ScheduleType.CYCLIC);
+        t.setCycleSeconds(60);
+        t.setCatchUpPolicy(CatchUpPolicy.ALL);
+        Instant avant = Instant.now().minusSeconds(300);
+        t.setLastFiredAt(avant);
+        JobTrigger trigger = triggerRepository.save(t);
+
+        TriggerRequest nouveau = new TriggerRequest(chainId, null, null, ScheduleType.CYCLIC, null, 120,
+                null, null, null, null);
+        DesignRequest req = new DesignRequest(0L, null, null, null,
+                List.of(new TriggerDesign(trigger.getId(), nouveau)), null, null);
+        CountDownLatch publiee = new CountDownLatch(1);
+        CountDownLatch liberer = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> publication = pool.submit(() -> transactions.executeWithoutResult(tx -> {
+                designService.publish(chainId, req, "alice");
+                publiee.countDown();
+                try {
+                    liberer.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertThat(publiee.await(10, TimeUnit.SECONDS)).isTrue();
+
+            // le tick lit l'ancien déclencheur (lecture non bloquée) puis attend la chaîne
+            Future<?> tick = pool.submit(() -> triggerScheduler.computeProductions(Instant.now()));
+            assertThatThrownBy(() -> tick.get(600, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+
+            liberer.countDown();
+            publication.get(10, TimeUnit.SECONDS);
+            tick.get(10, TimeUnit.SECONDS);
+        } finally {
+            liberer.countDown();
+            pool.shutdownNow();
+        }
+
+        JobTrigger relu = triggerRepository.findById(trigger.getId()).orElseThrow();
+        assertThat(relu.getCycleSeconds()).as("le cycle publié survit au tick").isEqualTo(120);
+        assertThat(relu.getLastFiredAt()).isAfter(avant);
+        assertThat(productionRepository.findByChainIdAndStatusIn(chainId, List.of(ProductionStatus.values())))
+                .isNotEmpty();
     }
 
     private List<AuditLog> audits(Long chainId) {

@@ -97,6 +97,9 @@ class ChainDesignValidator {
             String ref = step.ref();
             if (vide(ref)) {
                 problemes.add(new Problem(null, "ref", "L'étape n° " + (i + 1) + " n'a pas de référence (ref)"));
+            } else if (ValidateurDesSections.refReservee(ref)) {
+                problemes.add(new Problem(ref, "ref", "La référence « " + ref + " » est réservée aux problèmes des"
+                        + " sections (trigger:…, variable:…, alertRule) : choisir une autre référence d'étape"));
             } else if (!refs.add(ref)) {
                 problemes.add(new Problem(ref, "ref", "Référence « " + ref + " » en double dans le corps"));
             }

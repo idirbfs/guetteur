@@ -39,6 +39,9 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.repository.ChainDependencyRepository;
+import com.homelab.app.repository.VariableRepository;
+import com.homelab.app.domain.Variable;
+import com.homelab.app.domain.VariableScope;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -108,6 +111,7 @@ class ChainDesignLockTest {
         @Autowired OperatorService operatorService;
         @Autowired TransactionTemplate transactions;
         @Autowired ChainDependencyRepository dependencyRepository;
+        @Autowired VariableRepository variableRepository;
         @Autowired MockMvc mvc;
         @PersistenceContext EntityManager em;
 
@@ -159,6 +163,35 @@ class ChainDesignLockTest {
             ChainStep a6 = etapes(c6).get(0);
             ecranAttendLaChaine("DELETE chaîne", c6, "chain_step", a6.getId(), delete(url + c6.getId()));
             assertThat(chainRepository.findById(c6.getId())).isEmpty();
+
+            // sections de la conception : déclencheur de chaîne, variable de chaîne, règle d'alerte
+            Chain c7 = chaineAvecUneEtape(code + "-TRG", "A");
+            JobTrigger t7 = declencheur(c7);
+            ecranAttendLaChaine("PUT déclencheur", c7, "job_trigger", t7.getId(),
+                    put("/api/v1/triggers/" + t7.getId()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"targetId\":" + c7.getId() + ",\"scheduleType\":\"CYCLIC\",\"cycleSeconds\":60}"));
+            ecranAttendLaChaine("DELETE déclencheur", c7, "job_trigger", t7.getId(),
+                    delete("/api/v1/triggers/" + t7.getId()));
+            ecranAttendLaChaine("POST déclencheur", c7, null, null,
+                    post("/api/v1/triggers").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"targetId\":" + c7.getId() + ",\"scheduleType\":\"MANUAL\"}"));
+
+            Chain c8 = chaineAvecUneEtape(code + "-VAR", "A");
+            Variable v8 = new Variable();
+            v8.setScope(VariableScope.CHAIN);
+            v8.setScopeId(c8.getId());
+            v8.setName("V");
+            v8.setValue("1");
+            Variable v8s = variableRepository.save(v8);
+            ecranAttendLaChaine("PUT variable", c8, "variable", v8s.getId(),
+                    put("/api/v1/variables/" + v8s.getId()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"scope\":\"CHAIN\",\"scopeId\":" + c8.getId()
+                                    + ",\"name\":\"V\",\"value\":\"2\"}"));
+            ecranAttendLaChaine("DELETE variable", c8, "variable", v8s.getId(),
+                    delete("/api/v1/variables/" + v8s.getId()));
+            ecranAttendLaChaine("PUT alerte", c8, null, null,
+                    put(url + c8.getId() + "/alert-rule").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"onFailure\":true}"));
         }
 
         /**

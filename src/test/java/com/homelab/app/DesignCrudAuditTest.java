@@ -118,17 +118,19 @@ class DesignCrudAuditTest {
                         .content("{\"targetId\":" + chain.getId() + ",\"scheduleType\":\"MANUAL\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         long id = ((Number) com.jayway.jsonpath.JsonPath.read(reponse, "$.id")).longValue();
-        assertThat(unique("CREATE_TRIGGER", "trigger " + id).getWho()).isEqualTo("alice");
+        // déclencheur de chaîne : audité sous la cible de la chaîne (onglet Historique de l'éditeur)
+        String cible = "chain " + chain.getId();
+        assertThat(unique("CREATE_TRIGGER", cible).getWho()).isEqualTo("alice");
 
         mvc.perform(put("/api/v1/triggers/" + id).header("X-Operator", "bob")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"targetId\":" + chain.getId() + ",\"scheduleType\":\"CYCLIC\",\"cycleSeconds\":300}"))
                 .andExpect(status().isOk());
-        assertThat(unique("UPDATE_TRIGGER", "trigger " + id).getDetails())
+        assertThat(unique("UPDATE_TRIGGER", cible).getDetails())
                 .contains("scheduleType MANUAL → CYCLIC").contains("cycleSeconds null → 300");
 
         mvc.perform(delete("/api/v1/triggers/" + id).header("X-Operator", "carol")).andExpect(status().isOk());
-        AuditLog log = unique("DELETE_TRIGGER", "trigger " + id);
+        AuditLog log = unique("DELETE_TRIGGER", cible);
         assertThat(log.getWho()).isEqualTo("carol");
         assertThat(log.getDetails()).contains(String.valueOf(id));
     }

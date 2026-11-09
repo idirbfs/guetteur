@@ -43,6 +43,15 @@ import java.util.stream.Collectors;
 @Component
 class ValidateurDesSections {
 
+    /** Références des problèmes de section : interdites comme {@code ref} d'étape (pas de confusion côté front). */
+    static final String REF_DECLENCHEUR = "trigger:";
+    static final String REF_VARIABLE = "variable:";
+    static final String REF_ALERTE = "alertRule";
+
+    static boolean refReservee(String ref) {
+        return ref.startsWith(REF_DECLENCHEUR) || ref.startsWith(REF_VARIABLE) || ref.equals(REF_ALERTE);
+    }
+
     private final JobTriggerRepository triggerRepository;
     private final CalendarRepository calendarRepository;
     private final VariableRepository variableRepository;
@@ -73,7 +82,7 @@ class ValidateurDesSections {
         Set<Long> ids = new HashSet<>();
         List<DeclencheurVoulu> voulus = new ArrayList<>();
         for (int i = 0; i < triggers.size(); i++) {
-            String ref = "trigger:" + i;
+            String ref = REF_DECLENCHEUR + i;
             TriggerDesign d = triggers.get(i);
             if (d == null || d.fields() == null) {
                 problemes.add(new Problem(ref, "fields", "Le déclencheur n° " + (i + 1) + " n'a pas de champs"));
@@ -134,7 +143,7 @@ class ValidateurDesSections {
         List<VariableVoulue> voulues = new ArrayList<>();
 
         for (int i = 0; i < variables.size(); i++) {
-            String ref = "variable:" + i;
+            String ref = REF_VARIABLE + i;
             VariableDesign v = variables.get(i);
             if (v == null) {
                 problemes.add(new Problem(ref, "variables", "La variable n° " + (i + 1) + " du corps est vide"));
@@ -195,12 +204,12 @@ class ValidateurDesSections {
         try {
             facteur = ReglesDAlerte.validerFacteur(a.overrunFactor());
         } catch (IllegalArgumentException e) {
-            problemes.add(new Problem("alertRule", "overrunFactor", e.getMessage()));
+            problemes.add(new Problem(REF_ALERTE, "overrunFactor", e.getMessage()));
         }
         try {
             webhook = ReglesDAlerte.validerWebhook(a.webhookUrl());
         } catch (IllegalArgumentException e) {
-            problemes.add(new Problem("alertRule", "webhookUrl", e.getMessage()));
+            problemes.add(new Problem(REF_ALERTE, "webhookUrl", e.getMessage()));
         }
         return new RegleVoulue(Boolean.TRUE.equals(a.onFailure()), Boolean.TRUE.equals(a.onOverrun()), facteur,
                 webhook);
