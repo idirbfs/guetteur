@@ -34,6 +34,8 @@ public final class DesignDto {
      * Job d'une étape : {@code id} seul = job utilisé tel quel ; {@code id} + {@code fields} = job modifié ;
      * {@code fields} seul = job créé. Un job utilisé par d'autres chaînes ne se modifie qu'avec
      * {@code confirmShared} (modifier pour toutes) ou {@code duplicate} (copie pour cette étape).
+     * Des champs identiques au job existant ne sont pas une modification (job utilisé tel quel).
+     * {@code fields.applicationId} est ignoré : un job créé l'est dans l'application de la chaîne.
      */
     public record JobDesign(Long id, JobController.JobRequest fields, Boolean confirmShared, Boolean duplicate) {
 

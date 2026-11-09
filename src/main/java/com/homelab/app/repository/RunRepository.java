@@ -19,6 +19,9 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByStatusIn(List<RunStatus> statuses);
 
+    /** Vrai si l'étape a déjà été exécutée (au moins un run) : elle sera retirée plutôt que supprimée. */
+    boolean existsByChainStepId(Long chainStepId);
+
     /**
      * Statuts des runs d'une production, lus en base (projection scalaire : jamais servie par le cache
      * de premier niveau, contrairement aux entités déjà chargées dans le contexte de persistance).

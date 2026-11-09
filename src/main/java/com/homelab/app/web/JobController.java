@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Objects;
 
 @RestController
 @RequestMapping({"/api/v1/jobs", "/api/jobs"})
@@ -26,6 +27,41 @@ public class JobController {
                              @NotNull JobType type, String taskPayload,
                              @Min(1) Integer timeoutSeconds, @Min(0) Integer retryCount,
                              @Min(0) Integer retryDelaySeconds, Boolean enabled) {
+
+        /**
+         * Recopie les champs sur le job (l'application n'est pas touchée). Les compteurs et {@code enabled}
+         * absents gardent la valeur du job ; description et payload absents sont effacés.
+         */
+        public void appliquerA(Job job) {
+            job.setName(name);
+            job.setDescription(description);
+            job.setType(type);
+            job.setTaskPayload(taskPayload);
+            if (timeoutSeconds != null) {
+                job.setTimeoutSeconds(timeoutSeconds);
+            }
+            if (retryCount != null) {
+                job.setRetryCount(retryCount);
+            }
+            if (retryDelaySeconds != null) {
+                job.setRetryDelaySeconds(retryDelaySeconds);
+            }
+            if (enabled != null) {
+                job.setEnabled(enabled);
+            }
+        }
+
+        /** Vrai si {@link #appliquerA} changerait réellement le job (hors application). */
+        public boolean differeDe(Job job) {
+            return !Objects.equals(name, job.getName())
+                    || !Objects.equals(description, job.getDescription())
+                    || type != job.getType()
+                    || !Objects.equals(taskPayload, job.getTaskPayload())
+                    || (timeoutSeconds != null && !timeoutSeconds.equals(job.getTimeoutSeconds()))
+                    || (retryCount != null && !retryCount.equals(job.getRetryCount()))
+                    || (retryDelaySeconds != null && !retryDelaySeconds.equals(job.getRetryDelaySeconds()))
+                    || (enabled != null && !enabled.equals(job.getEnabled()));
+        }
     }
 
     private final JobRepository jobRepository;
@@ -149,22 +185,7 @@ public class JobController {
     }
 
     private void apply(Job job, JobRequest req) {
-        job.setName(req.name());
-        job.setDescription(req.description());
-        job.setType(req.type());
-        job.setTaskPayload(req.taskPayload());
-        if (req.timeoutSeconds() != null) {
-            job.setTimeoutSeconds(req.timeoutSeconds());
-        }
-        if (req.retryCount() != null) {
-            job.setRetryCount(req.retryCount());
-        }
-        if (req.retryDelaySeconds() != null) {
-            job.setRetryDelaySeconds(req.retryDelaySeconds());
-        }
-        if (req.enabled() != null) {
-            job.setEnabled(req.enabled());
-        }
+        req.appliquerA(job);
     }
 
     private Job find(Long id) {

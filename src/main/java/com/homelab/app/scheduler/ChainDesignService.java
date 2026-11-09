@@ -13,6 +13,7 @@ import com.homelab.app.web.ConflictException;
 import com.homelab.app.web.DesignDto.DesignRequest;
 import com.homelab.app.web.DesignDto.DesignResult;
 import com.homelab.app.web.DesignDto.StepDesign;
+import com.homelab.app.web.DesignDto.StepRef;
 import com.homelab.app.web.DesignValidationException;
 import com.homelab.app.web.DesignValidationException.Problem;
 import com.homelab.app.web.ResourceNotFoundException;
@@ -27,8 +28,9 @@ import java.util.Set;
 /**
  * Publication atomique de la conception d'une chaîne : l'état voulu est appliqué en une seule
  * transaction, ou pas du tout. Ordre des gardes : chargement, droits, verrou de version (CAS),
- * puis refus si une production concernée est en cours. Toute exception annule la transaction,
- * y compris l'incrément de version déjà fait par le CAS.
+ * puis refus si une production concernée est en cours ; ensuite validation complète du corps
+ * ({@link ChainDesignValidator}) et seulement alors application ({@link ChainDesignApplier}).
+ * Toute exception annule la transaction, y compris l'incrément de version déjà fait par le CAS.
  */
 @Service
 public class ChainDesignService {
@@ -41,15 +43,19 @@ public class ChainDesignService {
     private final JobRepository jobRepository;
     private final ProductionRepository productionRepository;
     private final AppAuth auth;
+    private final ChainDesignValidator validator;
+    private final ChainDesignApplier applier;
 
     public ChainDesignService(ChainRepository chainRepository, ChainStepRepository stepRepository,
                               JobRepository jobRepository, ProductionRepository productionRepository,
-                              AppAuth auth) {
+                              AppAuth auth, ChainDesignValidator validator, ChainDesignApplier applier) {
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.jobRepository = jobRepository;
         this.productionRepository = productionRepository;
         this.auth = auth;
+        this.validator = validator;
+        this.applier = applier;
     }
 
     @Transactional
@@ -69,12 +75,17 @@ public class ChainDesignService {
                     + ", actuelle " + chainRepository.currentVersion(chainId) + ")");
         }
         long nouvelleVersion = req.version() + 1;
+        // le champ n'est jamais réécrit (updatable = false) : seulement pour garder le contexte cohérent.
+        // Ne pas relire chain.getVersion() pour l'ancienne version : prendre req.version().
+        chain.setVersion(nouvelleVersion);
 
         refuserSiProductionEnCours(chain);
         refuserSiJobPartageEnCours(chain, req.steps());
 
-        // Application des étapes, jobs et liens : tâche 7. Instantané et audit détaillé : tâche 8.
-        return new DesignResult(nouvelleVersion, List.of());
+        // Tout est validé avant la première écriture de conception ; une erreur annule aussi le CAS.
+        PlanDePublication plan = validator.valider(chain, req);
+        List<StepRef> etapes = applier.appliquer(chain, plan);
+        return new DesignResult(nouvelleVersion, etapes);
     }
 
     private void refuserSiProductionEnCours(Chain chain) {
@@ -85,11 +96,14 @@ public class ChainDesignService {
         });
     }
 
-    /** Un job existant modifié par la publication ne doit pas servir à une autre chaîne en cours d'exécution. */
+    /**
+     * Un job existant réellement modifié par la publication (champs différents de l'existant, pas en copie)
+     * ne doit pas servir à une autre chaîne en cours d'exécution.
+     */
     private void refuserSiJobPartageEnCours(Chain chain, List<StepDesign> steps) {
         Set<Long> jobsModifies = new LinkedHashSet<>();
         for (StepDesign step : steps) {
-            if (step != null && step.job() != null && step.job().modifieUnJobExistant()) {
+            if (step != null && validator.modifieReellementUnJob(step.job())) {
                 jobsModifies.add(step.job().id());
             }
         }
