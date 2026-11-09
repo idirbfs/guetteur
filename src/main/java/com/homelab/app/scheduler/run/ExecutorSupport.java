@@ -55,9 +55,23 @@ public abstract class ExecutorSupport {
     protected Map<String, String> variables(Run run) {
         Map<String, String> vars = variableService.resolve(run);
         if (run.getId() != null) {
-            secretsInjectes.put(run.getId(), variableService.secretValues(run));
+            // fusion (et non remplacement) : les secrets ajoutés par ajouterSecrets restent masqués
+            secretsInjectes.computeIfAbsent(run.getId(), id -> ConcurrentHashMap.newKeySet())
+                    .addAll(variableService.secretValues(run));
         }
         return vars;
+    }
+
+    /**
+     * Ajoute des valeurs secrètes (ex. mot de passe d'une connexion, lu hors de la base) à masquer dans
+     * tout ce que le run conserve. À appeler AVANT toute connexion qui pourrait les faire apparaître.
+     */
+    protected void ajouterSecrets(Run run, java.util.Collection<String> valeurs) {
+        if (run.getId() == null || valeurs == null) {
+            return;
+        }
+        secretsInjectes.computeIfAbsent(run.getId(), id -> ConcurrentHashMap.newKeySet())
+                .addAll(valeurs.stream().filter(v -> v != null && !v.isEmpty()).toList());
     }
 
     /**
