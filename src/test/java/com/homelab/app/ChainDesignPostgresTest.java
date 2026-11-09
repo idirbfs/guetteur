@@ -126,6 +126,11 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
     }
 
     @Test
+    void suppressionDUnDeclencheurDeplaceConcurremmentEstRefusee() throws Exception {
+        scenario.suppressionDeclencheurDeplaceRefusee("DL-PG-DEPLACE");
+    }
+
+    @Test
     void publicationCreeRetireSupprimeEtRelie() {
         Application app = new Application();
         app.setCode("DA-PG");

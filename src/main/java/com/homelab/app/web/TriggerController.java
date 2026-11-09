@@ -125,10 +125,17 @@ public class TriggerController {
     @Transactional
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         boolean deChaine = deChaine(id);
+        Long ancienne = null;
         if (deChaine) {
-            verrouillerChaine(repository.cibleDe(id).map(JobTriggerRepository.Cible::getTargetId).orElseThrow());
+            // chaîne verrouillée avant de lire le déclencheur ; s'il a changé de chaîne entre les deux lectures,
+            // la nouvelle n'est pas verrouillée : 409 plutôt que de la modifier sans son verrou
+            ancienne = repository.cibleDe(id).map(JobTriggerRepository.Cible::getTargetId).orElseThrow();
+            verrouillerChaine(ancienne);
         }
         JobTrigger trigger = find(id);
+        if (deChaine && !ancienne.equals(trigger.getTargetId())) {
+            throw new ConflictException("Le déclencheur " + id + " a changé de cible pendant la suppression : réessayer");
+        }
         Long chaine = trigger.getTargetId();
         ScheduleType type = trigger.getScheduleType();
         if (!deChaine) {

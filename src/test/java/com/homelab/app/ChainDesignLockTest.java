@@ -1,5 +1,6 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.AlertRule;
 import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
@@ -12,6 +13,7 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.domain.TargetType;
+import com.homelab.app.repository.AlertRuleRepository;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -89,6 +91,11 @@ class ChainDesignLockTest {
     }
 
     @Test
+    void suppressionDUnDeclencheurDeplaceConcurremmentEstRefusee() throws Exception {
+        scenario.suppressionDeclencheurDeplaceRefusee("DL-DEPLACE");
+    }
+
+    @Test
     void laPublicationVerrouilleLesJobsModifiesParIdCroissant() throws Exception {
         scenario.jobsModifiesVerrouillesParIdCroissant("DL-ORDRE-JOBS");
     }
@@ -112,6 +119,7 @@ class ChainDesignLockTest {
         @Autowired TransactionTemplate transactions;
         @Autowired ChainDependencyRepository dependencyRepository;
         @Autowired VariableRepository variableRepository;
+        @Autowired AlertRuleRepository alertRuleRepository;
         @Autowired MockMvc mvc;
         @PersistenceContext EntityManager em;
 
@@ -172,7 +180,9 @@ class ChainDesignLockTest {
                             .content("{\"targetId\":" + c7.getId() + ",\"scheduleType\":\"CYCLIC\",\"cycleSeconds\":60}"));
             ecranAttendLaChaine("DELETE déclencheur", c7, "job_trigger", t7.getId(),
                     delete("/api/v1/triggers/" + t7.getId()));
-            ecranAttendLaChaine("POST déclencheur", c7, null, null,
+            // la création ne doit verrouiller aucun déclencheur existant de la chaîne avant la chaîne
+            JobTrigger t7b = declencheur(c7);
+            ecranAttendLaChaine("POST déclencheur", c7, "job_trigger", t7b.getId(),
                     post("/api/v1/triggers").contentType(MediaType.APPLICATION_JSON)
                             .content("{\"targetId\":" + c7.getId() + ",\"scheduleType\":\"MANUAL\"}"));
 
@@ -189,9 +199,65 @@ class ChainDesignLockTest {
                                     + ",\"name\":\"V\",\"value\":\"2\"}"));
             ecranAttendLaChaine("DELETE variable", c8, "variable", v8s.getId(),
                     delete("/api/v1/variables/" + v8s.getId()));
-            ecranAttendLaChaine("PUT alerte", c8, null, null,
+            ecranAttendLaChaine("PUT alerte (création)", c8, null, null,
                     put(url + c8.getId() + "/alert-rule").contentType(MediaType.APPLICATION_JSON)
                             .content("{\"onFailure\":true}"));
+
+            // règle existante : sa ligne (clé chain_id) ne doit pas être verrouillée avant la chaîne
+            Chain c9 = chaineAvecUneEtape(code + "-ALR", "A");
+            AlertRule r9 = new AlertRule();
+            r9.setChainId(c9.getId());
+            alertRuleRepository.save(r9);
+            ecranAttendLaChaine("PUT alerte (modification)", c9, "alert_rule", "chain_id", c9.getId(),
+                    put(url + c9.getId() + "/alert-rule").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"onFailure\":true}"));
+            assertThat(alertRuleRepository.findById(c9.getId()).orElseThrow().isOnFailure()).isTrue();
+        }
+
+        /**
+         * Un déclencheur déplacé de la chaîne A vers la chaîne B entre la lecture de sa cible et sa relecture
+         * sous le verrou de A : la suppression ne doit pas toucher B (dont elle ne tient pas le verrou, risque
+         * d'interblocage) mais répondre 409. Une transaction tient A ; la suppression lit la cible A puis attend ;
+         * la transaction déplace le déclencheur vers B et valide ; la suppression relit B : 409, rien supprimé.
+         */
+        void suppressionDeclencheurDeplaceRefusee(String code) throws Exception {
+            Chain a = chaineAvecUneEtape(code + "-A", "A");
+            Chain b = chaineAvecUneEtape(code + "-B", "B");
+            JobTrigger t = declencheur(a);
+            long versionB = chainRepository.findById(b.getId()).orElseThrow().getVersion();
+
+            CountDownLatch tenu = new CountDownLatch(1);
+            CountDownLatch deplacer = new CountDownLatch(1);
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            try {
+                Future<?> verrou = pool.submit(() -> transactions.executeWithoutResult(tx -> {
+                    chainRepository.lockById(a.getId());
+                    tenu.countDown();
+                    try {
+                        deplacer.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    em.createNativeQuery("UPDATE job_trigger SET target_id = :b WHERE id = :id")
+                            .setParameter("b", b.getId()).setParameter("id", t.getId()).executeUpdate();
+                }));
+                assertThat(tenu.await(5, TimeUnit.SECONDS)).isTrue();
+
+                Future<Integer> suppression = pool.submit(() -> mvc.perform(
+                        delete("/api/v1/triggers/" + t.getId())).andReturn().getResponse().getStatus());
+                assertThatThrownBy(() -> suppression.get(250, TimeUnit.MILLISECONDS))
+                        .as("la suppression doit attendre le verrou de la chaîne A")
+                        .isInstanceOf(TimeoutException.class);
+
+                deplacer.countDown();
+                verrou.get(5, TimeUnit.SECONDS);
+                assertThat(suppression.get(10, TimeUnit.SECONDS)).isEqualTo(409);
+            } finally {
+                deplacer.countDown();
+                pool.shutdownNow();
+            }
+            assertThat(triggerRepository.findById(t.getId()).orElseThrow().getTargetId()).isEqualTo(b.getId());
+            assertThat(chainRepository.findById(b.getId()).orElseThrow().getVersion()).isEqualTo(versionB);
         }
 
         /**
@@ -202,6 +268,12 @@ class ChainDesignLockTest {
          * chaîne (association chargée d'office) et verrouillerait aussi sa ligne.
          */
         private void ecranAttendLaChaine(String nom, Chain chain, String table, Long id,
+                                         MockHttpServletRequestBuilder requete) throws Exception {
+            ecranAttendLaChaine(nom, chain, table, "id", id, requete);
+        }
+
+        /** Idem, la ligne sondée étant désignée par la colonne {@code colonne} (clé de la table). */
+        private void ecranAttendLaChaine(String nom, Chain chain, String table, String colonne, Long id,
                                          MockHttpServletRequestBuilder requete) throws Exception {
             CountDownLatch tenu = new CountDownLatch(1);
             CountDownLatch liberer = new CountDownLatch(1);
@@ -225,7 +297,8 @@ class ChainDesignLockTest {
 
                 if (table != null) {
                     Future<?> sonde = pool.submit(() -> transactions.executeWithoutResult(
-                            t -> em.createNativeQuery("SELECT id FROM " + table + " WHERE id = :id FOR UPDATE")
+                            t -> em.createNativeQuery("SELECT " + colonne + " FROM " + table + " WHERE " + colonne
+                                    + " = :id FOR UPDATE")
                                     .setParameter("id", id).getResultList()));
                     try {
                         sonde.get(700, TimeUnit.MILLISECONDS);
