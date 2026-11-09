@@ -165,6 +165,44 @@ class ConnexionControllerTest {
     }
 
     @Test
+    void suppressionRefuseeSiUnJobSftpOuFileWatchLaReference409() throws Exception {
+        Application app = application();
+        MvcResult cree = mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
+                        .content(corps(app.getId(), "srv", "SSH", app.getCode() + "_mdp",
+                                "{\"hostKeySha256\":\"SHA256:x\",\"auth\":\"PASSWORD\"}")))
+                .andExpect(status().isOk()).andReturn();
+        long id = MAPPER.readTree(cree.getResponse().getContentAsString()).get("id").asLong();
+        Job transfert = new Job();
+        transfert.setApplication(app);
+        transfert.setName("depose-fichier");
+        transfert.setType(JobType.SFTP);
+        transfert.setTaskPayload("{\"connexion\":\"srv\",\"operation\":\"LIST\",\"remote\":\"/\"}");
+        jobRepository.save(transfert);
+        Job attente = new Job();
+        attente.setApplication(app);
+        attente.setName("attend-fichier");
+        attente.setType(JobType.FILE_WATCH);
+        attente.setTaskPayload("{\"connexion\":\"srv\",\"path\":\"/in/x\",\"mode\":\"APPEARS\"}");
+        jobRepository.save(attente);
+        Job locale = new Job(); // surveillance locale : aucune connexion, ne retient rien
+        locale.setApplication(app);
+        locale.setName("attend-local");
+        locale.setType(JobType.FILE_WATCH);
+        locale.setTaskPayload("{\"path\":\"in/x\",\"mode\":\"APPEARS\"}");
+        jobRepository.save(locale);
+
+        mockMvc.perform(delete("/api/v1/connexions/" + id)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("depose-fichier")))
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("attend-fichier")))
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("attend-local"))));
+
+        jobRepository.delete(transfert);
+        jobRepository.delete(attente);
+        mockMvc.perform(delete("/api/v1/connexions/" + id)).andExpect(status().isOk());
+    }
+
+    @Test
     void auditSansSecretNiOptions() throws Exception {
         Application app = application();
         long id = creer(app, "prod");

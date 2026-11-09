@@ -178,11 +178,15 @@ public class ConnexionService {
         }
     }
 
-    /** Noms des jobs SQL_SCRIPT / SSH de l'application dont le payload JSON désigne cette connexion. */
+    /** Types de job dont le payload désigne une connexion par son nom (FILE_WATCH : champ facultatif). */
+    private static final java.util.Set<JobType> TYPES_AVEC_CONNEXION =
+            java.util.EnumSet.of(JobType.SQL_SCRIPT, JobType.SSH, JobType.SFTP, JobType.FILE_WATCH);
+
+    /** Noms des jobs SQL_SCRIPT / SSH / SFTP / FILE_WATCH de l'application dont le payload JSON désigne cette connexion. */
     @Transactional(readOnly = true)
     public List<String> jobsReferencant(Connexion connexion) {
         return jobRepository.findByApplicationIdOrderByName(connexion.getApplication().getId()).stream()
-                .filter(j -> j.getType() == JobType.SQL_SCRIPT || j.getType() == JobType.SSH)
+                .filter(j -> TYPES_AVEC_CONNEXION.contains(j.getType()))
                 .filter(j -> reference(j, connexion.getName()))
                 .map(Job::getName)
                 .toList();
