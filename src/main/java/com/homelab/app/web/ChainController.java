@@ -2,6 +2,7 @@ package com.homelab.app.web;
 
 import com.homelab.app.domain.*;
 import com.homelab.app.repository.*;
+import com.homelab.app.scheduler.AuditService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -41,13 +42,14 @@ public class ChainController {
     private final AlertRuleRepository alertRuleRepository;
     private final ChainVersionRepository versionRepository;
     private final AppAuth auth;
+    private final AuditService audit;
 
     public ChainController(ChainRepository chainRepository, ChainStepRepository stepRepository,
                            ChainDependencyRepository dependencyRepository, JobRepository jobRepository,
                            ApplicationRepository applicationRepository, JobTriggerRepository triggerRepository,
                            VariableRepository variableRepository, AlertRuleRepository alertRuleRepository,
                            ChainVersionRepository versionRepository,
-                           AppAuth auth) {
+                           AppAuth auth, AuditService audit) {
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.dependencyRepository = dependencyRepository;
@@ -58,6 +60,7 @@ public class ChainController {
         this.alertRuleRepository = alertRuleRepository;
         this.versionRepository = versionRepository;
         this.auth = auth;
+        this.audit = audit;
     }
 
     // ---- Chaînes ----
@@ -83,7 +86,8 @@ public class ChainController {
     }
 
     @PostMapping
-    public Chain create(@Valid @RequestBody ChainRequest req) {
+    @Transactional
+    public Chain create(@Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Application app = applicationRepository.findById(req.applicationId())
                 .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
         auth.assertOperate(app);
@@ -91,11 +95,15 @@ public class ChainController {
         chain.setApplication(app);
         chain.setName(req.name());
         chain.setDescription(req.description());
-        return chainRepository.save(chain);
+        Chain saved = chainRepository.save(chain);
+        audit.record("CREATE_CHAIN", chainTarget(saved.getId()), OperatorIdentity.resolve(who),
+                "chaîne « " + saved.getName() + " » créée");
+        return saved;
     }
 
     @PutMapping("/{id}")
-    public Chain update(@PathVariable Long id, @Valid @RequestBody ChainRequest req) {
+    @Transactional
+    public Chain update(@PathVariable Long id, @Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Chain chain = findChain(id);
         auth.assertOperate(chain.getApplication());
         if (!chain.getApplication().getId().equals(req.applicationId())) {
@@ -104,13 +112,18 @@ public class ChainController {
         }
         chain.setName(req.name());
         chain.setDescription(req.description());
-        return chainRepository.save(chain);
+        Chain saved = chainRepository.save(chain);
+        audit.record("UPDATE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
+                "chaîne « " + saved.getName() + " » modifiée");
+        return saved;
     }
 
     @DeleteMapping("/{id}")
     @Transactional
-    public void delete(@PathVariable Long id) {
-        auth.assertOperate(findChain(id).getApplication());
+    public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
+        Chain chain = findChain(id);
+        auth.assertOperate(chain.getApplication());
+        String nom = chain.getName();
         // les déclencheurs de la chaîne ne survivent pas (pas de clé étrangère : ils deviendraient orphelins)
         triggerRepository.deleteAll(triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, id));
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id));
@@ -121,6 +134,8 @@ public class ChainController {
         // clé étrangère sans cascade : les instantanés de versions sont supprimés avant la chaîne
         versionRepository.deleteByChainId(id);
         chainRepository.deleteById(id);
+        audit.record("DELETE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
+                "chaîne « " + nom + " » supprimée");
     }
 
     // ---- Étapes ----
@@ -134,7 +149,8 @@ public class ChainController {
     }
 
     @PostMapping("/{id}/steps")
-    public ChainStep addStep(@PathVariable Long id, @Valid @RequestBody StepRequest req) {
+    @Transactional
+    public ChainStep addStep(@PathVariable Long id, @Valid @RequestBody StepRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Chain chain = findChain(id);
         Job job = jobRepository.findById(req.jobId())
                 .orElseThrow(() -> new ResourceNotFoundException("Job introuvable : " + req.jobId()));
@@ -143,11 +159,17 @@ public class ChainController {
         step.setJob(job);
         step.setName(req.name());
         step.setOrderHint(req.orderHint() != null ? req.orderHint() : 0);
-        return stepRepository.save(step);
+        ChainStep saved = stepRepository.save(step);
+        chainRepository.bumpVersion(id);
+        audit.record("CREATE_STEP", chainTarget(id), OperatorIdentity.resolve(who),
+                "étape « " + saved.getName() + " » ajoutée (job " + job.getId() + ")");
+        return saved;
     }
 
     @PutMapping("/{id}/steps/{stepId}")
-    public ChainStep updateStep(@PathVariable Long id, @PathVariable Long stepId, @Valid @RequestBody StepRequest req) {
+    @Transactional
+    public ChainStep updateStep(@PathVariable Long id, @PathVariable Long stepId, @Valid @RequestBody StepRequest req,
+                                @RequestHeader(value = "X-Operator", required = false) String who) {
         ChainStep step = findStep(id, stepId);
         if (!step.getJob().getId().equals(req.jobId())) {
             Job job = jobRepository.findById(req.jobId())
@@ -158,17 +180,25 @@ public class ChainController {
         if (req.orderHint() != null) {
             step.setOrderHint(req.orderHint());
         }
-        return stepRepository.save(step);
+        ChainStep saved = stepRepository.save(step);
+        chainRepository.bumpVersion(id);
+        audit.record("UPDATE_STEP", chainTarget(id), OperatorIdentity.resolve(who),
+                "étape « " + saved.getName() + " » modifiée (job " + saved.getJob().getId() + ")");
+        return saved;
     }
 
     @DeleteMapping("/{id}/steps/{stepId}")
     @Transactional
-    public void deleteStep(@PathVariable Long id, @PathVariable Long stepId) {
+    public void deleteStep(@PathVariable Long id, @PathVariable Long stepId, @RequestHeader(value = "X-Operator", required = false) String who) {
         ChainStep step = findStep(id, stepId);
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id).stream()
                 .filter(dep -> dep.getStep().getId().equals(stepId) || dep.getDependsOnStep().getId().equals(stepId))
                 .toList());
+        String nom = step.getName();
         stepRepository.delete(step);
+        chainRepository.bumpVersion(id);
+        audit.record("DELETE_STEP", chainTarget(id), OperatorIdentity.resolve(who),
+                "étape « " + nom + " » supprimée");
     }
 
     // ---- Dépendances ----
@@ -183,7 +213,9 @@ public class ChainController {
     }
 
     @PostMapping("/{id}/dependencies")
-    public ChainDependency addDependency(@PathVariable Long id, @Valid @RequestBody DependencyRequest req) {
+    @Transactional
+    public ChainDependency addDependency(@PathVariable Long id, @Valid @RequestBody DependencyRequest req,
+                                         @RequestHeader(value = "X-Operator", required = false) String who) {
         findChain(id);
         ChainStep step = findStep(id, req.stepId());
         ChainStep dependsOn = findStep(id, req.dependsOnStepId());
@@ -200,16 +232,25 @@ public class ChainController {
         dep.setStep(step);
         dep.setDependsOnStep(dependsOn);
         dep.setCondition(req.condition() != null ? req.condition() : DependencyCondition.ON_SUCCESS);
-        return dependencyRepository.save(dep);
+        ChainDependency saved = dependencyRepository.save(dep);
+        chainRepository.bumpVersion(id);
+        audit.record("CREATE_DEPENDENCY", chainTarget(id), OperatorIdentity.resolve(who),
+                "dépendance « " + step.getName() + " » après « " + dependsOn.getName() + " » ("
+                        + saved.getCondition() + ") ajoutée");
+        return saved;
     }
 
     @DeleteMapping("/{id}/dependencies/{depId}")
     @Transactional
-    public void deleteDependency(@PathVariable Long id, @PathVariable Long depId) {
+    public void deleteDependency(@PathVariable Long id, @PathVariable Long depId, @RequestHeader(value = "X-Operator", required = false) String who) {
         findChain(id);
         ChainDependency dep = dependencyRepository.findById(depId)
                 .orElseThrow(() -> new ResourceNotFoundException("Dépendance introuvable : " + depId));
+        String resume = "dépendance « " + dep.getStep().getName() + " » après « " + dep.getDependsOnStep().getName()
+                + " » (" + dep.getCondition() + ") supprimée";
         dependencyRepository.delete(dep);
+        chainRepository.bumpVersion(id);
+        audit.record("DELETE_DEPENDENCY", chainTarget(id), OperatorIdentity.resolve(who), resume);
     }
 
     /**
@@ -235,6 +276,10 @@ public class ChainController {
             }
         }
         return false;
+    }
+
+    private static String chainTarget(Long id) {
+        return "chain " + id;
     }
 
     private Chain findChain(Long id) {
