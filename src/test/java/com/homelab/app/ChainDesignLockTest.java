@@ -54,6 +54,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -219,6 +220,9 @@ class ChainDesignLockTest {
          * sous le verrou de A : la suppression ne doit pas toucher B (dont elle ne tient pas le verrou, risque
          * d'interblocage) mais répondre 409. Une transaction tient A ; la suppression lit la cible A puis attend ;
          * la transaction déplace le déclencheur vers B et valide ; la suppression relit B : 409, rien supprimé.
+         * Le déplacement n'est libéré qu'une fois la suppression réellement bloquée sur le verrou tenu (vu par la
+         * base, {@link #attendreUneSessionBloqueePar}) : une simple attente de durée fixe laisserait, sur une
+         * machine lente, la suppression lire la cible après le déplacement (B), donc répondre 200.
          */
         void suppressionDeclencheurDeplaceRefusee(String code) throws Exception {
             Chain a = chaineAvecUneEtape(code + "-A", "A");
@@ -228,13 +232,15 @@ class ChainDesignLockTest {
 
             CountDownLatch tenu = new CountDownLatch(1);
             CountDownLatch deplacer = new CountDownLatch(1);
+            AtomicReference<Object> session = new AtomicReference<>();
             ExecutorService pool = Executors.newFixedThreadPool(2);
             try {
                 Future<?> verrou = pool.submit(() -> transactions.executeWithoutResult(tx -> {
                     chainRepository.lockById(a.getId());
+                    session.set(sessionCourante());
                     tenu.countDown();
                     try {
-                        deplacer.await(5, TimeUnit.SECONDS);
+                        deplacer.await(15, TimeUnit.SECONDS);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     }
@@ -245,9 +251,10 @@ class ChainDesignLockTest {
 
                 Future<Integer> suppression = pool.submit(() -> mvc.perform(
                         delete("/api/v1/triggers/" + t.getId())).andReturn().getResponse().getStatus());
-                assertThatThrownBy(() -> suppression.get(250, TimeUnit.MILLISECONDS))
-                        .as("la suppression doit attendre le verrou de la chaîne A")
-                        .isInstanceOf(TimeoutException.class);
+                // la transaction ne tient que la ligne de A : une session bloquée par elle attend ce verrou-là,
+                // donc la suppression a déjà lu la cible A
+                attendreUneSessionBloqueePar(session.get(), suppression,
+                        "la suppression doit attendre le verrou de la chaîne A");
 
                 deplacer.countDown();
                 verrou.get(5, TimeUnit.SECONDS);
@@ -258,6 +265,44 @@ class ChainDesignLockTest {
             }
             assertThat(triggerRepository.findById(t.getId()).orElseThrow().getTargetId()).isEqualTo(b.getId());
             assertThat(chainRepository.findById(b.getId()).orElseThrow().getVersion()).isEqualTo(versionB);
+        }
+
+        /** Identifiant de la session de base de la transaction courante (PostgreSQL : pid ; H2 : SESSION_ID()). */
+        private Object sessionCourante() {
+            String requete = estPostgres() ? "SELECT pg_backend_pid()" : "SELECT SESSION_ID()";
+            return em.createNativeQuery(requete).getSingleResult();
+        }
+
+        /**
+         * Attend (sondage borné à 10 s) qu'une autre session soit bloquée sur un verrou tenu par la session
+         * {@code bloqueuse}, vu par la base elle-même : PostgreSQL {@code pg_stat_activity} (attente de type
+         * {@code Lock}) et {@code pg_blocking_pids} ; H2 {@code INFORMATION_SCHEMA.SESSIONS.BLOCKER_ID}.
+         * Échoue explicitement si l'appel {@code appel} se termine avant ou si personne n'est bloqué à temps.
+         */
+        private void attendreUneSessionBloqueePar(Object bloqueuse, Future<?> appel, String raison)
+                throws InterruptedException {
+            String requete = estPostgres()
+                    ? "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                            + " AND CAST(:s AS integer) = ANY(pg_blocking_pids(pid))"
+                    : "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID = :s";
+            long limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (System.nanoTime() < limite) {
+                if (appel.isDone()) {
+                    fail(raison + " : l'appel s'est terminé sans attendre");
+                }
+                Number bloquees = transactions.execute(tx -> (Number) em.createNativeQuery(requete)
+                        .setParameter("s", bloqueuse).getSingleResult());
+                if (bloquees.longValue() > 0) {
+                    return;
+                }
+                Thread.sleep(20);
+            }
+            fail(raison + " : aucune session bloquée sur le verrou au bout de 10 s");
+        }
+
+        private boolean estPostgres() {
+            return transactions.execute(tx -> em.unwrap(org.hibernate.Session.class)
+                    .doReturningWork(c -> c.getMetaData().getDatabaseProductName())).startsWith("PostgreSQL");
         }
 
         /**
