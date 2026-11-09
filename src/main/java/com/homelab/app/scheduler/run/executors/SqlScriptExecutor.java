@@ -1,0 +1,247 @@
+package com.homelab.app.scheduler.run.executors;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.homelab.app.domain.Connexion;
+import com.homelab.app.domain.ConnexionType;
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.Run;
+import com.homelab.app.scheduler.ConnexionService;
+import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.scheduler.VariableService;
+import com.homelab.app.scheduler.run.ExecutorSupport;
+import com.homelab.app.scheduler.run.RunExecutor;
+import com.homelab.app.scheduler.run.RunStateService;
+import com.homelab.app.scheduler.run.sql.SqlScriptParser;
+import com.homelab.app.scheduler.run.sql.SqlStatement;
+import com.homelab.app.scheduler.secrets.SecretProvider;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Jobs SQL_SCRIPT : exécute un script sur la base d'une connexion JDBC de l'application du job.
+ * Payload : {@code {"connexion":"nom","sql":"…","maxRows":100}}. Les variables sont liées en paramètres
+ * ({@code :NOM}), jamais substituées dans le texte ; le mot de passe est lu par le {@link SecretProvider}
+ * et masqué dans tout ce que le run conserve. Une transaction pour tout le script.
+ */
+@Component
+@ConditionalOnProperty(name = "scheduler.sql.enabled", havingValue = "true")
+public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
+
+    private static final Logger LOG = LoggerFactory.getLogger(SqlScriptExecutor.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** Taille maximale de sortie conservée par run (caractères). */
+    private static final int MAX_OUTPUT = 24_000;
+    private static final int MAX_ROWS_DEFAUT = 100;
+
+    private final ConnexionService connexions;
+    private final SecretProvider secrets;
+    private final ExecutorService workers;
+    /** Instruction en cours par run (run id -> statement), pour {@link #abort(Run)}. */
+    private final Map<Long, Statement> enCours = new ConcurrentHashMap<>();
+
+    public SqlScriptExecutor(RunStateService runState, SchedulerProperties properties,
+                             VariableService variableService, ConnexionService connexions, SecretProvider secrets) {
+        super(runState, variableService);
+        this.connexions = connexions;
+        this.secrets = secrets;
+        this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
+            Thread t = new Thread(r, "sql-executor");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    @Override
+    public JobType type() {
+        return JobType.SQL_SCRIPT;
+    }
+
+    @Override
+    public void dispatch(Run run) {
+        if (!start(run)) {
+            LOG.info("Run {} : CAS PENDING -> RUNNING perdu, aucun script SQL lancé", run.getId());
+            return;
+        }
+        workers.submit(() -> executer(run));
+    }
+
+    private void executer(Run run) {
+        try {
+            JsonNode spec = lirePayload(run.getJob().getTaskPayload());
+            String nom = spec.path("connexion").asText("");
+            String sql = spec.path("sql").asText("");
+            if (nom.isBlank() || sql.isBlank()) {
+                fail(run, null, "Payload SQL_SCRIPT invalide : champs « connexion » et « sql » obligatoires");
+                return;
+            }
+            int maxRows = Math.max(0, spec.path("maxRows").asInt(MAX_ROWS_DEFAUT));
+            Map<String, String> variables = variables(run);
+            List<SqlStatement> instructions = SqlScriptParser.analyser(sql);
+            // tout est vérifié AVANT de se connecter : un lien inconnu n'exécute rien
+            for (SqlStatement instruction : instructions) {
+                for (String param : instruction.params()) {
+                    if (!variables.containsKey(param)) {
+                        fail(run, null, "Variable inconnue : " + param);
+                        return;
+                    }
+                }
+            }
+            Connexion connexion = connexions.resoudre(run.getJob().getApplication().getId(), nom);
+            if (connexion.getType() != ConnexionType.JDBC) {
+                fail(run, null, "La connexion « " + nom + " » n'est pas de type JDBC");
+                return;
+            }
+            Properties props = proprietes(run, connexion);
+            String url = MAPPER.readTree(connexion.getOptions()).path("url").asText();
+            int delai = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 3600);
+
+            try (Connection conn = DriverManager.getConnection(url, props)) {
+                conn.setAutoCommit(false);
+                StringBuilder sortie = new StringBuilder();
+                boolean[] deborde = {false};
+                int capacite = MAX_OUTPUT + margeSecrets(run);
+                try {
+                    for (SqlStatement instruction : instructions) {
+                        executerInstruction(run, conn, instruction, variables, delai, maxRows, sortie, capacite, deborde);
+                    }
+                    conn.commit();
+                } catch (SQLException | RuntimeException e) {
+                    annuler(conn);
+                    throw e;
+                }
+                succeed(run, 0, "sql", sortie.toString(), MAX_OUTPUT, deborde[0]);
+            }
+        } catch (Exception e) {
+            fail(run, null, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        } finally {
+            if (run.getId() != null) {
+                enCours.remove(run.getId());
+            }
+        }
+    }
+
+    private static JsonNode lirePayload(String payload) {
+        try {
+            JsonNode spec = MAPPER.readTree(payload == null ? "" : payload);
+            if (spec != null && spec.isObject()) {
+                return spec;
+            }
+        } catch (Exception e) {
+            // traité ci-dessous
+        }
+        throw new IllegalArgumentException("Payload SQL_SCRIPT invalide : JSON attendu {\"connexion\",\"sql\"}");
+    }
+
+    /** Utilisateur, mot de passe (lu hors de la base, masqué ensuite) et propriétés du pilote. */
+    private Properties proprietes(Run run, Connexion connexion) throws Exception {
+        Properties props = new Properties();
+        JsonNode driverProps = MAPPER.readTree(connexion.getOptions()).path("driverProps");
+        driverProps.fields().forEachRemaining(e -> props.setProperty(e.getKey(), e.getValue().asText()));
+        if (connexion.getUsername() != null) {
+            props.setProperty("user", connexion.getUsername());
+        }
+        if (connexion.getSecretRef() != null && !connexion.getSecretRef().isBlank()) {
+            String mdp = secrets.resolve(connexion.getSecretRef());
+            ajouterSecrets(run, Set.of(mdp)); // avant toute connexion : un message d'erreur du pilote reste masqué
+            props.setProperty("password", mdp);
+        }
+        return props;
+    }
+
+    private void executerInstruction(Run run, Connection conn, SqlStatement instruction, Map<String, String> variables,
+                                     int delai, int maxRows, StringBuilder sortie, int capacite, boolean[] deborde)
+            throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(instruction.sql())) {
+            ps.setQueryTimeout(delai);
+            if (run.getId() != null) {
+                enCours.put(run.getId(), ps);
+            }
+            for (int i = 0; i < instruction.params().size(); i++) {
+                ps.setString(i + 1, variables.get(instruction.params().get(i)));
+            }
+            if (ps.execute()) {
+                try (ResultSet rs = ps.getResultSet()) {
+                    ecrireLignes(rs, maxRows, sortie, capacite, deborde);
+                }
+            } else {
+                ajouter(sortie, ps.getUpdateCount() + " ligne(s) modifiée(s)\n", capacite, deborde);
+            }
+        }
+    }
+
+    /** En-tête puis au plus {@code maxRows} lignes, valeurs séparées par des tabulations. */
+    private static void ecrireLignes(ResultSet rs, int maxRows, StringBuilder sortie, int capacite, boolean[] deborde)
+            throws SQLException {
+        ResultSetMetaData meta = rs.getMetaData();
+        int colonnes = meta.getColumnCount();
+        StringBuilder ligne = new StringBuilder();
+        for (int c = 1; c <= colonnes; c++) {
+            ligne.append(c > 1 ? "\t" : "").append(meta.getColumnLabel(c));
+        }
+        ajouter(sortie, ligne.append('\n').toString(), capacite, deborde);
+        int n = 0;
+        while (n < maxRows && rs.next()) {
+            ligne.setLength(0);
+            for (int c = 1; c <= colonnes; c++) {
+                String valeur = rs.getString(c);
+                ligne.append(c > 1 ? "\t" : "").append(valeur == null ? "NULL" : valeur);
+            }
+            ajouter(sortie, ligne.append('\n').toString(), capacite, deborde);
+            n++;
+        }
+    }
+
+    /** Ajoute au tampon borné ; {@code deborde} passe à vrai si du texte est jeté. */
+    private static void ajouter(StringBuilder sortie, String texte, int capacite, boolean[] deborde) {
+        int place = capacite - sortie.length();
+        if (place > 0) {
+            sortie.append(texte, 0, Math.min(texte.length(), place));
+        }
+        if (texte.length() > place) {
+            deborde[0] = true;
+        }
+    }
+
+    private static void annuler(Connection conn) {
+        try {
+            conn.rollback();
+        } catch (SQLException e) {
+            LOG.warn("Rollback impossible : {}", e.toString());
+        }
+    }
+
+    /** Annule l'instruction en cours (l'exception levée fait aboutir le run en échec). */
+    @Override
+    public boolean abort(Run run) {
+        Statement statement = run.getId() == null ? null : enCours.remove(run.getId());
+        if (statement == null) {
+            return false;
+        }
+        try {
+            statement.cancel();
+            return true;
+        } catch (SQLException e) {
+            LOG.warn("Run {} : annulation SQL impossible ({})", run.getId(), e.toString());
+            return false;
+        }
+    }
+}
