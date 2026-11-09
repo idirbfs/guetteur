@@ -28,6 +28,11 @@ public final class AuditDiff {
         return this;
     }
 
+    /** Vrai si aucun champ n'a changé. */
+    public boolean estVide() {
+        return changements.isEmpty();
+    }
+
     public String resume() {
         return changements.isEmpty() ? "aucun changement" : String.join(", ", changements);
     }

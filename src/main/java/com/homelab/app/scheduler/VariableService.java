@@ -29,6 +29,9 @@ public class VariableService {
 
     public static final Pattern NAME_PATTERN = Pattern.compile("[A-Z_][A-Z0-9_]{0,79}");
 
+    /** Valeur renvoyée à la lecture à la place d'un secret ; renvoyée telle quelle, elle vaut « inchangée ». */
+    public static final String MASQUE = "***";
+
     private final VariableRepository repository;
 
     public VariableService(VariableRepository repository) {
@@ -37,13 +40,40 @@ public class VariableService {
 
     /** Lève IllegalArgumentException (HTTP 400) si le nom est mal formé ou réservé. */
     public static void validateName(String name) {
+        String probleme = problemeDeNom(name);
+        if (probleme != null) {
+            throw new IllegalArgumentException(probleme);
+        }
+    }
+
+    /** Message du problème de nom (mal formé ou réservé), nul si le nom est valide. */
+    public static String problemeDeNom(String name) {
         if (name == null || !NAME_PATTERN.matcher(name).matches()) {
-            throw new IllegalArgumentException(
-                    "Nom de variable invalide (attendu : [A-Z_][A-Z0-9_]{0,79}) : " + name);
+            return "Nom de variable invalide (attendu : [A-Z_][A-Z0-9_]{0,79}) : " + name;
         }
         if (RESERVED.contains(name)) {
-            throw new IllegalArgumentException("Nom de variable réservé : " + name);
+            return "Nom de variable réservé : " + name;
         }
+        return null;
+    }
+
+    /**
+     * Vrai si la valeur envoyée pour une variable signifie « inchangée » : la variable était secrète, le
+     * reste, et la valeur est absente ou égale au {@link #MASQUE} que renvoie la lecture.
+     */
+    public static boolean valeurSecreteInchangee(boolean etaitSecrete, boolean resteSecrete, String valeur) {
+        return etaitSecrete && resteSecrete && (valeur == null || MASQUE.equals(valeur));
+    }
+
+    /**
+     * Problème d'une variable secrète qu'on rend publique sans fournir de nouvelle valeur (absente ou masque) :
+     * l'ancienne valeur secrète deviendrait lisible. Nul sinon.
+     */
+    public static String problemeDeRetraitDuSecret(boolean etaitSecrete, boolean resteSecrete, String valeur) {
+        if (etaitSecrete && !resteSecrete && (valeur == null || MASQUE.equals(valeur))) {
+            return "Variable secrète : fournir la nouvelle valeur pour retirer le secret";
+        }
+        return null;
     }
 
     /** Variables à injecter : prédéfinies, puis application, puis chaîne (la chaîne l'emporte). */

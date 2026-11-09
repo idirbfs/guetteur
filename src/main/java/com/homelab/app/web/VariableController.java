@@ -22,7 +22,7 @@ import java.util.List;
 public class VariableController {
 
     /** Valeur renvoyée à la place d'un secret. */
-    public static final String MASQUE = "***";
+    public static final String MASQUE = VariableService.MASQUE;
 
     public record VariableRequest(@NotNull VariableScope scope, @NotNull Long scopeId,
                                   @NotNull String name, @NotNull String value, Boolean secret) {
@@ -105,10 +105,11 @@ public class VariableController {
             throw new ConflictException("Variable déjà définie : " + req.name());
         }
         boolean secret = Boolean.TRUE.equals(req.secret());
-        if (v.isSecret() && !secret && MASQUE.equals(req.value())) {
-            throw new IllegalArgumentException("Variable secrète : fournir la nouvelle valeur pour retirer le secret");
+        String retrait = VariableService.problemeDeRetraitDuSecret(v.isSecret(), secret, req.value());
+        if (retrait != null) {
+            throw new IllegalArgumentException(retrait);
         }
-        boolean inchangee = v.isSecret() && secret && MASQUE.equals(req.value());
+        boolean inchangee = VariableService.valeurSecreteInchangee(v.isSecret(), secret, req.value());
         String ancienNom = v.getName();
         boolean ancienSecret = v.isSecret();
         String ancienneValeur = v.getValue();

@@ -78,30 +78,10 @@ public class TriggerController {
     public JobTrigger update(@PathVariable Long id, @Valid @RequestBody TriggerRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         JobTrigger trigger = find(id);
         assertOperateTarget(req.targetId());
-        Long ancienneCible = trigger.getTargetId();
-        Long ancienCalendrier = trigger.getCalendar() != null ? trigger.getCalendar().getId() : null;
-        Integer ancienDecalage = trigger.getProductionDateOffset();
-        ScheduleType ancienType = trigger.getScheduleType();
-        String ancienCron = trigger.getCronExpression();
-        Integer ancienCycle = trigger.getCycleSeconds();
-        LocalTime ancienDebut = trigger.getWindowStartTime();
-        LocalTime ancienneFin = trigger.getWindowEndTime();
-        CatchUpPolicy ancienRattrapage = trigger.getCatchUpPolicy();
-        Boolean ancienActif = trigger.getEnabled();
+        ReglesDeDeclencheur.Etat avant = ReglesDeDeclencheur.Etat.de(trigger);
         apply(trigger, req);
         JobTrigger saved = repository.save(trigger);
-        String details = new AuditDiff()
-                .champ("targetId", ancienneCible, saved.getTargetId())
-                .champ("calendarId", ancienCalendrier, saved.getCalendar() != null ? saved.getCalendar().getId() : null)
-                .champ("productionDateOffset", ancienDecalage, saved.getProductionDateOffset())
-                .champ("scheduleType", ancienType, saved.getScheduleType())
-                .champ("cronExpression", ancienCron, saved.getCronExpression())
-                .champ("cycleSeconds", ancienCycle, saved.getCycleSeconds())
-                .champ("windowStartTime", ancienDebut, saved.getWindowStartTime())
-                .champ("windowEndTime", ancienneFin, saved.getWindowEndTime())
-                .champ("catchUpPolicy", ancienRattrapage, saved.getCatchUpPolicy())
-                .champ("enabled", ancienActif, saved.getEnabled())
-                .resume();
+        String details = avant.differences(ReglesDeDeclencheur.Etat.de(saved));
         audit.record("UPDATE_TRIGGER", cible(id), OperatorIdentity.resolve(who), details);
         return saved;
     }
@@ -128,44 +108,17 @@ public class TriggerController {
         return engine.fire(id);
     }
 
+    /** Calendrier introuvable : 404 ; règle de planification non respectée : 400 (règles partagées). */
     private void apply(JobTrigger trigger, TriggerRequest req) {
-        trigger.setTargetId(req.targetId());
+        Calendar calendrier = null;
         if (req.calendarId() != null) {
-            trigger.setCalendar(calendarRepository.findById(req.calendarId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Calendrier introuvable : " + req.calendarId())));
-        } else {
-            trigger.setCalendar(null);
+            calendrier = calendarRepository.findById(req.calendarId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Calendrier introuvable : " + req.calendarId()));
         }
-        if (req.productionDateOffset() != null) {
-            trigger.setProductionDateOffset(req.productionDateOffset());
-        }
-        trigger.setScheduleType(req.scheduleType());
-
-        if (req.scheduleType() == ScheduleType.CRON) {
-            if (req.cronExpression() == null || req.cronExpression().isBlank()) {
-                throw new IllegalArgumentException("cron_expression obligatoire pour un déclencheur CRON");
-            }
-            trigger.setCronExpression(req.cronExpression());
-            trigger.setCycleSeconds(null);
-        } else if (req.scheduleType() == ScheduleType.CYCLIC) {
-            if (req.cycleSeconds() == null || req.cycleSeconds() < 1) {
-                throw new IllegalArgumentException("cycle_seconds obligatoire pour un déclencheur CYCLIC");
-            }
-            trigger.setCycleSeconds(req.cycleSeconds());
-            trigger.setCronExpression(null);
-        } else {
-            trigger.setCronExpression(null);
-            trigger.setCycleSeconds(null);
-        }
-        trigger.setWindowStartTime(req.windowStartTime());
-        trigger.setWindowEndTime(req.windowEndTime());
-
-        if (req.catchUpPolicy() != null) {
-            trigger.setCatchUpPolicy(req.catchUpPolicy());
-        }
-        if (req.enabled() != null) {
-            trigger.setEnabled(req.enabled());
-        }
+        ReglesDeDeclencheur.verifierPlanification(req).stream().findFirst().ifPresent(p -> {
+            throw new IllegalArgumentException(p.message());
+        });
+        ReglesDeDeclencheur.appliquerA(trigger, req, req.targetId(), calendrier);
     }
 
     private JobTrigger find(Long id) {
