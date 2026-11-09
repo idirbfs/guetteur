@@ -5,6 +5,7 @@ import com.homelab.app.domain.Calendar;
 import com.homelab.app.domain.JobTrigger;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ScheduleType;
+import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.Engine;
 import com.homelab.app.repository.CalendarRepository;
 import com.homelab.app.repository.ChainRepository;
@@ -13,6 +14,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalTime;
@@ -33,9 +35,12 @@ public class TriggerController {
     private final Engine engine;
     private final AppAuth auth;
     private final ChainRepository chainRepository;
+    private final AuditService audit;
 
     public TriggerController(JobTriggerRepository repository, CalendarRepository calendarRepository,
-                             Engine engine, AppAuth auth, ChainRepository chainRepository) {
+                             Engine engine, AppAuth auth, ChainRepository chainRepository,
+                             AuditService audit) {
+        this.audit = audit;
         this.repository = repository;
         this.calendarRepository = calendarRepository;
         this.engine = engine;
@@ -57,25 +62,64 @@ public class TriggerController {
     }
 
     @PostMapping
-    public JobTrigger create(@Valid @RequestBody TriggerRequest req) {
+    @Transactional
+    public JobTrigger create(@Valid @RequestBody TriggerRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateTarget(req.targetId());
         JobTrigger trigger = new JobTrigger();
         apply(trigger, req);
-        return repository.save(trigger);
+        JobTrigger saved = repository.save(trigger);
+        audit.record("CREATE_TRIGGER", cible(saved.getId()), OperatorIdentity.resolve(who),
+                "déclencheur " + saved.getScheduleType() + " créé (id " + saved.getId() + ", chaîne " + saved.getTargetId() + ")");
+        return saved;
     }
 
     @PutMapping("/{id}")
-    public JobTrigger update(@PathVariable Long id, @Valid @RequestBody TriggerRequest req) {
+    @Transactional
+    public JobTrigger update(@PathVariable Long id, @Valid @RequestBody TriggerRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         JobTrigger trigger = find(id);
         assertOperateTarget(req.targetId());
+        Long ancienneCible = trigger.getTargetId();
+        Long ancienCalendrier = trigger.getCalendar() != null ? trigger.getCalendar().getId() : null;
+        Integer ancienDecalage = trigger.getProductionDateOffset();
+        ScheduleType ancienType = trigger.getScheduleType();
+        String ancienCron = trigger.getCronExpression();
+        Integer ancienCycle = trigger.getCycleSeconds();
+        LocalTime ancienDebut = trigger.getWindowStartTime();
+        LocalTime ancienneFin = trigger.getWindowEndTime();
+        CatchUpPolicy ancienRattrapage = trigger.getCatchUpPolicy();
+        Boolean ancienActif = trigger.getEnabled();
         apply(trigger, req);
-        return repository.save(trigger);
+        JobTrigger saved = repository.save(trigger);
+        String details = new AuditDiff()
+                .champ("targetId", ancienneCible, saved.getTargetId())
+                .champ("calendarId", ancienCalendrier, saved.getCalendar() != null ? saved.getCalendar().getId() : null)
+                .champ("productionDateOffset", ancienDecalage, saved.getProductionDateOffset())
+                .champ("scheduleType", ancienType, saved.getScheduleType())
+                .champ("cronExpression", ancienCron, saved.getCronExpression())
+                .champ("cycleSeconds", ancienCycle, saved.getCycleSeconds())
+                .champ("windowStartTime", ancienDebut, saved.getWindowStartTime())
+                .champ("windowEndTime", ancienneFin, saved.getWindowEndTime())
+                .champ("catchUpPolicy", ancienRattrapage, saved.getCatchUpPolicy())
+                .champ("enabled", ancienActif, saved.getEnabled())
+                .resume();
+        audit.record("UPDATE_TRIGGER", cible(id), OperatorIdentity.resolve(who), details);
+        return saved;
     }
 
     @DeleteMapping("/{id}")
-    public void delete(@PathVariable Long id) {
-        assertOperateTarget(find(id).getTargetId());
+    @Transactional
+    public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
+        JobTrigger trigger = find(id);
+        assertOperateTarget(trigger.getTargetId());
+        Long chaine = trigger.getTargetId();
+        ScheduleType type = trigger.getScheduleType();
         repository.deleteById(id);
+        audit.record("DELETE_TRIGGER", cible(id), OperatorIdentity.resolve(who),
+                "déclencheur " + type + " supprimé (id " + id + ", chaîne " + chaine + ")");
+    }
+
+    private static String cible(Long id) {
+        return "trigger " + id;
     }
 
     /** Lancement manuel immédiat (contourne calendrier et créneaux). */

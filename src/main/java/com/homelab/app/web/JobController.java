@@ -5,12 +5,14 @@ import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.JobRepository;
+import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.ExpectedDurationService;
 import java.util.stream.Collectors;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -29,9 +31,11 @@ public class JobController {
     private final ApplicationRepository applicationRepository;
     private final AppAuth auth;
     private final ExpectedDurationService expectedDuration;
+    private final AuditService audit;
 
     public JobController(JobRepository jobRepository, ApplicationRepository applicationRepository, AppAuth auth,
-                         ExpectedDurationService expectedDuration) {
+                         ExpectedDurationService expectedDuration, AuditService audit) {
+        this.audit = audit;
         this.expectedDuration = expectedDuration;
         this.jobRepository = jobRepository;
         this.applicationRepository = applicationRepository;
@@ -67,31 +71,66 @@ public class JobController {
     }
 
     @PostMapping
-    public Job create(@Valid @RequestBody JobRequest req) {
+    @Transactional
+    public Job create(@Valid @RequestBody JobRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Application app = lookupApplication(req.applicationId());
         auth.assertOperate(app);
         Job job = new Job();
         job.setApplication(app);
         apply(job, req);
-        return jobRepository.save(job);
+        Job saved = jobRepository.save(job);
+        audit.record("CREATE_JOB", cible(saved.getId()), OperatorIdentity.resolve(who),
+                "job « " + saved.getName() + " » créé (id " + saved.getId() + ", type " + saved.getType() + ")");
+        return saved;
     }
 
     @PutMapping("/{id}")
-    public Job update(@PathVariable Long id, @Valid @RequestBody JobRequest req) {
+    @Transactional
+    public Job update(@PathVariable Long id, @Valid @RequestBody JobRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Job job = find(id);
         auth.assertOperate(job.getApplication());
+        Long ancienneApplication = job.getApplication().getId();
+        String ancienNom = job.getName();
+        String ancienneDescription = job.getDescription();
+        JobType ancienType = job.getType();
+        String ancienPayload = job.getTaskPayload();
+        Integer ancienTimeout = job.getTimeoutSeconds();
+        Integer ancienRetry = job.getRetryCount();
+        Integer ancienDelai = job.getRetryDelaySeconds();
+        Boolean ancienActif = job.getEnabled();
         if (!job.getApplication().getId().equals(req.applicationId())) {
             job.setApplication(lookupApplication(req.applicationId()));
         }
         apply(job, req);
-        return jobRepository.save(job);
+        Job saved = jobRepository.save(job);
+        String details = new AuditDiff()
+                .champ("applicationId", ancienneApplication, saved.getApplication().getId())
+                .champ("name", ancienNom, saved.getName())
+                .champ("description", ancienneDescription, saved.getDescription())
+                .champ("type", ancienType, saved.getType())
+                .champ("taskPayload", ancienPayload, saved.getTaskPayload())
+                .champ("timeoutSeconds", ancienTimeout, saved.getTimeoutSeconds())
+                .champ("retryCount", ancienRetry, saved.getRetryCount())
+                .champ("retryDelaySeconds", ancienDelai, saved.getRetryDelaySeconds())
+                .champ("enabled", ancienActif, saved.getEnabled())
+                .resume();
+        audit.record("UPDATE_JOB", cible(id), OperatorIdentity.resolve(who), details);
+        return saved;
     }
 
     @DeleteMapping("/{id}")
-    public void delete(@PathVariable Long id) {
+    @Transactional
+    public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         Job job = find(id);
         auth.assertOperate(job.getApplication());
+        String nom = job.getName();
         jobRepository.deleteById(id);
+        audit.record("DELETE_JOB", cible(id), OperatorIdentity.resolve(who),
+                "job « " + nom + " » supprimé (id " + id + ")");
+    }
+
+    private static String cible(Long id) {
+        return "job " + id;
     }
 
     private void apply(Job job, JobRequest req) {
