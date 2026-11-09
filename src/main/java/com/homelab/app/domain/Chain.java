@@ -20,6 +20,9 @@ public class Chain {
     @Column(columnDefinition = "text")
     private String description;
 
+    @Column(nullable = false)
+    private Long version = 0L;
+
     public Chain() {
     }
 
@@ -45,6 +48,14 @@ public class Chain {
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public Long getVersion() {
+        return version;
+    }
+
+    public void setVersion(Long version) {
+        this.version = version;
     }
 
     public String getDescription() {
