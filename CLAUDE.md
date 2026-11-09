@@ -1,0 +1,53 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Projet
+
+APP0000 : ordonnanceur de jobs « style VTOM » (backend). Java 21 / Spring Boot 3.4, PostgreSQL + Flyway, package racine `com.homelab.app`. Le frontend Angular vit dans un dépôt séparé (`nodejs/APP0000-UI`, Nginx qui proxifie `/api/*`). Documentation en français (code, commentaires et messages inclus) — rester en français. Détails et diagrammes : `docs/ARCHITECTURE-ET-BILAN.md`, `docs/PLAN-ORDONNANCEUR.md`, `docs/RUNBOOK-APP0000.md`.
+
+## Commandes
+
+```bash
+mvn test                                  # tous les tests (H2 en mémoire, pas de Postgres requis)
+mvn test -Dtest=EngineFlowTest            # une classe
+mvn test -Dtest=EngineFlowTest#nomMethode # une méthode
+mvn package                               # jar dans target/ (Dockerfile : mvn package puis java -jar)
+mvn spring-boot:run                       # nécessite Postgres (DB_URL/DB_USER/DB_PASSWORD, défaut localhost:5432/scheduler)
+```
+
+Pas de linter configuré. Swagger UI via springdoc ; métriques sur `/actuator/prometheus`.
+
+## Architecture
+
+**Couches** : `web/` (contrôleurs REST) → `scheduler/` (services du moteur) → `repository/` (Spring Data JPA) → `domain/` (entités). Le schéma est géré uniquement par Flyway (`src/main/resources/db/migration/V*.sql`, `ddl-auto=none`) : toute évolution de modèle = nouvelle migration `V<n>__*.sql`, jamais de modification des anciennes. Les tests exécutent aussi les migrations sur H2 en `MODE=PostgreSQL` — le SQL doit rester compatible avec les deux.
+
+**Routes** : chaque contrôleur est mappé sur deux préfixes, `/api/v1/...` et `/api/...` (ex. `@RequestMapping({"/api/v1/jobs", "/api/jobs"})`). Conserver ce double mapping pour tout nouveau contrôleur.
+
+**Modèle** : `Application` → `Job` (type `SHELL | K8S_JOB | HTTP`), `Chain` (DAG de `ChainStep` + `ChainDependency` avec condition `ON_SUCCESS | ON_FAILURE | ALWAYS`), `Calendar` (+ `CalendarDay` saisis, `CalendarOpening` matérialisés sur ±365 j), `JobTrigger` (CRON / CYCLIC / MANUAL, fenêtre horaire, `CatchUpPolicy`, offset de date de production). Exécution : `Production` (une par chaîne et date de production, unique) → `Run` (une par étape).
+
+**Moteur** (`scheduler/`) :
+- `SchedulerTickRunner` appelle `Engine.tick()` toutes les `scheduler.tick-ms` (30 s). Le tick n'a lieu que sur l'instance qui détient le lease `EngineLease` (`LeaseService`, token de fencing `epoch`, 2 répliques possibles), plus un `ReentrantLock` local.
+- Un tick = `TriggerScheduler.computeProductions` (génère les productions, calendrier + créneaux + rattrapage) → `RunScheduler.advance` (machine à états des runs : `WAITING → PENDING → RUNNING → DONE_OK/DONE_KO/SKIPPED`, retries, propagation d'échec selon les dépendances) → `reconcileOrphans` (runs SHELL/HTTP orphelins après crash).
+- Les transitions d'état passent par `RunStateService` en CAS SQL avec transactions `REQUIRES_NEW`, effectuées *avant* de lancer les threads asynchrones d'exécution (`scheduler.worker-threads`) — ne pas réintroduire de mise à jour d'état dans la transaction englobante.
+- Exécuteurs : interface `RunExecutor` (une implémentation par `JobType` dans `run/executors/` : `ShellExecutor` via `/bin/sh -c`, `HttpExecutor`, `K8sJobExecutor` via Fabric8, activé par `scheduler.k8s.enabled`). `RunScheduler` les indexe par `type()`.
+- Lancement manuel : `Engine.fire(triggerId)` (contourne calendrier et créneaux) emprunte le même chemin.
+- Transverses : `AuditService` (table `audit_log`), `NotificationService`, `SchedulerMetrics` (Micrometer), `ClockService` (horloge injectable, `scheduler.timezone=Europe/Paris`).
+
+**Sécurité** : désactivée par défaut (`scheduler.security.enabled=false`, homelab ouvert). Activée → OIDC resource server (claims `roles` / `apps`), ACL par application (`ApplicationAcl`, `web/AppAuth`). Voir `config/SecurityConfig.java`.
+
+**Exploitation** (livré, spec/plan dans `docs/superpowers/`) :
+- `OperatorController` / `OperatorService` : reprise d'une production (`POST /productions/{id}/resume` : remet en `WAITING` les runs `DONE_KO`/`ABORTED` et les `SKIPPED` en aval, conserve les `DONE_OK`) et « forcer OK » d'un run (`POST /runs/{id}/force-ok`). Les deux tracent l'audit et relancent l'avancement après commit.
+- Variables (`VariableService`, `VariableController`, migration V6) : portée `APPLICATION` ou `CHAIN`, priorité chaîne > application, secrets masqués. SHELL les reçoit en variables d'environnement (jamais de substitution dans `/bin/sh -c`) ; HTTP et K8S_JOB utilisent `{{NOM}}`.
+- Alertes et durée prévue (`AlertService`, `ExpectedDurationService`, `AlertRuleController`, migration V7) : règles par chaîne (`ON_FAILURE`, `ON_OVERRUN`) via webhook ; durée prévue = moyenne des 10 dernières exécutions `DONE_OK`, dépassement détecté par le tick.
+- `/productions` et `/audit` : sans `page`, tableau JSON (ancien format) ; avec `page`/`size` (max 200), enveloppe `PageResponse`.
+
+**Gelé / à venir** : agents d'exécution à connexion persistante (style VTOM bdaemon), mis de côté dans un `git stash` local (`pom.xml` websocket + `agent_node`, à renommer en `V8__*` car V6 et V7 sont pris). Sécurité/rôles : préalable obligatoire avant d'ouvrir le service à un client (voir §2 de la spec).
+
+## Tests
+
+JUnit 5 + `@SpringBootTest`/MockMvc, profil `src/test/resources/application.properties` : H2 en mémoire, `scheduler.enabled=false` (le tick est déclenché manuellement via `Engine.tick()` dans les tests). `EngineFlowTest` est un bout-en-bout ordonné (`@TestMethodOrder`) avec exécution SHELL réelle.
+
+## CI/CD
+
+Gitea Actions (`.gitea/workflows/`) : build via Kaniko lancé par `kubectl run` dans le namespace `gitea-runner`. `ci.yaml` (push sur les branches ≠ main ; le statut s'affiche aussi sur la PR) construit sans pousser — les tests tournent dans le `mvn package` du Dockerfile ; `deploy.yaml` (push sur main) pousse l'image dans `registry.homelab.local` puis met à jour le manifeste pour ArgoCD (`docs/argocd-app.yaml`, manifestes dans `k8s/`). Les commits `chore: deploy <sha> [skip ci]` sont automatiques.
