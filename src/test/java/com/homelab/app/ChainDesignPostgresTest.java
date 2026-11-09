@@ -76,6 +76,11 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
     }
 
     @Test
+    void lesEcransHeritesPrennentLeVerrouDeLaChaineEnPremier() throws Exception {
+        scenario.ecransHeritesVerrouillentLaChaineEnPremier("DL-PG-ECRANS");
+    }
+
+    @Test
     void publicationCreeRetireSupprimeEtRelie() {
         Application app = new Application();
         app.setCode("DA-PG");

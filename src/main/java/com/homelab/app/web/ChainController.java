@@ -121,7 +121,7 @@ public class ChainController {
     @DeleteMapping("/{id}")
     @Transactional
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
-        Chain chain = findChain(id);
+        Chain chain = findChainForUpdate(id);
         auth.assertOperate(chain.getApplication());
         String nom = chain.getName();
         // les déclencheurs de la chaîne ne survivent pas (pas de clé étrangère : ils deviendraient orphelins)
@@ -151,7 +151,7 @@ public class ChainController {
     @PostMapping("/{id}/steps")
     @Transactional
     public ChainStep addStep(@PathVariable Long id, @Valid @RequestBody StepRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
-        Chain chain = findChain(id);
+        Chain chain = findChainForUpdate(id);
         Job job = jobRepository.findById(req.jobId())
                 .orElseThrow(() -> new ResourceNotFoundException("Job introuvable : " + req.jobId()));
         ChainStep step = new ChainStep();
@@ -170,6 +170,7 @@ public class ChainController {
     @Transactional
     public ChainStep updateStep(@PathVariable Long id, @PathVariable Long stepId, @Valid @RequestBody StepRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
+        findChainForUpdate(id);
         ChainStep step = findStep(id, stepId);
         if (!step.getJob().getId().equals(req.jobId())) {
             Job job = jobRepository.findById(req.jobId())
@@ -190,6 +191,7 @@ public class ChainController {
     @DeleteMapping("/{id}/steps/{stepId}")
     @Transactional
     public void deleteStep(@PathVariable Long id, @PathVariable Long stepId, @RequestHeader(value = "X-Operator", required = false) String who) {
+        findChainForUpdate(id);
         ChainStep step = findStep(id, stepId);
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id).stream()
                 .filter(dep -> dep.getStep().getId().equals(stepId) || dep.getDependsOnStep().getId().equals(stepId))
@@ -216,7 +218,7 @@ public class ChainController {
     @Transactional
     public ChainDependency addDependency(@PathVariable Long id, @Valid @RequestBody DependencyRequest req,
                                          @RequestHeader(value = "X-Operator", required = false) String who) {
-        findChain(id);
+        findChainForUpdate(id);
         ChainStep step = findStep(id, req.stepId());
         ChainStep dependsOn = findStep(id, req.dependsOnStepId());
         if (step.isRetired() || dependsOn.isRetired()) {
@@ -243,7 +245,7 @@ public class ChainController {
     @DeleteMapping("/{id}/dependencies/{depId}")
     @Transactional
     public void deleteDependency(@PathVariable Long id, @PathVariable Long depId, @RequestHeader(value = "X-Operator", required = false) String who) {
-        findChain(id);
+        findChainForUpdate(id);
         ChainDependency dep = dependencyRepository.findById(depId)
                 .orElseThrow(() -> new ResourceNotFoundException("Dépendance introuvable : " + depId));
         String resume = "dépendance « " + dep.getStep().getName() + " » après « " + dep.getDependsOnStep().getName()
@@ -284,6 +286,16 @@ public class ChainController {
 
     private Chain findChain(Long id) {
         return chainRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + id));
+    }
+
+    /**
+     * Chaîne lue avec verrou de ligne (FOR UPDATE), en toute première instruction des écritures sur ses
+     * étapes et liens : même ordre que la publication, le tick et les actions opérateur (chaîne d'abord,
+     * puis étapes, liens, productions), donc pas d'interblocage entre ces chemins.
+     */
+    private Chain findChainForUpdate(Long id) {
+        return chainRepository.lockById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + id));
     }
 

@@ -27,9 +27,18 @@ import com.homelab.app.web.DesignDto.JobDesign;
 import com.homelab.app.web.DesignDto.StepDesign;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.context.annotation.Import;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import com.homelab.app.domain.ChainDependency;
+import com.homelab.app.repository.ChainDependencyRepository;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -44,6 +53,10 @@ import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.fail;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 /**
  * Sérialisation sur la ligne de la chaîne : une création ou une relance de production attend la fin d'une
@@ -51,6 +64,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Sans ce verrou, la production serait construite sur les anciennes étapes puis jouée avec les nouveaux liens.
  */
 @SpringBootTest
+@AutoConfigureMockMvc
 @Import(ChainDesignLockTest.Scenario.class)
 class ChainDesignLockTest {
 
@@ -64,6 +78,11 @@ class ChainDesignLockTest {
     @Test
     void relanceDeProductionAttendLaPublicationEtVoitLesNouvellesEtapes() throws Exception {
         scenario.relanceAttendLaPublication("DL-RELANCE");
+    }
+
+    @Test
+    void lesEcransHeritesPrennentLeVerrouDeLaChaineEnPremier() throws Exception {
+        scenario.ecransHeritesVerrouillentLaChaineEnPremier("DL-ECRANS");
     }
 
     /** Scénarios partagés avec {@link ChainDesignPostgresTest} (bean importé par chaque classe de test). */
@@ -83,6 +102,130 @@ class ChainDesignLockTest {
         @Autowired TriggerScheduler triggerScheduler;
         @Autowired OperatorService operatorService;
         @Autowired TransactionTemplate transactions;
+        @Autowired ChainDependencyRepository dependencyRepository;
+        @Autowired MockMvc mvc;
+        @PersistenceContext EntityManager em;
+
+        /**
+         * Les écrans CRUD (étapes, liens, suppression de chaîne) doivent verrouiller la chaîne AVANT de
+         * toucher une étape ou un lien, comme la publication, le tick et les actions opérateur ; sinon
+         * deux ordres de verrous inverses coexistent (interblocage). Pendant qu'une autre transaction tient
+         * la chaîne, l'appel de l'écran attend ; une troisième transaction doit alors pouvoir verrouiller
+         * la ligne d'étape ou de lien visée : preuve que l'écran ne l'a pas prise avant la chaîne.
+         */
+        void ecransHeritesVerrouillentLaChaineEnPremier(String code) throws Exception {
+            String url = "/api/v1/chains/";
+
+            Chain c1 = chaineAvecUneEtape(code + "-PUT", "A");
+            ChainStep a1 = etapes(c1).get(0);
+            ecranAttendLaChaine("PUT étape", c1, "chain_step", a1.getId(),
+                    put(url + c1.getId() + "/steps/" + a1.getId()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"A2\",\"jobId\":" + a1.getJob().getId() + "}"));
+            assertThat(stepRepository.findById(a1.getId()).orElseThrow().getName()).isEqualTo("A2");
+
+            Chain c2 = chaineAvecUneEtape(code + "-DELS", "A");
+            ChainStep b2 = ajouterEtape(c2, "B");
+            lier(b2, etapes(c2).get(0));
+            ecranAttendLaChaine("DELETE étape", c2, "chain_step", b2.getId(),
+                    delete(url + c2.getId() + "/steps/" + b2.getId()));
+            assertThat(stepRepository.findById(b2.getId())).isEmpty();
+
+            Chain c3 = chaineAvecUneEtape(code + "-POSTD", "A");
+            ChainStep a3 = etapes(c3).get(0);
+            ChainStep b3 = ajouterEtape(c3, "B");
+            ecranAttendLaChaine("POST lien", c3, "chain_step", a3.getId(),
+                    post(url + c3.getId() + "/dependencies").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"stepId\":" + b3.getId() + ",\"dependsOnStepId\":" + a3.getId() + "}"));
+            assertThat(dependencyRepository.findByStepChainId(c3.getId())).hasSize(1);
+
+            Chain c4 = chaineAvecUneEtape(code + "-DELD", "A");
+            ChainDependency d4 = lier(ajouterEtape(c4, "B"), etapes(c4).get(0));
+            ecranAttendLaChaine("DELETE lien", c4, "chain_dependency", d4.getId(),
+                    delete(url + c4.getId() + "/dependencies/" + d4.getId()));
+            assertThat(dependencyRepository.findById(d4.getId())).isEmpty();
+
+            Chain c5 = chaineAvecUneEtape(code + "-POSTS", "A");
+            ecranAttendLaChaine("POST étape", c5, null, null,
+                    post(url + c5.getId() + "/steps").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"B\",\"jobId\":" + etapes(c5).get(0).getJob().getId() + "}"));
+            assertThat(etapes(c5)).hasSize(2);
+
+            Chain c6 = chaineAvecUneEtape(code + "-DELC", "A");
+            ChainStep a6 = etapes(c6).get(0);
+            ecranAttendLaChaine("DELETE chaîne", c6, "chain_step", a6.getId(), delete(url + c6.getId()));
+            assertThat(chainRepository.findById(c6.getId())).isEmpty();
+        }
+
+        /**
+         * Tient le verrou de la chaîne dans une transaction (au plus ~1 s, sous le délai de verrou de H2),
+         * lance l'appel de l'écran, vérifie qu'il attend sans avoir verrouillé la ligne {@code table/id}
+         * (nul = pas de ligne à sonder), libère puis vérifie que l'appel aboutit. La sonde est un
+         * {@code SELECT ... FOR UPDATE} natif sur la seule table : un verrou JPA sur l'entité joindrait la
+         * chaîne (association chargée d'office) et verrouillerait aussi sa ligne.
+         */
+        private void ecranAttendLaChaine(String nom, Chain chain, String table, Long id,
+                                         MockHttpServletRequestBuilder requete) throws Exception {
+            CountDownLatch tenu = new CountDownLatch(1);
+            CountDownLatch liberer = new CountDownLatch(1);
+            ExecutorService pool = Executors.newFixedThreadPool(3);
+            try {
+                Future<?> verrou = pool.submit(() -> transactions.executeWithoutResult(t -> {
+                    chainRepository.lockById(chain.getId());
+                    tenu.countDown();
+                    try {
+                        liberer.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
+                assertThat(tenu.await(5, TimeUnit.SECONDS)).isTrue();
+
+                Future<Integer> appel = pool.submit(() -> mvc.perform(requete).andReturn().getResponse().getStatus());
+                assertThatThrownBy(() -> appel.get(250, TimeUnit.MILLISECONDS))
+                        .as("%s doit attendre le verrou de la chaîne", nom)
+                        .isInstanceOf(TimeoutException.class);
+
+                if (table != null) {
+                    Future<?> sonde = pool.submit(() -> transactions.executeWithoutResult(
+                            t -> em.createNativeQuery("SELECT id FROM " + table + " WHERE id = :id FOR UPDATE")
+                                    .setParameter("id", id).getResultList()));
+                    try {
+                        sonde.get(700, TimeUnit.MILLISECONDS);
+                    } catch (TimeoutException e) {
+                        fail(nom + " : la ligne " + table + " " + id
+                                + " est verrouillée avant la chaîne (ordre de verrous inversé)");
+                    }
+                    assertThat(appel.isDone()).as("%s attend toujours la chaîne", nom).isFalse();
+                }
+
+                liberer.countDown();
+                verrou.get(5, TimeUnit.SECONDS);
+                assertThat(appel.get(10, TimeUnit.SECONDS)).as(nom).isBetween(200, 299);
+            } finally {
+                liberer.countDown();
+                pool.shutdownNow();
+            }
+        }
+
+        private List<ChainStep> etapes(Chain chain) {
+            return stepRepository.findByChainIdOrderByOrderHintAscNameAsc(chain.getId());
+        }
+
+        private ChainStep ajouterEtape(Chain chain, String nom) {
+            ChainStep step = new ChainStep();
+            step.setChain(chain);
+            step.setJob(etapes(chain).get(0).getJob());
+            step.setName(nom);
+            return stepRepository.save(step);
+        }
+
+        /** {@code step} dépend de {@code prerequis}. */
+        private ChainDependency lier(ChainStep step, ChainStep prerequis) {
+            ChainDependency dep = new ChainDependency();
+            dep.setStep(step);
+            dep.setDependsOnStep(prerequis);
+            return dependencyRepository.save(dep);
+        }
 
         void creationAttendLaPublication(String code) throws Exception {
             Chain chain = chaineAvecUneEtape(code, "ANCIENNE");
