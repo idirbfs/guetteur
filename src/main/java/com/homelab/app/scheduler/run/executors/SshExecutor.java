@@ -3,24 +3,19 @@ package com.homelab.app.scheduler.run.executors;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Connexion;
-import com.homelab.app.domain.ConnexionType;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.Run;
-import com.homelab.app.scheduler.ConnexionService;
 import com.homelab.app.scheduler.ConnexionTester;
 import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
-import com.homelab.app.scheduler.secrets.SecretProvider;
-import org.apache.sshd.client.SshClient;
+import com.homelab.app.scheduler.run.ssh.AccesSsh;
 import org.apache.sshd.client.channel.ChannelExec;
 import org.apache.sshd.client.channel.ClientChannelEvent;
 import org.apache.sshd.client.session.ClientSession;
-import org.apache.sshd.common.NamedResource;
 import org.apache.sshd.common.config.keys.KeyUtils;
-import org.apache.sshd.common.util.security.SecurityUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -30,7 +25,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
 import java.security.PublicKey;
 import java.util.EnumSet;
 import java.util.Map;
@@ -39,7 +33,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Jobs SSH : exécute une commande sur une machine distante (connexion SSH de l'application du job).
@@ -57,8 +50,7 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
     /** Taille maximale de sortie conservée par run (caractères). */
     private static final int MAX_OUTPUT = 24_000;
 
-    private final ConnexionService connexions;
-    private final SecretProvider secrets;
+    private final AccesSsh acces;
     private final ExecutorService workers;
     /** État annulable par run (run id -> état), pour {@link #abort(Run)} : créé dès le début de l'exécution. */
     private final Map<Long, EtatRun> enCours = new ConcurrentHashMap<>();
@@ -70,10 +62,9 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     public SshExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService,
-                       ConnexionService connexions, SecretProvider secrets) {
+                       AccesSsh acces) {
         super(runState, variableService);
-        this.connexions = connexions;
-        this.secrets = secrets;
+        this.acces = acces;
         this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
             Thread t = new Thread(r, "ssh-executor");
             t.setDaemon(true);
@@ -119,22 +110,13 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
                 return;
             }
             Map<String, String> variables = variables(run);
-            Connexion connexion = connexions.resoudre(run.getJob().getApplication().getId(), nom);
-            if (connexion.getType() != ConnexionType.SSH) {
-                fail(run, null, "La connexion « " + nom + " » n'est pas de type SSH");
-                return;
-            }
-            connexions.verifierPourUsage(connexion); // options saines, secret propre à l'application, AVANT de le lire
-            JsonNode options = MAPPER.readTree(connexion.getOptions());
-            String attendue = options.path("hostKeySha256").asText("");
-            boolean parCle = "KEY".equalsIgnoreCase(options.path("auth").asText("PASSWORD"));
-            String secret = connexion.getSecretRef() == null || connexion.getSecretRef().isBlank()
-                    ? null : secrets.resolve(connexion.getSecretRef());
-            if (secret != null) {
-                ajouterSecrets(run, Set.of(secret)); // avant toute connexion
+            // connexion de l'application du job, options saines, secret propre à l'application AVANT de le lire
+            AccesSsh.Cible cible = acces.preparer(run.getJob().getApplication().getId(), nom);
+            if (cible.secret() != null) {
+                ajouterSecrets(run, Set.of(cible.secret())); // avant toute connexion
             }
             int delai = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 3600);
-            lancerCommande(run, etat, connexion, attendue, parCle, secret, script(variables, commande), delai);
+            lancerCommande(run, etat, cible, script(variables, commande), delai);
         } catch (Exception e) {
             fail(run, null, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         } finally {
@@ -144,20 +126,12 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
         }
     }
 
-    private void lancerCommande(Run run, EtatRun etat, Connexion connexion, String attendue, boolean parCle,
-                                String secret, String script, int delai) throws Exception {
-        AtomicBoolean empreinteRefusee = new AtomicBoolean();
-        SshClient client = SshClient.setUpDefaultClient();
-        client.setServerKeyVerifier((session, adresse, cleHote) -> {
-            boolean ok = attendue.equals(empreinte(cleHote));
-            if (!ok) {
-                empreinteRefusee.set(true);
-            }
-            return ok;
-        });
-        client.start();
-        try (ClientSession session = connecter(client, connexion, parCle, secret, delai)) {
-            etat.session = session;
+    private void lancerCommande(Run run, EtatRun etat, AccesSsh.Cible cible, String script, int delai)
+            throws Exception {
+        // la session est annoncée dès qu'elle existe (avant l'authentification) : un abort la ferme aussitôt ;
+        // empreinte inattendue et authentification refusée sortent en AccesSsh.RefusPermanent, commande jamais envoyée
+        try (AccesSsh.Ouverte ouverte = AccesSsh.ouvrir(cible, delai, s -> etat.session = s)) {
+            ClientSession session = ouverte.session();
             if (etat.annule) {
                 throw new IllegalStateException("Run annulé"); // la commande n'est jamais envoyée
             }
@@ -186,74 +160,21 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
                     fail(run, code, texte.isEmpty() ? "code de sortie " + code : texte, MAX_OUTPUT, sortie.deborde());
                 }
             }
-        } catch (Exception e) {
-            // la clé d'hôte est contrôlée pendant l'échange de clés : l'échec peut surgir à la connexion
-            // comme à l'authentification ; la commande n'est dans tous les cas jamais envoyée
-            if (empreinteRefusee.get()) {
-                throw new IllegalStateException("Empreinte de clé d'hôte inattendue pour " + connexion.getHost());
-            }
-            throw e;
-        } finally {
-            client.stop();
-        }
-    }
-
-    /** Connexion puis authentification (mot de passe ou clé privée PEM) ; l'appelant ferme la session. */
-    private static ClientSession connecter(SshClient client, Connexion connexion, boolean parCle, String secret,
-                                           int delai) throws Exception {
-        int port = connexion.getPort() != null ? connexion.getPort() : 22;
-        ClientSession session = client.connect(connexion.getUsername(), connexion.getHost(), port)
-                .verify(delai, TimeUnit.SECONDS).getSession();
-        try {
-            if (parCle) {
-                for (KeyPair paire : SecurityUtils.loadKeyPairIdentities(session, NamedResource.ofName("cle"),
-                        new ByteArrayInputStream((secret == null ? "" : secret).getBytes(StandardCharsets.UTF_8)), null)) {
-                    session.addPublicKeyIdentity(paire);
-                }
-            } else if (secret != null) {
-                session.addPasswordIdentity(secret);
-            }
-            session.auth().verify(delai, TimeUnit.SECONDS);
-            return session;
-        } catch (Exception e) {
-            session.close(true);
-            throw e;
         }
     }
 
     /** Se connecte et s'authentifie sans exécuter de commande ; le message ne contient jamais le secret. */
     public ConnexionTester.Resultat tester(Connexion connexion) {
         String secret = null;
-        AtomicBoolean empreinteRefusee = new AtomicBoolean();
-        SshClient client = null;
         try {
-            connexions.verifierPourUsage(connexion);
-            JsonNode options = MAPPER.readTree(connexion.getOptions());
-            String attendue = options.path("hostKeySha256").asText("");
-            boolean parCle = "KEY".equalsIgnoreCase(options.path("auth").asText("PASSWORD"));
-            secret = connexion.getSecretRef() == null || connexion.getSecretRef().isBlank()
-                    ? null : secrets.resolve(connexion.getSecretRef());
-            client = SshClient.setUpDefaultClient();
-            client.setServerKeyVerifier((session, adresse, cleHote) -> {
-                boolean ok = attendue.equals(empreinte(cleHote));
-                if (!ok) {
-                    empreinteRefusee.set(true);
-                }
-                return ok;
-            });
-            client.start();
-            try (ClientSession session = connecter(client, connexion, parCle, secret, 10)) {
+            AccesSsh.Cible cible = acces.preparer(connexion);
+            secret = cible.secret();
+            try (AccesSsh.Ouverte ouverte = AccesSsh.ouvrir(cible, 10, s -> { })) {
                 return new ConnexionTester.Resultat(true, "Connexion SSH établie");
             }
         } catch (Exception e) {
-            String message = empreinteRefusee.get()
-                    ? "Empreinte de clé d'hôte inattendue pour " + connexion.getHost()
-                    : e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             return new ConnexionTester.Resultat(false, redact(message, secret == null ? Set.of() : Set.of(secret)));
-        } finally {
-            if (client != null) {
-                client.stop();
-            }
         }
     }
 
