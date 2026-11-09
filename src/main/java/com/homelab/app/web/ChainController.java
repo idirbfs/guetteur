@@ -126,9 +126,11 @@ public class ChainController {
     // ---- Étapes ----
 
     @GetMapping("/{id}/steps")
-    public List<ChainStep> steps(@PathVariable Long id) {
+    public List<ChainStep> steps(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean includeRetired) {
         findChain(id);
-        return stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id);
+        return includeRetired
+                ? stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id)
+                : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(id);
     }
 
     @PostMapping("/{id}/steps")
@@ -172,9 +174,12 @@ public class ChainController {
     // ---- Dépendances ----
 
     @GetMapping("/{id}/dependencies")
-    public List<ChainDependency> dependencies(@PathVariable Long id) {
+    public List<ChainDependency> dependencies(@PathVariable Long id,
+                                              @RequestParam(defaultValue = "false") boolean includeRetired) {
         findChain(id);
-        return dependencyRepository.findByStepChainId(id);
+        return includeRetired
+                ? dependencyRepository.findByStepChainId(id)
+                : dependencyRepository.findActiveByChainId(id);
     }
 
     @PostMapping("/{id}/dependencies")
@@ -182,6 +187,9 @@ public class ChainController {
         findChain(id);
         ChainStep step = findStep(id, req.stepId());
         ChainStep dependsOn = findStep(id, req.dependsOnStepId());
+        if (step.isRetired() || dependsOn.isRetired()) {
+            throw new IllegalArgumentException("Une étape retirée ne peut pas porter ni recevoir de dépendance");
+        }
         if (step.getId().equals(dependsOn.getId())) {
             throw new IllegalArgumentException("Une étape ne peut pas dépendre d'elle-même");
         }
@@ -210,7 +218,7 @@ public class ChainController {
      */
     private boolean createsCycle(Long chainId, Long stepId, Long dependsOnStepId) {
         Map<Long, List<Long>> prerequis = new HashMap<>();
-        for (ChainDependency d : dependencyRepository.findByStepChainId(chainId)) {
+        for (ChainDependency d : dependencyRepository.findActiveByChainId(chainId)) {
             prerequis.computeIfAbsent(d.getStep().getId(), k -> new ArrayList<>())
                     .add(d.getDependsOnStep().getId());
         }
