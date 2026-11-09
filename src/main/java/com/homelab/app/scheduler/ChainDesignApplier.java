@@ -5,10 +5,12 @@ import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.DependencyCondition;
 import com.homelab.app.domain.Job;
+import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.ChangementsDePublication.EtatJob;
 import com.homelab.app.scheduler.PlanDePublication.ActionJob;
 import com.homelab.app.scheduler.PlanDePublication.EtapeVoulue;
 import com.homelab.app.scheduler.PlanDePublication.LienVoulu;
@@ -16,6 +18,7 @@ import com.homelab.app.web.DesignDto.StepRef;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,7 +29,8 @@ import java.util.stream.Collectors;
 /**
  * Écritures d'une publication déjà validée ({@link PlanDePublication}), dans la transaction de
  * {@link ChainDesignService#publish} : jobs, étapes, retrait ou suppression des étapes absentes, puis liens
- * (différence avec les liens actifs existants). Toute exception annule l'ensemble.
+ * (différence avec les liens actifs existants). Toute exception annule l'ensemble. Chaque changement réel
+ * est noté dans {@link ChangementsDePublication} pour le détail d'audit.
  */
 @Component
 class ChainDesignApplier {
@@ -35,54 +39,95 @@ class ChainDesignApplier {
     private final ChainDependencyRepository dependencyRepository;
     private final JobRepository jobRepository;
     private final RunRepository runRepository;
+    private final ChainRepository chainRepository;
 
     ChainDesignApplier(ChainStepRepository stepRepository, ChainDependencyRepository dependencyRepository,
-                       JobRepository jobRepository, RunRepository runRepository) {
+                       JobRepository jobRepository, RunRepository runRepository, ChainRepository chainRepository) {
+        this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.dependencyRepository = dependencyRepository;
         this.jobRepository = jobRepository;
         this.runRepository = runRepository;
     }
 
-    /** Applique le plan et renvoie, pour chaque étape du corps (dans l'ordre), son id et celui de son job. */
-    List<StepRef> appliquer(Chain chain, PlanDePublication plan) {
+    /**
+     * Applique le plan, note les changements réels dans {@code changements} et renvoie, pour chaque étape du
+     * corps (dans l'ordre), son id et celui de son job.
+     */
+    List<StepRef> appliquer(Chain chain, PlanDePublication plan, ChangementsDePublication changements) {
         Map<Long, Job> modifies = new HashMap<>();
         Map<String, ChainStep> parRef = new LinkedHashMap<>();
         for (EtapeVoulue e : plan.etapes()) {
-            Job job = job(chain, e.job(), modifies);
+            Job job = job(chain, e.job(), modifies, changements);
             ChainStep step = e.existante() != null ? e.existante() : nouvelleEtape(chain);
+            noterEtape(e, step, job, changements);
             step.setName(e.nom());
             step.setJob(job);
             step.setOrderHint(e.ordre());
             parRef.put(e.ref(), stepRepository.save(step));
         }
-        retirerOuSupprimerLesAbsentes(chain, parRef.values());
-        appliquerLiens(chain, plan.liens(), parRef);
+        retirerOuSupprimerLesAbsentes(chain, parRef.values(), changements);
+        appliquerLiens(chain, plan.liens(), parRef, changements);
         return parRef.entrySet().stream()
                 .map(en -> new StepRef(en.getKey(), en.getValue().getId(), en.getValue().getJob().getId()))
                 .toList();
     }
 
-    private Job job(Chain chain, ActionJob action, Map<Long, Job> modifies) {
+    /** Avant écriture : étape ajoutée, renommée, ou qui change de job. */
+    private static void noterEtape(EtapeVoulue e, ChainStep step, Job job, ChangementsDePublication changements) {
+        if (e.existante() == null) {
+            changements.etapeAjoutee(e.nom());
+            return;
+        }
+        if (!e.nom().equals(step.getName())) {
+            changements.etapeRenommee(step.getName(), e.nom());
+        }
+        if (!job.getId().equals(step.getJob().getId())) {
+            changements.jobDeLEtapeChange(e.nom(), step.getJob().getName(), job.getName());
+        }
+    }
+
+    private Job job(Chain chain, ActionJob action, Map<Long, Job> modifies, ChangementsDePublication changements) {
         return switch (action.mode()) {
             case UTILISER -> action.existant();
-            case MODIFIER -> modifies.computeIfAbsent(action.existant().getId(), id -> {
-                action.champs().appliquerA(action.existant());
-                return jobRepository.save(action.existant());
-            });
+            case MODIFIER -> {
+                Job existant = action.existant();
+                if (modifies.containsKey(existant.getId())) {
+                    yield modifies.get(existant.getId());
+                }
+                EtatJob avant = EtatJob.de(existant);
+                List<String> autresChaines = autresChainesUtilisant(chain, existant);
+                action.champs().appliquerA(existant);
+                Job sauve = jobRepository.save(existant);
+                modifies.put(existant.getId(), sauve);
+                changements.jobModifie(avant, sauve, autresChaines);
+                yield sauve;
+            }
             case CREER -> {
                 Job neuf = new Job();
                 neuf.setApplication(chain.getApplication());
                 action.champs().appliquerA(neuf);
-                yield jobRepository.save(neuf);
+                Job sauve = jobRepository.save(neuf);
+                changements.jobCree(sauve.getName());
+                yield sauve;
             }
             case DUPLIQUER -> {
                 Job copie = copier(action.existant());
                 action.champs().appliquerA(copie);
                 copie.setName(nomDeCopie(copie.getApplication().getId(), action.champs().name()));
-                yield jobRepository.save(copie);
+                Job sauve = jobRepository.save(copie);
+                changements.jobDuplique(action.existant().getName(), sauve.getName());
+                yield sauve;
             }
         };
+    }
+
+    /** Noms des autres chaînes (étapes non retirées) qui utilisent le job, triés : chaînes touchées. */
+    private List<String> autresChainesUtilisant(Chain chain, Job job) {
+        List<Long> ids = stepRepository.findChainIdsUsingJob(job.getId()).stream()
+                .filter(id -> !id.equals(chain.getId())).toList();
+        return chainRepository.findAllById(ids).stream()
+                .map(c -> c.getName() + " (id " + c.getId() + ")").sorted().toList();
     }
 
     /** Copie de départ : les champs non envoyés (compteurs, enabled) gardent la valeur du job d'origine. */
@@ -119,7 +164,8 @@ class ChainDesignApplier {
      * Étapes actives absentes du corps : retirées si elles ont des runs (leurs liens sont conservés pour le
      * graphe des productions passées), sinon supprimées avec tous leurs liens.
      */
-    private void retirerOuSupprimerLesAbsentes(Chain chain, java.util.Collection<ChainStep> gardees) {
+    private void retirerOuSupprimerLesAbsentes(Chain chain, java.util.Collection<ChainStep> gardees,
+                                              ChangementsDePublication changements) {
         Set<Long> idsGardes = gardees.stream().map(ChainStep::getId).collect(Collectors.toSet());
         for (ChainStep step : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(chain.getId())) {
             if (idsGardes.contains(step.getId())) {
@@ -128,12 +174,14 @@ class ChainDesignApplier {
             if (runRepository.existsByChainStepId(step.getId())) {
                 step.setRetired(true);
                 stepRepository.save(step);
+                changements.etapeRetiree(step.getName());
             } else {
                 dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(chain.getId()).stream()
                         .filter(d -> d.getStep().getId().equals(step.getId())
                                 || d.getDependsOnStep().getId().equals(step.getId()))
                         .toList());
                 stepRepository.delete(step);
+                changements.etapeSupprimee(step.getName());
             }
         }
     }
@@ -143,18 +191,24 @@ class ChainDesignApplier {
      * ligne, liens absents du corps supprimés, liens nouveaux créés. Les liens des étapes retirées ne sont
      * pas touchés.
      */
-    private void appliquerLiens(Chain chain, List<LienVoulu> liens, Map<String, ChainStep> parRef) {
+    private void appliquerLiens(Chain chain, List<LienVoulu> liens, Map<String, ChainStep> parRef,
+                                ChangementsDePublication changements) {
         Map<String, LienVoulu> voulus = new LinkedHashMap<>();
         for (LienVoulu l : liens) {
             voulus.put(cle(parRef.get(l.fromRef()), parRef.get(l.toRef())), l);
         }
         List<ChainDependency> aSupprimer = new ArrayList<>();
         // la requête flushe d'abord retraits et suppressions : seuls restent les liens réellement actifs
-        for (ChainDependency dep : dependencyRepository.findActiveByChainId(chain.getId())) {
+        List<ChainDependency> actifs = dependencyRepository.findActiveByChainId(chain.getId()).stream()
+                .sorted(Comparator.comparing(ChainDependency::getId)).toList();
+        for (ChainDependency dep : actifs) {
             LienVoulu voulu = voulus.remove(cle(dep.getDependsOnStep(), dep.getStep()));
             if (voulu == null) {
                 aSupprimer.add(dep);
+                changements.lienSupprime(dep.getDependsOnStep().getName(), dep.getStep().getName());
             } else if (voulu.condition() != dep.getCondition()) {
+                changements.conditionModifiee(dep.getDependsOnStep().getName(), dep.getStep().getName(),
+                        dep.getCondition(), voulu.condition());
                 dep.setCondition(voulu.condition());
                 dependencyRepository.save(dep);
             }
@@ -166,6 +220,7 @@ class ChainDesignApplier {
             dep.setStep(parRef.get(l.toRef()));
             dep.setCondition(l.condition() == null ? DependencyCondition.ON_SUCCESS : l.condition());
             dependencyRepository.save(dep);
+            changements.lienAjoute(dep.getDependsOnStep().getName(), dep.getStep().getName(), dep.getCondition());
         }
     }
 
