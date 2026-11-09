@@ -42,7 +42,15 @@ Pas de linter configuré. Swagger UI via springdoc ; métriques sur `/actuator/p
 - Alertes et durée prévue (`AlertService`, `ExpectedDurationService`, `AlertRuleController`, migration V7) : règles par chaîne (`ON_FAILURE`, `ON_OVERRUN`) via webhook ; durée prévue = moyenne des 10 dernières exécutions `DONE_OK`, dépassement détecté par le tick.
 - `/productions` et `/audit` : sans `page`, tableau JSON (ancien format) ; avec `page`/`size` (max 200), enveloppe `PageResponse`.
 
-**Gelé / à venir** : agents d'exécution à connexion persistante (style VTOM bdaemon), mis de côté dans un `git stash` local (`pom.xml` websocket + `agent_node`, à renommer en `V8__*` car V6 et V7 sont pris). Sécurité/rôles : préalable obligatoire avant d'ouvrir le service à un client (voir §2 de la spec).
+**Éditeur de conception des chaînes** (spec `docs/superpowers/specs/2026-11-09-editeur-graphique-design.md`, plan `docs/superpowers/plans/2026-11-09-editeur-graphique.md`) :
+- `PUT /chains/{id}/design` (`ChainDesignController` → `ChainDesignService`) : l'état voulu de la chaîne (étapes, jobs, dépendances ; et, en E2, sections facultatives `triggers`, `variables` CHAIN, `alertRule`) est validé en entier avant toute écriture (`ChainDesignValidator`, `ValidateurDesSections`, erreurs 400 `{error, problems:[{ref, field, message}]}`) puis appliqué en **une** transaction (`ChainDesignApplier`, `ApplicateurDesSections`). Section présente = état complet voulu, absente = inchangée. 409 si la version attendue est périmée ou si une production de la chaîne est `PENDING`/`RUNNING`.
+- Chaque publication écrit un instantané immuable dans `chain_version` (`ChainSnapshotService` : pas de valeur de secret, pas d'URL de webhook) et une entrée d'audit `PUBLISH_CHAIN_DESIGN` (`ChangementsDePublication`). Aucune route de lecture des versions n'existe encore (approche C à venir).
+- Une étape qui a des runs n'est jamais supprimée : elle est **retirée** (`chain_step.retired`), ignorée des nouvelles productions et des lectures de conception.
+- **Règles à respecter quand tu touches ces zones** : (1) ordre de verrous **ligne `chain` d'abord** (`ChainRepository.lockById`), puis étapes/liens/productions/runs/déclencheurs/variables/alerte ; (2) `chain.version` ne change que par `UPDATE` ciblé (`bumpVersion`, `compareAndBump`), et tout écran qui modifie un élément rattaché à une chaîne la bumpe ; (3) jamais de valeur de secret, de `taskPayload` ni d'URL de webhook dans l'audit ; (4) `TriggerScheduler.markFired` reste un `UPDATE` ciblé ; (5) l'audit des éléments d'une chaîne utilise la cible `chain <id>`.
+
+**Reprise du travail en cours** : lire `docs/superpowers/HANDOFF-editeur-graphique.md` (état exact des branches/PR, ce qu'il reste, décisions en attente, environnement de dev, méthode de travail, prompt de reprise).
+
+**Gelé / à venir** : agents d'exécution à connexion persistante (style VTOM bdaemon), mis de côté dans un `git stash` local (`pom.xml` websocket + `agent_node`, à renommer en `V9__*` car V6, V7 et V8 sont pris). Sécurité/rôles : préalable obligatoire avant d'ouvrir le service à un client (voir §2 de la spec d'exploitation).
 
 ## Tests
 

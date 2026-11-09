@@ -209,7 +209,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Test
     void variableSecreteAbsenteDeLInstantane() throws Exception {
-        // garde-fou pour E2 : en E0 l'instantané ne contient pas les variables, le test passe d'office
+        // variable secrète existante, section variables absente : l'instantané la liste sans sa valeur
         Application app = application("DS-SECRET");
         Job job = job(app, "j", 60);
         Chain chain = chaine(app, "secret");

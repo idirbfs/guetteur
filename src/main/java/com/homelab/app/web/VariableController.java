@@ -22,7 +22,7 @@ import java.util.List;
 public class VariableController {
 
     /** Valeur renvoyée à la place d'un secret. */
-    public static final String MASQUE = "***";
+    public static final String MASQUE = VariableService.MASQUE;
 
     public record VariableRequest(@NotNull VariableScope scope, @NotNull Long scopeId,
                                   @NotNull String name, @NotNull String value, Boolean secret) {
@@ -68,6 +68,7 @@ public class VariableController {
     @Transactional
     public VariableView create(@Valid @RequestBody VariableRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         VariableService.validateName(req.name());
+        verrouillerSiChaine(req.scope(), req.scopeId());
         auth.assertOperate(owner(req.scope(), req.scopeId()));
         if (repository.existsByScopeAndScopeIdAndName(req.scope(), req.scopeId(), req.name())) {
             throw new ConflictException("Variable déjà définie : " + req.name());
@@ -80,10 +81,18 @@ public class VariableController {
         v.setSecret(Boolean.TRUE.equals(req.secret()));
         Variable saved = enregistrer(v);
         // jamais la valeur d'un secret dans l'audit
-        audit.record("CREATE_VARIABLE", cible(saved.getId()), OperatorIdentity.resolve(who),
-                saved.isSecret()
-                        ? "secret « " + saved.getName() + " » créé (id " + saved.getId() + ")"
-                        : "variable « " + saved.getName() + " » créée (id " + saved.getId() + ", valeur " + saved.getValue() + ")");
+        if (deChaine(saved)) {
+            chainRepository.bumpVersion(saved.getScopeId());
+            audit.record("CREATE_VARIABLE", "chain " + saved.getScopeId(), OperatorIdentity.resolve(who),
+                    objet(saved.getName()) + (saved.isSecret()
+                            ? "secret créé (id " + saved.getId() + ")"
+                            : "créée (id " + saved.getId() + ", valeur " + saved.getValue() + ")"));
+        } else {
+            audit.record("CREATE_VARIABLE", cible(saved.getId()), OperatorIdentity.resolve(who),
+                    saved.isSecret()
+                            ? "secret « " + saved.getName() + " » créé (id " + saved.getId() + ")"
+                            : "variable « " + saved.getName() + " » créée (id " + saved.getId() + ", valeur " + saved.getValue() + ")");
+        }
         return VariableView.of(saved);
     }
 
@@ -94,6 +103,7 @@ public class VariableController {
     @PutMapping("/{id}")
     @Transactional
     public VariableView update(@PathVariable Long id, @Valid @RequestBody VariableRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
+        verrouillerSiChaine(id);
         Variable v = find(id);
         auth.assertOperate(owner(v.getScope(), v.getScopeId()));
         if (v.getScope() != req.scope() || !v.getScopeId().equals(req.scopeId())) {
@@ -105,10 +115,11 @@ public class VariableController {
             throw new ConflictException("Variable déjà définie : " + req.name());
         }
         boolean secret = Boolean.TRUE.equals(req.secret());
-        if (v.isSecret() && !secret && MASQUE.equals(req.value())) {
-            throw new IllegalArgumentException("Variable secrète : fournir la nouvelle valeur pour retirer le secret");
+        String retrait = VariableService.problemeDeRetraitDuSecret(v.isSecret(), secret, req.value());
+        if (retrait != null) {
+            throw new IllegalArgumentException(retrait);
         }
-        boolean inchangee = v.isSecret() && secret && MASQUE.equals(req.value());
+        boolean inchangee = VariableService.valeurSecreteInchangee(v.isSecret(), secret, req.value());
         String ancienNom = v.getName();
         boolean ancienSecret = v.isSecret();
         String ancienneValeur = v.getValue();
@@ -127,7 +138,13 @@ public class VariableController {
         } else {
             diff.champ("value", ancienneValeur, saved.getValue());
         }
-        audit.record("UPDATE_VARIABLE", cible(id), OperatorIdentity.resolve(who), diff.resume());
+        if (deChaine(saved)) {
+            chainRepository.bumpVersion(saved.getScopeId());
+            audit.record("UPDATE_VARIABLE", "chain " + saved.getScopeId(), OperatorIdentity.resolve(who),
+                    objet(ancienNom) + diff.resume());
+        } else {
+            audit.record("UPDATE_VARIABLE", cible(id), OperatorIdentity.resolve(who), diff.resume());
+        }
         return VariableView.of(saved);
     }
 
@@ -143,12 +160,49 @@ public class VariableController {
     @DeleteMapping("/{id}")
     @Transactional
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
+        verrouillerSiChaine(id);
         Variable v = find(id);
         auth.assertOperate(owner(v.getScope(), v.getScopeId()));
         String nom = v.getName();
+        boolean deChaine = deChaine(v);
+        Long chaine = v.getScopeId();
         repository.deleteById(id);
-        audit.record("DELETE_VARIABLE", cible(id), OperatorIdentity.resolve(who),
-                "variable « " + nom + " » supprimée (id " + id + ")");
+        if (deChaine) {
+            chainRepository.bumpVersion(chaine);
+            audit.record("DELETE_VARIABLE", "chain " + chaine, OperatorIdentity.resolve(who),
+                    objet(nom) + "supprimée (id " + id + ")");
+        } else {
+            audit.record("DELETE_VARIABLE", cible(id), OperatorIdentity.resolve(who),
+                    "variable « " + nom + " » supprimée (id " + id + ")");
+        }
+    }
+
+    /**
+     * Une variable de portée {@code CHAIN} fait partie de la conception de la chaîne : chaque écriture verrouille
+     * d'abord la chaîne (même ordre que la publication : chaîne puis variable), incrémente sa version (verrou de
+     * l'éditeur, sinon sa prochaine publication supprimerait ou écraserait cette variable sans 409) et
+     * s'inscrit dans l'audit sous la cible {@code chain <id>} (onglet Historique). Une variable d'application ne
+     * touche aucune chaîne : comportement d'origine.
+     */
+    private void verrouillerSiChaine(VariableScope scope, Long scopeId) {
+        if (scope == VariableScope.CHAIN) {
+            chainRepository.lockById(scopeId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + scopeId));
+        }
+    }
+
+    /** Variable existante : sa portée est lue sans charger l'entité, puis sa chaîne verrouillée. */
+    private void verrouillerSiChaine(Long id) {
+        repository.porteeDe(id).ifPresent(p -> verrouillerSiChaine(p.getScope(), p.getScopeId()));
+    }
+
+    private static boolean deChaine(Variable v) {
+        return v.getScope() == VariableScope.CHAIN;
+    }
+
+    /** Préfixe des détails d'audit sous la cible de la chaîne : la variable concernée. */
+    private static String objet(String nom) {
+        return "variable " + nom + " : ";
     }
 
     private static String cible(Long id) {

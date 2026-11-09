@@ -116,11 +116,13 @@ public class TriggerScheduler {
         markFired(trigger, now);
     }
 
+    /**
+     * Mise à jour ciblée de {@code last_fired_at} seulement : l'entité {@code trigger}, lue en début de tick,
+     * peut être périmée si une publication l'a modifiée pendant que le tick attendait le verrou de la chaîne ;
+     * la sauver en entier réécrirait l'ancienne planification. L'entité n'est donc pas modifiée.
+     */
     private void markFired(JobTrigger trigger, Instant now) {
-        if (trigger.getLastFiredAt() == null || trigger.getLastFiredAt().isBefore(now)) {
-            trigger.setLastFiredAt(now);
-            triggerRepository.save(trigger);
-        }
+        triggerRepository.markFired(trigger.getId(), now);
     }
 
     /**

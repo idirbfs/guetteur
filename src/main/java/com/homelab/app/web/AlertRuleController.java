@@ -9,7 +9,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
-import java.net.URI;
 
 /**
  * Règle d'alerte d'une chaîne. GET renvoie la règle ({@code configured = true}), ou, s'il n'y en a pas
@@ -20,10 +19,6 @@ import java.net.URI;
 @RestController
 @RequestMapping({"/api/v1/chains", "/api/chains"})
 public class AlertRuleController {
-
-    static final BigDecimal FACTEUR_MIN = new BigDecimal("1.0");
-    static final BigDecimal FACTEUR_MAX = new BigDecimal("100.0");
-    static final int URL_MAX = 500;
 
     /** Champs absents : {@code false}, facteur 2.0, webhook global. */
     public record AlertRuleRequest(Boolean onFailure, Boolean onOverrun, BigDecimal overrunFactor, String webhookUrl) {
@@ -67,69 +62,26 @@ public class AlertRuleController {
     @PutMapping("/{id}/alert-rule")
     @Transactional
     public AlertRuleView put(@PathVariable Long id, @RequestBody AlertRuleRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
-        Chain chain = findChain(id);
+        // la règle fait partie de la conception de la chaîne : verrou de la chaîne d'abord, puis version incrémentée
+        Chain chain = chainRepository.lockById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + id));
         auth.assertOperate(chain.getApplication());
-        BigDecimal facteur = validerFacteur(req.overrunFactor());
-        String webhook = validerWebhook(req.webhookUrl());
+        BigDecimal facteur = ReglesDAlerte.validerFacteur(req.overrunFactor());
+        String webhook = ReglesDAlerte.validerWebhook(req.webhookUrl());
         AlertRule r = repository.findById(id).orElseGet(AlertRule::new);
-        // sans règle existante : valeurs par défaut de la création
         boolean existait = r.getChainId() != null;
-        boolean ancienEchec = existait && r.isOnFailure();
-        boolean ancienDepassement = existait && r.isOnOverrun();
-        BigDecimal ancienFacteur = existait ? r.getOverrunFactor() : AlertRule.FACTEUR_PAR_DEFAUT;
-        String ancienWebhook = existait ? r.getWebhookUrl() : null;
+        ReglesDAlerte.Etat avant = ReglesDAlerte.Etat.de(r);
         r.setChainId(id);
         r.setOnFailure(Boolean.TRUE.equals(req.onFailure()));
         r.setOnOverrun(Boolean.TRUE.equals(req.onOverrun()));
         r.setOverrunFactor(facteur);
         r.setWebhookUrl(webhook);
         AlertRule saved = repository.save(r);
-        String details = new AuditDiff()
-                .champ("onFailure", ancienEchec, saved.isOnFailure())
-                .champ("onOverrun", ancienDepassement, saved.isOnOverrun())
-                .champ("overrunFactor", ancienFacteur, saved.getOverrunFactor())
-                .champMasque("webhookUrl modifiée", ancienWebhook, saved.getWebhookUrl())
-                .resume();
+        chainRepository.bumpVersion(id);
+        String details = avant.differences(ReglesDAlerte.Etat.de(saved));
         audit.record("UPDATE_ALERT_RULE", "chain " + id, OperatorIdentity.resolve(who),
                 (existait ? "règle d'alerte modifiée : " : "règle d'alerte créée : ") + details);
         return AlertRuleView.of(saved);
-    }
-
-    /** Facteur entre 1.0 et 100.0, au plus une décimale (colonne NUMERIC(4,1)) ; absent = 2.0. */
-    static BigDecimal validerFacteur(BigDecimal facteur) {
-        if (facteur == null) {
-            return AlertRule.FACTEUR_PAR_DEFAUT;
-        }
-        if (facteur.compareTo(FACTEUR_MIN) < 0 || facteur.compareTo(FACTEUR_MAX) > 0) {
-            throw new IllegalArgumentException("Le facteur de dépassement doit être compris entre 1.0 et 100.0");
-        }
-        if (facteur.stripTrailingZeros().scale() > 1) {
-            throw new IllegalArgumentException("Le facteur de dépassement admet au plus une décimale");
-        }
-        return facteur.setScale(1);
-    }
-
-    /** Webhook vide = repli sur le webhook global ; sinon URL http(s) absolue d'au plus 500 caractères. */
-    static String validerWebhook(String url) {
-        if (url == null || url.isBlank()) {
-            return null;
-        }
-        String u = url.trim();
-        if (u.length() > URL_MAX) {
-            throw new IllegalArgumentException("L'URL du webhook dépasse " + URL_MAX + " caractères");
-        }
-        URI uri;
-        try {
-            uri = new URI(u);
-        } catch (Exception e) {
-            throw new IllegalArgumentException("L'URL du webhook est invalide");
-        }
-        String scheme = uri.getScheme();
-        if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
-                || uri.getHost() == null || uri.getHost().isBlank()) {
-            throw new IllegalArgumentException("L'URL du webhook doit être une adresse http(s) absolue");
-        }
-        return u;
     }
 
     private Chain findChain(Long id) {

@@ -2,6 +2,8 @@ package com.homelab.app.web;
 
 import com.homelab.app.domain.CatchUpPolicy;
 import com.homelab.app.domain.Calendar;
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.TargetType;
 import com.homelab.app.domain.JobTrigger;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ScheduleType;
@@ -19,11 +21,17 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalTime;
 import java.util.List;
+import java.util.TreeSet;
 
 @RestController
 @RequestMapping({"/api/v1/triggers", "/api/triggers"})
 public class TriggerController {
 
+    /**
+     * Les annotations de validation sont reprises, en problèmes lisibles, par {@link ReglesDeDeclencheur#verifier}
+     * (la publication de conception ne passe pas par {@code @Valid}) : toute règle ajoutée ou modifiée ici doit
+     * l'être aussi là-bas.
+     */
     public record TriggerRequest(@NotNull Long targetId, Long calendarId, @Min(-365) @Max(0) Integer productionDateOffset,
                                  @NotNull ScheduleType scheduleType, String cronExpression,
                                  @Min(1) Integer cycleSeconds, LocalTime windowStartTime, LocalTime windowEndTime,
@@ -61,61 +69,106 @@ public class TriggerController {
         return find(id);
     }
 
+    /**
+     * Un déclencheur de chaîne fait partie de la conception de la chaîne : chaque écriture verrouille d'abord la
+     * chaîne (même ordre que la publication et le tick : chaîne puis déclencheur), incrémente sa version (verrou
+     * de l'éditeur, sinon sa prochaine publication supprimerait ce déclencheur sans 409) et s'inscrit dans
+     * l'audit sous la cible {@code chain <id>} (onglet Historique). Un déclencheur ciblant un job ne touche
+     * aucune chaîne : comportement d'origine, cible {@code trigger <id>}.
+     */
     @PostMapping
     @Transactional
     public JobTrigger create(@Valid @RequestBody TriggerRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
-        assertOperateTarget(req.targetId());
+        verrouillerChaine(req.targetId());
         JobTrigger trigger = new JobTrigger();
         apply(trigger, req);
         JobTrigger saved = repository.save(trigger);
-        audit.record("CREATE_TRIGGER", cible(saved.getId()), OperatorIdentity.resolve(who),
-                "déclencheur " + saved.getScheduleType() + " créé (id " + saved.getId() + ", chaîne " + saved.getTargetId() + ")");
+        chainRepository.bumpVersion(saved.getTargetId());
+        audit.record("CREATE_TRIGGER", "chain " + saved.getTargetId(), OperatorIdentity.resolve(who),
+                objet(saved.getId()) + saved.getScheduleType() + " créé");
         return saved;
     }
 
     @PutMapping("/{id}")
     @Transactional
     public JobTrigger update(@PathVariable Long id, @Valid @RequestBody TriggerRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
-        JobTrigger trigger = find(id);
-        assertOperateTarget(req.targetId());
-        Long ancienneCible = trigger.getTargetId();
-        Long ancienCalendrier = trigger.getCalendar() != null ? trigger.getCalendar().getId() : null;
-        Integer ancienDecalage = trigger.getProductionDateOffset();
-        ScheduleType ancienType = trigger.getScheduleType();
-        String ancienCron = trigger.getCronExpression();
-        Integer ancienCycle = trigger.getCycleSeconds();
-        LocalTime ancienDebut = trigger.getWindowStartTime();
-        LocalTime ancienneFin = trigger.getWindowEndTime();
-        CatchUpPolicy ancienRattrapage = trigger.getCatchUpPolicy();
-        Boolean ancienActif = trigger.getEnabled();
+        JobTrigger trigger;
+        List<Long> chaines = List.of();
+        if (deChaine(id)) {
+            // l'ancienne et la nouvelle chaîne, verrouillées par id croissant avant de lire le déclencheur
+            Long ancienne = repository.cibleDe(id).map(JobTriggerRepository.Cible::getTargetId).orElseThrow();
+            chaines = new TreeSet<>(List.of(ancienne, req.targetId())).stream().toList();
+            chaines.forEach(this::verrouillerChaine);
+            trigger = find(id);
+            if (!ancienne.equals(trigger.getTargetId())) {
+                throw new ConflictException("Le déclencheur " + id + " a changé de cible pendant la modification : réessayer");
+            }
+        } else {
+            trigger = find(id);
+            assertOperateTarget(req.targetId());
+        }
+        ReglesDeDeclencheur.Etat avant = ReglesDeDeclencheur.Etat.de(trigger);
         apply(trigger, req);
         JobTrigger saved = repository.save(trigger);
-        String details = new AuditDiff()
-                .champ("targetId", ancienneCible, saved.getTargetId())
-                .champ("calendarId", ancienCalendrier, saved.getCalendar() != null ? saved.getCalendar().getId() : null)
-                .champ("productionDateOffset", ancienDecalage, saved.getProductionDateOffset())
-                .champ("scheduleType", ancienType, saved.getScheduleType())
-                .champ("cronExpression", ancienCron, saved.getCronExpression())
-                .champ("cycleSeconds", ancienCycle, saved.getCycleSeconds())
-                .champ("windowStartTime", ancienDebut, saved.getWindowStartTime())
-                .champ("windowEndTime", ancienneFin, saved.getWindowEndTime())
-                .champ("catchUpPolicy", ancienRattrapage, saved.getCatchUpPolicy())
-                .champ("enabled", ancienActif, saved.getEnabled())
-                .resume();
-        audit.record("UPDATE_TRIGGER", cible(id), OperatorIdentity.resolve(who), details);
+        String details = avant.differences(ReglesDeDeclencheur.Etat.de(saved));
+        if (chaines.isEmpty()) {
+            audit.record("UPDATE_TRIGGER", cible(id), OperatorIdentity.resolve(who), details);
+        }
+        for (Long chaine : chaines) {
+            chainRepository.bumpVersion(chaine);
+            audit.record("UPDATE_TRIGGER", "chain " + chaine, OperatorIdentity.resolve(who), objet(id) + details);
+        }
         return saved;
     }
 
     @DeleteMapping("/{id}")
     @Transactional
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
+        boolean deChaine = deChaine(id);
+        Long ancienne = null;
+        if (deChaine) {
+            // chaîne verrouillée avant de lire le déclencheur ; s'il a changé de chaîne entre les deux lectures,
+            // la nouvelle n'est pas verrouillée : 409 plutôt que de la modifier sans son verrou
+            ancienne = repository.cibleDe(id).map(JobTriggerRepository.Cible::getTargetId).orElseThrow();
+            verrouillerChaine(ancienne);
+        }
         JobTrigger trigger = find(id);
-        assertOperateTarget(trigger.getTargetId());
+        if (deChaine && !ancienne.equals(trigger.getTargetId())) {
+            throw new ConflictException("Le déclencheur " + id + " a changé de cible pendant la suppression : réessayer");
+        }
         Long chaine = trigger.getTargetId();
         ScheduleType type = trigger.getScheduleType();
+        if (!deChaine) {
+            assertOperateTarget(chaine);
+        }
         repository.deleteById(id);
-        audit.record("DELETE_TRIGGER", cible(id), OperatorIdentity.resolve(who),
-                "déclencheur " + type + " supprimé (id " + id + ", chaîne " + chaine + ")");
+        if (deChaine) {
+            chainRepository.bumpVersion(chaine);
+            audit.record("DELETE_TRIGGER", "chain " + chaine, OperatorIdentity.resolve(who),
+                    objet(id) + type + " supprimé");
+        } else {
+            audit.record("DELETE_TRIGGER", cible(id), OperatorIdentity.resolve(who),
+                    "déclencheur " + type + " supprimé (id " + id + ", chaîne " + chaine + ")");
+        }
+    }
+
+    /** Vrai si le déclencheur cible une chaîne ; 404 s'il n'existe pas. */
+    private boolean deChaine(Long id) {
+        return repository.cibleDe(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Déclencheur introuvable : " + id))
+                .getTargetType() == TargetType.CHAIN;
+    }
+
+    /** Préfixe des détails d'audit sous la cible de la chaîne : l'objet concerné. */
+    private static String objet(Long id) {
+        return "déclencheur #" + id + " : ";
+    }
+
+    /** Verrou de ligne sur la chaîne (404 si absente), puis droit d'exploitation sur son application. */
+    private void verrouillerChaine(Long chainId) {
+        Chain chain = chainRepository.lockById(chainId)
+                .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
+        auth.assertOperate(chain.getApplication());
     }
 
     private static String cible(Long id) {
@@ -128,44 +181,17 @@ public class TriggerController {
         return engine.fire(id);
     }
 
+    /** Calendrier introuvable : 404 ; règle de planification non respectée : 400 (règles partagées). */
     private void apply(JobTrigger trigger, TriggerRequest req) {
-        trigger.setTargetId(req.targetId());
+        Calendar calendrier = null;
         if (req.calendarId() != null) {
-            trigger.setCalendar(calendarRepository.findById(req.calendarId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Calendrier introuvable : " + req.calendarId())));
-        } else {
-            trigger.setCalendar(null);
+            calendrier = calendarRepository.findById(req.calendarId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Calendrier introuvable : " + req.calendarId()));
         }
-        if (req.productionDateOffset() != null) {
-            trigger.setProductionDateOffset(req.productionDateOffset());
-        }
-        trigger.setScheduleType(req.scheduleType());
-
-        if (req.scheduleType() == ScheduleType.CRON) {
-            if (req.cronExpression() == null || req.cronExpression().isBlank()) {
-                throw new IllegalArgumentException("cron_expression obligatoire pour un déclencheur CRON");
-            }
-            trigger.setCronExpression(req.cronExpression());
-            trigger.setCycleSeconds(null);
-        } else if (req.scheduleType() == ScheduleType.CYCLIC) {
-            if (req.cycleSeconds() == null || req.cycleSeconds() < 1) {
-                throw new IllegalArgumentException("cycle_seconds obligatoire pour un déclencheur CYCLIC");
-            }
-            trigger.setCycleSeconds(req.cycleSeconds());
-            trigger.setCronExpression(null);
-        } else {
-            trigger.setCronExpression(null);
-            trigger.setCycleSeconds(null);
-        }
-        trigger.setWindowStartTime(req.windowStartTime());
-        trigger.setWindowEndTime(req.windowEndTime());
-
-        if (req.catchUpPolicy() != null) {
-            trigger.setCatchUpPolicy(req.catchUpPolicy());
-        }
-        if (req.enabled() != null) {
-            trigger.setEnabled(req.enabled());
-        }
+        ReglesDeDeclencheur.verifierPlanification(req).stream().findFirst().ifPresent(p -> {
+            throw new IllegalArgumentException(p.message());
+        });
+        ReglesDeDeclencheur.appliquerA(trigger, req, req.targetId(), calendrier);
     }
 
     private JobTrigger find(Long id) {
