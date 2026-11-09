@@ -34,7 +34,10 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Une étape retirée (conservée pour l'historique) est ignorée par le moteur. */
+/**
+ * Une étape retirée (conservée pour l'historique) est ignorée par le moteur dans les nouvelles
+ * productions, mais son run est toujours attendu dans les productions qui en ont un.
+ */
 @SpringBootTest
 class RetiredStepEngineTest {
 
@@ -82,18 +85,44 @@ class RetiredStepEngineTest {
     }
 
     @Test
-    void anciennesProductionsInchangees() {
-        Fixture f = chaine("RET-ANCIEN");
+    void ancienneProductionAttendLeRunDeLEtapeRetiree() {
+        // ancienne production A -> B -> C dont B a été retirée depuis (lien B -> C conservé) :
+        // B a un run dans cette production, C doit l'attendre (relance, reprise, forçage)
+        Fixture f = chaine("RET-ATTENTE");
         Production prod = production(f.chain, LocalDate.now().minusDays(3));
-        run(prod, f.job, f.a, RunStatus.DONE_OK);
-        run(prod, f.job, f.b, RunStatus.DONE_OK);
-        run(prod, f.job, f.c, RunStatus.DONE_OK);
+        Run b = run(prod, f.job, f.b, RunStatus.WAITING);
+        Run c = run(prod, f.job, f.c, RunStatus.WAITING);
 
         runScheduler.advance();
 
+        assertThat(runRepository.findById(b.getId()).orElseThrow().getStatus())
+                .as("B attend A (absente de la production, non retirée)")
+                .isEqualTo(RunStatus.WAITING);
+        assertThat(runRepository.findById(c.getId()).orElseThrow().getStatus())
+                .as("B est retirée mais a un run dans la production : C doit l'attendre")
+                .isEqualTo(RunStatus.WAITING);
+    }
+
+    @Test
+    void anciennesProductionsInchangees() {
+        // ancienne production : l'échec du run de l'étape retirée B se propage encore à C (ON_SUCCESS),
+        // comme avant le retrait ; ignorer B lancerait C
+        Fixture f = chaine("RET-ANCIEN");
+        Production prod = production(f.chain, LocalDate.now().minusDays(3));
+        run(prod, f.job, f.a, RunStatus.DONE_OK);
+        run(prod, f.job, f.b, RunStatus.DONE_KO);
+        Run c = run(prod, f.job, f.c, RunStatus.WAITING);
+
+        runScheduler.advance();
+
+        assertThat(runRepository.findById(c.getId()).orElseThrow().getStatus())
+                .as("B (retirée) a échoué dans cette production : C (ON_SUCCESS) est sautée, pas lancée")
+                .isEqualTo(RunStatus.SKIPPED);
         List<String> noms = runRepository.findByProductionId(prod.getId()).stream()
                 .map(r -> r.getChainStep().getName()).sorted().toList();
         assertThat(noms).containsExactly("A", "B", "C");
+        assertThat(productionRepository.findById(prod.getId()).orElseThrow().getStatus())
+                .isEqualTo(ProductionStatus.DONE_KO);
     }
 
     private record Fixture(Chain chain, Job job, ChainStep a, ChainStep b, ChainStep c) { }
