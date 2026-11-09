@@ -31,6 +31,25 @@ public class SchedulerProperties {
 
     private final K8s k8s = new K8s();
 
+    private final Secrets secrets = new Secrets();
+
+    public Secrets getSecrets() {
+        return secrets;
+    }
+
+    public static class Secrets {
+        /** Fournisseur des secrets des connexions : {@code env} (variables d'environnement) ou {@code k8s}. */
+        private String provider = "env";
+
+        public String getProvider() {
+            return provider;
+        }
+
+        public void setProvider(String provider) {
+            this.provider = provider;
+        }
+    }
+
     public static class K8s {
         /** Active l'exécuteur Kubernetes (Jobs). */
         private boolean enabled = false;
