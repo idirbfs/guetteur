@@ -147,6 +147,70 @@ class DesignCrudAuditTest {
         AuditLog log = unique("UPDATE_ALERT_RULE", "chain " + chain.getId());
         assertThat(log.getWho()).isEqualTo("alice");
         assertThat(log.getDetails()).contains("onOverrun false → true").contains("overrunFactor 2.0 → 3.0");
+
+        mvc.perform(put("/api/v1/chains/" + chain.getId() + "/alert-rule").header("X-Operator", "alice")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"onFailure\":true,\"onOverrun\":true,\"overrunFactor\":3.0,"
+                                + "\"webhookUrl\":\"https://hooks.example.org/SECRETWEBHOOK\"}"))
+                .andExpect(status().isOk());
+        String cibleChaine = "chain " + chain.getId();
+        String details = auditLogRepository.findAll().stream()
+                .filter(l -> l.getAction().equals("UPDATE_ALERT_RULE") && l.getTarget().equals(cibleChaine))
+                .reduce((a, b) -> b).orElseThrow().getDetails();
+        assertThat(details).contains("webhookUrl modifiée").doesNotContain("SECRETWEBHOOK").doesNotContain("hooks.example.org");
+    }
+
+    @Test
+    void modifierUnJobNeJournalisePasLePayload() throws Exception {
+        Application app = application("DA-PAY");
+        String base = "{\"applicationId\":" + app.getId() + ",\"name\":\"appel\",\"type\":\"SHELL\",\"taskPayload\":\"";
+        String reponse = mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
+                        .content(base + "curl -H 'Authorization: Bearer ANCIEN456' x\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        long id = ((Number) com.jayway.jsonpath.JsonPath.read(reponse, "$.id")).longValue();
+        mvc.perform(put("/api/v1/jobs/" + id).contentType(MediaType.APPLICATION_JSON)
+                        .content(base + "curl -H 'Authorization: Bearer SECRET123' x\"}"))
+                .andExpect(status().isOk());
+        for (AuditLog l : auditLogRepository.findAll()) {
+            if (l.getTarget().equals("job " + id)) {
+                assertThat(l.getDetails()).doesNotContain("SECRET123").doesNotContain("ANCIEN456")
+                        .doesNotContain("Authorization");
+            }
+        }
+        assertThat(unique("UPDATE_JOB", "job " + id).getDetails()).contains("taskPayload modifié");
+    }
+
+    @Test
+    void variablePassantEnSecretNeJournalisePasLesValeurs() throws Exception {
+        Application app = application("DA-PROMO");
+        String reponse = mvc.perform(post("/api/v1/variables").contentType(MediaType.APPLICATION_JSON)
+                        .content(variable(app, "CLE", "abc-visible", false)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        long id = ((Number) com.jayway.jsonpath.JsonPath.read(reponse, "$.id")).longValue();
+        mvc.perform(put("/api/v1/variables/" + id).contentType(MediaType.APPLICATION_JSON)
+                .content(variable(app, "CLE", "def-secrete", true))).andExpect(status().isOk());
+        String details = unique("UPDATE_VARIABLE", "variable " + id).getDetails();
+        assertThat(details).doesNotContain("abc-visible").doesNotContain("def-secrete").contains("valeur modifiée");
+    }
+
+    @Test
+    void supprimerUnJobUtiliseParUneEtapeReste() throws Exception {
+        Application app = application("DA-JOBUSED");
+        Chain chain = new Chain();
+        chain.setApplication(app);
+        chain.setName("chaine-DA-JOBUSED");
+        chain = chainRepository.save(chain);
+        String reponse = mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"applicationId\":" + app.getId() + ",\"name\":\"utilise\",\"type\":\"SHELL\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        long id = ((Number) com.jayway.jsonpath.JsonPath.read(reponse, "$.id")).longValue();
+        mvc.perform(post("/api/v1/chains/" + chain.getId() + "/steps").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"jobId\":" + id + ",\"name\":\"e\"}")).andExpect(status().isOk());
+        Throwable erreur = org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
+                () -> mvc.perform(delete("/api/v1/jobs/" + id)));
+        // comportement inchangé par le passage en @Transactional : violation de clé étrangère non gérée (500)
+        assertThat(erreur.getCause()).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(auditLogRepository.findAll()).noneMatch(l -> l.getAction().equals("DELETE_JOB") && l.getTarget().equals("job " + id));
     }
 
     private String variable(Application app, String nom, String valeur, boolean secret) {

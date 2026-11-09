@@ -88,7 +88,7 @@ public class AlertRuleController {
                 .champ("onFailure", ancienEchec, saved.isOnFailure())
                 .champ("onOverrun", ancienDepassement, saved.isOnOverrun())
                 .champ("overrunFactor", ancienFacteur, saved.getOverrunFactor())
-                .champ("webhookUrl", ancienWebhook, saved.getWebhookUrl())
+                .champMasque("webhookUrl modifiée", ancienWebhook, saved.getWebhookUrl())
                 .resume();
         audit.record("UPDATE_ALERT_RULE", "chain " + id, OperatorIdentity.resolve(who),
                 (existait ? "règle d'alerte modifiée : " : "règle d'alerte créée : ") + details);

@@ -108,7 +108,7 @@ public class JobController {
                 .champ("name", ancienNom, saved.getName())
                 .champ("description", ancienneDescription, saved.getDescription())
                 .champ("type", ancienType, saved.getType())
-                .champ("taskPayload", ancienPayload, saved.getTaskPayload())
+                .champMasque("taskPayload modifié", ancienPayload, saved.getTaskPayload())
                 .champ("timeoutSeconds", ancienTimeout, saved.getTimeoutSeconds())
                 .champ("retryCount", ancienRetry, saved.getRetryCount())
                 .champ("retryDelaySeconds", ancienDelai, saved.getRetryDelaySeconds())

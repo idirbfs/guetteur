@@ -16,7 +16,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Objects;
 
 @RestController
 @RequestMapping({"/api/v1/variables", "/api/variables"})
@@ -122,10 +121,9 @@ public class VariableController {
         AuditDiff diff = new AuditDiff()
                 .champ("name", ancienNom, saved.getName())
                 .champ("secret", ancienSecret, saved.isSecret());
-        boolean valeurChangee = !Objects.equals(ancienneValeur, saved.getValue());
         if (ancienSecret || saved.isSecret()) {
             // jamais de valeur en clair dès que la variable est ou était secrète
-            diff.champMasque(valeurChangee);
+            diff.champMasque("valeur modifiée", ancienneValeur, saved.getValue());
         } else {
             diff.champ("value", ancienneValeur, saved.getValue());
         }

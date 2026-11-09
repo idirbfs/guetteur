@@ -17,10 +17,10 @@ final class AuditDiff {
         return this;
     }
 
-    /** Note une modification de valeur secrète sans jamais écrire les valeurs. */
-    AuditDiff champMasque(boolean change) {
-        if (change) {
-            changements.add("valeur modifiée");
+    /** Note « libellé » (ex. « taskPayload modifié ») si la valeur a changé, sans jamais écrire les valeurs. */
+    AuditDiff champMasque(String libelle, Object ancien, Object nouveau) {
+        if (!Objects.equals(ancien, nouveau)) {
+            changements.add(libelle);
         }
         return this;
     }
