@@ -36,7 +36,7 @@
 
 ### Task 1 : Migration V8, entités et suppression de chaîne
 
-**Files:** Create `src/main/resources/db/migration/V8__editeur_graphique.sql`, `S/domain/ChainVersion.java`, `S/repository/ChainVersionRepository.java`, `T/ChainVersionSchemaTest.java` ; Modify `S/domain/Chain.java`, `S/domain/ChainStep.java`, `S/web/ChainController.java` (méthode `delete`).
+**Files:** Create `src/main/resources/db/migration/V8__editeur_graphique.sql`, `S/domain/ChainVersion.java`, `S/repository/ChainVersionRepository.java`, `T/ChainVersionSchemaTest.java` ; Modify `S/domain/Chain.java`, `S/domain/ChainStep.java`, `S/web/ChainController.java` (méthode `delete`), `T/ChainDeletionTest.java`.
 
 **Interfaces — Produces :** `Chain.getVersion(): Long` (défaut 0), `ChainStep.isRetired(): boolean` / `setRetired(boolean)` (défaut false), `ChainVersion(chainId, numero, snapshot, who, comment, status, createdAt)`, `ChainVersionRepository.findByChainIdOrderByNumeroDesc(Long): List<ChainVersion>` et `deleteByChainId(Long)`.
 
@@ -83,7 +83,7 @@
 
 ### Task 6 : Publication — contrat, verrou de version, garde des productions en cours
 
-**Files:** Create `S/web/ChainDesignController.java`, `S/web/DesignDto.java`, `S/scheduler/ChainDesignService.java` ; Modify `S/repository/ChainRepository.java`, `S/repository/ProductionRepository.java`, `S/repository/ChainStepRepository.java`, `S/web/RestExceptionHandler.java` ; Test `T/ChainDesignGuardTest.java`.
+**Files:** Create `S/web/ChainDesignController.java`, `S/web/DesignDto.java`, `S/scheduler/ChainDesignService.java` ; Modify `S/web/JobController.java` (`GET /jobs/{id}/usage`), `S/repository/ChainRepository.java`, `S/repository/ProductionRepository.java`, `S/repository/ChainStepRepository.java`, `S/web/RestExceptionHandler.java` ; Test `T/ChainDesignGuardTest.java`.
 
 **Interfaces — Produces :**
 - `DesignDto.DesignRequest(Long version, String comment, List<StepDesign> steps, List<DependencyDesign> dependencies)` ; `StepDesign(String ref, Long id, String name, JobDesign job)` (`id` nul = nouvelle étape ; `ref` unique dans le corps) ; `JobDesign(Long id, JobController.JobRequest fields, Boolean confirmShared, Boolean duplicate)` (id seul = job tel quel ; id + fields = modification ; fields seul = création) ; `DependencyDesign(String fromRef, String toRef, DependencyCondition condition)` (`toRef` dépend de `fromRef`) ; `DesignResult(long version, List<StepRef> steps)` avec `StepRef(String ref, Long id, Long jobId)`.
@@ -102,7 +102,7 @@
 
 **Interfaces — Consumes :** tâche 6. **Produces :** `RunRepository.existsByChainStepId(Long): boolean` ; réponse `DesignResult.steps` complète (id et job de chaque `ref`).
 
-- [ ] **Step 1 : test rouge** : `creeEtapesEtLiensAvecRefs` (3 étapes nouvelles, 2 liens `ON_FAILURE`/`ALWAYS`, `DesignResult` renvoie les ids) ; `etapeAbsenteSansHistoriqueEstSupprimee` ; `etapeAbsenteAvecRunsEstRetiree` (ligne conservée, `retired = true`, ses liens conservés, absente de la lecture par défaut) ; `nomReutiliseApresRetrait` ; `cycleRefuseSansRienModifier` (400, `problems[0].ref` désigne le lien, base inchangée) ; `refDupliqueeRefusee` ; `lienVersRefInconnueRefuse` ; `jobPartageSansConfirmationRefuse400` ; `jobPartageDupliqueCreeUneCopie` (nom « <nom> (copie) », job d'origine intact) ; `jobCreeDansLaPublication`.
+- [ ] **Step 1 : test rouge** : `creeEtapesEtLiensAvecRefs` (3 étapes nouvelles, 2 liens `ON_FAILURE`/`ALWAYS`, `DesignResult` renvoie les ids) ; `etapeAbsenteSansHistoriqueEstSupprimee` ; `toutesLesEtapesRetireesDonneUnGrapheVide` (corps sans étape sur une chaîne dont toutes les étapes ont des runs : 200, lecture par défaut vide, aucune exception) ; `etapeAbsenteAvecRunsEstRetiree` (ligne conservée, `retired = true`, ses liens conservés, absente de la lecture par défaut) ; `nomReutiliseApresRetrait` ; `cycleRefuseSansRienModifier` (400, `problems[0].ref` désigne le lien, base inchangée) ; `refDupliqueeRefusee` ; `lienVersRefInconnueRefuse` ; `jobPartageSansConfirmationRefuse400` ; `jobPartageDupliqueCreeUneCopie` (nom « <nom> (copie) », job d'origine intact) ; `jobCreeDansLaPublication`.
 - [ ] **Step 2 :** FAIL. **Step 3 :** valider tout (réf, doublons, jobs existants, cycle sur le graphe voulu) **avant** la première écriture ; puis appliquer : jobs, étapes (créer/renommer/changer de job), retrait ou suppression des absentes, liens (diff avec l'existant). Toute exception annule la transaction.
 - [ ] **Step 4 :** `mvn test` → PASS. **Step 5 :** commit `feat: publication atomique des étapes, jobs et dépendances`.
 
