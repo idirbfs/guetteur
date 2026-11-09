@@ -7,6 +7,7 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
+import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
@@ -39,6 +40,7 @@ public class OperatorService {
     private final RunRepository runRepository;
     private final ProductionRepository productionRepository;
     private final ChainStepRepository stepRepository;
+    private final ChainRepository chainRepository;
     private final RunScheduler runScheduler;
     private final RunStateService runState;
     private final AuditService audit;
@@ -47,13 +49,14 @@ public class OperatorService {
     private final ClockService clock;
 
     public OperatorService(RunRepository runRepository, ProductionRepository productionRepository,
-                           ChainStepRepository stepRepository,
+                           ChainStepRepository stepRepository, ChainRepository chainRepository,
                            RunScheduler runScheduler, RunStateService runState, AuditService audit,
                            com.homelab.app.scheduler.SchedulerMetrics metrics,
                            java.util.List<RunExecutor> executorList, ClockService clock) {
         this.runRepository = runRepository;
         this.productionRepository = productionRepository;
         this.stepRepository = stepRepository;
+        this.chainRepository = chainRepository;
         this.runScheduler = runScheduler;
         this.runState = runState;
         this.audit = audit;
@@ -66,6 +69,7 @@ public class OperatorService {
     /** Relance un run : nouveau run identique dans la même production. */
     @Transactional
     public Run rerunRun(Long runId, String who) {
+        verrouillerLaChaineDuRun(runId);
         Run source = findRun(runId);
         Run fresh = new Run();
         fresh.setProduction(source.getProduction());
@@ -130,6 +134,7 @@ public class OperatorService {
     /** Relance l'intégralité d'une production (tous les runs repartent de zéro). */
     @Transactional
     public Production rerunProduction(Long productionId, String who) {
+        verrouillerLaChaine(productionId);
         Production production = findProduction(productionId);
         for (Run run : runRepository.findByProductionId(productionId)) {
             run.setStatus(RunStatus.WAITING);
@@ -187,6 +192,7 @@ public class OperatorService {
      */
     @Transactional
     public Production resumeProduction(Long productionId, String who) {
+        verrouillerLaChaine(productionId);
         Production production = productionRepository.findByIdForUpdate(productionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + productionId));
         List<Run> runs = runRepository.findByProductionId(productionId);
@@ -235,6 +241,7 @@ public class OperatorService {
      */
     @Transactional
     public Run forceOk(Long runId, String who) {
+        verrouillerLaChaineDuRun(runId);
         Long productionId = findRun(runId).getProduction().getId();
         // verrou de ligne sur la production avant les CAS : sérialise avec une reprise ou un autre forçage
         Production production = productionRepository.findByIdForUpdate(productionId)
@@ -312,6 +319,21 @@ public class OperatorService {
             productionRepository.save(production);
         }
         audit.record(action, "production " + production.getId(), who, detail);
+    }
+
+    /**
+     * Verrou de ligne sur la chaîne de la production, pris en premier par les actions qui remettent une
+     * production en route : elles attendent la fin d'une publication en cours (même ligne verrouillée par
+     * son CAS de version) au lieu de relancer sur l'ancienne conception pendant qu'elle se valide.
+     * Ordre constant chaîne puis production : pas d'interblocage avec les autres verrous. La chaîne est lue
+     * en projection scalaire pour ne charger aucune entité avant le verrou.
+     */
+    private void verrouillerLaChaine(Long productionId) {
+        productionRepository.findChainIdById(productionId).ifPresent(chainRepository::lockById);
+    }
+
+    private void verrouillerLaChaineDuRun(Long runId) {
+        runRepository.findProductionIdById(runId).ifPresent(this::verrouillerLaChaine);
     }
 
     private Run findRun(Long runId) {
