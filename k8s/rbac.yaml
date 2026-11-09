@@ -32,3 +32,30 @@ subjects:
   - kind: ServiceAccount
     name: scheduler
     namespace: app0000
+---
+# Lecture seule des Secrets du namespace, pour scheduler.secrets.provider=k8s : les connexions
+# (SQL_SCRIPT, SSH) ne stockent que la RÉFÉRENCE « nomDuSecret/clé » ; la valeur est lue ici à chaque run.
+# Aucun « list » (pas d'énumération des secrets), aucune valeur de secret dans ce dépôt.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: scheduler-secrets
+  namespace: app0000
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: scheduler-secrets
+  namespace: app0000
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: scheduler-secrets
+subjects:
+  - kind: ServiceAccount
+    name: scheduler
+    namespace: app0000

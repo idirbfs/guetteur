@@ -37,6 +37,19 @@ public class ConnexionService {
                 .orElseThrow(() -> new IllegalArgumentException("Connexion introuvable : " + name));
     }
 
+    /**
+     * Charge la connexion et son application dans une courte transaction, pour que le test réseau qui suit
+     * ne retienne aucune connexion à la base de l'ordonnanceur.
+     */
+    @Transactional(readOnly = true)
+    public Connexion pourTest(Long id) {
+        Connexion c = repository.findById(id).orElse(null);
+        if (c != null) {
+            org.hibernate.Hibernate.initialize(c.getApplication());
+        }
+        return c;
+    }
+
     /** Message du problème de la connexion demandée (nom, options JSON), nul si elle est valide. */
     public static String probleme(String name, ConnexionType type, String options) {
         if (name == null || !NAME_PATTERN.matcher(name).matches()) {

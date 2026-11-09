@@ -7,6 +7,7 @@ import com.homelab.app.domain.ConnexionType;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.Run;
 import com.homelab.app.scheduler.ConnexionService;
+import com.homelab.app.scheduler.ConnexionTester;
 import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
@@ -34,6 +35,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /**
  * Jobs SQL_SCRIPT : exécute un script sur la base d'une connexion JDBC de l'application du job.
@@ -110,7 +112,7 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
                 fail(run, null, "La connexion « " + nom + " » n'est pas de type JDBC");
                 return;
             }
-            Properties props = proprietes(run, connexion);
+            Properties props = proprietes(connexion, mdp -> ajouterSecrets(run, Set.of(mdp)));
             String url = MAPPER.readTree(connexion.getOptions()).path("url").asText();
             int delai = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 3600);
 
@@ -151,8 +153,11 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
         throw new IllegalArgumentException("Payload SQL_SCRIPT invalide : JSON attendu {\"connexion\",\"sql\"}");
     }
 
-    /** Utilisateur, mot de passe (lu hors de la base, masqué ensuite) et propriétés du pilote. */
-    private Properties proprietes(Run run, Connexion connexion) throws Exception {
+    /**
+     * Utilisateur, mot de passe (lu hors de la base) et propriétés du pilote. {@code surSecret} reçoit le mot
+     * de passe AVANT toute connexion : un message d'erreur du pilote peut le reprendre, il doit rester masquable.
+     */
+    private Properties proprietes(Connexion connexion, Consumer<String> surSecret) throws Exception {
         Properties props = new Properties();
         JsonNode driverProps = MAPPER.readTree(connexion.getOptions()).path("driverProps");
         driverProps.fields().forEachRemaining(e -> props.setProperty(e.getKey(), e.getValue().asText()));
@@ -161,7 +166,7 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
         }
         if (connexion.getSecretRef() != null && !connexion.getSecretRef().isBlank()) {
             String mdp = secrets.resolve(connexion.getSecretRef());
-            ajouterSecrets(run, Set.of(mdp)); // avant toute connexion : un message d'erreur du pilote reste masqué
+            surSecret.accept(mdp);
             props.setProperty("password", mdp);
         }
         return props;
@@ -226,6 +231,23 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
             conn.rollback();
         } catch (SQLException e) {
             LOG.warn("Rollback impossible : {}", e.toString());
+        }
+    }
+
+    /** Ouvre la connexion JDBC et la valide ({@code isValid(5)}) ; le message ne contient jamais le secret. */
+    public ConnexionTester.Resultat tester(Connexion connexion) {
+        Set<String> lus = ConcurrentHashMap.newKeySet();
+        try {
+            Properties props = proprietes(connexion, lus::add);
+            String url = MAPPER.readTree(connexion.getOptions()).path("url").asText();
+            try (Connection conn = DriverManager.getConnection(url, props)) {
+                return conn.isValid(5)
+                        ? new ConnexionTester.Resultat(true, "Connexion JDBC établie")
+                        : new ConnexionTester.Resultat(false, "La connexion JDBC n'est pas valide");
+            }
+        } catch (Exception e) {
+            String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            return new ConnexionTester.Resultat(false, redact(message, lus));
         }
     }
 

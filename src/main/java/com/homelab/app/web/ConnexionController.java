@@ -7,6 +7,7 @@ import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.ConnexionService;
+import com.homelab.app.scheduler.ConnexionTester;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -40,14 +41,17 @@ public class ConnexionController {
     private final ConnexionRepository repository;
     private final ApplicationRepository applicationRepository;
     private final ConnexionService service;
+    private final ConnexionTester connexionTester;
     private final AppAuth auth;
     private final AuditService audit;
 
     public ConnexionController(ConnexionRepository repository, ApplicationRepository applicationRepository,
-                               ConnexionService service, AppAuth auth, AuditService audit) {
+                               ConnexionService service, ConnexionTester connexionTester, AppAuth auth,
+                               AuditService audit) {
         this.repository = repository;
         this.applicationRepository = applicationRepository;
         this.service = service;
+        this.connexionTester = connexionTester;
         this.auth = auth;
         this.audit = audit;
     }
@@ -129,6 +133,17 @@ public class ConnexionController {
         repository.delete(c);
         audit.record("DELETE_CONNEXION", cible(id), OperatorIdentity.resolve(who),
                 "connexion « " + nom + " » supprimée");
+    }
+
+    /** Diagnostic sans lancer de job : toujours 200, {@code ok=false} + message (sans secret) en cas d'échec. */
+    @PostMapping("/{id}/test")
+    public ConnexionTester.Resultat tester(@PathVariable Long id) {
+        Connexion c = service.pourTest(id);
+        if (c == null) {
+            throw new ResourceNotFoundException("Connexion introuvable : " + id);
+        }
+        auth.assertOperate(c.getApplication());
+        return connexionTester.tester(c);
     }
 
     private void refuserSiReferencee(Connexion c, String action) {

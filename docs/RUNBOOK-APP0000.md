@@ -39,3 +39,34 @@ du chart `monitoring-kube-prometheus` (pattern : `receivers → routes(match: ap
 | lancement manuel | `POST /api/triggers/{id}/fire` |
 
 Header optionnel `X-Operator: <nom>` pour la traçabilité (audit).
+
+## Connexions (SQL_SCRIPT, SSH) et secrets
+
+Une **connexion** (`/api/v1/connexions`) décrit une base JDBC ou une machine SSH d'une application. Elle ne
+contient **jamais** de mot de passe : seulement `secretRef`, la référence de l'endroit où le lire. Les jobs la
+désignent par son nom dans leur `taskPayload` : `{"connexion":"prod-db","sql":"…"}` (SQL_SCRIPT) ou
+`{"connexion":"srv-batch","command":"…"}` (SSH).
+
+Drapeaux (désactivés par défaut) : `scheduler.sql.enabled=true`, `scheduler.ssh.enabled=true`. Désactivé, un
+run du type échoue avec « Aucun exécuteur disponible pour le type … ».
+
+Fournisseur de secrets : `scheduler.secrets.provider`.
+- `env` (défaut, développement) : `secretRef` = nom d'une variable d'environnement du pod.
+- `k8s` (production) : `secretRef` = `nomDuSecret/clé`, lu à chaque run dans le namespace
+  `scheduler.k8s.namespace` ; exige `scheduler.k8s.enabled=true` et le `Role` `scheduler-secrets`
+  (`k8s/rbac.yaml`, lecture seule). Un secret renouvelé est pris en compte au run suivant, sans redémarrage.
+
+Créer un secret (commande à exécuter par l'exploitant, la valeur n'entre jamais dans le dépôt) :
+
+```bash
+kubectl create secret generic db-prod -n app0000 --from-literal=pwd='<mot de passe>'
+# connexion : "secretRef": "db-prod/pwd"
+```
+
+Options de connexion (JSON) : JDBC `{"url":"jdbc:postgresql://hôte:5432/base"}` (pilotes PostgreSQL, MySQL,
+Oracle fournis) ; SSH `{"hostKeySha256":"SHA256:…","auth":"PASSWORD"|"KEY"}`. L'empreinte d'hôte est
+obligatoire (`ssh-keygen -lf <(ssh-keyscan -t ed25519 hôte)`) ; en mode `KEY`, le secret est la clé privée PEM.
+`POST /api/v1/connexions/{id}/test` vérifie l'accès sans lancer de job.
+
+Limites connues : pas de PL/SQL ni de procédures à délimiteur `/` ; une transaction par script (les DDL
+MySQL/Oracle valident implicitement) ; pas de tunnel ni de rebond SSH.
