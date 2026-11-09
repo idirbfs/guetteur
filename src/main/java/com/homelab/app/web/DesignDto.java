@@ -15,15 +15,63 @@ public final class DesignDto {
 
     /**
      * Corps de la publication. {@code version} = version de la chaîne lue par l'éditeur (verrou) ;
-     * {@code comment} = commentaire de version facultatif ; listes absentes = vides.
+     * {@code comment} = commentaire de version facultatif.
+     * <p>
+     * Sections {@code triggers}, {@code variables}, {@code alertRule} : présente = état voulu complet de la
+     * section (un déclencheur ou une variable de la chaîne absent de la liste est supprimé ; la règle d'alerte
+     * est créée ou remplacée, jamais supprimée) ; absente ({@code null}) = inchangée.
+     * <p>
+     * Étapes et liens : {@code steps} et {@code dependencies} absents = listes vides (comportement d'origine,
+     * le front de l'éditeur envoie toujours les deux), <em>sauf</em> si le corps ne porte ni l'une ni l'autre
+     * et au moins une section : il ne publie alors que ses sections, étapes et liens inchangés
+     * ({@link #etapesInchangees()}).
      */
     public record DesignRequest(Long version, String comment, List<StepDesign> steps,
-                                List<DependencyDesign> dependencies) {
+                                List<DependencyDesign> dependencies, List<TriggerDesign> triggers,
+                                List<VariableDesign> variables, AlertRuleDesign alertRule) {
 
-        public DesignRequest {
-            steps = steps == null ? List.of() : steps;
-            dependencies = dependencies == null ? List.of() : dependencies;
+        /** Corps sans section (forme d'origine de la publication). */
+        public DesignRequest(Long version, String comment, List<StepDesign> steps,
+                             List<DependencyDesign> dependencies) {
+            this(version, comment, steps, dependencies, null, null, null);
         }
+
+        /** Étapes du corps ; absentes = aucune. */
+        @Override
+        public List<StepDesign> steps() {
+            return steps == null ? List.of() : steps;
+        }
+
+        /** Liens du corps ; absents = aucun. */
+        @Override
+        public List<DependencyDesign> dependencies() {
+            return dependencies == null ? List.of() : dependencies;
+        }
+
+        /** Vrai si le corps ne publie que des sections : étapes et liens laissés tels quels. */
+        public boolean etapesInchangees() {
+            return steps == null && dependencies == null
+                    && (triggers != null || variables != null || alertRule != null);
+        }
+    }
+
+    /**
+     * Déclencheur voulu de la chaîne : {@code id} nul = nouveau. Seuls les déclencheurs ciblant cette chaîne
+     * sont concernés : {@code fields.targetId} absent vaut la chaîne publiée, une autre cible est refusée.
+     */
+    public record TriggerDesign(Long id, TriggerController.TriggerRequest fields) {
+    }
+
+    /**
+     * Variable voulue de la chaîne (portée {@code CHAIN}) : {@code id} nul = nouvelle. Pour une variable déjà
+     * secrète qui le reste, {@code value} absente ou égale au masque {@code ***} = valeur inchangée.
+     */
+    public record VariableDesign(Long id, String name, String value, Boolean secret) {
+    }
+
+    /** Règle d'alerte voulue : mêmes champs et mêmes règles que {@code PUT /chains/{id}/alert-rule}. */
+    public record AlertRuleDesign(Boolean onFailure, Boolean onOverrun, java.math.BigDecimal overrunFactor,
+                                  String webhookUrl) {
     }
 
     /** Étape voulue : {@code id} nul = nouvelle étape ; {@code ref} unique dans le corps. */
@@ -49,8 +97,12 @@ public final class DesignDto {
     public record DependencyDesign(String fromRef, String toRef, DependencyCondition condition) {
     }
 
-    /** Réponse : nouvelle version de la chaîne et identifiants résolus de chaque {@code ref}. */
-    public record DesignResult(long version, List<StepRef> steps) {
+    /**
+     * Réponse : nouvelle version de la chaîne, identifiants résolus de chaque {@code ref} (vide si les étapes
+     * sont inchangées), puis identifiants des déclencheurs et des variables dans l'ordre du corps (vides si la
+     * section est absente).
+     */
+    public record DesignResult(long version, List<StepRef> steps, List<Long> triggerIds, List<Long> variableIds) {
     }
 
     public record StepRef(String ref, Long id, Long jobId) {

@@ -33,6 +33,8 @@ public class AuditController {
      * Sans paramètre {@code page} : ancien format (tableau JSON, paramètre {@code limit}).
      * Avec {@code page} : enveloppe paginée {items,page,size,total}, filtres {@code action} (exact),
      * {@code q} (contient, insensible à la casse, dans target/details) et {@code from}/{@code to} (sur ts, inclusifs).
+     * {@code target} (égalité exacte sur la cible, ex. {@code chain 7} pour l'onglet Historique de l'éditeur)
+     * s'applique dans les deux formats et se combine aux autres filtres.
      */
     @GetMapping
     public Object list(@RequestParam(defaultValue = "100") int limit,
@@ -41,10 +43,11 @@ public class AuditController {
                        @RequestParam(required = false) String action,
                        @RequestParam(required = false) String q,
                        @RequestParam(required = false) Instant from,
-                       @RequestParam(required = false) Instant to) {
+                       @RequestParam(required = false) Instant to,
+                       @RequestParam(required = false) String target) {
         auth.assertOperator();
         if (page == null) {
-            List<AuditLog> logs = repository.findAll();
+            List<AuditLog> logs = vide(target) ? repository.findAll() : repository.findAll(parCible(target));
             // tri desc par ts, limité
             return logs.stream()
                     .sorted((a, b) -> b.getTs().compareTo(a.getTs()))
@@ -56,6 +59,7 @@ public class AuditController {
         Specification<AuditLog> spec = (root, query, cb) -> {
             List<Predicate> preds = new ArrayList<>();
             if (action != null && !action.isBlank()) preds.add(cb.equal(root.get("action"), action));
+            if (!vide(target)) preds.add(cb.equal(root.get("target"), target));
             if (from != null) preds.add(cb.greaterThanOrEqualTo(root.get("ts"), from));
             if (to != null) preds.add(cb.lessThanOrEqualTo(root.get("ts"), to));
             if (q != null && !q.isBlank()) {
@@ -69,5 +73,14 @@ public class AuditController {
         };
         Page<AuditLog> result = repository.findAll(spec, pageable);
         return PageResponse.of(result);
+    }
+
+    /** Entrées dont la cible est exactement {@code target}. */
+    private static Specification<AuditLog> parCible(String target) {
+        return (root, query, cb) -> cb.equal(root.get("target"), target);
+    }
+
+    private static boolean vide(String s) {
+        return s == null || s.isBlank();
     }
 }

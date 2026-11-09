@@ -6,9 +6,16 @@ import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
+import com.homelab.app.domain.JobTrigger;
+import com.homelab.app.domain.TargetType;
+import com.homelab.app.domain.Variable;
+import com.homelab.app.domain.VariableScope;
+import com.homelab.app.repository.AlertRuleRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
+import com.homelab.app.repository.JobTriggerRepository;
+import com.homelab.app.repository.VariableRepository;
 import com.homelab.app.web.ResourceNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,9 +29,11 @@ import java.util.TreeMap;
 /**
  * Instantané JSON complet de la conception courante d'une chaîne, tel qu'enregistré dans
  * {@code chain_version} à chaque publication : la chaîne, ses étapes non retirées, les jobs qu'elles
- * utilisent et les liens entre elles. Ordre déterministe (étapes par ordre puis id, jobs par id, liens par
- * étape puis prérequis) : deux instantanés d'un même état sont identiques octet pour octet.
- * Aucune valeur de variable n'y figure (les secrets n'entrent jamais dans un instantané).
+ * utilisent, les liens entre elles, ses déclencheurs, ses variables (portée {@code CHAIN}) et sa règle
+ * d'alerte ({@code null} sans règle). Ordre déterministe (étapes par ordre puis id, jobs par id, liens par
+ * étape puis prérequis, déclencheurs par id, variables par nom) : deux instantanés d'un même état sont
+ * identiques octet pour octet. La valeur d'une variable secrète n'y figure jamais (nom et indicateur
+ * seulement : un retour arrière devra la redemander), ni l'URL du webhook (seulement {@code webhookConfigured}).
  */
 @Service
 public class ChainSnapshotService {
@@ -32,10 +41,18 @@ public class ChainSnapshotService {
     private final ChainRepository chainRepository;
     private final ChainStepRepository stepRepository;
     private final ChainDependencyRepository dependencyRepository;
+    private final JobTriggerRepository triggerRepository;
+    private final VariableRepository variableRepository;
+    private final AlertRuleRepository alertRuleRepository;
     private final ObjectMapper json;
 
     public ChainSnapshotService(ChainRepository chainRepository, ChainStepRepository stepRepository,
-                                ChainDependencyRepository dependencyRepository, ObjectMapper json) {
+                                ChainDependencyRepository dependencyRepository, JobTriggerRepository triggerRepository,
+                                VariableRepository variableRepository, AlertRuleRepository alertRuleRepository,
+                                ObjectMapper json) {
+        this.triggerRepository = triggerRepository;
+        this.variableRepository = variableRepository;
+        this.alertRuleRepository = alertRuleRepository;
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.dependencyRepository = dependencyRepository;
@@ -68,6 +85,19 @@ public class ChainSnapshotService {
                 .map(d -> objet("stepId", d.getStep().getId(), "dependsOnStepId", d.getDependsOnStep().getId(),
                         "condition", d.getCondition().name()))
                 .toList());
+        racine.put("triggers", triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, chainId).stream()
+                .sorted(Comparator.comparing(JobTrigger::getId))
+                .map(ChainSnapshotService::declencheur)
+                .toList());
+        racine.put("variables", variableRepository.findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, chainId)
+                .stream()
+                .sorted(Comparator.comparing(Variable::getName))
+                .map(ChainSnapshotService::variable)
+                .toList());
+        racine.put("alertRule", alertRuleRepository.findById(chainId)
+                .map(r -> objet("onFailure", r.isOnFailure(), "onOverrun", r.isOnOverrun(),
+                        "overrunFactor", r.getOverrunFactor(), "webhookConfigured", r.getWebhookUrl() != null))
+                .orElse(null));
         try {
             return json.writeValueAsString(racine);
         } catch (JsonProcessingException e) {
@@ -84,6 +114,33 @@ public class ChainSnapshotService {
         m.put("timeoutSeconds", j.getTimeoutSeconds());
         m.put("retryCount", j.getRetryCount());
         m.put("retryDelaySeconds", j.getRetryDelaySeconds());
+        return m;
+    }
+
+    private static Map<String, Object> declencheur(JobTrigger t) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", t.getId());
+        m.put("scheduleType", t.getScheduleType() == null ? null : t.getScheduleType().name());
+        m.put("cronExpression", t.getCronExpression());
+        m.put("cycleSeconds", t.getCycleSeconds());
+        m.put("windowStartTime", t.getWindowStartTime() == null ? null : t.getWindowStartTime().toString());
+        m.put("windowEndTime", t.getWindowEndTime() == null ? null : t.getWindowEndTime().toString());
+        m.put("calendarId", t.getCalendar() == null ? null : t.getCalendar().getId());
+        m.put("catchUpPolicy", t.getCatchUpPolicy() == null ? null : t.getCatchUpPolicy().name());
+        m.put("productionDateOffset", t.getProductionDateOffset());
+        m.put("enabled", t.getEnabled());
+        return m;
+    }
+
+    /** Valeur seulement pour une variable non secrète : la clé {@code value} est absente pour un secret. */
+    private static Map<String, Object> variable(Variable v) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", v.getId());
+        m.put("name", v.getName());
+        m.put("secret", v.isSecret());
+        if (!v.isSecret()) {
+            m.put("value", v.getValue());
+        }
         return m;
     }
 

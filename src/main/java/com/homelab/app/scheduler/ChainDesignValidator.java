@@ -31,8 +31,9 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Validation complète d'une conception, sans aucune écriture : tous les problèmes sont collectés puis
- * renvoyés ensemble ({@link DesignValidationException}, HTTP 400). Chaque problème désigne l'élément
+ * Validation des étapes, jobs et liens d'une conception, sans aucune écriture : tous les problèmes sont
+ * collectés, avec ceux des sections ({@link ValidateurDesSections}), puis renvoyés ensemble par
+ * {@link ChainDesignService} ({@link DesignValidationException}, HTTP 400). Chaque problème désigne l'élément
  * fautif : {@code ref} de l'étape, ou {@code "fromRef>toRef"} pour un lien ; {@code field} = champ
  * concerné ({@code job.<champ>} pour un champ de job).
  */
@@ -61,14 +62,15 @@ class ChainDesignValidator {
         return jobRepository.findById(job.id()).map(j -> job.fields().differeDe(j)).orElse(false);
     }
 
-    PlanDePublication valider(Chain chain, DesignRequest req) {
-        List<Problem> problemes = new ArrayList<>();
+    /**
+     * Valide étapes, jobs et liens ; les problèmes trouvés s'ajoutent à {@code problemes} (l'appelant y joint
+     * ceux des autres sections et lève une seule {@link DesignValidationException}). Le plan n'est utilisable
+     * que si aucun problème n'a été ajouté.
+     */
+    PlanDePublication valider(Chain chain, DesignRequest req, List<Problem> problemes) {
         List<EtapeVoulue> etapes = validerEtapes(chain, req.steps(), problemes);
         List<LienVoulu> liens = validerLiens(etapes, req.dependencies(), problemes);
         detecterCycles(etapes, liens, problemes);
-        if (!problemes.isEmpty()) {
-            throw new DesignValidationException(problemes);
-        }
         return new PlanDePublication(etapes, liens);
     }
 

@@ -25,6 +25,7 @@ import com.homelab.app.web.ResourceNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -35,8 +36,12 @@ import java.util.Set;
 /**
  * Publication atomique de la conception d'une chaîne : l'état voulu est appliqué en une seule
  * transaction, ou pas du tout. Ordre des gardes : chargement, droits, verrou de version (CAS),
- * puis refus si une production concernée est en cours ; ensuite validation complète du corps
- * ({@link ChainDesignValidator}) et seulement alors application ({@link ChainDesignApplier}).
+ * puis refus si une production concernée est en cours (quelles que soient les sections publiées) ; ensuite
+ * validation complète du corps ({@link ChainDesignValidator} pour étapes, jobs et liens,
+ * {@link ValidateurDesSections} pour déclencheurs, variables et règle d'alerte) et seulement alors
+ * application ({@link ChainDesignApplier}, puis {@link ApplicateurDesSections}, sous le même verrou de chaîne).
+ * Un corps qui ne porte que des sections ({@code DesignRequest.etapesInchangees()}) laisse étapes et liens
+ * tels quels.
  * Toute exception annule la transaction, y compris l'incrément de version déjà fait par le CAS.
  * Dans la même transaction, après l'application : instantané immuable de la version publiée
  * ({@code chain_version}, voir {@link ChainSnapshotService}) puis une entrée d'audit
@@ -60,6 +65,8 @@ public class ChainDesignService {
     private final AppAuth auth;
     private final ChainDesignValidator validator;
     private final ChainDesignApplier applier;
+    private final ValidateurDesSections validateurDesSections;
+    private final ApplicateurDesSections applicateurDesSections;
     private final ChainSnapshotService snapshots;
     private final ChainVersionRepository versionRepository;
     private final AuditService audit;
@@ -69,7 +76,8 @@ public class ChainDesignService {
     public ChainDesignService(ChainRepository chainRepository, ChainStepRepository stepRepository,
                               JobRepository jobRepository, ProductionRepository productionRepository,
                               AppAuth auth, ChainDesignValidator validator, ChainDesignApplier applier,
-                              ChainSnapshotService snapshots, ChainVersionRepository versionRepository,
+                              ValidateurDesSections validateurDesSections,
+                              ApplicateurDesSections applicateurDesSections, ChainSnapshotService snapshots, ChainVersionRepository versionRepository,
                               AuditService audit, ClockService clock, ObjectMapper json) {
         this.snapshots = snapshots;
         this.versionRepository = versionRepository;
@@ -83,6 +91,8 @@ public class ChainDesignService {
         this.auth = auth;
         this.validator = validator;
         this.applier = applier;
+        this.validateurDesSections = validateurDesSections;
+        this.applicateurDesSections = applicateurDesSections;
     }
 
     @Transactional
@@ -116,10 +126,18 @@ public class ChainDesignService {
         // Tout est validé avant la première écriture de conception ; une erreur annule aussi le CAS.
         // Validation avant la garde des jobs partagés : un job d'une autre application qu'on tenterait de
         // modifier donne 400 (job.id) et non un 409 nommant une chaîne de cette autre application.
-        PlanDePublication plan = validator.valider(chain, req);
+        // Problèmes des étapes, des liens et des sections réunis dans une seule réponse 400.
+        List<Problem> problemes = new ArrayList<>();
+        boolean etapesInchangees = req.etapesInchangees();
+        PlanDePublication plan = etapesInchangees ? null : validator.valider(chain, req, problemes);
+        PlanDesSections sections = validateurDesSections.valider(chain, req, problemes);
+        if (!problemes.isEmpty()) {
+            throw new DesignValidationException(problemes);
+        }
         refuserSiJobPartageEnCours(chain, req.steps());
         ChangementsDePublication changements = new ChangementsDePublication();
-        List<StepRef> etapes = applier.appliquer(chain, plan, changements);
+        List<StepRef> etapes = etapesInchangees ? List.of() : applier.appliquer(chain, plan, changements);
+        ApplicateurDesSections.Identifiants ids = applicateurDesSections.appliquer(chain, sections, changements);
 
         // Instantané puis audit, dans la même transaction : tout ou rien avec l'application.
         String auteur = OperatorIdentity.resolve(who);
@@ -129,7 +147,7 @@ public class ChainDesignService {
                 commentaire, "PUBLISHED", clock.now()));
         audit.record("PUBLISH_CHAIN_DESIGN", "chain " + chainId, auteur,
                 detailsDAudit(req.version(), nouvelleVersion, changements.libelles()));
-        return new DesignResult(nouvelleVersion, etapes);
+        return new DesignResult(nouvelleVersion, etapes, ids.declencheurs(), ids.variables());
     }
 
     /** {@code {"versionAvant": N, "versionApres": N+1, "changes": [...]}}. */
