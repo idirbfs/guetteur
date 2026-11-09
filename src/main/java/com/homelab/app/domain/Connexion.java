@@ -38,7 +38,7 @@ public class Connexion {
     @Column(name = "secret_ref", length = 255)
     private String secretRef;
 
-    /** JSON : {@code url}/{@code driverProps} (JDBC) ou {@code hostKeySha256}/{@code auth} (SSH). */
+    /** JSON : {@code url}/{@code driverProps} (JDBC), {@code hostKeySha256}/{@code auth} (SSH) ou {@code starttls}/{@code ssl}/{@code from} (SMTP). */
     @Column(columnDefinition = "text")
     private String options;
 

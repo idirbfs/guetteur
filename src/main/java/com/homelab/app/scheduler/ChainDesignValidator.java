@@ -198,7 +198,7 @@ class ChainDesignValidator {
             problemes.add(new Problem(ref, "job.name", "Le nom du job dépasse " + NOM_MAX + " caractères"));
         }
         if (f.type() == null) {
-            problemes.add(new Problem(ref, "job.type", "Le type du job est obligatoire (SHELL, HTTP, K8S_JOB, SQL_SCRIPT ou SSH)"));
+            problemes.add(new Problem(ref, "job.type", "Le type du job est obligatoire (SHELL, HTTP, K8S_JOB, SQL_SCRIPT, SSH ou EMAIL)"));
         }
         if (f.timeoutSeconds() != null && f.timeoutSeconds() < 1) {
             problemes.add(new Problem(ref, "job.timeoutSeconds", "Le délai maximal doit être d'au moins 1 seconde"));

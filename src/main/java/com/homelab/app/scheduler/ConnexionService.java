@@ -8,6 +8,7 @@ import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
+import com.homelab.app.scheduler.run.email.ValidateurDeCourriel;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -127,8 +128,81 @@ public class ConnexionService {
                     }
                 }
             }
-        } else if (opts.path("hostKeySha256").asText("").isBlank()) {
-            return "Options SSH : le champ « hostKeySha256 » (empreinte de la clé d'hôte) est obligatoire";
+        } else if (type == ConnexionType.SSH) {
+            if (opts.path("hostKeySha256").asText("").isBlank()) {
+                return "Options SSH : le champ « hostKeySha256 » (empreinte de la clé d'hôte) est obligatoire";
+            }
+        } else if (type == ConnexionType.SMTP) {
+            return problemeDOptionsSmtp(opts);
+        }
+        return null;
+    }
+
+    /** Clés d'options SMTP admises : toute autre (faute de frappe, propriété JavaMail) est refusée. */
+    private static final List<String> OPTIONS_SMTP = List.of("starttls", "ssl", "from");
+
+    private static final Pattern HOTE_SMTP = Pattern.compile("[A-Za-z0-9.-]{1,253}|[0-9A-Fa-f:]{2,45}");
+
+    /** Options d'une connexion SMTP : {@code starttls} et {@code ssl} (booléens exclusifs), {@code from} (adresse nue). */
+    private static String problemeDOptionsSmtp(JsonNode opts) {
+        for (java.util.Iterator<String> noms = opts.fieldNames(); noms.hasNext(); ) {
+            String nom = noms.next();
+            if (!OPTIONS_SMTP.contains(nom)) {
+                return "Option SMTP inconnue : " + nom + " (admises : starttls, ssl, from)";
+            }
+        }
+        for (String booleen : List.of("starttls", "ssl")) {
+            if (opts.has(booleen) && !opts.get(booleen).isBoolean()) {
+                return "Options SMTP : « " + booleen + " » doit être un booléen (true ou false)";
+            }
+        }
+        if (opts.path("starttls").asBoolean(false) && opts.path("ssl").asBoolean(false)) {
+            return "Options SMTP : « ssl » (TLS implicite) et « starttls » sont exclusifs";
+        }
+        JsonNode from = opts.path("from");
+        if (!from.isTextual()) {
+            return "Options SMTP : le champ « from » (adresse de l'expéditeur) est obligatoire";
+        }
+        String probleme = ValidateurDeCourriel.problemeDAdresse(from.asText());
+        return probleme == null ? null : "Options SMTP : « from » invalide : " + probleme;
+    }
+
+    /**
+     * Règles propres à une connexion SMTP qui dépassent les options : hôte et port valides, utilisateur et
+     * référence du secret ensemble, et TLS obligatoire dès qu'il y a un compte (le mot de passe ne circule jamais
+     * en clair). Nul pour les autres types ou si tout est valide. À appeler après {@link #problemeDOptions}.
+     */
+    public static String problemeDeSmtp(ConnexionType type, String host, Integer port, String username,
+                                        String secretRef, String options) {
+        if (type != ConnexionType.SMTP) {
+            return null;
+        }
+        if (host == null || !HOTE_SMTP.matcher(host).matches()) {
+            return "Connexion SMTP : l'hôte (« host ») est obligatoire (nom DNS ou adresse IP, sans espace)";
+        }
+        if (port != null && (port < 1 || port > 65535)) {
+            return "Connexion SMTP : port invalide (1 à 65535) : " + port;
+        }
+        boolean compte = username != null && !username.isBlank();
+        boolean secret = secretRef != null && !secretRef.isBlank();
+        if (compte != secret) {
+            return "Connexion SMTP : l'utilisateur et la référence du secret (mot de passe) vont ensemble : "
+                    + "les deux, ou aucun";
+        }
+        if (compte) {
+            String enTete = ValidateurDeCourriel.problemeDEnTete("utilisateur", username);
+            if (enTete != null) {
+                return "Connexion SMTP : " + enTete;
+            }
+            try {
+                JsonNode opts = MAPPER.readTree(options == null ? "" : options);
+                if (!opts.path("starttls").asBoolean(false) && !opts.path("ssl").asBoolean(false)) {
+                    return "Connexion SMTP : un compte exige TLS (« starttls » ou « ssl » dans les options) : "
+                            + "le mot de passe ne circule jamais en clair";
+                }
+            } catch (Exception e) {
+                return "Options : JSON invalide";
+            }
         }
         return null;
     }
@@ -171,6 +245,10 @@ public class ConnexionService {
     public void verifierPourUsage(Connexion connexion) {
         String probleme = problemeDOptions(connexion.getType(), connexion.getOptions());
         if (probleme == null) {
+            probleme = problemeDeSmtp(connexion.getType(), connexion.getHost(), connexion.getPort(),
+                    connexion.getUsername(), connexion.getSecretRef(), connexion.getOptions());
+        }
+        if (probleme == null) {
             probleme = problemeDeReference(connexion.getApplication().getCode(), connexion.getSecretRef());
         }
         if (probleme != null) {
@@ -178,11 +256,12 @@ public class ConnexionService {
         }
     }
 
-    /** Noms des jobs SQL_SCRIPT / SSH de l'application dont le payload JSON désigne cette connexion. */
+    /** Noms des jobs SQL_SCRIPT / SSH / EMAIL de l'application dont le payload JSON désigne cette connexion. */
     @Transactional(readOnly = true)
     public List<String> jobsReferencant(Connexion connexion) {
         return jobRepository.findByApplicationIdOrderByName(connexion.getApplication().getId()).stream()
-                .filter(j -> j.getType() == JobType.SQL_SCRIPT || j.getType() == JobType.SSH)
+                .filter(j -> j.getType() == JobType.SQL_SCRIPT || j.getType() == JobType.SSH
+                        || j.getType() == JobType.EMAIL)
                 .filter(j -> reference(j, connexion.getName()))
                 .map(Job::getName)
                 .toList();

@@ -5,5 +5,6 @@ public enum JobType {
     K8S_JOB,
     HTTP,
     SQL_SCRIPT,
-    SSH
+    SSH,
+    EMAIL
 }
