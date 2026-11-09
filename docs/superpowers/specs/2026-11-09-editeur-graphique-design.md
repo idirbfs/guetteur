@@ -16,13 +16,13 @@ Décidé par le demandeur : périmètre « tout dans la fenêtre » (étapes + j
 
 Livraison en trois tranches, chacune utilisable seule :
 
-- **E0 — Back : publication atomique.** Endpoint unique de publication pour étapes, jobs et dépendances ; retrait d'étape sans suppression ; numéro de version de la chaîne et **instantané figé de chaque version publiée** (voir §6, point 16) ; refus si une production est en cours ; audit détaillé ; audit aussi des écrans CRUD existants.
+- **E0 — Back : publication atomique.** Endpoint unique de publication pour étapes, jobs et dépendances ; retrait d'étape sans suppression ; numéro de version de la chaîne et **instantané figé de chaque version publiée** (voir §6, point 15) ; refus si une production est en cours ; audit détaillé ; audit aussi des écrans CRUD existants.
 - **E1 — Front : l'éditeur.** Graphe, ajout d'étapes et de jobs, liens, tiroir de propriétés, brouillon local, annuler/rétablir, publier/abandonner.
 - **E2 — Déclencheur, variables, alertes dans l'éditeur + onglet Historique.** Le même endpoint de publication est étendu à ces sections.
 
 ### Hors périmètre
 
-- **Versionnage et mise en production d'une version (approche C)** : brouillons côté serveur, liste et comparaison des versions, retour arrière, et « mise en production » d'une version. Prévus **après**, sans refonte : E0 laisse la place nécessaire (§6, point 16) mais ne construit ni écran de versions ni activation.
+- **Versionnage et mise en production d'une version (approche C)** : brouillons côté serveur, liste et comparaison des versions, retour arrière, et « mise en production » d'une version. Prévus **après**, sans refonte : E0 laisse la place nécessaire (§6, point 15) mais ne construit ni écran de versions ni activation.
 - Édition à plusieurs en temps réel.
 - Agents d'exécution distants (gelés), sécurité et rôles (projet à part, préalable à tout client).
 - Modifier un job utilisé par une production en cours d'exécution (voir §6, point 6).
