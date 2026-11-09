@@ -56,12 +56,21 @@ Fournisseur de secrets : `scheduler.secrets.provider`.
   `scheduler.k8s.namespace` ; exige `scheduler.k8s.enabled=true` et le `Role` `scheduler-secrets`
   (`k8s/rbac.yaml`, lecture seule). Un secret renouvelé est pris en compte au run suivant, sans redémarrage.
 
+**Règle de nommage obligatoire** : le nom du secret (variable d'environnement, ou partie avant `/` d'un Secret
+Kubernetes) doit commencer par le **code de l'application** suivi de `-` ou `_` (insensible à la casse). Une
+connexion de l'application `FIN` ne peut référencer que `fin-…` / `FIN_…` : un opérateur ne peut pas lire le
+secret d'une autre application. Contrôlé à la création, et refait à chaque run et test.
+
 Créer un secret (commande à exécuter par l'exploitant, la valeur n'entre jamais dans le dépôt) :
 
 ```bash
-kubectl create secret generic db-prod -n app0000 --from-literal=pwd='<mot de passe>'
-# connexion : "secretRef": "db-prod/pwd"
+kubectl create secret generic fin-db-prod -n app0000 --from-literal=pwd='<mot de passe>'
+# connexion de l'application FIN : "secretRef": "fin-db-prod/pwd"
 ```
+
+Les options ne doivent contenir aucun secret (champ `password`, `?password=`, `user:mdp@hôte` refusés) ni option de pilote
+dangereuse (`allowLoadLocalInfile`, `autoDeserialize`, `socketFactory`, `sslFactory`, intercepteurs, `INIT`…) ; seules les
+URL `jdbc:postgresql:`, `jdbc:mysql:` et `jdbc:oracle:` sont acceptées.
 
 Options de connexion (JSON) : JDBC `{"url":"jdbc:postgresql://hôte:5432/base"}` (pilotes PostgreSQL, MySQL,
 Oracle fournis) ; SSH `{"hostKeySha256":"SHA256:…","auth":"PASSWORD"|"KEY"}`. L'empreinte d'hôte est

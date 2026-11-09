@@ -11,6 +11,7 @@ import com.homelab.app.scheduler.ConnexionTester;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -77,14 +78,19 @@ public class ConnexionController {
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
         Application app = application(req.applicationId());
         auth.assertOperate(app);
-        verifier(req);
+        verifier(req, app);
         if (repository.existsByApplicationIdAndName(app.getId(), req.name())) {
             throw new ConflictException("Connexion déjà définie : " + req.name());
         }
         Connexion c = new Connexion();
         c.setApplication(app);
         appliquer(c, req);
-        Connexion saved = repository.saveAndFlush(c);
+        Connexion saved;
+        try {
+            saved = repository.saveAndFlush(c);
+        } catch (DataIntegrityViolationException e) { // deux créations simultanées du même nom
+            throw new ConflictException("Connexion déjà définie : " + req.name());
+        }
         audit.record("CREATE_CONNEXION", cible(saved.getId()), OperatorIdentity.resolve(who),
                 "connexion « " + saved.getName() + " » créée (" + saved.getType() + ", id " + saved.getId() + ")");
         return ConnexionView.of(saved);
@@ -99,7 +105,7 @@ public class ConnexionController {
         if (!c.getApplication().getId().equals(req.applicationId())) {
             throw new IllegalArgumentException("L'application d'une connexion ne peut pas être modifiée");
         }
-        verifier(req);
+        verifier(req, c.getApplication());
         if (!c.getName().equals(req.name())) {
             if (repository.existsByApplicationIdAndName(c.getApplication().getId(), req.name())) {
                 throw new ConflictException("Connexion déjà définie : " + req.name());
@@ -154,8 +160,11 @@ public class ConnexionController {
         }
     }
 
-    private static void verifier(ConnexionRequest req) {
+    private static void verifier(ConnexionRequest req, Application app) {
         String probleme = ConnexionService.probleme(req.name(), req.type(), req.options());
+        if (probleme == null) {
+            probleme = ConnexionService.problemeDeReference(app.getCode(), req.secretRef());
+        }
         if (probleme != null) {
             throw new IllegalArgumentException(probleme);
         }

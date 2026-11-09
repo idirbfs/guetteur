@@ -43,7 +43,7 @@ class ConnexionTestEndpointTest {
         @Bean
         @Primary
         SecretProvider secretsDeTest() {
-            return new EnvSecretProvider(Map.of("pwd", SECRET)::get);
+            return new EnvSecretProvider(nom -> nom != null && nom.endsWith("_pwd") ? SECRET : null);
         }
     }
 
@@ -64,7 +64,7 @@ class ConnexionTestEndpointTest {
         c.setUsername(type == ConnexionType.JDBC ? "sa" : "scheduler");
         c.setHost("127.0.0.1");
         c.setPort(port);
-        c.setSecretRef(secretRef);
+        c.setSecretRef(secretRef == null ? null : a.getCode() + "_" + secretRef);
         c.setOptions(MAPPER.writeValueAsString(options));
         return connexionRepository.save(c);
     }
@@ -96,7 +96,7 @@ class ConnexionTestEndpointTest {
         Connexion c = connexion(ConnexionType.JDBC, "absente", Map.of("url", "jdbc:h2:mem:x"), null);
         mockMvc.perform(post("/api/v1/connexions/" + c.getId() + "/test"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(false))
-                .andExpect(jsonPath("$.message").value("Secret introuvable : absente"));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.endsWith("_absente")));
     }
 
     @Test

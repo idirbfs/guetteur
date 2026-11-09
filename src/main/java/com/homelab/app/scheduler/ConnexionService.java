@@ -33,8 +33,10 @@ public class ConnexionService {
     /** @throws IllegalArgumentException si l'application n'a pas de connexion de ce nom */
     @Transactional(readOnly = true)
     public Connexion resoudre(Long applicationId, String name) {
-        return repository.findByApplicationIdAndName(applicationId, name)
+        Connexion c = repository.findByApplicationIdAndName(applicationId, name)
                 .orElseThrow(() -> new IllegalArgumentException("Connexion introuvable : " + name));
+        org.hibernate.Hibernate.initialize(c.getApplication()); // code de l'application lu hors transaction
+        return c;
     }
 
     /**
@@ -50,11 +52,39 @@ public class ConnexionService {
         return c;
     }
 
+    /** Pilotes JDBC acceptés (préfixes d'URL) ; {@code jdbc:h2:} n'a de pilote que dans les tests. */
+    private static final List<String> PILOTES = List.of("jdbc:postgresql:", "jdbc:mysql:", "jdbc:oracle:", "jdbc:h2:");
+
+    /** Noms d'options qui désignent un secret : il ne doit jamais être stocké dans {@code options}. */
+    private static final Pattern NOM_SECRET =
+            Pattern.compile("(?i)password|passwd|pwd|secret|token|private.?key|passphrase");
+
+    /**
+     * Options de pilote qui chargent une classe, lisent ou écrivent un fichier, ou désérialisent des objets
+     * (en minuscules) : interdites, un serveur ou une URL hostile pourrait en abuser depuis le pod.
+     */
+    private static final List<String> OPTIONS_INTERDITES = List.of(
+            "allowloadlocalinfile", "allowlocalinfileinpath", "allowurlinlocalinfile", "autodeserialize",
+            "socketfactory", "socketfactoryarg", "sslfactory", "sslfactoryarg", "sslhostnameverifier",
+            "authenticationpluginclass", "authenticationpluginclassname", "loggerfile", "loggerlevel",
+            "queryinterceptors", "statementinterceptors", "exceptioninterceptors",
+            "connectionlifecycleinterceptors", "init");
+
+    private static final Pattern URL_SECRET = Pattern.compile("(?i)[?&;,]\\s*(password|passwd|pwd)\\s*=");
+    private static final Pattern URL_IDENTIFIANTS = Pattern.compile("//[^/@\\s]*:[^/@\\s]*@");
+    private static final Pattern URL_OPTION_INTERDITE = Pattern.compile(
+            "(?i)(?<![a-z0-9_.])(" + String.join("|", OPTIONS_INTERDITES) + ")\\s*=");
+
     /** Message du problème de la connexion demandée (nom, options JSON), nul si elle est valide. */
     public static String probleme(String name, ConnexionType type, String options) {
         if (name == null || !NAME_PATTERN.matcher(name).matches()) {
             return "Nom de connexion invalide (attendu : [A-Za-z0-9_.-]{1,128}) : " + name;
         }
+        return problemeDOptions(type, options);
+    }
+
+    /** Problème des options (JSON, champs obligatoires, pas de secret, pas d'option de pilote dangereuse). */
+    public static String problemeDOptions(ConnexionType type, String options) {
         JsonNode opts;
         try {
             opts = options == null || options.isBlank() ? null : MAPPER.readTree(options);
@@ -64,15 +94,88 @@ public class ConnexionService {
         if (opts == null || !opts.isObject()) {
             return "Options obligatoires (objet JSON) pour une connexion " + type;
         }
+        String secret = champSecret(opts);
+        if (secret == null && opts.path("driverProps").isObject()) {
+            secret = champSecret(opts.path("driverProps"));
+        }
+        if (secret != null) {
+            return "Options : un secret ne doit pas figurer dans les options (champ « " + secret
+                    + " »), utiliser secretRef";
+        }
         if (type == ConnexionType.JDBC) {
             String url = opts.path("url").asText("");
             if (!url.startsWith("jdbc:")) {
                 return "Options JDBC : le champ « url » (jdbc:…) est obligatoire";
             }
+            String lower = url.toLowerCase(java.util.Locale.ROOT);
+            if (PILOTES.stream().noneMatch(lower::startsWith)) {
+                return "Pilote JDBC non autorisé (PostgreSQL, MySQL ou Oracle attendus)";
+            }
+            if (URL_SECRET.matcher(url).find() || URL_IDENTIFIANTS.matcher(url).find()) {
+                return "Options : un mot de passe ne doit pas figurer dans l'URL, utiliser secretRef";
+            }
+            java.util.regex.Matcher m = URL_OPTION_INTERDITE.matcher(url);
+            if (m.find()) {
+                return "Option de pilote interdite : " + m.group(1);
+            }
+            JsonNode props = opts.path("driverProps");
+            if (props.isObject()) {
+                for (java.util.Iterator<String> noms = props.fieldNames(); noms.hasNext(); ) {
+                    String nom = noms.next();
+                    if (OPTIONS_INTERDITES.contains(nom.toLowerCase(java.util.Locale.ROOT))) {
+                        return "Option de pilote interdite : " + nom;
+                    }
+                }
+            }
         } else if (opts.path("hostKeySha256").asText("").isBlank()) {
             return "Options SSH : le champ « hostKeySha256 » (empreinte de la clé d'hôte) est obligatoire";
         }
         return null;
+    }
+
+    private static String champSecret(JsonNode objet) {
+        for (java.util.Iterator<String> noms = objet.fieldNames(); noms.hasNext(); ) {
+            String nom = noms.next();
+            if (NOM_SECRET.matcher(nom).find()) {
+                return nom;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Une référence de secret n'est valable que pour l'application de la connexion : le nom du secret
+     * (variable d'environnement, ou partie avant « / » pour Kubernetes) commence par le code de l'application
+     * suivi de « - » ou « _ ». Sans cela, un opérateur d'une application pourrait lire le secret d'une autre.
+     */
+    public static String problemeDeReference(String codeApplication, String secretRef) {
+        if (secretRef == null || secretRef.isBlank()) {
+            return null;
+        }
+        int barre = secretRef.indexOf('/');
+        String nom = (barre < 0 ? secretRef : secretRef.substring(0, barre)).toLowerCase(java.util.Locale.ROOT);
+        String code = codeApplication.toLowerCase(java.util.Locale.ROOT);
+        if (nom.startsWith(code + "-") || nom.startsWith(code + "_")) {
+            return null;
+        }
+        return "Référence de secret hors de l'application : le nom du secret doit commencer par « "
+                + codeApplication + "- » ou « " + codeApplication + "_ » (" + secretRef + ")";
+    }
+
+    /**
+     * Contrôle d'usage, refait à CHAQUE run et test (une connexion peut avoir été créée hors de l'API) :
+     * options saines et référence de secret propre à l'application.
+     *
+     * @throws IllegalArgumentException avec le message du problème
+     */
+    public void verifierPourUsage(Connexion connexion) {
+        String probleme = problemeDOptions(connexion.getType(), connexion.getOptions());
+        if (probleme == null) {
+            probleme = problemeDeReference(connexion.getApplication().getCode(), connexion.getSecretRef());
+        }
+        if (probleme != null) {
+            throw new IllegalArgumentException(probleme);
+        }
     }
 
     /** Noms des jobs SQL_SCRIPT / SSH de l'application dont le payload JSON désigne cette connexion. */

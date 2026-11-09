@@ -62,9 +62,14 @@ class ConnexionControllerTest {
         return MAPPER.writeValueAsString(n);
     }
 
-    private long creer(Long appId, String nom) throws Exception {
+    /** Référence de secret autorisée pour l'application : préfixée par son code. */
+    private static String ref(Application app) {
+        return app.getCode() + "-db/pwd";
+    }
+
+    private long creer(Application app, String nom) throws Exception {
         MvcResult r = mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
-                        .content(corps(appId, nom, "JDBC", "db-prod/pwd", URL_JDBC)))
+                        .content(corps(app.getId(), nom, "JDBC", ref(app), URL_JDBC)))
                 .andExpect(status().isOk()).andReturn();
         return MAPPER.readTree(r.getResponse().getContentAsString()).get("id").asLong();
     }
@@ -72,10 +77,10 @@ class ConnexionControllerTest {
     @Test
     void creeEtLitSansValeurDeSecret() throws Exception {
         Application app = application();
-        long id = creer(app.getId(), "prod");
+        long id = creer(app, "prod");
 
         MvcResult r = mockMvc.perform(get("/api/v1/connexions/" + id)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.secretRef").value("db-prod/pwd"))
+                .andExpect(jsonPath("$.secretRef").value(ref(app)))
                 .andExpect(jsonPath("$.name").value("prod")).andReturn();
         JsonNode vue = MAPPER.readTree(r.getResponse().getContentAsString());
         assertThat(vue.fieldNames()).toIterable().doesNotContain("password", "secret", "motDePasse");
@@ -86,7 +91,7 @@ class ConnexionControllerTest {
 
     @Test
     void doubleMapping() throws Exception {
-        long id = creer(application().getId(), "prod");
+        long id = creer(application(), "prod");
         mockMvc.perform(get("/api/v1/connexions/" + id)).andExpect(status().isOk());
         mockMvc.perform(get("/api/connexions/" + id)).andExpect(status().isOk());
     }
@@ -94,7 +99,7 @@ class ConnexionControllerTest {
     @Test
     void nomDuplique409() throws Exception {
         Application app = application();
-        creer(app.getId(), "prod");
+        creer(app, "prod");
         mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
                         .content(corps(app.getId(), "prod", "JDBC", null, URL_JDBC)))
                 .andExpect(status().isConflict());
@@ -127,7 +132,7 @@ class ConnexionControllerTest {
     @Test
     void applicationNonModifiable400() throws Exception {
         Application a = application();
-        long id = creer(a.getId(), "prod");
+        long id = creer(a, "prod");
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/connexions/" + id)
                         .contentType("application/json")
                         .content(corps(application().getId(), "prod", "JDBC", null, URL_JDBC)))
@@ -137,7 +142,7 @@ class ConnexionControllerTest {
     @Test
     void suppressionRefuseeSiUnJobLaReference409() throws Exception {
         Application app = application();
-        long id = creer(app.getId(), "prod");
+        long id = creer(app, "prod");
         Job job = new Job();
         job.setApplication(app);
         job.setName("requete-nocturne");
@@ -161,18 +166,19 @@ class ConnexionControllerTest {
 
     @Test
     void auditSansSecretNiOptions() throws Exception {
-        long id = creer(application().getId(), "prod");
+        Application app = application();
+        long id = creer(app, "prod");
         List<AuditLog> entrees = auditRepository.findAll().stream()
                 .filter(a -> ("connexion " + id).equals(a.getTarget())).toList();
         assertThat(entrees).hasSize(1);
         assertThat(entrees.get(0).getAction()).isEqualTo("CREATE_CONNEXION");
-        assertThat(entrees.get(0).getDetails()).doesNotContain("db-prod/pwd").doesNotContain("h-secrete.local");
+        assertThat(entrees.get(0).getDetails()).doesNotContain(ref(app)).doesNotContain("h-secrete.local");
     }
 
     @Test
     void renommageRefuseSiUnJobLaReference409() throws Exception {
         Application app = application();
-        long id = creer(app.getId(), "prod");
+        long id = creer(app, "prod");
         Job job = new Job();
         job.setApplication(app);
         job.setName("requete");
@@ -182,7 +188,74 @@ class ConnexionControllerTest {
 
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/connexions/" + id)
                         .contentType("application/json")
-                        .content(corps(app.getId(), "prod2", "JDBC", "db-prod/pwd", URL_JDBC)))
+                        .content(corps(app.getId(), "prod2", "JDBC", ref(app), URL_JDBC)))
                 .andExpect(status().isConflict());
+    }
+
+    private void refuse(Application app, String type, String secretRef, String options, String fragment) throws Exception {
+        mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
+                        .content(corps(app.getId(), "x" + SEQ.incrementAndGet(), type, secretRef, options)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString(fragment)));
+    }
+
+    @Test
+    void referenceDeSecretHorsDeLApplicationRefusee400() throws Exception {
+        Application app = application();
+        refuse(app, "JDBC", "DB_PASSWORD", URL_JDBC, "Référence de secret");
+        refuse(app, "JDBC", "autre-app-db/pwd", URL_JDBC, "Référence de secret");
+        // préfixe partiel : « CX1 » ne donne pas accès à « CX12-… »
+        refuse(app, "JDBC", app.getCode() + "2-db/pwd", URL_JDBC, "Référence de secret");
+        mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
+                        .content(corps(app.getId(), "ok", "JDBC", ref(app), URL_JDBC)))
+                .andExpect(status().isOk());
+        // sans référence : accepté (base sans mot de passe)
+        mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
+                        .content(corps(app.getId(), "sans-secret", "JDBC", null, URL_JDBC)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void secretDansLesOptionsRefuse400() throws Exception {
+        Application app = application();
+        refuse(app, "JDBC", null, "{\"url\":\"jdbc:postgresql://h/b?user=u&password=mdp\"}", "secretRef");
+        refuse(app, "JDBC", null, "{\"url\":\"jdbc:postgresql://u:mdp@h/b\"}", "secretRef");
+        refuse(app, "JDBC", null, "{\"url\":\"jdbc:postgresql://h/b\",\"driverProps\":{\"Password\":\"mdp\"}}", "secretRef");
+        refuse(app, "SSH", null, "{\"hostKeySha256\":\"SHA256:x\",\"privateKey\":\"-----BEGIN\"}", "secretRef");
+    }
+
+    @Test
+    void optionsDePiloteDangereusesRefusees400() throws Exception {
+        Application app = application();
+        refuse(app, "JDBC", null, "{\"url\":\"jdbc:mysql://h/b?allowLoadLocalInfile=true\"}", "Option de pilote interdite");
+        refuse(app, "JDBC", null, "{\"url\":\"jdbc:mysql://h/b\",\"driverProps\":{\"autoDeserialize\":\"true\"}}", "Option de pilote interdite");
+        refuse(app, "JDBC", null, "{\"url\":\"jdbc:postgresql://h/b\",\"driverProps\":{\"socketFactory\":\"x.Y\"}}", "Option de pilote interdite");
+    }
+
+    @Test
+    void urlJdbcDUnPiloteNonPrevuRefusee400() throws Exception {
+        refuse(application(), "JDBC", null, "{\"url\":\"jdbc:sqlite:/etc/passwd\"}", "Pilote JDBC non autorisé");
+    }
+
+    @Test
+    void creationConcurrenteDuMemeNomDonne409() throws Exception {
+        Application app = application();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(6);
+        try {
+            java.util.List<java.util.concurrent.Future<Integer>> codes = new java.util.ArrayList<>();
+            for (int i = 0; i < 6; i++) {
+                codes.add(pool.submit(() -> mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
+                                .content(corps(app.getId(), "course", "JDBC", null, URL_JDBC)))
+                        .andReturn().getResponse().getStatus()));
+            }
+            java.util.List<Integer> statuts = new java.util.ArrayList<>();
+            for (var f : codes) {
+                statuts.add(f.get());
+            }
+            assertThat(statuts).containsOnly(200, 409);
+            assertThat(statuts.stream().filter(c -> c == 200).count()).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

@@ -180,6 +180,7 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
      * de passe AVANT toute connexion : un message d'erreur du pilote peut le reprendre, il doit rester masquable.
      */
     private Properties proprietes(Connexion connexion, Consumer<String> surSecret) throws Exception {
+        connexions.verifierPourUsage(connexion); // options saines, secret propre à l'application, AVANT de le lire
         Properties props = new Properties();
         JsonNode driverProps = MAPPER.readTree(connexion.getOptions()).path("driverProps");
         driverProps.fields().forEachRemaining(e -> props.setProperty(e.getKey(), e.getValue().asText()));

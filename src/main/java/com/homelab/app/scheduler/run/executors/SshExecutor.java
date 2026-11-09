@@ -124,6 +124,7 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
                 fail(run, null, "La connexion « " + nom + " » n'est pas de type SSH");
                 return;
             }
+            connexions.verifierPourUsage(connexion); // options saines, secret propre à l'application, AVANT de le lire
             JsonNode options = MAPPER.readTree(connexion.getOptions());
             String attendue = options.path("hostKeySha256").asText("");
             boolean parCle = "KEY".equalsIgnoreCase(options.path("auth").asText("PASSWORD"));
@@ -226,6 +227,7 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
         AtomicBoolean empreinteRefusee = new AtomicBoolean();
         SshClient client = null;
         try {
+            connexions.verifierPourUsage(connexion);
             JsonNode options = MAPPER.readTree(connexion.getOptions());
             String attendue = options.path("hostKeySha256").asText("");
             boolean parCle = "KEY".equalsIgnoreCase(options.path("auth").asText("PASSWORD"));
