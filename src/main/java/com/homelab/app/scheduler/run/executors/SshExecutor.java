@@ -60,8 +60,14 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
     private final ConnexionService connexions;
     private final SecretProvider secrets;
     private final ExecutorService workers;
-    /** Canal en cours par run (run id -> canal), pour {@link #abort(Run)}. */
-    private final Map<Long, ChannelExec> enCours = new ConcurrentHashMap<>();
+    /** État annulable par run (run id -> état), pour {@link #abort(Run)} : créé dès le début de l'exécution. */
+    private final Map<Long, EtatRun> enCours = new ConcurrentHashMap<>();
+
+    /** Annulation d'un run : drapeau (vérifié avant l'envoi de la commande) et session ouverte. */
+    private static final class EtatRun {
+        volatile boolean annule;
+        volatile ClientSession session;
+    }
 
     public SshExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService,
                        ConnexionService connexions, SecretProvider secrets) {
@@ -100,6 +106,10 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     private void executer(Run run) {
+        EtatRun etat = new EtatRun();
+        if (run.getId() != null) {
+            enCours.put(run.getId(), etat);
+        }
         try {
             JsonNode spec = lirePayload(run.getJob().getTaskPayload());
             String nom = spec.path("connexion").asText("");
@@ -123,7 +133,7 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
                 ajouterSecrets(run, Set.of(secret)); // avant toute connexion
             }
             int delai = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 3600);
-            lancerCommande(run, connexion, attendue, parCle, secret, script(variables, commande), delai);
+            lancerCommande(run, etat, connexion, attendue, parCle, secret, script(variables, commande), delai);
         } catch (Exception e) {
             fail(run, null, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         } finally {
@@ -133,8 +143,8 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
         }
     }
 
-    private void lancerCommande(Run run, Connexion connexion, String attendue, boolean parCle, String secret,
-                                String script, int delai) throws Exception {
+    private void lancerCommande(Run run, EtatRun etat, Connexion connexion, String attendue, boolean parCle,
+                                String secret, String script, int delai) throws Exception {
         AtomicBoolean empreinteRefusee = new AtomicBoolean();
         SshClient client = SshClient.setUpDefaultClient();
         client.setServerKeyVerifier((session, adresse, cleHote) -> {
@@ -146,14 +156,18 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
         });
         client.start();
         try (ClientSession session = connecter(client, connexion, parCle, secret, delai)) {
+            etat.session = session;
+            if (etat.annule) {
+                throw new IllegalStateException("Run annulé"); // la commande n'est jamais envoyée
+            }
             int capacite = MAX_OUTPUT + margeSecrets(run);
             TamponBorne sortie = new TamponBorne(capacite);
             try (ChannelExec canal = session.createExecChannel("sh -s")) {
                 canal.setOut(sortie);
                 canal.setErr(sortie);
                 canal.setIn(new ByteArrayInputStream(script.getBytes(StandardCharsets.UTF_8)));
-                if (run.getId() != null) {
-                    enCours.put(run.getId(), canal);
+                if (etat.annule) {
+                    throw new IllegalStateException("Run annulé");
                 }
                 canal.open().verify(delai, TimeUnit.SECONDS);
                 Set<ClientChannelEvent> evenements =
@@ -264,14 +278,22 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
         throw new IllegalArgumentException("Payload SSH invalide : JSON attendu {\"connexion\",\"command\"}");
     }
 
-    /** Ferme le canal du run en cours (l'aboutissement du run en échec est géré par l'exécution). */
+    /**
+     * Annule le run : drapeau (la commande n'est pas envoyée si l'abort précède l'ouverture du canal) puis
+     * fermeture de la session. Limite : une commande déjà démarrée sur la machine distante n'est PAS tuée
+     * (pas de PTY ni de signal) ; seule la liaison est coupée.
+     */
     @Override
     public boolean abort(Run run) {
-        ChannelExec canal = run.getId() == null ? null : enCours.remove(run.getId());
-        if (canal == null) {
+        EtatRun etat = run.getId() == null ? null : enCours.get(run.getId());
+        if (etat == null) {
             return false;
         }
-        canal.close(true);
+        etat.annule = true;
+        ClientSession session = etat.session;
+        if (session != null) {
+            session.close(true);
+        }
         return true;
     }
 

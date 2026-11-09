@@ -68,5 +68,5 @@ Oracle fournis) ; SSH `{"hostKeySha256":"SHA256:…","auth":"PASSWORD"|"KEY"}`. 
 obligatoire (`ssh-keygen -lf <(ssh-keyscan -t ed25519 hôte)`) ; en mode `KEY`, le secret est la clé privée PEM.
 `POST /api/v1/connexions/{id}/test` vérifie l'accès sans lancer de job.
 
-Limites connues : pas de PL/SQL ni de procédures à délimiteur `/` ; une transaction par script (les DDL
+Limites connues : l'abort d'un job SSH coupe la liaison mais ne tue pas une commande déjà démarrée sur la machine distante ; pas de PL/SQL ni de procédures à délimiteur `/` ; une transaction par script (les DDL
 MySQL/Oracle valident implicitement) ; pas de tunnel ni de rebond SSH.

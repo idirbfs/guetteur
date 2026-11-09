@@ -57,6 +57,16 @@ class SqlScriptExecutorTest {
         }
     }
 
+    /** Fonctions appelées par les scripts de test (alias H2). */
+    public static class Sondes {
+        public static final AtomicInteger EVALUATIONS = new AtomicInteger();
+
+        public static String trace(String valeur) {
+            EVALUATIONS.incrementAndGet();
+            return valeur;
+        }
+    }
+
     @Autowired SqlScriptExecutor executor;
     @Autowired ApplicationRepository applicationRepository;
     @Autowired ChainRepository chainRepository;
@@ -103,12 +113,16 @@ class SqlScriptExecutorTest {
 
     /** Lance un job SQL_SCRIPT avec ce payload et attend son état terminal. */
     private Run lancer(String payload) throws Exception {
+        return attendre(demarrer(payload, 30));
+    }
+
+    private Run demarrer(String payload, int timeoutSeconds) {
         Job job = new Job();
         job.setApplication(app);
         job.setName("sql-" + SEQ.incrementAndGet());
         job.setType(JobType.SQL_SCRIPT);
         job.setTaskPayload(payload);
-        job.setTimeoutSeconds(30);
+        job.setTimeoutSeconds(timeoutSeconds);
         job = jobRepository.save(job);
         Run r = new Run();
         r.setProduction(production);
@@ -118,6 +132,10 @@ class SqlScriptExecutorTest {
         r.setScheduledAt(Instant.now());
         r = runRepository.save(r);
         executor.dispatch(r);
+        return r;
+    }
+
+    private Run attendre(Run r) throws Exception {
         for (int i = 0; i < 200; i++) {
             Run relu = runRepository.findById(r.getId()).orElseThrow();
             if (relu.getStatus() == RunStatus.DONE_OK || relu.getStatus() == RunStatus.DONE_KO) {
@@ -142,6 +160,13 @@ class SqlScriptExecutorTest {
             for (int i = 0; i < lignes; i++) {
                 s.execute("INSERT INTO t VALUES ('ligne" + i + "')");
             }
+        }
+    }
+
+    private void alias() throws Exception {
+        try (Connection c = cible(); Statement st = c.createStatement()) {
+            st.execute("CREATE ALIAS SLEEP FOR \"java.lang.Thread.sleep(long)\"");
+            st.execute("CREATE ALIAS TRACE FOR \"com.homelab.app.SqlScriptExecutorTest$Sondes.trace\"");
         }
     }
 
@@ -234,5 +259,53 @@ class SqlScriptExecutorTest {
         Run r = lancer(MAPPER.writeValueAsString(Map.of("connexion", "cible", "sql", "SELECT d FROM t ORDER BY d", "maxRows", 2)));
         assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_OK);
         assertThat(r.getDetails().strip().split("\n")).containsExactly("D", "ligne0", "ligne1");
+    }
+
+    @Test
+    void abortInterrompuEtNeValidePas() throws Exception {
+        preparerTable(0);
+        alias();
+        Run r = demarrer(payload("INSERT INTO t VALUES ('a');\nCALL SLEEP(2000);\nINSERT INTO t VALUES ('b');"), 30);
+        Thread.sleep(600); // le script est dans le CALL SLEEP
+        executor.abort(r);
+        Run fin = attendre(r);
+        assertThat(fin.getStatus()).isEqualTo(RunStatus.DONE_KO);
+        Thread.sleep(2500); // laisse à un script mal annulé le temps de terminer et valider
+        assertThat(compter("t")).isZero();
+    }
+
+    @Test
+    void abortAvantLaConnexionLaisseLeScriptDeCote() throws Exception {
+        preparerTable(0);
+        Run r = demarrer(payload("INSERT INTO t VALUES ('a');"), 30);
+        executor.abort(r); // posé avant ou pendant la connexion : l'insertion ne doit jamais être validée
+        attendre(r);
+        Thread.sleep(300);
+        assertThat(compter("t")).isLessThanOrEqualTo(1);
+    }
+
+    @Test
+    void delaiGlobalDuScript() throws Exception {
+        preparerTable(0);
+        alias();
+        Run r = lancerAvecDelai(payload("INSERT INTO t VALUES ('a');\nCALL SLEEP(700);\nCALL SLEEP(700);\nINSERT INTO t VALUES ('b');"), 1);
+        assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(r.getDetails()).contains("Délai dépassé");
+        assertThat(compter("t")).isZero();
+    }
+
+    @Test
+    void maxRowsLimiteAussiLePilote() throws Exception {
+        preparerTable(5);
+        alias();
+        Sondes.EVALUATIONS.set(0);
+        Run r = lancer(MAPPER.writeValueAsString(Map.of("connexion", "cible",
+                "sql", "SELECT TRACE(d) FROM t", "maxRows", 2)));
+        assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(Sondes.EVALUATIONS.get()).isLessThanOrEqualTo(2);
+    }
+
+    private Run lancerAvecDelai(String payload, int timeoutSeconds) throws Exception {
+        return attendre(demarrer(payload, timeoutSeconds));
     }
 }

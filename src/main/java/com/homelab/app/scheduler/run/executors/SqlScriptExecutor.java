@@ -35,6 +35,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -53,18 +54,28 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
     /** Taille maximale de sortie conservée par run (caractères). */
     private static final int MAX_OUTPUT = 24_000;
     private static final int MAX_ROWS_DEFAUT = 100;
+    private static final int LOGIN_TIMEOUT_SECONDES = 30;
 
     private final ConnexionService connexions;
     private final SecretProvider secrets;
     private final ExecutorService workers;
-    /** Instruction en cours par run (run id -> statement), pour {@link #abort(Run)}. */
-    private final Map<Long, Statement> enCours = new ConcurrentHashMap<>();
+    /** État annulable par run (run id -> état), pour {@link #abort(Run)} : créé dès le début de l'exécution. */
+    private final Map<Long, EtatRun> enCours = new ConcurrentHashMap<>();
+
+    /** Annulation d'un run : drapeau (vérifié avant chaque instruction et avant le commit), instruction et connexion. */
+    private static final class EtatRun {
+        volatile boolean annule;
+        volatile Statement instruction;
+        volatile Connection connexion;
+    }
 
     public SqlScriptExecutor(RunStateService runState, SchedulerProperties properties,
                              VariableService variableService, ConnexionService connexions, SecretProvider secrets) {
         super(runState, variableService);
         this.connexions = connexions;
         this.secrets = secrets;
+        // un hôte qui accepte la connexion TCP sans répondre ne doit pas bloquer un worker indéfiniment
+        DriverManager.setLoginTimeout(LOGIN_TIMEOUT_SECONDES);
         this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
             Thread t = new Thread(r, "sql-executor");
             t.setDaemon(true);
@@ -87,6 +98,10 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     private void executer(Run run) {
+        EtatRun etat = new EtatRun();
+        if (run.getId() != null) {
+            enCours.put(run.getId(), etat);
+        }
         try {
             JsonNode spec = lirePayload(run.getJob().getTaskPayload());
             String nom = spec.path("connexion").asText("");
@@ -95,7 +110,7 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
                 fail(run, null, "Payload SQL_SCRIPT invalide : champs « connexion » et « sql » obligatoires");
                 return;
             }
-            int maxRows = Math.max(0, spec.path("maxRows").asInt(MAX_ROWS_DEFAUT));
+            int maxRows = Math.max(1, spec.path("maxRows").asInt(MAX_ROWS_DEFAUT));
             Map<String, String> variables = variables(run);
             List<SqlStatement> instructions = SqlScriptParser.analyser(sql);
             // tout est vérifié AVANT de se connecter : un lien inconnu n'exécute rien
@@ -116,15 +131,22 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
             String url = MAPPER.readTree(connexion.getOptions()).path("url").asText();
             int delai = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 3600);
 
+            // échéance globale du script : le délai du job porte sur l'ensemble, pas sur chaque instruction
+            long echeance = System.nanoTime() + TimeUnit.SECONDS.toNanos(delai);
             try (Connection conn = DriverManager.getConnection(url, props)) {
+                etat.connexion = conn;
+                verifierEtat(etat, echeance, delai);
                 conn.setAutoCommit(false);
                 StringBuilder sortie = new StringBuilder();
                 boolean[] deborde = {false};
                 int capacite = MAX_OUTPUT + margeSecrets(run);
                 try {
                     for (SqlStatement instruction : instructions) {
-                        executerInstruction(run, conn, instruction, variables, delai, maxRows, sortie, capacite, deborde);
+                        verifierEtat(etat, echeance, delai);
+                        executerInstruction(etat, conn, instruction, variables, echeance, maxRows, sortie, capacite,
+                                deborde);
                     }
+                    verifierEtat(etat, echeance, delai); // jamais de commit après un abort ou un délai dépassé
                     conn.commit();
                 } catch (SQLException | RuntimeException e) {
                     annuler(conn);
@@ -172,13 +194,26 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
         return props;
     }
 
-    private void executerInstruction(Run run, Connection conn, SqlStatement instruction, Map<String, String> variables,
-                                     int delai, int maxRows, StringBuilder sortie, int capacite, boolean[] deborde)
-            throws SQLException {
+    /** Lève une SQLException si le run a été annulé ou si l'échéance globale est passée. */
+    private static void verifierEtat(EtatRun etat, long echeance, int delai) throws SQLException {
+        if (etat.annule) {
+            throw new SQLException("Run annulé");
+        }
+        if (System.nanoTime() - echeance >= 0) {
+            throw new SQLException("Délai dépassé (" + delai + " s)");
+        }
+    }
+
+    private void executerInstruction(EtatRun etat, Connection conn, SqlStatement instruction,
+                                     Map<String, String> variables, long echeance, int maxRows, StringBuilder sortie,
+                                     int capacite, boolean[] deborde) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(instruction.sql())) {
-            ps.setQueryTimeout(delai);
-            if (run.getId() != null) {
-                enCours.put(run.getId(), ps);
+            long restantNs = echeance - System.nanoTime();
+            ps.setQueryTimeout((int) Math.max(1, TimeUnit.NANOSECONDS.toSeconds(restantNs + 999_999_999L)));
+            ps.setMaxRows(maxRows); // limite aussi ce que le pilote charge en mémoire
+            etat.instruction = ps;
+            if (etat.annule) {
+                throw new SQLException("Run annulé");
             }
             for (int i = 0; i < instruction.params().size(); i++) {
                 ps.setString(i + 1, variables.get(instruction.params().get(i)));
@@ -251,19 +286,34 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
         }
     }
 
-    /** Annule l'instruction en cours (l'exception levée fait aboutir le run en échec). */
+    /**
+     * Annule le run : drapeau (le script ne démarre plus d'instruction et ne valide pas), annulation de
+     * l'instruction en cours puis fermeture de la connexion (rollback par le serveur). Valable aussi avant
+     * l'ouverture de la connexion.
+     */
     @Override
     public boolean abort(Run run) {
-        Statement statement = run.getId() == null ? null : enCours.remove(run.getId());
-        if (statement == null) {
+        EtatRun etat = run.getId() == null ? null : enCours.get(run.getId());
+        if (etat == null) {
             return false;
         }
+        etat.annule = true;
         try {
-            statement.cancel();
-            return true;
+            Statement instruction = etat.instruction;
+            if (instruction != null) {
+                instruction.cancel();
+            }
         } catch (SQLException e) {
             LOG.warn("Run {} : annulation SQL impossible ({})", run.getId(), e.toString());
-            return false;
         }
+        try {
+            Connection connexion = etat.connexion;
+            if (connexion != null) {
+                connexion.close();
+            }
+        } catch (SQLException e) {
+            LOG.warn("Run {} : fermeture de la connexion impossible ({})", run.getId(), e.toString());
+        }
+        return true;
     }
 }

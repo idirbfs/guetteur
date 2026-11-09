@@ -143,6 +143,10 @@ class SshExecutorTest {
     }
 
     private Run lancer(String connexion, String commande, int timeoutSeconds) throws Exception {
+        return attendre(demarrer(connexion, commande, timeoutSeconds));
+    }
+
+    private Run demarrer(String connexion, String commande, int timeoutSeconds) throws Exception {
         Job job = new Job();
         job.setApplication(app);
         job.setName("ssh-" + SEQ.incrementAndGet());
@@ -158,6 +162,10 @@ class SshExecutorTest {
         r.setScheduledAt(Instant.now());
         r = runRepository.save(r);
         executor.dispatch(r);
+        return r;
+    }
+
+    private Run attendre(Run r) throws Exception {
         for (int i = 0; i < 300; i++) {
             Run relu = runRepository.findById(r.getId()).orElseThrow();
             if (relu.getStatus() == RunStatus.DONE_OK || relu.getStatus() == RunStatus.DONE_KO) {
@@ -243,5 +251,24 @@ class SshExecutorTest {
         Run r = lancer("srv", "sleep 10", 1);
         assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_KO);
         assertThat(r.getDetails()).contains("Délai dépassé");
+    }
+
+    @Test
+    void abortPendantLAuthentificationNeLanceJamaisLaCommande() throws Exception {
+        java.nio.file.Path temoin = java.nio.file.Files.createTempDirectory("ssh-abort").resolve("temoin");
+        serveur.setPasswordAuthenticator((user, mdp, session) -> {
+            try {
+                Thread.sleep(800); // l'abort arrive pendant l'authentification
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return "scheduler".equals(user) && MDP.equals(mdp);
+        });
+        Run r = demarrer("srv", "touch " + temoin, 20);
+        Thread.sleep(300);
+        executor.abort(r);
+        attendre(r);
+        Thread.sleep(500);
+        assertThat(java.nio.file.Files.exists(temoin)).isFalse();
     }
 }
