@@ -7,12 +7,21 @@ import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.DependencyCondition;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.Production;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.Run;
+import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
+import com.homelab.app.repository.ProductionRepository;
+import com.homelab.app.repository.RunRepository;
 import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.assertThat;
+import java.time.Instant;
+import java.time.LocalDate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -35,6 +44,8 @@ class RetiredStepReadsTest {
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired ChainDependencyRepository dependencyRepository;
+    @Autowired ProductionRepository productionRepository;
+    @Autowired RunRepository runRepository;
 
     @Test
     void listeSansRetireesParDefaut() throws Exception {
@@ -85,6 +96,34 @@ class RetiredStepReadsTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"stepId\":" + f.b.getId() + ",\"dependsOnStepId\":" + f.a.getId() + "}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void relanceCompleteNeCreePasDeRunPourUneEtapeRetiree() throws Exception {
+        Fixture f = chaine("RR-RERUN");
+        Production prod = new Production();
+        prod.setChain(f.chain);
+        prod.setDateProduction(LocalDate.now());
+        prod.setStatus(ProductionStatus.DONE_OK);
+        prod.setStartedAt(Instant.now());
+        prod = productionRepository.save(prod);
+        Run runA = new Run();
+        runA.setProduction(prod);
+        runA.setJob(f.a.getJob());
+        runA.setChainStep(f.a);
+        runA.setStatus(RunStatus.DONE_OK);
+        runA.setAttempt(1);
+        runA = runRepository.save(runA);
+
+        mvc.perform(post("/api/v1/productions/" + prod.getId() + "/rerun"))
+                .andExpect(status().isOk());
+
+        assertThat(runRepository.findByProductionId(prod.getId()))
+                .extracting(r -> r.getChainStep().getName())
+                .as("B est retirée : aucun run ne doit être créé pour elle")
+                .doesNotContain("B");
+        assertThat(runRepository.findById(runA.getId()).orElseThrow().getStatus())
+                .isNotEqualTo(RunStatus.DONE_OK);
     }
 
     private record Fixture(Chain chain, ChainStep a, ChainStep b, ChainStep c) { }

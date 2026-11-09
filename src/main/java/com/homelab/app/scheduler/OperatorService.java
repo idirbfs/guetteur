@@ -146,7 +146,7 @@ public class OperatorService {
                 .filter(r -> r.getChainStep() != null)
                 .map(r -> r.getChainStep().getId())
                 .collect(Collectors.toSet());
-        for (ChainStep step : stepRepository.findByChainIdOrderByOrderHintAscNameAsc(production.getChain().getId())) {
+        for (ChainStep step : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(production.getChain().getId())) {
             if (!stepsWithRun.contains(step.getId())) {
                 Run run = new Run();
                 run.setProduction(production);
