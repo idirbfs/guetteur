@@ -4,6 +4,8 @@ import com.homelab.app.domain.AlertRule;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.repository.AlertRuleRepository;
 import com.homelab.app.repository.ChainRepository;
+import com.homelab.app.scheduler.AuditService;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -44,8 +46,11 @@ public class AlertRuleController {
     private final AlertRuleRepository repository;
     private final ChainRepository chainRepository;
     private final AppAuth auth;
+    private final AuditService audit;
 
-    public AlertRuleController(AlertRuleRepository repository, ChainRepository chainRepository, AppAuth auth) {
+    public AlertRuleController(AlertRuleRepository repository, ChainRepository chainRepository, AppAuth auth,
+                               AuditService audit) {
+        this.audit = audit;
         this.repository = repository;
         this.chainRepository = chainRepository;
         this.auth = auth;
@@ -60,18 +65,34 @@ public class AlertRuleController {
     }
 
     @PutMapping("/{id}/alert-rule")
-    public AlertRuleView put(@PathVariable Long id, @RequestBody AlertRuleRequest req) {
+    @Transactional
+    public AlertRuleView put(@PathVariable Long id, @RequestBody AlertRuleRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Chain chain = findChain(id);
         auth.assertOperate(chain.getApplication());
         BigDecimal facteur = validerFacteur(req.overrunFactor());
         String webhook = validerWebhook(req.webhookUrl());
         AlertRule r = repository.findById(id).orElseGet(AlertRule::new);
+        // sans règle existante : valeurs par défaut de la création
+        boolean existait = r.getChainId() != null;
+        boolean ancienEchec = existait && r.isOnFailure();
+        boolean ancienDepassement = existait && r.isOnOverrun();
+        BigDecimal ancienFacteur = existait ? r.getOverrunFactor() : AlertRule.FACTEUR_PAR_DEFAUT;
+        String ancienWebhook = existait ? r.getWebhookUrl() : null;
         r.setChainId(id);
         r.setOnFailure(Boolean.TRUE.equals(req.onFailure()));
         r.setOnOverrun(Boolean.TRUE.equals(req.onOverrun()));
         r.setOverrunFactor(facteur);
         r.setWebhookUrl(webhook);
-        return AlertRuleView.of(repository.save(r));
+        AlertRule saved = repository.save(r);
+        String details = new AuditDiff()
+                .champ("onFailure", ancienEchec, saved.isOnFailure())
+                .champ("onOverrun", ancienDepassement, saved.isOnOverrun())
+                .champ("overrunFactor", ancienFacteur, saved.getOverrunFactor())
+                .champMasque("webhookUrl modifiée", ancienWebhook, saved.getWebhookUrl())
+                .resume();
+        audit.record("UPDATE_ALERT_RULE", "chain " + id, OperatorIdentity.resolve(who),
+                (existait ? "règle d'alerte modifiée : " : "règle d'alerte créée : ") + details);
+        return AlertRuleView.of(saved);
     }
 
     /** Facteur entre 1.0 et 100.0, au plus une décimale (colonne NUMERIC(4,1)) ; absent = 2.0. */

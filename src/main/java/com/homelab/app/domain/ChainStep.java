@@ -24,6 +24,9 @@ public class ChainStep {
     @Column(name = "order_hint", nullable = false)
     private Integer orderHint = 0;
 
+    @Column(nullable = false)
+    private boolean retired = false;
+
     public ChainStep() {
     }
 
@@ -61,5 +64,13 @@ public class ChainStep {
 
     public void setOrderHint(Integer orderHint) {
         this.orderHint = orderHint;
+    }
+
+    public boolean isRetired() {
+        return retired;
+    }
+
+    public void setRetired(boolean retired) {
+        this.retired = retired;
     }
 }

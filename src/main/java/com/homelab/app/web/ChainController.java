@@ -2,6 +2,7 @@ package com.homelab.app.web;
 
 import com.homelab.app.domain.*;
 import com.homelab.app.repository.*;
+import com.homelab.app.scheduler.AuditService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -39,13 +40,18 @@ public class ChainController {
     private final JobTriggerRepository triggerRepository;
     private final VariableRepository variableRepository;
     private final AlertRuleRepository alertRuleRepository;
+    private final ChainVersionRepository versionRepository;
+    private final RunRepository runRepository;
     private final AppAuth auth;
+    private final AuditService audit;
 
     public ChainController(ChainRepository chainRepository, ChainStepRepository stepRepository,
                            ChainDependencyRepository dependencyRepository, JobRepository jobRepository,
                            ApplicationRepository applicationRepository, JobTriggerRepository triggerRepository,
                            VariableRepository variableRepository, AlertRuleRepository alertRuleRepository,
-                           AppAuth auth) {
+                           ChainVersionRepository versionRepository, RunRepository runRepository,
+                           AppAuth auth, AuditService audit) {
+        this.runRepository = runRepository;
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.dependencyRepository = dependencyRepository;
@@ -54,7 +60,9 @@ public class ChainController {
         this.triggerRepository = triggerRepository;
         this.variableRepository = variableRepository;
         this.alertRuleRepository = alertRuleRepository;
+        this.versionRepository = versionRepository;
         this.auth = auth;
+        this.audit = audit;
     }
 
     // ---- Chaînes ----
@@ -80,7 +88,8 @@ public class ChainController {
     }
 
     @PostMapping
-    public Chain create(@Valid @RequestBody ChainRequest req) {
+    @Transactional
+    public Chain create(@Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Application app = applicationRepository.findById(req.applicationId())
                 .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
         auth.assertOperate(app);
@@ -88,26 +97,43 @@ public class ChainController {
         chain.setApplication(app);
         chain.setName(req.name());
         chain.setDescription(req.description());
-        return chainRepository.save(chain);
+        Chain saved = chainRepository.save(chain);
+        audit.record("CREATE_CHAIN", chainTarget(saved.getId()), OperatorIdentity.resolve(who),
+                "chaîne « " + saved.getName() + " » créée");
+        return saved;
     }
 
     @PutMapping("/{id}")
-    public Chain update(@PathVariable Long id, @Valid @RequestBody ChainRequest req) {
+    @Transactional
+    public Chain update(@PathVariable Long id, @Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Chain chain = findChain(id);
         auth.assertOperate(chain.getApplication());
+        Long ancienneApplication = chain.getApplication().getId();
+        String ancienNom = chain.getName();
+        String ancienneDescription = chain.getDescription();
         if (!chain.getApplication().getId().equals(req.applicationId())) {
             chain.setApplication(applicationRepository.findById(req.applicationId())
                     .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId())));
         }
         chain.setName(req.name());
         chain.setDescription(req.description());
-        return chainRepository.save(chain);
+        Chain saved = chainRepository.save(chain);
+        String details = new AuditDiff()
+                .champ("applicationId", ancienneApplication, saved.getApplication().getId())
+                .champ("name", ancienNom, saved.getName())
+                .champ("description", ancienneDescription, saved.getDescription())
+                .resume();
+        audit.record("UPDATE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
+                "chaîne « " + saved.getName() + " » modifiée : " + details);
+        return saved;
     }
 
     @DeleteMapping("/{id}")
     @Transactional
-    public void delete(@PathVariable Long id) {
-        auth.assertOperate(findChain(id).getApplication());
+    public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
+        Chain chain = findChainForUpdate(id);
+        auth.assertOperate(chain.getApplication());
+        String nom = chain.getName();
         // les déclencheurs de la chaîne ne survivent pas (pas de clé étrangère : ils deviendraient orphelins)
         triggerRepository.deleteAll(triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, id));
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id));
@@ -115,20 +141,27 @@ public class ChainController {
         variableRepository.deleteByScopeAndScopeId(VariableScope.CHAIN, id);
         // clé étrangère sans cascade : la règle d'alerte bloquerait sinon la suppression
         alertRuleRepository.deleteById(id);
+        // clé étrangère sans cascade : les instantanés de versions sont supprimés avant la chaîne
+        versionRepository.deleteByChainId(id);
         chainRepository.deleteById(id);
+        audit.record("DELETE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
+                "chaîne « " + nom + " » supprimée");
     }
 
     // ---- Étapes ----
 
     @GetMapping("/{id}/steps")
-    public List<ChainStep> steps(@PathVariable Long id) {
+    public List<ChainStep> steps(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean includeRetired) {
         findChain(id);
-        return stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id);
+        return includeRetired
+                ? stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id)
+                : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(id);
     }
 
     @PostMapping("/{id}/steps")
-    public ChainStep addStep(@PathVariable Long id, @Valid @RequestBody StepRequest req) {
-        Chain chain = findChain(id);
+    @Transactional
+    public ChainStep addStep(@PathVariable Long id, @Valid @RequestBody StepRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
+        Chain chain = findChainForUpdate(id);
         Job job = jobRepository.findById(req.jobId())
                 .orElseThrow(() -> new ResourceNotFoundException("Job introuvable : " + req.jobId()));
         ChainStep step = new ChainStep();
@@ -136,12 +169,23 @@ public class ChainController {
         step.setJob(job);
         step.setName(req.name());
         step.setOrderHint(req.orderHint() != null ? req.orderHint() : 0);
-        return stepRepository.save(step);
+        ChainStep saved = stepRepository.save(step);
+        chainRepository.bumpVersion(id);
+        audit.record("CREATE_STEP", chainTarget(id), OperatorIdentity.resolve(who),
+                "étape « " + saved.getName() + " » ajoutée (job " + job.getId() + ")");
+        return saved;
     }
 
     @PutMapping("/{id}/steps/{stepId}")
-    public ChainStep updateStep(@PathVariable Long id, @PathVariable Long stepId, @Valid @RequestBody StepRequest req) {
+    @Transactional
+    public ChainStep updateStep(@PathVariable Long id, @PathVariable Long stepId, @Valid @RequestBody StepRequest req,
+                                @RequestHeader(value = "X-Operator", required = false) String who) {
+        findChainForUpdate(id);
         ChainStep step = findStep(id, stepId);
+        if (step.isRetired()) {
+            throw new IllegalArgumentException("L'étape « " + step.getName()
+                    + " » est retirée (conservée pour l'historique) : elle ne peut plus être modifiée");
+        }
         if (!step.getJob().getId().equals(req.jobId())) {
             Job job = jobRepository.findById(req.jobId())
                     .orElseThrow(() -> new ResourceNotFoundException("Job introuvable : " + req.jobId()));
@@ -151,32 +195,59 @@ public class ChainController {
         if (req.orderHint() != null) {
             step.setOrderHint(req.orderHint());
         }
-        return stepRepository.save(step);
+        ChainStep saved = stepRepository.save(step);
+        chainRepository.bumpVersion(id);
+        audit.record("UPDATE_STEP", chainTarget(id), OperatorIdentity.resolve(who),
+                "étape « " + saved.getName() + " » modifiée (job " + saved.getJob().getId() + ")");
+        return saved;
     }
 
     @DeleteMapping("/{id}/steps/{stepId}")
     @Transactional
-    public void deleteStep(@PathVariable Long id, @PathVariable Long stepId) {
+    public void deleteStep(@PathVariable Long id, @PathVariable Long stepId, @RequestHeader(value = "X-Operator", required = false) String who) {
+        findChainForUpdate(id);
         ChainStep step = findStep(id, stepId);
+        String nom = step.getName();
+        if (runRepository.existsByChainStepId(stepId)) {
+            // étape avec historique : retirée (comme à la publication), ses liens sont conservés pour le
+            // graphe des productions passées ; une suppression physique échouerait sur run.chain_step_id
+            step.setRetired(true);
+            stepRepository.save(step);
+            chainRepository.bumpVersion(id);
+            audit.record("DELETE_STEP", chainTarget(id), OperatorIdentity.resolve(who),
+                    "étape « " + nom + " » retirée (elle a des runs, conservée pour l'historique)");
+            return;
+        }
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id).stream()
                 .filter(dep -> dep.getStep().getId().equals(stepId) || dep.getDependsOnStep().getId().equals(stepId))
                 .toList());
         stepRepository.delete(step);
+        chainRepository.bumpVersion(id);
+        audit.record("DELETE_STEP", chainTarget(id), OperatorIdentity.resolve(who),
+                "étape « " + nom + " » supprimée");
     }
 
     // ---- Dépendances ----
 
     @GetMapping("/{id}/dependencies")
-    public List<ChainDependency> dependencies(@PathVariable Long id) {
+    public List<ChainDependency> dependencies(@PathVariable Long id,
+                                              @RequestParam(defaultValue = "false") boolean includeRetired) {
         findChain(id);
-        return dependencyRepository.findByStepChainId(id);
+        return includeRetired
+                ? dependencyRepository.findByStepChainId(id)
+                : dependencyRepository.findActiveByChainId(id);
     }
 
     @PostMapping("/{id}/dependencies")
-    public ChainDependency addDependency(@PathVariable Long id, @Valid @RequestBody DependencyRequest req) {
-        findChain(id);
+    @Transactional
+    public ChainDependency addDependency(@PathVariable Long id, @Valid @RequestBody DependencyRequest req,
+                                         @RequestHeader(value = "X-Operator", required = false) String who) {
+        findChainForUpdate(id);
         ChainStep step = findStep(id, req.stepId());
         ChainStep dependsOn = findStep(id, req.dependsOnStepId());
+        if (step.isRetired() || dependsOn.isRetired()) {
+            throw new IllegalArgumentException("Une étape retirée ne peut pas porter ni recevoir de dépendance");
+        }
         if (step.getId().equals(dependsOn.getId())) {
             throw new IllegalArgumentException("Une étape ne peut pas dépendre d'elle-même");
         }
@@ -187,16 +258,25 @@ public class ChainController {
         dep.setStep(step);
         dep.setDependsOnStep(dependsOn);
         dep.setCondition(req.condition() != null ? req.condition() : DependencyCondition.ON_SUCCESS);
-        return dependencyRepository.save(dep);
+        ChainDependency saved = dependencyRepository.save(dep);
+        chainRepository.bumpVersion(id);
+        audit.record("CREATE_DEPENDENCY", chainTarget(id), OperatorIdentity.resolve(who),
+                "dépendance « " + step.getName() + " » après « " + dependsOn.getName() + " » ("
+                        + saved.getCondition() + ") ajoutée");
+        return saved;
     }
 
     @DeleteMapping("/{id}/dependencies/{depId}")
     @Transactional
-    public void deleteDependency(@PathVariable Long id, @PathVariable Long depId) {
-        findChain(id);
+    public void deleteDependency(@PathVariable Long id, @PathVariable Long depId, @RequestHeader(value = "X-Operator", required = false) String who) {
+        findChainForUpdate(id);
         ChainDependency dep = dependencyRepository.findById(depId)
                 .orElseThrow(() -> new ResourceNotFoundException("Dépendance introuvable : " + depId));
+        String resume = "dépendance « " + dep.getStep().getName() + " » après « " + dep.getDependsOnStep().getName()
+                + " » (" + dep.getCondition() + ") supprimée";
         dependencyRepository.delete(dep);
+        chainRepository.bumpVersion(id);
+        audit.record("DELETE_DEPENDENCY", chainTarget(id), OperatorIdentity.resolve(who), resume);
     }
 
     /**
@@ -205,7 +285,7 @@ public class ChainController {
      */
     private boolean createsCycle(Long chainId, Long stepId, Long dependsOnStepId) {
         Map<Long, List<Long>> prerequis = new HashMap<>();
-        for (ChainDependency d : dependencyRepository.findByStepChainId(chainId)) {
+        for (ChainDependency d : dependencyRepository.findActiveByChainId(chainId)) {
             prerequis.computeIfAbsent(d.getStep().getId(), k -> new ArrayList<>())
                     .add(d.getDependsOnStep().getId());
         }
@@ -224,8 +304,22 @@ public class ChainController {
         return false;
     }
 
+    private static String chainTarget(Long id) {
+        return "chain " + id;
+    }
+
     private Chain findChain(Long id) {
         return chainRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + id));
+    }
+
+    /**
+     * Chaîne lue avec verrou de ligne (FOR UPDATE), en toute première instruction des écritures sur ses
+     * étapes et liens : même ordre que la publication, le tick et les actions opérateur (chaîne d'abord,
+     * puis étapes, liens, productions), donc pas d'interblocage entre ces chemins.
+     */
+    private Chain findChainForUpdate(Long id) {
+        return chainRepository.lockById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + id));
     }
 

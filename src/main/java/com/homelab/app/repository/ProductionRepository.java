@@ -23,7 +23,13 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
 
     List<Production> findByStatusIn(List<ProductionStatus> statuses);
 
+    List<Production> findByChainIdAndStatusIn(Long chainId, java.util.Collection<ProductionStatus> statuses);
+
     Optional<Production> findByChainIdAndDateProduction(Long chainId, LocalDate dateProduction);
+
+    /** Chaîne d'une production, en projection scalaire (ne charge pas l'entité avant son verrou). */
+    @Query("select p.chain.id from Production p where p.id = :id")
+    Optional<Long> findChainIdById(@Param("id") Long id);
 
     /**
      * Lecture avec verrou de ligne (SELECT ... FOR UPDATE) jusqu'à la fin de la transaction :

@@ -1,6 +1,7 @@
 package com.homelab.app.scheduler;
 
 import com.homelab.app.domain.*;
+import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobTriggerRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -33,6 +34,7 @@ public class TriggerScheduler {
     private final ProductionRepository productionRepository;
     private final RunRepository runRepository;
     private final ChainStepRepository stepRepository;
+    private final ChainRepository chainRepository;
     private final CalendarService calendarService;
     private final ProductionDateResolver dateResolver;
     private final SchedulerProperties properties;
@@ -41,12 +43,14 @@ public class TriggerScheduler {
 
     public TriggerScheduler(JobTriggerRepository triggerRepository, ProductionRepository productionRepository,
                             RunRepository runRepository, ChainStepRepository stepRepository,
+                            ChainRepository chainRepository,
                             CalendarService calendarService, ProductionDateResolver dateResolver,
                             SchedulerProperties properties, PlatformTransactionManager txManager) {
         this.triggerRepository = triggerRepository;
         this.productionRepository = productionRepository;
         this.runRepository = runRepository;
         this.stepRepository = stepRepository;
+        this.chainRepository = chainRepository;
         this.calendarService = calendarService;
         this.dateResolver = dateResolver;
         this.properties = properties;
@@ -209,13 +213,19 @@ public class TriggerScheduler {
         if (trigger.getTargetType() != TargetType.CHAIN) {
             return null;
         }
+        // Verrou de la chaîne avant toute lecture : une publication en cours est attendue, et les étapes
+        // copiées ci-dessous sont celles qu'elle a publiées (jamais un mélange ancien/nouveau).
+        // Chaîne absente : comportement inchangé, la clé étrangère refusera la production.
+        Chain chain = chainRepository.lockById(trigger.getTargetId()).orElseGet(() -> {
+            Chain inconnue = new Chain();
+            inconnue.setId(trigger.getTargetId());
+            return inconnue;
+        });
         LocalDate productionDate = dateResolver.resolve(fireDate, trigger);
         Optional<Production> existing = productionRepository.findByChainIdAndDateProduction(trigger.getTargetId(), productionDate);
         if (existing.isPresent()) {
             return existing.get(); // idempotent : une production par (chaîne, date de production)
         }
-        Chain chain = new Chain();
-        chain.setId(trigger.getTargetId());
 
         Production production = new Production();
         production.setChain(chain);
@@ -224,8 +234,8 @@ public class TriggerScheduler {
         production.setStartedAt(null);
         production = productionRepository.save(production);
 
-        // Une run par étape, à l'état WAITING
-        for (ChainStep step : stepRepository.findByChainIdOrderByOrderHintAscNameAsc(trigger.getTargetId())) {
+        // Une run par étape active (les étapes retirées ne sont pas copiées), à l'état WAITING
+        for (ChainStep step : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(trigger.getTargetId())) {
             Run run = new Run();
             run.setProduction(production);
             run.setChainStep(step);

@@ -183,6 +183,11 @@ public class RunScheduler {
             List<Run> prereqRuns = runRepository.findByProductionIdAndChainStepId(
                     run.getProduction().getId(), dep.getDependsOnStep().getId());
             if (prereqRuns.isEmpty()) {
+                // un prérequis retiré n'a pas de run dans les productions créées après son retrait :
+                // on l'ignore ; s'il a un run (production plus ancienne), il est attendu comme avant
+                if (dep.getDependsOnStep().isRetired()) {
+                    continue;
+                }
                 return DependencyOutcome.NOT_YET;
             }
             RunStatus st = prereqRuns.get(0).getStatus();

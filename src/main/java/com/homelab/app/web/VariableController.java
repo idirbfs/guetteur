@@ -7,10 +7,12 @@ import com.homelab.app.domain.VariableScope;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.VariableRepository;
+import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.VariableService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -38,9 +40,11 @@ public class VariableController {
     private final ApplicationRepository applicationRepository;
     private final ChainRepository chainRepository;
     private final AppAuth auth;
+    private final AuditService audit;
 
     public VariableController(VariableRepository repository, ApplicationRepository applicationRepository,
-                              ChainRepository chainRepository, AppAuth auth) {
+                              ChainRepository chainRepository, AppAuth auth, AuditService audit) {
+        this.audit = audit;
         this.repository = repository;
         this.applicationRepository = applicationRepository;
         this.chainRepository = chainRepository;
@@ -61,7 +65,8 @@ public class VariableController {
     }
 
     @PostMapping
-    public VariableView create(@Valid @RequestBody VariableRequest req) {
+    @Transactional
+    public VariableView create(@Valid @RequestBody VariableRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         VariableService.validateName(req.name());
         auth.assertOperate(owner(req.scope(), req.scopeId()));
         if (repository.existsByScopeAndScopeIdAndName(req.scope(), req.scopeId(), req.name())) {
@@ -73,7 +78,13 @@ public class VariableController {
         v.setName(req.name());
         v.setValue(req.value());
         v.setSecret(Boolean.TRUE.equals(req.secret()));
-        return VariableView.of(enregistrer(v));
+        Variable saved = enregistrer(v);
+        // jamais la valeur d'un secret dans l'audit
+        audit.record("CREATE_VARIABLE", cible(saved.getId()), OperatorIdentity.resolve(who),
+                saved.isSecret()
+                        ? "secret « " + saved.getName() + " » créé (id " + saved.getId() + ")"
+                        : "variable « " + saved.getName() + " » créée (id " + saved.getId() + ", valeur " + saved.getValue() + ")");
+        return VariableView.of(saved);
     }
 
     /**
@@ -81,7 +92,8 @@ public class VariableController {
      * (celle que renvoie la lecture) signifie « inchangée » : la valeur stockée est conservée.
      */
     @PutMapping("/{id}")
-    public VariableView update(@PathVariable Long id, @Valid @RequestBody VariableRequest req) {
+    @Transactional
+    public VariableView update(@PathVariable Long id, @Valid @RequestBody VariableRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Variable v = find(id);
         auth.assertOperate(owner(v.getScope(), v.getScopeId()));
         if (v.getScope() != req.scope() || !v.getScopeId().equals(req.scopeId())) {
@@ -97,12 +109,26 @@ public class VariableController {
             throw new IllegalArgumentException("Variable secrète : fournir la nouvelle valeur pour retirer le secret");
         }
         boolean inchangee = v.isSecret() && secret && MASQUE.equals(req.value());
+        String ancienNom = v.getName();
+        boolean ancienSecret = v.isSecret();
+        String ancienneValeur = v.getValue();
         v.setName(req.name());
         v.setSecret(secret);
         if (!inchangee) {
             v.setValue(req.value());
         }
-        return VariableView.of(enregistrer(v));
+        Variable saved = enregistrer(v);
+        AuditDiff diff = new AuditDiff()
+                .champ("name", ancienNom, saved.getName())
+                .champ("secret", ancienSecret, saved.isSecret());
+        if (ancienSecret || saved.isSecret()) {
+            // jamais de valeur en clair dès que la variable est ou était secrète
+            diff.champMasque("valeur modifiée", ancienneValeur, saved.getValue());
+        } else {
+            diff.champ("value", ancienneValeur, saved.getValue());
+        }
+        audit.record("UPDATE_VARIABLE", cible(id), OperatorIdentity.resolve(who), diff.resume());
+        return VariableView.of(saved);
     }
 
     /** Course entre deux créations du même nom : la contrainte unique devient un 409. */
@@ -115,10 +141,18 @@ public class VariableController {
     }
 
     @DeleteMapping("/{id}")
-    public void delete(@PathVariable Long id) {
+    @Transactional
+    public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         Variable v = find(id);
         auth.assertOperate(owner(v.getScope(), v.getScopeId()));
+        String nom = v.getName();
         repository.deleteById(id);
+        audit.record("DELETE_VARIABLE", cible(id), OperatorIdentity.resolve(who),
+                "variable « " + nom + " » supprimée (id " + id + ")");
+    }
+
+    private static String cible(Long id) {
+        return "variable " + id;
     }
 
     /** Application propriétaire : l'application elle-même, ou celle de la chaîne. */

@@ -46,28 +46,28 @@ public class OperatorController {
     public Run rerunRun(@PathVariable Long id,
                         @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
-        return operatorService.rerunRun(id, op(who));
+        return operatorService.rerunRun(id, OperatorIdentity.resolve(who));
     }
 
     @PostMapping("/runs/{id}/hold")
     public Run holdRun(@PathVariable Long id,
                        @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
-        return operatorService.holdRun(id, op(who));
+        return operatorService.holdRun(id, OperatorIdentity.resolve(who));
     }
 
     @PostMapping("/runs/{id}/release")
     public Run releaseRun(@PathVariable Long id,
                           @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
-        return operatorService.releaseRun(id, op(who));
+        return operatorService.releaseRun(id, OperatorIdentity.resolve(who));
     }
 
     @PostMapping("/runs/{id}/abort")
     public Run abortRun(@PathVariable Long id,
                         @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
-        return operatorService.abortRun(id, op(who));
+        return operatorService.abortRun(id, OperatorIdentity.resolve(who));
     }
 
     /** Force OK un run DONE_KO / ABORTED (409 sinon). */
@@ -75,14 +75,14 @@ public class OperatorController {
     public Run forceOkRun(@PathVariable Long id,
                           @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
-        return operatorService.forceOk(id, op(who));
+        return operatorService.forceOk(id, OperatorIdentity.resolve(who));
     }
 
     @PostMapping("/productions/{id}/rerun")
     public Production rerunProduction(@PathVariable Long id,
                                       @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateProduction(id);
-        return operatorService.rerunProduction(id, op(who));
+        return operatorService.rerunProduction(id, OperatorIdentity.resolve(who));
     }
 
     /** Reprise à partir des runs en échec (409 si un run tourne ou si rien n'a échoué). */
@@ -90,17 +90,13 @@ public class OperatorController {
     public Production resumeProduction(@PathVariable Long id,
                                        @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateProduction(id);
-        return operatorService.resumeProduction(id, op(who));
+        return operatorService.resumeProduction(id, OperatorIdentity.resolve(who));
     }
 
     @PostMapping("/productions/{id}/abort")
     public Production abortProduction(@PathVariable Long id,
                                       @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateProduction(id);
-        return operatorService.abortProduction(id, op(who));
-    }
-
-    private static String op(String who) {
-        return who == null || who.isBlank() ? "console" : who;
+        return operatorService.abortProduction(id, OperatorIdentity.resolve(who));
     }
 }

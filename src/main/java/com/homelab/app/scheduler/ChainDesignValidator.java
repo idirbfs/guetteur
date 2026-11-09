@@ -1,0 +1,301 @@
+package com.homelab.app.scheduler;
+
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.ChainStep;
+import com.homelab.app.domain.DependencyCondition;
+import com.homelab.app.domain.Job;
+import com.homelab.app.repository.ChainStepRepository;
+import com.homelab.app.repository.JobRepository;
+import com.homelab.app.scheduler.PlanDePublication.ActionJob;
+import com.homelab.app.scheduler.PlanDePublication.EtapeVoulue;
+import com.homelab.app.scheduler.PlanDePublication.LienVoulu;
+import com.homelab.app.scheduler.PlanDePublication.ModeJob;
+import com.homelab.app.web.DesignDto.DependencyDesign;
+import com.homelab.app.web.DesignDto.DesignRequest;
+import com.homelab.app.web.DesignDto.JobDesign;
+import com.homelab.app.web.DesignDto.StepDesign;
+import com.homelab.app.web.DesignValidationException;
+import com.homelab.app.web.DesignValidationException.Problem;
+import com.homelab.app.web.JobController.JobRequest;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Validation complète d'une conception, sans aucune écriture : tous les problèmes sont collectés puis
+ * renvoyés ensemble ({@link DesignValidationException}, HTTP 400). Chaque problème désigne l'élément
+ * fautif : {@code ref} de l'étape, ou {@code "fromRef>toRef"} pour un lien ; {@code field} = champ
+ * concerné ({@code job.<champ>} pour un champ de job).
+ */
+@Component
+class ChainDesignValidator {
+
+    /** Longueur des colonnes {@code chain_step.name} et {@code job.name}. */
+    private static final int NOM_MAX = 128;
+
+    private final ChainStepRepository stepRepository;
+    private final JobRepository jobRepository;
+
+    ChainDesignValidator(ChainStepRepository stepRepository, JobRepository jobRepository) {
+        this.stepRepository = stepRepository;
+        this.jobRepository = jobRepository;
+    }
+
+    /**
+     * Vrai si la publication modifie réellement ce job existant en place : job désigné par id avec des
+     * champs qui diffèrent de l'existant, et pas en copie. Renvoyer un job tel quel ne le modifie pas.
+     */
+    boolean modifieReellementUnJob(JobDesign job) {
+        if (job == null || !job.modifieUnJobExistant()) {
+            return false;
+        }
+        return jobRepository.findById(job.id()).map(j -> job.fields().differeDe(j)).orElse(false);
+    }
+
+    PlanDePublication valider(Chain chain, DesignRequest req) {
+        List<Problem> problemes = new ArrayList<>();
+        List<EtapeVoulue> etapes = validerEtapes(chain, req.steps(), problemes);
+        List<LienVoulu> liens = validerLiens(etapes, req.dependencies(), problemes);
+        detecterCycles(etapes, liens, problemes);
+        if (!problemes.isEmpty()) {
+            throw new DesignValidationException(problemes);
+        }
+        return new PlanDePublication(etapes, liens);
+    }
+
+    // ---- Étapes ----
+
+    private List<EtapeVoulue> validerEtapes(Chain chain, List<StepDesign> steps, List<Problem> problemes) {
+        List<ChainStep> toutes = stepRepository.findByChainIdOrderByOrderHintAscNameAsc(chain.getId());
+        Map<Long, ChainStep> actives = toutes.stream().filter(s -> !s.isRetired())
+                .collect(Collectors.toMap(ChainStep::getId, Function.identity()));
+        Set<Long> retirees = toutes.stream().filter(ChainStep::isRetired).map(ChainStep::getId)
+                .collect(Collectors.toSet());
+        Set<String> refs = new HashSet<>();
+        Set<String> noms = new HashSet<>();
+        Set<Long> ids = new HashSet<>();
+        Map<Long, JobRequest> modifications = new HashMap<>();
+        List<EtapeVoulue> etapes = new ArrayList<>();
+
+        for (int i = 0; i < steps.size(); i++) {
+            StepDesign step = steps.get(i);
+            if (step == null) {
+                problemes.add(new Problem(null, "steps", "L'étape n° " + (i + 1) + " du corps est vide"));
+                continue;
+            }
+            String ref = step.ref();
+            if (vide(ref)) {
+                problemes.add(new Problem(null, "ref", "L'étape n° " + (i + 1) + " n'a pas de référence (ref)"));
+            } else if (!refs.add(ref)) {
+                problemes.add(new Problem(ref, "ref", "Référence « " + ref + " » en double dans le corps"));
+            }
+
+            String nom = step.name() == null ? null : step.name().trim();
+            if (vide(nom)) {
+                problemes.add(new Problem(ref, "name", "Le nom de l'étape est obligatoire"));
+            } else if (nom.length() > NOM_MAX) {
+                problemes.add(new Problem(ref, "name", "Le nom de l'étape dépasse " + NOM_MAX + " caractères"));
+            } else if (!noms.add(nom.toLowerCase(Locale.ROOT))) {
+                problemes.add(new Problem(ref, "name", "Nom d'étape « " + nom + " » en double dans la chaîne"));
+            }
+
+            ChainStep existante = null;
+            if (step.id() != null) {
+                existante = actives.get(step.id());
+                if (existante == null) {
+                    problemes.add(new Problem(ref, "id", retirees.contains(step.id())
+                            ? "L'étape " + step.id() + " est retirée : elle ne peut plus être modifiée"
+                            : "L'étape " + step.id() + " n'appartient pas à cette chaîne"));
+                } else if (!ids.add(step.id())) {
+                    problemes.add(new Problem(ref, "id", "L'étape " + step.id() + " est désignée deux fois"));
+                }
+            }
+
+            ActionJob job = validerJob(chain, ref, step.job(), modifications, problemes);
+            etapes.add(new EtapeVoulue(ref, existante, nom, i, job));
+        }
+        return etapes;
+    }
+
+    /** Décide ce que la publication fait du job de l'étape (voir {@link ModeJob}) ; nul si invalide. */
+    private ActionJob validerJob(Chain chain, String ref, JobDesign design, Map<Long, JobRequest> modifications,
+                                 List<Problem> problemes) {
+        if (design == null || (design.id() == null && design.fields() == null)) {
+            problemes.add(new Problem(ref, "job",
+                    "L'étape doit avoir un job (id d'un job existant ou champs d'un nouveau job)"));
+            return null;
+        }
+        JobRequest champs = design.fields();
+        boolean champsValides = champs == null || validerChamps(ref, champs, problemes);
+        Job existant = null;
+        if (design.id() != null) {
+            existant = jobRepository.findById(design.id()).orElse(null);
+            if (existant == null) {
+                problemes.add(new Problem(ref, "job.id", "Job introuvable : " + design.id()));
+                return null;
+            }
+        }
+        if (champs == null) {
+            return new ActionJob(ModeJob.UTILISER, existant, null);
+        }
+        if (!champsValides) {
+            return null;
+        }
+        if (existant == null) {
+            return new ActionJob(ModeJob.CREER, null, champs);
+        }
+        if (!champs.differeDe(existant)) {
+            // renvoyé tel quel : ce n'est pas une modification (ni confirmation ni copie nécessaire)
+            return new ActionJob(ModeJob.UTILISER, existant, null);
+        }
+        if (!existant.getApplication().getId().equals(chain.getApplication().getId())) {
+            problemes.add(new Problem(ref, "job.id", "Le job « " + existant.getName()
+                    + " » appartient à une autre application : il ne peut pas être modifié depuis cette chaîne"));
+            return null;
+        }
+        if (Boolean.TRUE.equals(design.duplicate())) {
+            // « dupliquer pour cette étape » : copie même si aucune autre chaîne n'utilise le job (il peut
+            // servir à d'autres étapes de cette chaîne, qui ne doivent pas changer)
+            return new ActionJob(ModeJob.DUPLIQUER, existant, champs);
+        }
+        long autresChaines = stepRepository.findChainIdsUsingJob(existant.getId()).stream()
+                .filter(id -> !id.equals(chain.getId())).count();
+        if (autresChaines > 0 && !Boolean.TRUE.equals(design.confirmShared())) {
+            problemes.add(new Problem(ref, "job.confirmShared", "Le job « " + existant.getName()
+                    + " » est utilisé par " + autresChaines + " autre(s) chaîne(s) : confirmer la modification"
+                    + " pour toutes (confirmShared) ou dupliquer le job pour cette étape (duplicate)"));
+            return null;
+        }
+        JobRequest deja = modifications.putIfAbsent(existant.getId(), champs);
+        if (deja != null && !deja.equals(champs)) {
+            problemes.add(new Problem(ref, "job", "Le job « " + existant.getName()
+                    + " » est modifié de deux façons différentes dans la même publication"));
+            return null;
+        }
+        return new ActionJob(ModeJob.MODIFIER, existant, champs);
+    }
+
+    /** Mêmes règles que {@code JobController.JobRequest} (annotations de validation), en problèmes lisibles. */
+    private boolean validerChamps(String ref, JobRequest f, List<Problem> problemes) {
+        int avant = problemes.size();
+        if (vide(f.name())) {
+            problemes.add(new Problem(ref, "job.name", "Le nom du job est obligatoire"));
+        } else if (f.name().length() > NOM_MAX) {
+            problemes.add(new Problem(ref, "job.name", "Le nom du job dépasse " + NOM_MAX + " caractères"));
+        }
+        if (f.type() == null) {
+            problemes.add(new Problem(ref, "job.type", "Le type du job est obligatoire (SHELL, HTTP ou K8S_JOB)"));
+        }
+        if (f.timeoutSeconds() != null && f.timeoutSeconds() < 1) {
+            problemes.add(new Problem(ref, "job.timeoutSeconds", "Le délai maximal doit être d'au moins 1 seconde"));
+        }
+        if (f.retryCount() != null && f.retryCount() < 0) {
+            problemes.add(new Problem(ref, "job.retryCount", "Le nombre de tentatives ne peut pas être négatif"));
+        }
+        if (f.retryDelaySeconds() != null && f.retryDelaySeconds() < 0) {
+            problemes.add(new Problem(ref, "job.retryDelaySeconds",
+                    "Le délai entre tentatives ne peut pas être négatif"));
+        }
+        return problemes.size() == avant;
+    }
+
+    // ---- Liens ----
+
+    private List<LienVoulu> validerLiens(List<EtapeVoulue> etapes, List<DependencyDesign> deps,
+                                         List<Problem> problemes) {
+        Set<String> refs = etapes.stream().map(EtapeVoulue::ref).filter(r -> !vide(r)).collect(Collectors.toSet());
+        Set<String> paires = new HashSet<>();
+        List<LienVoulu> liens = new ArrayList<>();
+        for (int i = 0; i < deps.size(); i++) {
+            DependencyDesign d = deps.get(i);
+            if (d == null) {
+                problemes.add(new Problem(null, "dependencies", "Le lien n° " + (i + 1) + " du corps est vide"));
+                continue;
+            }
+            String cle = cle(d.fromRef(), d.toRef());
+            boolean valide = true;
+            if (vide(d.fromRef()) || !refs.contains(d.fromRef())) {
+                problemes.add(new Problem(cle, "fromRef", "Lien « " + cle + " » : l'étape de départ « "
+                        + d.fromRef() + " » est inconnue"));
+                valide = false;
+            }
+            if (vide(d.toRef()) || !refs.contains(d.toRef())) {
+                problemes.add(new Problem(cle, "toRef", "Lien « " + cle + " » : l'étape d'arrivée « "
+                        + d.toRef() + " » est inconnue"));
+                valide = false;
+            }
+            if (valide && d.fromRef().equals(d.toRef())) {
+                problemes.add(new Problem(cle, null, "Une étape ne peut pas dépendre d'elle-même"));
+                valide = false;
+            }
+            if (valide && !paires.add(cle)) {
+                problemes.add(new Problem(cle, null, "Lien « " + cle + " » en double dans le corps"));
+                valide = false;
+            }
+            if (valide) {
+                liens.add(new LienVoulu(d.fromRef(), d.toRef(),
+                        d.condition() == null ? DependencyCondition.ON_SUCCESS : d.condition()));
+            }
+        }
+        return liens;
+    }
+
+    /**
+     * Parcours en profondeur du graphe voulu, dans l'ordre du corps : chaque lien qui revient sur une
+     * étape en cours de parcours ferme un cycle et est signalé (avec le chemin, en noms d'étapes).
+     */
+    private void detecterCycles(List<EtapeVoulue> etapes, List<LienVoulu> liens, List<Problem> problemes) {
+        Map<String, String> noms = new HashMap<>();
+        Map<String, List<LienVoulu>> sortants = new LinkedHashMap<>();
+        for (EtapeVoulue e : etapes) {
+            if (!vide(e.ref())) {
+                noms.putIfAbsent(e.ref(), vide(e.nom()) ? e.ref() : e.nom());
+                sortants.putIfAbsent(e.ref(), new ArrayList<>());
+            }
+        }
+        liens.forEach(l -> sortants.get(l.fromRef()).add(l));
+        Map<String, Integer> etat = new HashMap<>(); // absent = non visité, 1 = en cours, 2 = terminé
+        List<String> chemin = new ArrayList<>();
+        for (String ref : sortants.keySet()) {
+            if (!etat.containsKey(ref)) {
+                parcourir(ref, sortants, etat, chemin, noms, problemes);
+            }
+        }
+    }
+
+    private void parcourir(String ref, Map<String, List<LienVoulu>> sortants, Map<String, Integer> etat,
+                           List<String> chemin, Map<String, String> noms, List<Problem> problemes) {
+        etat.put(ref, 1);
+        chemin.add(ref);
+        for (LienVoulu l : sortants.get(ref)) {
+            Integer cible = etat.get(l.toRef());
+            if (cible == null) {
+                parcourir(l.toRef(), sortants, etat, chemin, noms, problemes);
+            } else if (cible == 1) {
+                String boucle = chemin.subList(chemin.indexOf(l.toRef()), chemin.size()).stream()
+                        .map(noms::get).collect(Collectors.joining(" → ")) + " → " + noms.get(l.toRef());
+                problemes.add(new Problem(cle(l.fromRef(), l.toRef()), null,
+                        "Ce lien fermerait un cycle : " + boucle));
+            }
+        }
+        chemin.remove(chemin.size() - 1);
+        etat.put(ref, 2);
+    }
+
+    private static String cle(String fromRef, String toRef) {
+        return fromRef + ">" + toRef;
+    }
+
+    private static boolean vide(String s) {
+        return s == null || s.isBlank();
+    }
+}
