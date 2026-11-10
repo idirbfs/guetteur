@@ -46,4 +46,18 @@ public class ChainVersionController {
     public VersionDto.Detail get(@PathVariable Long id, @PathVariable Long numero) {
         return versionService.lire(id, numero);
     }
+
+    /**
+     * Retour arrière : republie la version {@code numero} comme nouvelle version de la chaîne. Corps :
+     * {@code {version, comment?, sharedJobs?, secretValues?}} ({@code version} = version courante lue par l'appelant).
+     * 409 si elle est périmée ou si une production est en cours, 400 (liste {@code problems}) si l'état à
+     * rétablir est invalide ou incomplet (secret à redemander, job partagé à arbitrer…), 404 si la chaîne ou la
+     * version n'existe pas. Droit d'écriture sur l'application (vérifié par le service).
+     */
+    @PostMapping("/{id}/versions/{numero}/restore")
+    public VersionDto.RestoreResult restore(@PathVariable Long id, @PathVariable Long numero,
+                                            @RequestBody(required = false) VersionDto.RestoreRequest req,
+                                            @RequestHeader(value = "X-Operator", required = false) String who) {
+        return designService.restaurer(id, numero, req, OperatorIdentity.resolve(who));
+    }
 }

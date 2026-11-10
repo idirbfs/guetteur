@@ -21,6 +21,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -141,5 +142,30 @@ class ChainVersionAclTest extends AbstractVersionsTest {
         Chain chain = chaineVersionnee(app);
 
         mvc.perform(get(versions(chain))).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void leRetourArriereExigeLeDroitDEcritureSurLApplication() throws Exception {
+        Application app = application("VA-RESTORE");
+        Chain chain = chaineVersionnee(app);
+        Application autre = application("VA-RESTORE-AUTRE");
+        String url = versions(chain) + "/1/restore";
+        String corps = "{\"version\":2}";
+
+        for (RequestPostProcessor jeton : List.of(lecteur(app.getCode()), operateur(autre.getCode()),
+                lecteur(autre.getCode()))) {
+            mvc.perform(post(url).with(jeton).contentType("application/json").content(corps))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(post(url).contentType("application/json").content(corps)).andExpect(status().isUnauthorized());
+        assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(2);
+        assertThat(audits(chain, "RESTORE_CHAIN_VERSION")).isEmpty();
+
+        mvc.perform(post(url).with(operateur(app.getCode())).contentType("application/json").content(corps))
+                .andExpect(status().isOk());
+        assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(3);
+        assertThat(jobRepository.findByApplicationIdOrderByName(app.getId()).get(0).getTaskPayload())
+                .isEqualTo(PAYLOAD1);
+        assertThat(audits(chain, "RESTORE_CHAIN_VERSION")).hasSize(1);
     }
 }
