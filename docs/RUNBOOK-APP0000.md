@@ -40,14 +40,14 @@ du chart `monitoring-kube-prometheus` (pattern : `receivers → routes(match: ap
 
 Header optionnel `X-Operator: <nom>` pour la traçabilité (audit).
 
-## Connexions (SQL_SCRIPT, SSH) et secrets
+## Connexions (SQL_SCRIPT, SSH, EMAIL) et secrets
 
 Une **connexion** (`/api/v1/connexions`) décrit une base JDBC ou une machine SSH d'une application. Elle ne
 contient **jamais** de mot de passe : seulement `secretRef`, la référence de l'endroit où le lire. Les jobs la
 désignent par son nom dans leur `taskPayload` : `{"connexion":"prod-db","sql":"…"}` (SQL_SCRIPT) ou
-`{"connexion":"srv-batch","command":"…"}` (SSH).
+`{"connexion":"srv-batch","command":"…"}` (SSH) ou `{"connexion":"smtp","to":["…"],"subject":"…"}` (EMAIL).
 
-Drapeaux (désactivés par défaut) : `scheduler.sql.enabled=true`, `scheduler.ssh.enabled=true`. Désactivé, un
+Drapeaux (désactivés par défaut) : `scheduler.sql.enabled=true`, `scheduler.ssh.enabled=true`, `scheduler.email.enabled=true`. Désactivé, un
 run du type échoue avec « Aucun exécuteur disponible pour le type … ».
 
 Fournisseur de secrets : `scheduler.secrets.provider`.
@@ -79,3 +79,31 @@ obligatoire (`ssh-keygen -lf <(ssh-keyscan -t ed25519 hôte)`) ; en mode `KEY`, 
 
 Limites connues : l'abort d'un job SSH coupe la liaison mais ne tue pas une commande déjà démarrée sur la machine distante ; pas de PL/SQL ni de procédures à délimiteur `/` ; une transaction par script (les DDL
 MySQL/Oracle valident implicitement) ; pas de tunnel ni de rebond SSH.
+
+### Courrier (job EMAIL, connexion SMTP)
+
+Connexion de type `SMTP` : `host` (+ `port`, défaut 465 en `ssl`, 587 en `starttls`, sinon 25), `username` et `secretRef`
+(mot de passe ; les deux ou aucun), options `{"starttls":true,"ssl":false,"from":"ordonnanceur@homelab.local"}`. Seules
+ces trois clés sont admises. Un compte exige `ssl` ou `starttls` (jamais de mot de passe en clair) ; le certificat et le nom
+d'hôte sont toujours validés. Pour un serveur à certificat d'autorité interne (mkcert…), monter le PEM de l'autorité et
+poser `scheduler.email.ca-file=/chemin/ca.pem` : il s'ajoute aux autorités du JVM, il ne désactive aucune validation.
+`POST /api/v1/connexions/{id}/test` se connecte, négocie le TLS et s'authentifie sans envoyer de courrier.
+
+Payload du job : `{"connexion":"smtp","to":["a@x.fr"],"cc":[],"bcc":[],"subject":"Rapport {{DATE_PRODUCTION}}","body":"…","html":false}`
+(`connexion`, `to` et `subject` obligatoires ; 50 destinataires, sujet 255 et corps 100 000 caractères au plus ; pas de
+pièce jointe ; l'expéditeur vient de la connexion). `{{NOM}}` est rendu dans les adresses, le sujet et le corps ; en
+`html:true` les valeurs sont échappées dans le corps.
+
+À savoir :
+- **Refus, pas masquage** : un courrier qui contient la valeur d'un secret (variable secrète, mot de passe de la
+  connexion) n'est pas envoyé, le run échoue sans citer la valeur. Une variable ou une adresse contenant un saut de ligne
+  est refusée.
+- **Au moins une fois** : un envoi dont l'issue est incertaine (délai ou coupure entre le corps et la réponse du serveur)
+  est un échec, donc rejoué par les retries du job : le destinataire peut recevoir le courrier deux fois. Mettre
+  `retryCount` à 0 pour un courrier qui ne doit pas être doublé. Après un redémarrage, un run EMAIL perdu devient
+  `DONE_KO` (réconciliation) et n'est pas rejoué : le courrier a pu partir.
+- Un destinataire refusé par le serveur (`RCPT`) fait échouer l'envoi entier, personne ne reçoit le courrier.
+- Succès = message accepté par le serveur (la sortie du run donne sa réponse, ex. l'identifiant de file) ; la remise
+  finale au destinataire n'est pas suivie.
+- L'abort ferme la connexion ; un courrier dont le corps est déjà parti peut être livré malgré tout. En TLS implicite
+  (`ssl`), l'abort pendant la phase de connexion TCP n'agit qu'à la fin de celle-ci (bornée par le délai du job).

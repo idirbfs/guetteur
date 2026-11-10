@@ -72,7 +72,10 @@ adresse 254 caractères.
 - `sendpartial=false` : si un destinataire est refusé au `RCPT`, rien n'est envoyé (pas de courrier à une partie).
 - Délai global : le délai du job borne l'ensemble (connexion, TLS, authentification, envoi) ; à l'échéance, comme à
   l'`abort`, les sockets du run sont fermés (fabrique de sockets qui les suit), ce qui libère le thread. Un `abort`
-  posé avant l'envoi l'empêche.
+  posé avant l'envoi l'empêche. Limite : en TLS implicite, JavaMail crée le socket TCP avant de le confier à la
+  fabrique TLS ; l'abort pendant la phase de connexion TCP n'agit donc qu'à son terme (bornée par le délai de connexion).
+- Message d'échec : texte de l'exception et de ses causes (JavaMail met la vraie cause, refus `550` ou erreur de
+  certificat, dans une exception chaînée), masqué par `ExecutorSupport` ; « Délai dépassé » ou « Run annulé » en priorité.
 - Succès = message **accepté** par le serveur (réponse 250 du `DATA`) : `succeed(run, 0, "smtp", résumé)`. Le résumé
   indique le serveur, les nombres de destinataires, le sujet et la réponse du serveur (identifiant de file) ; jamais
   le corps ni les adresses. Une erreur à la fermeture (`QUIT`) après acceptation n'est pas un échec.
@@ -100,7 +103,9 @@ supprime ni ne se renomme (409).
 
 ## 4. Tests
 
-Serveur SMTP embarqué GreenMail (dépendance `test`). Succès (destinataires to/cc/bcc, sujet, corps reçus), variable
+Serveur SMTP embarqué GreenMail 2.1.15 (dépendance `test`, compatible JDK 27 et Jakarta Mail 2.1) et `MiniSmtp`
+(serveur programmable des tests, pour `RCPT` refusé, absence de réponse après le corps, coupure au `QUIT`, bannière
+lente). Certificat de test généré par `keytool` (`TlsDeTest`), accepté via `scheduler.email.ca-file`. Succès (destinataires to/cc/bcc, sujet, corps reçus), variable
 rendue, variable inconnue, CR/LF refusé (sujet et adresse, y compris via une variable), adresse invalide, plafonds,
 secret hors application, mot de passe erroné (sans fuite), variable secrète refusée, mot de passe de la connexion
 refusé dans le corps, TLS implicite avec autorité privée (succès) et sans elle (refus, validation active), STARTTLS exigé
@@ -123,5 +128,7 @@ validation des options dans l'API (400), double mapping, garde de suppression.
 - **`bcc` accepté** (hors liste d'origine) ; il compte dans le plafond de destinataires et n'apparaît jamais dans la
   sortie du run (seulement un nombre).
 - **Clés d'options inconnues refusées** pour SMTP (JDBC et SSH restent tolérants : comportement existant inchangé).
+- **Limite des tests TLS** : GreenMail ne propose pas STARTTLS ; le succès de STARTTLS n'est donc pas testé de bout en bout
+  (seul « STARTTLS exigé mais non proposé : refus » l'est). Le TLS implicite l'est, avec le même chemin de fabrique de sockets.
 - **Sockets suivis** (fabrique `SocketFactory` + `SSLSocketFactory`) plutôt que `Transport.close()` : celui-ci est
   `synchronized` comme `sendMessage` et ne libère donc pas un envoi bloqué.
