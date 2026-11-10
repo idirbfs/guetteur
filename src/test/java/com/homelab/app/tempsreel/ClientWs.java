@@ -25,6 +25,8 @@ public final class ClientWs implements WebSocket.Listener {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public final BlockingQueue<String> recus = new LinkedBlockingQueue<>();
+    /** Nombre de Ping WebSocket reçus du serveur (le JDK répond Pong seul). */
+    public final java.util.concurrent.atomic.AtomicInteger pings = new java.util.concurrent.atomic.AtomicInteger();
     private final StringBuilder tampon = new StringBuilder();
     private final CountDownLatch ferme = new CountDownLatch(1);
     private volatile int codeFermeture = -1;
@@ -68,6 +70,13 @@ public final class ClientWs implements WebSocket.Listener {
             recus.add(tampon.toString());
             tampon.setLength(0);
         }
+        webSocket.request(1);
+        return null;
+    }
+
+    @Override
+    public CompletionStage<?> onPing(WebSocket webSocket, java.nio.ByteBuffer message) {
+        pings.incrementAndGet();
         webSocket.request(1);
         return null;
     }

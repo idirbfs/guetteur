@@ -79,7 +79,7 @@ transaction qui change l'état ──commit──► afterCommit (jamais avant, 
              1. complète l'événement (chaîne, production, code d'application) par lecture SQL,
              2. diffusion locale : trame JSON construite une fois, déposée dans la file de chaque session concernée,
              3. outbox : insertion groupée (une transaction par lot) pour les autres répliques.
-        └► par session : file bornée (256) + envoi par thread virtuel ; file pleine ou envoi trop long = déconnexion.
+        └► par session : file bornée (1024) + envoi par thread virtuel ; file pleine ou envoi trop long = déconnexion.
 ```
 L'appelant (transition d'état) ne fait donc que `offer` dans une file mémoire. Aucune écriture SQL, aucun envoi réseau
 sur son chemin. Hors transaction (aucune synchronisation active), l'événement part tout de suite.
@@ -93,7 +93,8 @@ created_at)`, sans clé étrangère (un événement survit à la chaîne supprim
 - Le lecteur planifié (`scheduler.realtime.outbox-poll-ms`, 500 ms) lit `id > filigrane − recouvrement`,
   **ignore les lignes de sa propre origine** (déjà diffusées) et diffuse les autres. Le recouvrement (128 ids) et un
   ensemble « déjà vus » rattrapent une ligne dont l'identifiant a été attribué avant celui d'une ligne plus récente
-  mais commité après (deux répliques qui insèrent en même temps) ; une ligne n'est jamais livrée deux fois.
+  mais commité après (deux répliques qui insèrent en même temps) ; une ligne n'est jamais livrée deux fois. Les horodatages sont tronqués
+  à la milliseconde (identiques sur les deux répliques).
 - Au premier client connecté sur une réplique, le filigrane est posé sur le plus grand id présent (pas de rejeu de
   l'ancien). Sans client local, le lecteur ne lit rien.
 - Purge : toute réplique supprime chaque minute les lignes plus vieilles que `outbox-retention-ms` (5 min).
@@ -108,9 +109,11 @@ created_at)`, sans clé étrangère (un événement survit à la chaîne supprim
   tout), échéance du jeton, file d'envoi bornée. L'envoi est sérialisé par session (un seul envoi à la fois,
   ordre conservé) et exécuté sur un thread virtuel : un client qui n'avale plus ses trames ne bloque jamais le
   thread de diffusion. Délai d'envoi borné (`send-timeout-ms`, 5 s, propriété Tomcat `BLOCKING_SEND_TIMEOUT`).
-- File pleine ou envoi en échec : la session est fermée (`1008`/`1011` selon le cas, motif sans donnée), retirée du
-  registre, comptée dans `scheduler_realtime_events_lost_total`. Les autres sessions et le moteur ne sont pas touchés.
-- Chaque `subscribe` **remplace** l'abonnement précédent. Jusqu'à 1000 identifiants ; au-delà, le message est ignoré.
+- File pleine : la session est fermée (code `4500`, constante Spring `SESSION_NOT_RELIABLE`, motif « client trop lent »), retirée du registre, comptée
+  (`raison="client_lent"`). Envoi en échec ou délai dépassé : session retirée, comptée (`raison="envoi"`). Une rafale
+  plus grande que la file (1024 trames déposées plus vite que le client ne les avale) déconnecte donc aussi un client
+  sain ; il se reconnecte et relit tout (`HELLO`). Les autres sessions et le moteur ne sont pas touchés.
+- Chaque `subscribe` **remplace** l'abonnement précédent (l'ACL reste appliquée à chaque livraison). Jusqu'à 1000 identifiants ; au-delà, le message est ignoré.
   Un message illisible, une action inconnue ou un champ invalide sont **ignorés** (pas de fermeture : un client plus
   récent peut parler un dialecte plus riche). Taille d'un message client limitée à 16 Kio.
 - Nombre de sessions borné (`max-sessions`, 500) : au-delà, la poignée de main est refusée en 503.
@@ -131,7 +134,9 @@ created_at)`, sans clé étrangère (un événement survit à la chaîne supprim
 - Expiration : la session est fermée (`1008`, « jeton expiré ») à l'échéance du jeton (balayage chaque seconde) ;
   le client se reconnecte avec un jeton renouvelé.
 - Journaux : jamais d'URL, de jeton, de nom d'utilisateur ni d'événement ; seulement l'identifiant de session et des
-  compteurs. À documenter côté exploitation : ne pas journaliser la requête complète dans Nginx
+  compteurs. Un test capture les journaux en DEBUG et vérifie l'absence du jeton. En TRACE, Spring journalise les
+  en-têtes de toute requête (dont `Authorization`, REST compris) : ne pas activer TRACE sur `org.springframework.web`
+  ni DEBUG/TRACE sur `org.apache.coyote` (ligne de requête brute, avec l'URL). À documenter côté exploitation : ne pas journaliser la requête complète dans Nginx
   (`$request_uri` contient le jeton ; utiliser `$uri`).
 - Origine : `scheduler.realtime.allowed-origins` (défaut `*`). Avec la sécurité activée, le jeton dans l'URL protège
   déjà contre le détournement inter-sites ; avec la sécurité désactivée l'API est ouverte de toute façon, et un
@@ -140,7 +145,8 @@ created_at)`, sans clé étrangère (un événement survit à la chaîne supprim
 ### 5.5 Heartbeat et reverse proxy
 
 Le serveur envoie une trame **Ping** WebSocket (niveau protocole, invisible du JavaScript, les navigateurs répondent
-Pong seuls) toutes les 25 s (`heartbeat-ms`) et ferme la session inactive depuis 3 intervalles. Aucune trame texte
+Pong seuls) toutes les 25 s (`heartbeat-ms`) et ferme (code `4500`, « client muet ») la session sans aucun signe de vie
+(message ni Pong) depuis 3 intervalles. Aucune trame texte
 supplémentaire : le contrat n'en définit pas. Nginx doit transmettre `Upgrade`/`Connection` et avoir un
 `proxy_read_timeout` supérieur à 25 s (par défaut 60 s : correct, mais le runbook recommande 3600 s) : voir le runbook.
 
@@ -149,8 +155,9 @@ supplémentaire : le contrat n'en définit pas. Nginx doit transmettre `Upgrade`
 `scheduler_realtime_clients_connected` (jauge), `scheduler_realtime_events_emitted_total` (événements acceptés par le
 publicateur), `scheduler_realtime_frames_sent_total` (trames déposées chez les clients), et
 `scheduler_realtime_events_lost_total{raison}` avec `raison` = `file` (file du publicateur pleine),
-`resolution` (chaîne introuvable ou base indisponible), `client_lent` (file de session pleine ou envoi trop long),
-`outbox` (écriture ou lecture de l'outbox en échec).
+`resolution` (chaîne, production ou run introuvable, ou base indisponible), `client_lent` (file de session pleine :
+client trop lent, déconnecté), `envoi` (envoi en échec ou délai dépassé : client parti ou bloqué, session retirée),
+`outbox` (écriture, lecture ou purge de l'outbox en échec).
 
 ## 6. Décisions prises sans arbitrage du demandeur
 

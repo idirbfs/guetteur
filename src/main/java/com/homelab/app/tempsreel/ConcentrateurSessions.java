@@ -5,8 +5,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.PingMessage;
 import org.springframework.web.socket.TextMessage;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -70,6 +72,13 @@ public class ConcentrateurSessions {
         log.debug("Session temps réel {} retirée ({})", session.id(), raison);
     }
 
+    /** Diffusion locale d'un événement complet : la trame JSON n'est construite que s'il y a des clients. */
+    void diffuser(EvenementTempsReel evenement) {
+        if (!sessions.isEmpty()) {
+            diffuser(evenement, new TextMessage(evenement.versJson()));
+        }
+    }
+
     /** Dépose la trame chez chaque session abonnée et autorisée ; une file pleine déconnecte ce client seul. */
     void diffuser(EvenementTempsReel evenement, TextMessage trame) {
         for (SessionTempsReel session : sessions.values()) {
@@ -89,6 +98,36 @@ public class ConcentrateurSessions {
         retirer(session);
         session.fermer(CloseStatus.SESSION_NOT_RELIABLE.withReason("client trop lent"));
         log.warn("Client temps réel {} déconnecté : file d'envoi pleine", session.id());
+    }
+
+    /**
+     * Ping WebSocket (niveau protocole : le navigateur répond Pong seul) à chaque session, par la même file que
+     * les événements ; une file pleine déconnecte ce client. Garde aussi les connexions ouvertes à travers Nginx.
+     */
+    void battement() {
+        for (SessionTempsReel session : sessions.values()) {
+            if (!session.offrir(new PingMessage())) {
+                deconnecterClientLent(session);
+            }
+        }
+    }
+
+    /**
+     * Ferme les sessions dont le jeton est arrivé à échéance (le client se reconnecte avec un jeton renouvelé) et
+     * celles qui n'ont plus donné signe de vie (ni message ni Pong) depuis {@code delaiMuetNanos}.
+     */
+    void balayer(Instant maintenant, long delaiMuetNanos) {
+        for (SessionTempsReel session : sessions.values()) {
+            if (session.estExpiree(maintenant)) {
+                retirer(session);
+                session.fermer(CloseStatus.POLICY_VIOLATION.withReason("jeton expiré"));
+                log.debug("Client temps réel {} fermé : jeton expiré", session.id());
+            } else if (session.estMuette(delaiMuetNanos)) {
+                retirer(session);
+                session.fermer(CloseStatus.SESSION_NOT_RELIABLE.withReason("client muet"));
+                log.debug("Client temps réel {} fermé : aucun signe de vie", session.id());
+            }
+        }
     }
 
     @PreDestroy

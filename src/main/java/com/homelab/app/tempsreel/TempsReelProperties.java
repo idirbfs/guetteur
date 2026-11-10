@@ -18,7 +18,7 @@ public class TempsReelProperties {
     private int maxSessions = 500;
 
     /** Trames en attente par session ; file pleine = client trop lent, déconnecté. */
-    private int sessionQueueSize = 256;
+    private int sessionQueueSize = 1024;
 
     /** Délai maximal d'un envoi vers un client (ms) ; au-delà la session est fermée. */
     private long sendTimeoutMs = 5000;

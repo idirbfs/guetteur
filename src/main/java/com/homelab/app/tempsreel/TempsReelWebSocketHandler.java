@@ -45,13 +45,15 @@ public class TempsReelWebSocketHandler extends TextWebSocketHandler {
     private final AppAuth auth;
     private final TempsReelProperties proprietes;
     private final ClockService clock;
+    private final RelaisOutbox outbox;
 
     public TempsReelWebSocketHandler(ConcentrateurSessions concentrateur, AppAuth auth,
-                                     TempsReelProperties proprietes, ClockService clock) {
+                                     TempsReelProperties proprietes, ClockService clock, RelaisOutbox outbox) {
         this.concentrateur = concentrateur;
         this.auth = auth;
         this.proprietes = proprietes;
         this.clock = clock;
+        this.outbox = outbox;
     }
 
     @Override
@@ -69,6 +71,7 @@ public class TempsReelWebSocketHandler extends TextWebSocketHandler {
                 concentrateur.executeurEnvoi(), concentrateur::echecSession);
         // HELLO d'abord : la file est ordonnée, aucun événement ne peut le précéder
         session.offrir(new TextMessage("{\"type\":\"HELLO\",\"serverTime\":\"" + clock.now() + "\"}"));
+        outbox.initialiser(); // le premier client de cette réplique ne reçoit que ce qui suit sa connexion
         concentrateur.enregistrer(session);
         log.debug("Client temps réel {} connecté ({} au total)", ws.getId(), concentrateur.nombre());
     }

@@ -189,6 +189,36 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
         }
     }
 
+    @Test
+    void leServeurEnvoieDesPingsEtLaSessionTientGraceAuxPong() throws Exception {
+        ClientWs client = ClientWs.connecter(urlAvec(jeton("alice", List.of("admin"), null, 3600)));
+        try {
+            client.suivante(5000); // HELLO
+            long fin = System.currentTimeMillis() + 10_000;
+            while (client.pings.get() < 4 && System.currentTimeMillis() < fin) {
+                Thread.sleep(50);
+            }
+            assertThat(client.pings.get()).as("Ping du serveur toutes les 400 ms").isGreaterThanOrEqualTo(4);
+            // plus de 3 intervalles écoulés sans message du client : seul le Pong automatique le garde en vie
+            client.envoyer("{\"action\":\"ping\"}");
+            assertThat(client.suivante(5000).get("type").asText()).isEqualTo("PONG");
+            assertThat(client.attendreFermeture(0)).isFalse();
+        } finally {
+            client.fermer();
+        }
+    }
+
+    @Test
+    void laSessionSeFermeALEcheanceDuJeton() throws Exception {
+        ClientWs client = ClientWs.connecter(urlAvec(jeton("alice", List.of("admin"), null, 2)));
+        client.suivante(5000); // HELLO
+        long debut = System.currentTimeMillis();
+        assertThat(client.attendreFermeture(10_000)).as("fermée par le serveur").isTrue();
+        assertThat(System.currentTimeMillis() - debut).as("pas avant l'échéance").isGreaterThanOrEqualTo(1000);
+        assertThat(client.codeFermeture()).isEqualTo(1008);
+        assertThat(client.motifFermeture()).isEqualTo("jeton expiré");
+    }
+
     private static List<Long> ids(List<JsonNode> trames) {
         return trames.stream().map(t -> t.get("chainId").asLong()).toList();
     }

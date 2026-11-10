@@ -8,8 +8,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.web.socket.TextMessage;
 
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -40,17 +40,20 @@ public class PublicateurTempsReel {
     private final TempsReelMetrics metrics;
     private final ConcentrateurSessions concentrateur;
     private final ResolveurContexte contexte;
+    private final RelaisOutbox outbox;
     private final BlockingQueue<EvenementTempsReel> file;
     private volatile boolean arret;
     private Thread dispatch;
 
     public PublicateurTempsReel(TempsReelProperties proprietes, ClockService clock, TempsReelMetrics metrics,
-                                ConcentrateurSessions concentrateur, ResolveurContexte contexte) {
+                                ConcentrateurSessions concentrateur, ResolveurContexte contexte,
+                                RelaisOutbox outbox) {
         this.proprietes = proprietes;
         this.clock = clock;
         this.metrics = metrics;
         this.concentrateur = concentrateur;
         this.contexte = contexte;
+        this.outbox = outbox;
         this.file = new ArrayBlockingQueue<>(proprietes.getPublishQueueSize());
     }
 
@@ -97,7 +100,7 @@ public class PublicateurTempsReel {
 
     private void deposer(EvenementTempsReel evenement) {
         try {
-            if (file.offer(evenement.avecTs(clock.now()))) {
+            if (file.offer(evenement.avecTs(clock.now().truncatedTo(ChronoUnit.MILLIS)))) {
                 metrics.evenementEmis();
             } else {
                 metrics.perte(TempsReelMetrics.FILE);
@@ -139,19 +142,14 @@ public class PublicateurTempsReel {
                 log.warn("Événement temps réel non complété ({})", e.getClass().getSimpleName());
             }
         }
+        // d'abord les clients de cette réplique (latence minimale), ensuite les autres répliques par l'outbox
         for (EvenementTempsReel complet : complets) {
-            diffuserLocalement(complet);
-        }
-    }
-
-    /** Dépose la trame chez les sessions de cette réplique (aucun appel réseau sur ce thread). */
-    void diffuserLocalement(EvenementTempsReel complet) {
-        try {
-            if (concentrateur.nombre() > 0) {
-                concentrateur.diffuser(complet, new TextMessage(complet.versJson()));
+            try {
+                concentrateur.diffuser(complet); // dépose dans des files : aucun appel réseau sur ce thread
+            } catch (RuntimeException e) {
+                log.warn("Diffusion locale en échec ({})", e.getClass().getSimpleName());
             }
-        } catch (RuntimeException e) {
-            log.warn("Diffusion locale en échec ({})", e.getClass().getSimpleName());
         }
+        outbox.ecrire(complets);
     }
 }

@@ -36,18 +36,20 @@ public class TempsReelWebSocketConfig implements WebSocketConfigurer {
     private final AppAuth auth;
     private final TempsReelProperties proprietes;
     private final ClockService clock;
+    private final RelaisOutbox outbox;
 
     public TempsReelWebSocketConfig(ConcentrateurSessions concentrateur, AppAuth auth,
-                                    TempsReelProperties proprietes, ClockService clock) {
+                                    TempsReelProperties proprietes, ClockService clock, RelaisOutbox outbox) {
         this.concentrateur = concentrateur;
         this.auth = auth;
         this.proprietes = proprietes;
         this.clock = clock;
+        this.outbox = outbox;
     }
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(new TempsReelWebSocketHandler(concentrateur, auth, proprietes, clock), CHEMINS)
+        registry.addHandler(new TempsReelWebSocketHandler(concentrateur, auth, proprietes, clock, outbox), CHEMINS)
                 .addInterceptors(interception())
                 .setAllowedOriginPatterns(proprietes.getAllowedOrigins().toArray(new String[0]));
     }
