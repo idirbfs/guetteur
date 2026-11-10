@@ -98,6 +98,16 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     int updateDetails(@Param("id") Long id, @Param("details") String details);
 
     /**
+     * Renseigne la référence de sortie d'un run encore RUNNING (requête ciblée, sans écraser les autres
+     * colonnes) : 1 si écrite, 0 si le run a changé d'état entre-temps (abort, reprise, autre instance).
+     * À utiliser après le CAS PENDING -> RUNNING à la place d'un {@code save} de l'entité lue avant.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.outputRef = :outputRef" +
+           " where r.id = :id and r.status = com.homelab.app.domain.RunStatus.RUNNING")
+    int updateOutputRefIfRunning(@Param("id") Long id, @Param("outputRef") String outputRef);
+
+    /**
      * Forçage OK d'un run : les runs SKIPPED de la production repartent en WAITING (compteurs remis à zéro,
      * alerte de dépassement réarmée).
      */

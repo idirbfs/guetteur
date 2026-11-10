@@ -8,7 +8,6 @@ import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
-import com.homelab.app.repository.RunRepository;
 import com.homelab.app.scheduler.run.RunStateService;
 import com.homelab.app.scheduler.run.UnknownVariableException;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
@@ -17,6 +16,7 @@ import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -43,14 +43,28 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
 
     private final KubernetesClient client;
     private final String namespace;
-    private final RunRepository runRepository;
 
-    public K8sJobExecutor(RunStateService runState, SchedulerProperties properties, RunRepository runRepository,
-                          VariableService variableService) {
+    @Autowired
+    public K8sJobExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService) {
+        this(runState, properties, variableService, new KubernetesClientBuilder().build());
+    }
+
+    /** Client Kubernetes fourni (tests : les points d'accès au cluster sont aussi surchargeables). */
+    protected K8sJobExecutor(RunStateService runState, SchedulerProperties properties,
+                             VariableService variableService, KubernetesClient client) {
         super(runState, variableService);
-        this.client = new KubernetesClientBuilder().build();
+        this.client = client;
         this.namespace = properties.getK8s().getNamespace();
-        this.runRepository = runRepository;
+    }
+
+    /** Création du Job dans le cluster (point d'accès isolé pour les tests). */
+    protected void creerJob(Job job) {
+        client.batch().jobs().inNamespace(namespace).resource(job).create();
+    }
+
+    /** Suppression du Job du cluster ; vrai si quelque chose a été supprimé (point d'accès isolé pour les tests). */
+    protected boolean supprimerJob(String jobName) {
+        return client.batch().jobs().inNamespace(namespace).withName(jobName).delete().size() > 0;
     }
 
     @Override
@@ -125,24 +139,51 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
                     .endSpec()
                     .build();
 
-            client.batch().jobs().inNamespace(namespace).resource(job).create();
+            creerJob(job);
             // la référence DOIT être persistée : le poll la relit depuis la base à chaque tick
-            run.setOutputRef("k8s-job:" + namespace + "/" + jobName);
-            runRepository.save(run);
+            if (!enregistrerReference(run, jobName)) {
+                // le run n'est plus RUNNING (abort opérateur, autre instance...) : personne ne suivra ce Job
+                supprimerJobOrphelin(run, jobName);
+            }
         } catch (Exception e) {
             String msg = e.getMessage() == null ? "" : e.getMessage();
             if (msg.contains("already exists")) {
                 // 409 : un dispatch antérieur (restart du pod) a déjà créé ce job
                 // => on l'adopte au lieu d'échouer
                 LOG.warn("Job {} déjà présent (dispatch antérieur), adoption", jobName);
-                run.setOutputRef("k8s-job:" + namespace + "/" + jobName);
-                runRepository.save(run);
+                if (!enregistrerReference(run, jobName)) {
+                    supprimerJobOrphelin(run, jobName); // run plus RUNNING : le Job adopté ne sera pas suivi
+                }
                 return;
             }
             fail(run, 500, "Création du job k8s impossible : " + msg);
             return;
         }
         // pas de fail ici : le job est créé ; le poll s'occupe de son état
+    }
+
+    /**
+     * Écrit la référence du Job par un UPDATE ciblé (CAS sur RUNNING). Le {@code run} reçu
+     * a été lu AVANT le CAS PENDING -> RUNNING : l'enregistrer en entier (save) réécrirait son statut
+     * périmé (retour à PENDING) et écraserait toute transition survenue depuis (abort, autre instance).
+     *
+     * @return faux si le run n'est plus RUNNING (rien n'a été écrit)
+     */
+    private boolean enregistrerReference(Run run, String jobName) {
+        boolean ecrite = referencerSiRunning(run, "k8s-job:" + namespace + "/" + jobName);
+        if (!ecrite) {
+            LOG.warn("Run {} n'est plus RUNNING : référence du job k8s {} non enregistrée", run.getId(), jobName);
+        }
+        return ecrite;
+    }
+
+    private void supprimerJobOrphelin(Run run, String jobName) {
+        try {
+            supprimerJob(jobName);
+            LOG.warn("Job k8s {} supprimé : le run {} n'est plus RUNNING", jobName, run.getId());
+        } catch (Exception e) {
+            LOG.warn("Suppression impossible du job k8s orphelin {}", jobName, e);
+        }
     }
 
     @Override
@@ -184,7 +225,7 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
         }
         String jobName = ref.substring("k8s-job:".length()).split("/", 2)[1];
         try {
-            boolean deleted = client.batch().jobs().inNamespace(namespace).withName(jobName).delete().size() > 0;
+            boolean deleted = supprimerJob(jobName);
             if (deleted) {
                 LOG.info("Abort réel du job k8s {} du run {}", jobName, run.getId());
             }

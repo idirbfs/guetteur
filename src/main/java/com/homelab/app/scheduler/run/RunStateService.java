@@ -68,6 +68,17 @@ public class RunStateService {
         return false;
     }
 
+    /**
+     * Référence de sortie d'un run encore RUNNING (ex. Job k8s créé), par un UPDATE ciblé conditionné au
+     * statut : aucune autre colonne n'est touchée, et une transition survenue depuis le CAS PENDING ->
+     * RUNNING (abort, autre instance) n'est pas écrasée. Renvoie faux si le run n'est plus RUNNING.
+     * REQUIRES_NEW comme les autres écritures du moteur (appelable depuis un rappel afterCommit).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean referencerSiRunning(Long runId, String outputRef) {
+        return runRepository.updateOutputRefIfRunning(runId, truncate(outputRef, 32768)) == 1;
+    }
+
     /** * -> DONE_OK / DONE_KO (CAS avec l'état lu avant l'appel). */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markTerminal(Run run, RunStatus finalStatus, Integer exitCode, String outputRef, String details) {

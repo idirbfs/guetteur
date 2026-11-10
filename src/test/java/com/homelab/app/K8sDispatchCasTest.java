@@ -1,0 +1,195 @@
+package com.homelab.app;
+
+import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.Job;
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.Production;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.Run;
+import com.homelab.app.domain.RunStatus;
+import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.repository.ChainRepository;
+import com.homelab.app.repository.JobRepository;
+import com.homelab.app.repository.ProductionRepository;
+import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.scheduler.VariableService;
+import com.homelab.app.scheduler.run.RunStateService;
+import com.homelab.app.scheduler.run.executors.K8sJobExecutor;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Le dispatch K8S_JOB ne doit écrire dans le run que par des UPDATE ciblés : l'entité lue AVANT le CAS
+ * PENDING -> RUNNING est périmée (statut PENDING, tentative 0, pas de date de début), et un
+ * {@code save} d'entité complète réécrirait ces valeurs — il ramènerait le run de RUNNING à PENDING,
+ * ou écraserait une transition faite entre-temps (abort opérateur, autre instance).
+ * Le cluster Kubernetes est remplacé par une sous-classe factice (pas de Mockito sous ce JDK).
+ */
+@SpringBootTest
+class K8sDispatchCasTest {
+
+    private static final AtomicInteger SEQUENCE = new AtomicInteger();
+
+    @Autowired RunRepository runRepository;
+    @Autowired RunStateService runState;
+    @Autowired JobRepository jobRepository;
+    @Autowired ApplicationRepository applicationRepository;
+    @Autowired ChainRepository chainRepository;
+    @Autowired ProductionRepository productionRepository;
+    @Autowired SchedulerProperties properties;
+    @Autowired VariableService variableService;
+
+    /** Exécuteur K8S dont le « cluster » est factice : mémorise les créations et suppressions de Job. */
+    private class K8sFactice extends K8sJobExecutor {
+        final List<String> crees = new ArrayList<>();
+        final List<String> supprimes = new ArrayList<>();
+        /** Exécuté PENDANT la création du Job, donc après le CAS PENDING -> RUNNING. */
+        Runnable pendantLaCreation = () -> { };
+        RuntimeException echecDeCreation;
+
+        K8sFactice() {
+            super(runState, properties, variableService, null);
+        }
+
+        @Override
+        protected void creerJob(io.fabric8.kubernetes.api.model.batch.v1.Job job) {
+            crees.add(job.getMetadata().getName());
+            pendantLaCreation.run();
+            if (echecDeCreation != null) {
+                throw echecDeCreation;
+            }
+        }
+
+        @Override
+        protected boolean supprimerJob(String jobName) {
+            supprimes.add(jobName);
+            return true;
+        }
+    }
+
+    @Test
+    void leRunResteRunningApresLeDispatchAvecSaReference() {
+        K8sFactice executeur = new K8sFactice();
+        Run lu = runPending();
+
+        executeur.dispatch(lu);
+
+        Run apres = runRepository.findById(lu.getId()).orElseThrow();
+        assertThat(apres.getStatus()).as("le dispatch ne doit pas ramener le run à PENDING").isEqualTo(RunStatus.RUNNING);
+        assertThat(apres.getAttempt()).as("la tentative posée par le CAS est conservée").isEqualTo(1);
+        assertThat(apres.getStartedAt()).as("le début de tentative posé par le CAS est conservé").isNotNull();
+        assertThat(apres.getOutputRef()).isEqualTo("k8s-job:app0000/sched-run-" + lu.getId());
+        assertThat(executeur.crees).containsExactly("sched-run-" + lu.getId());
+    }
+
+    @Test
+    void unRunAborteDurantLaCreationDuJobResteAborteEtLeJobOrphelinEstSupprime() {
+        K8sFactice executeur = new K8sFactice();
+        Run lu = runPending();
+        // l'opérateur arrête le run alors que le Job est en cours de création (après le CAS du dispatch)
+        executeur.pendantLaCreation = () ->
+                assertThat(runState.casRun(lu.getId(), RunStatus.RUNNING, RunStatus.ABORTED)).isTrue();
+
+        executeur.dispatch(lu);
+
+        Run apres = runRepository.findById(lu.getId()).orElseThrow();
+        assertThat(apres.getStatus()).as("l'abort concurrent ne doit pas être écrasé").isEqualTo(RunStatus.ABORTED);
+        assertThat(apres.getEndedAt()).isNotNull();
+        assertThat(apres.getOutputRef()).as("aucune référence écrite sur un run qui n'est plus RUNNING").isNull();
+        assertThat(executeur.supprimes).as("personne ne suivra ce Job : il est supprimé")
+                .containsExactly("sched-run-" + lu.getId());
+    }
+
+    @Test
+    void ladoptionDUnJobDejaPresentLaisseLeRunRunning() {
+        K8sFactice executeur = new K8sFactice();
+        Run lu = runPending();
+        executeur.echecDeCreation = new RuntimeException("jobs.batch \"sched-run-" + lu.getId() + "\" already exists");
+
+        executeur.dispatch(lu);
+
+        Run apres = runRepository.findById(lu.getId()).orElseThrow();
+        assertThat(apres.getStatus()).isEqualTo(RunStatus.RUNNING);
+        assertThat(apres.getAttempt()).isEqualTo(1);
+        assertThat(apres.getOutputRef()).isEqualTo("k8s-job:app0000/sched-run-" + lu.getId());
+        assertThat(executeur.supprimes).as("le Job adopté appartient au run : jamais supprimé").isEmpty();
+    }
+
+    @Test
+    void ladoptionNEcrasePasUnAbortConcurrent() {
+        K8sFactice executeur = new K8sFactice();
+        Run lu = runPending();
+        executeur.echecDeCreation = new RuntimeException("jobs.batch \"sched-run-" + lu.getId() + "\" already exists");
+        executeur.pendantLaCreation = () ->
+                assertThat(runState.casRun(lu.getId(), RunStatus.RUNNING, RunStatus.ABORTED)).isTrue();
+
+        executeur.dispatch(lu);
+
+        Run apres = runRepository.findById(lu.getId()).orElseThrow();
+        assertThat(apres.getStatus()).isEqualTo(RunStatus.ABORTED);
+        assertThat(apres.getOutputRef()).isNull();
+        assertThat(executeur.supprimes).as("le Job adopté d'un run arrêté ne sera pas suivi : supprimé")
+                .containsExactly("sched-run-" + lu.getId());
+    }
+
+    @Test
+    void unEchecDeCreationDuJobClotLeRunEnKo() {
+        K8sFactice executeur = new K8sFactice();
+        Run lu = runPending();
+        executeur.echecDeCreation = new RuntimeException("cluster injoignable");
+
+        executeur.dispatch(lu);
+
+        // retryCount 0 : l'échec de création clôt le run en DONE_KO (chemin sans save, témoin de non-régression)
+        Run apres = runRepository.findById(lu.getId()).orElseThrow();
+        assertThat(apres.getStatus()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(apres.getDetails()).contains("Création du job k8s impossible");
+    }
+
+    /** Run PENDING tel que le moteur le lit (entité détachée, statut PENDING, tentative 0). */
+    private Run runPending() {
+        String code = "K8SCAS-" + SEQUENCE.incrementAndGet();
+        Application app = new Application();
+        app.setCode(code);
+        app.setName(code);
+        app = applicationRepository.save(app);
+
+        Chain chain = new Chain();
+        chain.setApplication(app);
+        chain.setName("chaine-" + code);
+        chain = chainRepository.save(chain);
+
+        Job job = new Job();
+        job.setApplication(app);
+        job.setName("job-" + code);
+        job.setType(JobType.K8S_JOB);
+        job.setTaskPayload("{\"image\":\"busybox:1\",\"command\":[\"/bin/sh\",\"-c\"],\"args\":[\"echo ok\"]}");
+        job.setRetryCount(0);
+        job = jobRepository.save(job);
+
+        Production prod = new Production();
+        prod.setChain(chain);
+        prod.setDateProduction(LocalDate.now());
+        prod.setStatus(ProductionStatus.RUNNING);
+        prod.setStartedAt(Instant.now());
+        prod = productionRepository.save(prod);
+
+        Run run = new Run();
+        run.setProduction(prod);
+        run.setJob(job);
+        run.setStatus(RunStatus.PENDING);
+        run.setAttempt(0);
+        return runRepository.save(run);
+    }
+}

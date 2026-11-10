@@ -51,6 +51,17 @@ public abstract class ExecutorSupport {
         return runState.markRunning(run);
     }
 
+    /**
+     * Enregistre la référence de sortie d'un run encore RUNNING, par un UPDATE ciblé ({@link
+     * RunStateService#referencerSiRunning}). Un exécuteur ne sauvegarde JAMAIS l'entité {@code run} qu'il
+     * a reçue : elle a été lue avant le CAS PENDING -> RUNNING et son statut est périmé.
+     *
+     * @return faux si le run n'est plus RUNNING (rien n'est écrit)
+     */
+    protected boolean referencerSiRunning(Run run, String outputRef) {
+        return runState.referencerSiRunning(run.getId(), outputRef);
+    }
+
     /** Variables à injecter dans le run (prédéfinies, application, chaîne) ; mémorise ses secrets. */
     protected Map<String, String> variables(Run run) {
         Map<String, String> vars = variableService.resolve(run);

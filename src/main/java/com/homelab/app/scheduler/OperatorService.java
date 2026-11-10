@@ -99,12 +99,10 @@ public class OperatorService {
             throw new IllegalArgumentException(
                     "Le maintien n'est possible que sur les runs WAITING/PENDING (statut actuel : " + run.getStatus() + ")");
         }
-        run.setStatus(RunStatus.HELD);
-        runRepository.save(run);
-        audit.record("HOLD_RUN", "run " + runId, who, null);
-        annoncerRun(run.getProduction(), run);
+        transiter(runId, run.getStatus(), RunStatus.HELD, null);
+        audit.record("HOLD_RUN", "run " + runId, who, null); // l'événement temps réel part du CAS (aspect)
         runScheduler.advanceAfterCommit();
-        return run;
+        return findRun(runId);
     }
 
     /** Libère un run HELD (retour WAITING). */
@@ -114,12 +112,10 @@ public class OperatorService {
         if (run.getStatus() != RunStatus.HELD) {
             throw new IllegalArgumentException("Seuls les runs HELD peuvent être libérés (statut actuel : " + run.getStatus() + ")");
         }
-        run.setStatus(RunStatus.WAITING);
-        runRepository.save(run);
-        audit.record("RELEASE_RUN", "run " + runId, who, null);
-        annoncerRun(run.getProduction(), run);
+        transiter(runId, RunStatus.HELD, RunStatus.WAITING, null);
+        audit.record("RELEASE_RUN", "run " + runId, who, null); // événement temps réel : voir le CAS (aspect)
         runScheduler.advanceAfterCommit();
-        return run;
+        return findRun(runId);
     }
 
     /** Arrêt : interrompt réellement l'exécution en cours et clos le run ABORTED. */
@@ -128,16 +124,14 @@ public class OperatorService {
         Run run = findRun(runId);
         RunExecutor executor = executors.get(run.getJob().getType());
         boolean killed = executor != null && executor.abort(run);
-        run.setStatus(RunStatus.ABORTED);
-        run.setEndedAt(Instant.now());
-        run.setDetails((run.getDetails() == null ? "" : run.getDetails() + " | ") + "ABORTED par opérateur" + (killed ? " (process tué)" : ""));
-        runRepository.save(run);
+        if (!abandonner(run, killed)) {
+            throw new ConflictException("Arrêt impossible : le run " + runId + " s'est terminé entre-temps");
+        }
         metrics.runAborted();
         audit.record("ABORT_RUN", "run " + runId, who, killed ? "process interrompu réellement" : null);
-        annoncerRun(run.getProduction(), run);
         log.info("Run {} ABORTED par {} (killed={})", runId, who, killed);
         runScheduler.advanceAfterCommit();
-        return run;
+        return findRun(runId);
     }
 
     /** Relance l'intégralité d'une production (tous les runs repartent de zéro). */
@@ -306,11 +300,9 @@ public class OperatorService {
                     || run.getStatus() == RunStatus.WAITING || run.getStatus() == RunStatus.HELD) {
                 RunExecutor executor = executors.get(run.getJob().getType());
                 boolean killed = executor != null && executor.abort(run);
-                run.setStatus(RunStatus.ABORTED);
-                run.setEndedAt(Instant.now());
-                run.setDetails((run.getDetails() == null ? "" : run.getDetails() + " | ") + "ABORTED par opérateur" + (killed ? " (process tué)" : ""));
-                runRepository.save(run);
-                metrics.runAborted();
+                if (abandonner(run, killed)) {
+                    metrics.runAborted();
+                } // sinon : terminé entre-temps, rien à arrêter (son résultat est conservé)
             }
         }
         production.setStatus(ProductionStatus.ABORTED);
@@ -321,6 +313,47 @@ public class OperatorService {
         log.info("Production {} ABORTED par {}", productionId, who);
         runScheduler.advanceAfterCommit();
         return production;
+    }
+
+    /**
+     * Transition d'un run par CAS SQL dans la transaction courante, sur le statut lu : le verrou de ligne
+     * est tenu jusqu'au commit, et une transition du moteur survenue depuis la lecture (CAS en REQUIRES_NEW)
+     * n'est jamais écrasée. Réécrire l'entité lue (save) la remplacerait par son statut périmé.
+     *
+     * @throws ConflictException si le run n'est plus dans le statut {@code attendu}
+     */
+    private void transiter(Long runId, RunStatus attendu, RunStatus cible, Instant fin) {
+        if (runRepository.cas(runId, attendu, cible, null, fin) != 1) {
+            throw new ConflictException("Le run " + runId + " a changé d'état entre-temps (attendu : " + attendu
+                    + ") ; relire son état et recommencer");
+        }
+    }
+
+    /**
+     * Clôt le run en ABORTED par CAS sur son statut (relu et retenté si le moteur l'a fait avancer entre-temps,
+     * par exemple WAITING -> PENDING) ; le détail est complété par une requête ciblée.
+     *
+     * @return faux si le run est devenu terminal entre-temps : il n'y a plus rien à arrêter et son résultat
+     *         n'est pas écrasé
+     */
+    private boolean abandonner(Run lu, boolean processTue) {
+        Long runId = lu.getId();
+        RunStatus statut = lu.getStatus();
+        String details = (lu.getDetails() == null ? "" : lu.getDetails() + " | ")
+                + "ABORTED par opérateur" + (processTue ? " (process tué)" : "");
+        for (int essai = 0; essai < 3; essai++) {
+            if (runRepository.cas(runId, statut, RunStatus.ABORTED, null, Instant.now()) == 1) {
+                runRepository.updateDetails(runId, details);
+                return true;
+            }
+            RunStatus courant = findRun(runId).getStatus();
+            if (courant == RunStatus.DONE_OK || courant == RunStatus.DONE_KO || courant == RunStatus.ABORTED
+                    || courant == RunStatus.SKIPPED) {
+                return false;
+            }
+            statut = courant;
+        }
+        return false;
     }
 
     /** Annonce (après commit) le statut d'un run modifié sans CAS ; contexte connu, aucune lecture à faire. */
