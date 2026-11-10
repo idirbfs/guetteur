@@ -3,6 +3,7 @@ package com.homelab.app.scheduler.run;
 import com.fasterxml.jackson.core.io.JsonStringEncoder;
 
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -86,6 +87,37 @@ public class TemplateRenderer {
             }
         }
         return noms;
+    }
+
+    /** {@link #renderTexte(String, Map, UnaryOperator)} sans transformation des valeurs. */
+    public String renderTexte(String texte, Map<String, String> vars) {
+        return renderTexte(texte, vars, null);
+    }
+
+    /**
+     * Rend un TEXTE BRUT (sujet ou corps de courrier, jamais un payload JSON) : chaque {@code {{NOM}}} est remplacé
+     * par la valeur de la variable, littéralement et en une passe (aucun échappement JSON, aucune détection de JSON :
+     * un texte qui commence par {@code [} ou contient des guillemets reste un texte). {@code transformation}, si elle
+     * est fournie, s'applique à chaque valeur substituée (échappement HTML, relevé des valeurs utilisées…).
+     *
+     * @throws UnknownVariableException si le texte référence une variable inexistante
+     */
+    public String renderTexte(String texte, Map<String, String> vars, UnaryOperator<String> transformation) {
+        if (texte == null || !texte.contains("{{")) {
+            return texte;
+        }
+        Matcher m = MARQUEUR.matcher(texte);
+        StringBuilder out = new StringBuilder(texte.length() + 32);
+        int dernier = 0;
+        while (m.find()) {
+            String valeur = vars.get(m.group(1));
+            if (valeur == null) {
+                throw new UnknownVariableException(m.group(1));
+            }
+            out.append(texte, dernier, m.start()).append(transformation == null ? valeur : transformation.apply(valeur));
+            dernier = m.end();
+        }
+        return out.append(texte, dernier, texte.length()).toString();
     }
 
     private static boolean estJson(String payload) {

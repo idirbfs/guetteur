@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Connexions JDBC / SSH d'une application. Ne manipule que la RÉFÉRENCE du secret ({@code secretRef}),
+ * Connexions JDBC / SSH / SMTP d'une application. Ne manipule que la RÉFÉRENCE du secret ({@code secretRef}),
  * jamais sa valeur ; l'audit ne contient ni la référence ni les options.
  */
 @RestController
@@ -162,6 +162,10 @@ public class ConnexionController {
 
     private static void verifier(ConnexionRequest req, Application app) {
         String probleme = ConnexionService.probleme(req.name(), req.type(), req.options());
+        if (probleme == null) {
+            probleme = ConnexionService.problemeDeSmtp(req.type(), req.host(), req.port(), req.username(),
+                    req.secretRef(), req.options());
+        }
         if (probleme == null) {
             probleme = ConnexionService.problemeDeReference(app.getCode(), req.secretRef());
         }

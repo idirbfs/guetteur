@@ -7,5 +7,6 @@ public enum JobType {
     SQL_SCRIPT,
     SSH,
     /** Publication d'un message sur un topic Apache Kafka (connexion KAFKA). */
-    MESSAGE
+    MESSAGE,
+    EMAIL
 }

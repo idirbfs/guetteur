@@ -17,7 +17,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Drapeaux coupés : le test de connexion l'indique au lieu d'échouer. */
 @SpringBootTest(properties = {"scheduler.sql.enabled=false", "scheduler.ssh.enabled=false",
-        "scheduler.message.enabled=false"})
+        "scheduler.message.enabled=false",
+        "scheduler.email.enabled=false"})
 @AutoConfigureMockMvc
 class ConnexionTestDesactiveTest {
 
@@ -38,6 +39,7 @@ class ConnexionTestDesactiveTest {
             case JDBC -> "{\"url\":\"jdbc:h2:mem:x\"}";
             case SSH -> "{\"hostKeySha256\":\"SHA256:x\"}";
             case KAFKA -> "{\"securityProtocol\":\"PLAINTEXT\"}";
+            case SMTP -> "{\"from\":\"ordonnanceur@homelab.local\"}";
         });
         return connexionRepository.save(c);
     }
@@ -64,5 +66,13 @@ class ConnexionTestDesactiveTest {
         mockMvc.perform(post("/api/v1/connexions/" + c.getId() + "/test")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.ok").value(false))
                 .andExpect(jsonPath("$.message").value("Type désactivé : scheduler.message.enabled"));
+    }
+
+    @Test
+    void typeSmtpDesactive() throws Exception {
+        Connexion c = connexion(ConnexionType.SMTP);
+        mockMvc.perform(post("/api/v1/connexions/" + c.getId() + "/test")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(false))
+                .andExpect(jsonPath("$.message").value("Type désactivé : scheduler.email.enabled"));
     }
 }

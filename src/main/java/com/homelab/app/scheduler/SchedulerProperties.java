@@ -33,6 +33,39 @@ public class SchedulerProperties {
 
     private final Secrets secrets = new Secrets();
 
+    private final Email email = new Email();
+
+    public Email getEmail() {
+        return email;
+    }
+
+    public static class Email {
+        /** Active les jobs EMAIL (SMTP) ; lu par {@code @ConditionalOnProperty} sur {@code EmailExecutor}. */
+        private boolean enabled = false;
+
+        /**
+         * Fichier PEM facultatif : certificats d'une autorité interne (mkcert…) qui s'ajoutent aux autorités du JVM
+         * pour valider le TLS des serveurs SMTP. La validation du certificat reste toujours active.
+         */
+        private String caFile = "";
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getCaFile() {
+            return caFile;
+        }
+
+        public void setCaFile(String caFile) {
+            this.caFile = caFile;
+        }
+    }
+
     public Secrets getSecrets() {
         return secrets;
     }
