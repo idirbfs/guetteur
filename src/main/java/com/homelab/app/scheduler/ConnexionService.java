@@ -8,6 +8,7 @@ import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
+import com.homelab.app.scheduler.message.ConnexionKafka;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -127,10 +128,23 @@ public class ConnexionService {
                     }
                 }
             }
+        } else if (type == ConnexionType.KAFKA) {
+            return ConnexionKafka.problemeDOptions(opts); // liste blanche stricte (voir ConnexionKafka)
         } else if (opts.path("hostKeySha256").asText("").isBlank()) {
             return "Options SSH : le champ « hostKeySha256 » (empreinte de la clé d'hôte) est obligatoire";
         }
         return null;
+    }
+
+    /**
+     * Contrôles qui croisent plusieurs champs de la connexion (aujourd'hui KAFKA : serveur d'amorçage,
+     * identifiant, référence du secret) ; nul si elle est cohérente ou si le type n'en a pas.
+     */
+    public static String problemeDeChamps(ConnexionType type, String host, Integer port, String username,
+                                          String secretRef, String options) {
+        return type == ConnexionType.KAFKA
+                ? ConnexionKafka.problemeDeChamps(host, port, username, secretRef, options)
+                : null;
     }
 
     private static String champSecret(JsonNode objet) {
@@ -173,16 +187,24 @@ public class ConnexionService {
         if (probleme == null) {
             probleme = problemeDeReference(connexion.getApplication().getCode(), connexion.getSecretRef());
         }
+        if (probleme == null) {
+            probleme = problemeDeChamps(connexion.getType(), connexion.getHost(), connexion.getPort(),
+                    connexion.getUsername(), connexion.getSecretRef(), connexion.getOptions());
+        }
         if (probleme != null) {
             throw new IllegalArgumentException(probleme);
         }
     }
 
-    /** Noms des jobs SQL_SCRIPT / SSH de l'application dont le payload JSON désigne cette connexion. */
+    /** Types de job dont le payload JSON désigne une connexion par son nom. */
+    private static final java.util.Set<JobType> TYPES_A_CONNEXION =
+            java.util.EnumSet.of(JobType.SQL_SCRIPT, JobType.SSH, JobType.MESSAGE);
+
+    /** Noms des jobs SQL_SCRIPT / SSH / MESSAGE de l'application dont le payload JSON désigne cette connexion. */
     @Transactional(readOnly = true)
     public List<String> jobsReferencant(Connexion connexion) {
         return jobRepository.findByApplicationIdOrderByName(connexion.getApplication().getId()).stream()
-                .filter(j -> j.getType() == JobType.SQL_SCRIPT || j.getType() == JobType.SSH)
+                .filter(j -> TYPES_A_CONNEXION.contains(j.getType()))
                 .filter(j -> reference(j, connexion.getName()))
                 .map(Job::getName)
                 .toList();

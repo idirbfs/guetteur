@@ -165,6 +165,10 @@ public class ConnexionController {
         if (probleme == null) {
             probleme = ConnexionService.problemeDeReference(app.getCode(), req.secretRef());
         }
+        if (probleme == null) {
+            probleme = ConnexionService.problemeDeChamps(req.type(), req.host(), req.port(), req.username(),
+                    req.secretRef(), req.options());
+        }
         if (probleme != null) {
             throw new IllegalArgumentException(probleme);
         }
