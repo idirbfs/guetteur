@@ -23,6 +23,8 @@ jobs:
 
       # Les tests (unitaires + Postgres embarqué) tournent dans le stage « test » du Dockerfile :
       # un test en échec arrête le build, donc aucune image n'est publiée ni déployée.
+      # Pod Kaniko à ressources réservées et plafonnées, sans « --rm -i » : voir ci.yaml (nœud NotReady sous la charge,
+      # flux d'attache coupé qui supprimait le pod en plein build).
       - name: Tests, build et push de l'image
         run: |
           SHORT_SHA=$(echo "${{ gitea.sha }}" | cut -c1-8)
@@ -31,10 +33,15 @@ jobs:
           # Le registre n'accepte que des minuscules : avec « APP0000 » le cache échouait en silence (WARN)
           CACHE_REPO="registry.homelab.local/kaniko-cache/$(echo ${REPO} | tr A-Z a-z)"
 
-          kubectl run kaniko-deploy-${SHORT_SHA} \
+          NS=gitea-runner
+          POD="kaniko-deploy-${SHORT_SHA}-${{ gitea.run_id }}"
+
+          # Le pod est supprimé dans tous les cas (succès, échec, annulation du job).
+          trap 'kubectl delete pod "$POD" -n "$NS" --ignore-not-found --wait=false >/dev/null 2>&1' EXIT
+
+          kubectl run "$POD" \
             --restart=Never \
-            --rm -i \
-            --namespace=gitea-runner \
+            --namespace="$NS" \
             --image=gcr.io/kaniko-project/executor:latest \
             --overrides="{
               \"spec\": {
@@ -49,6 +56,10 @@ jobs:
                     \"--cache=true\",
                     \"--cache-repo=${CACHE_REPO}\"
                   ],
+                  \"resources\": {
+                    \"requests\": {\"cpu\": \"2\", \"memory\": \"3Gi\"},
+                    \"limits\": {\"cpu\": \"3\", \"memory\": \"6Gi\"}
+                  },
                   \"env\": [{
                     \"name\": \"SSL_CERT_FILE\",
                     \"value\": \"/kaniko/ssl/certs/mkcert-ca.crt\"
@@ -79,6 +90,30 @@ jobs:
                 }]
               }
             }"
+
+          # Suivi : on se rattache aux logs tant que le pod n'est pas terminé (une coupure réseau ne tue pas le build).
+          LIMITE=$(( $(date +%s) + 3000 ))
+          SINCE=""
+          while true; do
+            PHASE=$(kubectl get pod "$POD" -n "$NS" -o jsonpath='{.status.phase}' 2>/dev/null || echo Inconnue)
+            case "$PHASE" in
+              Succeeded)
+                kubectl logs "$POD" -n "$NS" --tail=15 || true
+                echo "Tests, build et push terminés avec succès."
+                exit 0 ;;
+              Failed)
+                kubectl logs "$POD" -n "$NS" --tail=150 || true
+                echo "Échec des tests, du build ou du push (pod $POD)."
+                exit 1 ;;
+            esac
+            if [ "$(date +%s)" -ge "$LIMITE" ]; then
+              echo "Délai dépassé (50 min), pod $POD en phase $PHASE."
+              exit 1
+            fi
+            kubectl logs -f "$POD" -n "$NS" $SINCE 2>/dev/null || true
+            SINCE="--since=20s"
+            sleep 5
+          done
 
       - name: Update manifest and deploy
         run: |

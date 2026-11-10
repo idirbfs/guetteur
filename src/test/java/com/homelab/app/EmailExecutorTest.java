@@ -690,6 +690,12 @@ class EmailExecutorTest {
         assertThat(fin.getStatus()).isEqualTo(RunStatus.DONE_KO);
         assertThat(fin.getDetails()).contains("annulé");
         assertThat((System.nanoTime() - debut) / 1_000_000).isLessThan(8_000);
+        // L'état annulable est retiré par le thread d'exécution juste APRÈS l'état terminal du run : sur une machine
+        // lente le test pouvait réannuler dans cet intervalle. On laisse le thread finir avant de conclure.
+        long limite = System.currentTimeMillis() + 5_000;
+        while (executor.abort(r) && System.currentTimeMillis() < limite) {
+            Thread.sleep(25);
+        }
         assertThat(executor.abort(r)).as("plus rien à annuler").isFalse();
     }
 
