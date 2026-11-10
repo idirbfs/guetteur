@@ -32,7 +32,8 @@ import java.util.TreeMap;
  * utilisent, les liens entre elles, ses déclencheurs, ses variables (portée {@code CHAIN}) et sa règle
  * d'alerte ({@code null} sans règle). Ordre déterministe (étapes par ordre puis id, jobs par id, liens par
  * étape puis prérequis, déclencheurs par id, variables par nom) : deux instantanés d'un même état sont
- * identiques octet pour octet. La valeur d'une variable secrète n'y figure jamais (nom et indicateur
+ * identiques octet pour octet. Chaque étape porte sa position {@code x}/{@code y} ({@code null} sans
+ * position) : un futur retour arrière restaure aussi la disposition. La valeur d'une variable secrète n'y figure jamais (nom et indicateur
  * seulement : un retour arrière devra la redemander), ni l'URL du webhook (seulement {@code webhookConfigured}).
  */
 @Service
@@ -78,7 +79,8 @@ public class ChainSnapshotService {
         Map<String, Object> racine = new LinkedHashMap<>();
         racine.put("chain", objet("id", chain.getId(), "name", chain.getName()));
         racine.put("steps", etapes.stream()
-                .map(s -> objet("id", s.getId(), "name", s.getName(), "jobId", s.getJob().getId()))
+                .map(s -> objet("id", s.getId(), "name", s.getName(), "jobId", s.getJob().getId(),
+                        "x", s.getPosX(), "y", s.getPosY()))
                 .toList());
         racine.put("jobs", jobs.values().stream().map(ChainSnapshotService::job).toList());
         racine.put("dependencies", liens.stream()

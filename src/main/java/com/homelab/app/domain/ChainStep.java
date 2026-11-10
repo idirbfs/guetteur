@@ -1,5 +1,7 @@
 package com.homelab.app.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.*;
 
 @Entity
@@ -26,6 +28,13 @@ public class ChainStep {
 
     @Column(nullable = false)
     private boolean retired = false;
+
+    /** Position de la boîte dans le graphe de conception ; nulle = pas de position (placement automatique). */
+    @Column(name = "pos_x")
+    private Double posX;
+
+    @Column(name = "pos_y")
+    private Double posY;
 
     public ChainStep() {
     }
@@ -72,5 +81,38 @@ public class ChainStep {
 
     public void setRetired(boolean retired) {
         this.retired = retired;
+    }
+
+    @JsonIgnore
+    public Double getPosX() {
+        return posX;
+    }
+
+    public void setPosX(Double posX) {
+        this.posX = posX;
+    }
+
+    @JsonIgnore
+    public Double getPosY() {
+        return posY;
+    }
+
+    public void setPosY(Double posY) {
+        this.posY = posY;
+    }
+
+    /**
+     * Position lue par l'éditeur et le graphe d'exploitation (JSON {@code x}). Une étape retirée garde sa
+     * position en base mais ne la renvoie jamais : son emplacement a pu être réoccupé depuis.
+     */
+    @JsonProperty("x")
+    public Double getX() {
+        return retired ? null : posX;
+    }
+
+    /** Voir {@link #getX()}. */
+    @JsonProperty("y")
+    public Double getY() {
+        return retired ? null : posY;
     }
 }
