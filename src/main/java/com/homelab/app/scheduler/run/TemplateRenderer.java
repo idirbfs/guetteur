@@ -73,6 +73,21 @@ public class TemplateRenderer {
         return out.toString();
     }
 
+    /**
+     * Noms des variables référencées par le payload ({@code {{NOM}}} valides), sans les rendre : permet à un
+     * exécuteur de refuser, avant tout rendu, l'usage d'une variable secrète.
+     */
+    public static java.util.Set<String> nomsDeVariables(String payload) {
+        java.util.Set<String> noms = new java.util.LinkedHashSet<>();
+        if (payload != null) {
+            Matcher m = MARQUEUR.matcher(payload);
+            while (m.find()) {
+                noms.add(m.group(1));
+            }
+        }
+        return noms;
+    }
+
     private static boolean estJson(String payload) {
         String t = payload.stripLeading();
         return t.startsWith("[") || (t.startsWith("{") && !t.startsWith("{{"));

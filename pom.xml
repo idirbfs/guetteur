@@ -80,6 +80,12 @@
       <artifactId>sshd-core</artifactId>
       <version>2.14.0</version>
     </dependency>
+    <!-- Jobs MESSAGE : client Kafka (producteur et administration) ; version gérée par le BOM Spring Boot.
+         Le MockProducer fourni par cette bibliothèque sert aux tests (aucun broker nécessaire). -->
+    <dependency>
+      <groupId>org.apache.kafka</groupId>
+      <artifactId>kafka-clients</artifactId>
+    </dependency>
     <dependency>
       <groupId>io.micrometer</groupId>
       <artifactId>micrometer-registry-prometheus</artifactId>

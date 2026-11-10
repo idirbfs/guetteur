@@ -118,4 +118,13 @@ class TemplateRendererTest {
         assertThat(ExecutorSupport.redact(null, Set.of("a"))).isNull();
         assertThat(ExecutorSupport.redact("texte", null)).isEqualTo("texte");
     }
+
+    @Test
+    void nomsDeVariablesListeLesMarqueursValides() {
+        assertThat(TemplateRenderer.nomsDeVariables("a {{A}} {{ B }} {{}} {{1X}} {{A}} {x}"))
+                .containsExactlyInAnyOrder("A", "B");
+        assertThat(TemplateRenderer.nomsDeVariables("{\"v\":\"{{X_1}}\"}")).containsExactly("X_1");
+        assertThat(TemplateRenderer.nomsDeVariables("sans marqueur")).isEmpty();
+        assertThat(TemplateRenderer.nomsDeVariables(null)).isEmpty();
+    }
 }

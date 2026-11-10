@@ -79,3 +79,50 @@ obligatoire (`ssh-keygen -lf <(ssh-keyscan -t ed25519 hôte)`) ; en mode `KEY`, 
 
 Limites connues : l'abort d'un job SSH coupe la liaison mais ne tue pas une commande déjà démarrée sur la machine distante ; pas de PL/SQL ni de procédures à délimiteur `/` ; une transaction par script (les DDL
 MySQL/Oracle valident implicitement) ; pas de tunnel ni de rebond SSH.
+
+## Jobs MESSAGE (publication sur Apache Kafka)
+
+Un job `MESSAGE` publie un message sur un topic Kafka. Drapeau : `scheduler.message.enabled=true` (défaut
+`false` ; désactivé, un run du type échoue avec « Aucun exécuteur disponible pour le type MESSAGE » et le test
+d'une connexion répond « Type désactivé : scheduler.message.enabled »).
+
+**Connexion KAFKA** (`/api/v1/connexions`, `type":"KAFKA"`). Serveur d'amorçage : `host`/`port` (9092 par
+défaut) **ou** `options.bootstrapServers` (`"h1:9092,h2:9092"`), pas les deux. Options (JSON, liste blanche
+stricte : tout autre champ est refusé en 400) :
+
+| Champ | Rôle |
+|---|---|
+| `securityProtocol` (obligatoire) | `PLAINTEXT`, `SASL_PLAINTEXT`, `SASL_SSL` ou `SSL` |
+| `saslMechanism` | `PLAIN`, `SCRAM-SHA-256` ou `SCRAM-SHA-512` (obligatoire avec `SASL_*`, interdit sinon) |
+| `bootstrapServers` | liste `hôte:port,…` (10 au plus) à la place de `host`/`port` |
+| `caPem` | certificat d'autorité en PEM (public) pour un broker dont le certificat n'est pas signé par une autorité du JVM ; `SSL`/`SASL_SSL` seulement |
+
+Avec `SASL_*` : `username` et `secretRef` obligatoires (le secret est le mot de passe, lu par le
+`SecretProvider`, nom préfixé par le code de l'application comme pour JDBC/SSH). Avec `PLAINTEXT`/`SSL` ils sont
+refusés. La configuration JAAS est construite par l'ordonnanceur ; aucune propriété du client n'est modifiable.
+TLS : vérification du nom d'hôte toujours active, magasin de confiance du JVM ou `caPem`.
+
+Instance du homelab (dossier `kafka/`, chart Bitnami, un nœud KRaft) : listeners **PLAINTEXT**, donc
+`{"securityProtocol":"PLAINTEXT"}` avec `host` = le service Kafka du namespace et `port` 9092, sans `username` ni
+`secretRef`. Les messages circulent en clair : réseau de confiance seulement. Durcissement possible plus tard
+(SASL/SCRAM, TLS) sans changer les jobs : seules les options de la connexion changent.
+
+Payload du job : `{"connexion":"kafka-homelab","topic":"commandes","key":"{{DATE_PRODUCTION}}","value":{"date":"{{DATE_PRODUCTION}}"},"headers":{"source":"app0000"}}`.
+- `value` : texte, ou objet/tableau JSON publié sérialisé. Pour une valeur JSON avec variables, écrire un
+  **objet** (les variables y sont échappées correctement), pas un texte contenant du JSON.
+- Topic : `[A-Za-z0-9._-]{1,249}`. Taille : clé + valeur + en-têtes ≤ 1 000 000 octets UTF-8.
+- Délai : `timeoutSeconds` du job (3600 par défaut : le baisser, 30 à 60 s suffisent) ; abort pris en compte.
+- Sortie du run : `topic=… partition=… offset=…`, jamais le contenu du message.
+- **Secrets** : une variable secrète référencée dans le message, ou toute valeur d'un secret retrouvée dans la
+  clé, la valeur ou les en-têtes, fait **échouer le run sans rien envoyer** (le masquage de la sortie ne
+  protège pas le message publié).
+- **Au moins une fois** : si l'acquittement se perd (délai, abort, réseau), le retry du moteur publie de nouveau.
+  Les consommateurs doivent dédoublonner (clé fonctionnelle ou en-tête `{{DATE_PRODUCTION}}`).
+
+`POST /api/v1/connexions/{id}/test` joint le cluster, lit ses métadonnées et liste les topics (10 premiers noms).
+
+Limites connues : pas de TLS mutuel (certificat client), pas d'Avro ni de registre de schémas, pas de
+message sans valeur (tombstone), pas de propriétés de client libres. Si le broker applique des ACL,
+l'utilisateur SASL a besoin de `WRITE` sur le topic et de `IDEMPOTENT_WRITE` sur le cluster. SASL avec
+`kafka-clients` 3.8 sur un JDK ≥ 23 est à revalider (l'image est en Java 21). RabbitMQ : hors périmètre, suite
+possible (autre type de connexion et d'exécuteur).
