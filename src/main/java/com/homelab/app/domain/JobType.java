@@ -8,5 +8,7 @@ public enum JobType {
     SSH,
     /** Publication d'un message sur un topic Apache Kafka (connexion KAFKA). */
     MESSAGE,
-    EMAIL
+    EMAIL,
+    /** Lance la production d'une autre chaîne et attend sa fin (voir {@code SousChaineCible}). */
+    SUB_CHAIN
 }

@@ -185,6 +185,26 @@ public class SchedulerProperties {
 
     private final Security security = new Security();
 
+    /** Sous-chaînes (étapes SUB_CHAIN). */
+    public static class SubChain {
+        /** Profondeur d'imbrication maximale : plus long chemin chaîne -> chaîne cible, en arcs. */
+        private int maxDepth = 5;
+
+        public int getMaxDepth() {
+            return maxDepth;
+        }
+
+        public void setMaxDepth(int maxDepth) {
+            this.maxDepth = maxDepth;
+        }
+    }
+
+    private final SubChain subchain = new SubChain();
+
+    public SubChain getSubchain() {
+        return subchain;
+    }
+
     public boolean isEnabled() {
         return enabled;
     }

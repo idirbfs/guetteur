@@ -15,6 +15,9 @@ public interface ChainRepository extends JpaRepository<Chain, Long> {
 
     List<Chain> findByApplicationIdOrderByName(Long applicationId);
 
+    /** Chaînes d'une application portant ce nom exact (le nom n'est pas unique en base). */
+    List<Chain> findByApplicationIdAndName(Long applicationId, String name);
+
     /**
      * Verrou de ligne sur la chaîne (SELECT ... FOR UPDATE) jusqu'à la fin de la transaction. Pris en
      * premier par la création et la relance d'une production : elles attendent ainsi la fin d'une

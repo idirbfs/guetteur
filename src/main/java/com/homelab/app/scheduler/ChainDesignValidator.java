@@ -4,12 +4,15 @@ import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.DependencyCondition;
 import com.homelab.app.domain.Job;
+import com.homelab.app.domain.JobType;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.scheduler.PlanDePublication.ActionJob;
 import com.homelab.app.scheduler.PlanDePublication.EtapeVoulue;
 import com.homelab.app.scheduler.PlanDePublication.LienVoulu;
 import com.homelab.app.scheduler.PlanDePublication.ModeJob;
+import com.homelab.app.scheduler.SousChaineService.ProblemeGraphe;
+import com.homelab.app.scheduler.SousChaineService.VueJob;
 import com.homelab.app.web.DesignDto.DependencyDesign;
 import com.homelab.app.web.DesignDto.DesignRequest;
 import com.homelab.app.web.DesignDto.JobDesign;
@@ -48,10 +51,13 @@ class ChainDesignValidator {
 
     private final ChainStepRepository stepRepository;
     private final JobRepository jobRepository;
+    private final SousChaineService sousChaines;
 
-    ChainDesignValidator(ChainStepRepository stepRepository, JobRepository jobRepository) {
+    ChainDesignValidator(ChainStepRepository stepRepository, JobRepository jobRepository,
+                         SousChaineService sousChaines) {
         this.stepRepository = stepRepository;
         this.jobRepository = jobRepository;
+        this.sousChaines = sousChaines;
     }
 
     /**
@@ -74,7 +80,73 @@ class ChainDesignValidator {
         List<EtapeVoulue> etapes = validerEtapes(chain, req.steps(), problemes);
         List<LienVoulu> liens = validerLiens(etapes, req.dependencies(), problemes);
         detecterCycles(etapes, liens, problemes);
+        validerSousChaines(chain, etapes, problemes);
         return new PlanDePublication(etapes, liens);
+    }
+
+    // ---- Sous-chaînes ----
+
+    /**
+     * Étapes dont le job (tel qu'il sera après la publication) est SUB_CHAIN : payload, cible existante et
+     * autorisée, puis graphe des sous-chaînes (cycle, profondeur) avec les arcs voulus de cette chaîne et les jobs
+     * modifiés vus tels qu'ils seront (les autres chaînes qui les partagent sont contrôlées aussi). Les problèmes
+     * portent sur la {@code ref} de l'étape fautive, champ {@code job.taskPayload}.
+     */
+    private void validerSousChaines(Chain chain, List<EtapeVoulue> etapes, List<Problem> problemes) {
+        Map<String, VueJob> vues = new LinkedHashMap<>();
+        for (EtapeVoulue e : etapes) {
+            VueJob vue = e.job() == null ? null : vueVoulue(chain, e.job());
+            if (vue != null && vue.type() == JobType.SUB_CHAIN) {
+                vues.put(e.ref(), vue);
+            }
+        }
+        if (vues.isEmpty()) {
+            return; // retirer un arc ne peut pas créer de cycle : rien à contrôler (et pas de verrou du graphe)
+        }
+        sousChaines.verrouillerLeGraphe();
+        Map<String, Long> cibleParRef = new LinkedHashMap<>();
+        for (Map.Entry<String, VueJob> v : vues.entrySet()) {
+            try {
+                cibleParRef.put(v.getKey(),
+                        sousChaines.controlerJob(v.getValue().application(), v.getValue().payload()).getId());
+            } catch (SousChaineInvalide e) {
+                problemes.add(new Problem(v.getKey(), "job.taskPayload", e.getMessage()));
+            }
+        }
+        Map<Long, VueJob> surcharges = new HashMap<>();
+        List<String> refsDeJobsModifies = new ArrayList<>();
+        for (EtapeVoulue e : etapes) {
+            if (e.job() != null && e.job().mode() == ModeJob.MODIFIER) {
+                surcharges.put(e.job().existant().getId(), vueVoulue(chain, e.job()));
+                refsDeJobsModifies.add(e.ref());
+            }
+        }
+        Map<Long, Set<Long>> arcs = sousChaines.arcs(surcharges, chain.getId(), new HashSet<>(cibleParRef.values()));
+        Set<Long> affectees = sousChaines.chainesUtilisant(surcharges.keySet());
+        affectees.add(chain.getId());
+        String premiereRef = vues.keySet().iterator().next();
+        for (ProblemeGraphe p : sousChaines.problemes(arcs, affectees)) {
+            if (p.chaineId().equals(chain.getId())) {
+                List<String> refs = p.cibleId() == null ? List.of(premiereRef) : cibleParRef.entrySet().stream()
+                        .filter(en -> en.getValue().equals(p.cibleId())).map(Map.Entry::getKey).toList();
+                refs.forEach(ref -> problemes.add(new Problem(ref, "job.taskPayload", p.message())));
+            } else {
+                // une chaîne qui partage un job modifié : le problème est causé par la modification de ce job
+                String ref = refsDeJobsModifies.isEmpty() ? premiereRef : refsDeJobsModifies.get(0);
+                problemes.add(new Problem(ref, "job.taskPayload", "La modification de ce job partagé touche la chaîne « "
+                        + sousChaines.nomDeChaine(p.chaineId()) + " » : " + p.message()));
+            }
+        }
+    }
+
+    /** Le job de l'étape tel qu'il sera après la publication (type, payload, application de rattachement). */
+    private static VueJob vueVoulue(Chain chain, ActionJob action) {
+        return switch (action.mode()) {
+            case UTILISER -> VueJob.de(action.existant());
+            case CREER -> new VueJob(action.champs().type(), action.champs().taskPayload(), chain.getApplication());
+            case MODIFIER, DUPLIQUER -> new VueJob(action.champs().type(), action.champs().taskPayload(),
+                    action.existant().getApplication());
+        };
     }
 
     // ---- Étapes ----
@@ -234,7 +306,7 @@ class ChainDesignValidator {
             problemes.add(new Problem(ref, "job.name", "Le nom du job dépasse " + NOM_MAX + " caractères"));
         }
         if (f.type() == null) {
-            problemes.add(new Problem(ref, "job.type", "Le type du job est obligatoire (SHELL, HTTP, K8S_JOB, SQL_SCRIPT, SSH, MESSAGE ou EMAIL)"));
+            problemes.add(new Problem(ref, "job.type", "Le type du job est obligatoire (SHELL, HTTP, K8S_JOB, SQL_SCRIPT, SSH, MESSAGE, EMAIL ou SUB_CHAIN)"));
         }
         if (f.timeoutSeconds() != null && f.timeoutSeconds() < 1) {
             problemes.add(new Problem(ref, "job.timeoutSeconds", "Le délai maximal doit être d'au moins 1 seconde"));
