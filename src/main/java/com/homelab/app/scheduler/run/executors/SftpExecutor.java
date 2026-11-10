@@ -11,12 +11,12 @@ import com.homelab.app.scheduler.run.UnknownVariableException;
 import com.homelab.app.scheduler.run.fichiers.ChampsPayload;
 import com.homelab.app.scheduler.run.fichiers.CheminsLocaux;
 import com.homelab.app.scheduler.run.ssh.AccesSsh;
+import com.homelab.app.scheduler.run.ssh.EtatAnnulable;
+import com.homelab.app.scheduler.run.ssh.OutilsSftp;
 import jakarta.annotation.PreDestroy;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.client.SftpClientFactory;
-import org.apache.sshd.sftp.common.SftpConstants;
-import org.apache.sshd.sftp.common.SftpException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -47,7 +47,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 /**
  * Jobs SFTP : transfert de fichiers vers/depuis une machine distante (connexion SSH de l'application du job).
@@ -84,42 +83,12 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
                            Long maxBytes, Long maxEntries, String pattern, boolean parents, boolean ignoreMissing) {
     }
 
-    /** Annulation et délai d'un run : drapeaux et session ouverte (fermée par abort comme par le délai). */
-    private static final class EtatRun {
-        volatile boolean annule;
-        volatile boolean delaiDepasse;
-        private volatile ClientSession session;
-
-        void enregistrer(ClientSession s) {
-            session = s;
-            if (annule || delaiDepasse) {
-                s.close(true); // abort ou délai arrivé avant que la session soit connue
-            }
-        }
-
-        void fermer() {
-            ClientSession s = session;
-            if (s != null) {
-                s.close(true);
-            }
-        }
-
-        void controler() {
-            if (annule) {
-                throw new IllegalStateException("Run annulé");
-            }
-            if (delaiDepasse) {
-                throw new IllegalStateException("Délai dépassé");
-            }
-        }
-    }
-
     private final SchedulerProperties properties;
     private final AccesSsh acces;
     private final ExecutorService workers;
     private final ScheduledExecutorService gardeDuDelai;
     /** État annulable par run (run id -> état), pour {@link #abort(Run)} : créé dès le début de l'exécution. */
-    private final Map<Long, EtatRun> enCours = new ConcurrentHashMap<>();
+    private final Map<Long, EtatAnnulable> enCours = new ConcurrentHashMap<>();
 
     public SftpExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService,
                         AccesSsh acces) {
@@ -163,14 +132,14 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
             return;
         }
         // l'état est créé ici : un abort qui précède le démarrage du thread le trouve déjà
-        EtatRun etat = new EtatRun();
+        EtatAnnulable etat = new EtatAnnulable();
         if (run.getId() != null) {
             enCours.put(run.getId(), etat);
         }
         workers.submit(() -> executer(run, etat));
     }
 
-    private void executer(Run run, EtatRun etat) {
+    private void executer(Run run, EtatAnnulable etat) {
         int delai = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 3600);
         ScheduledFuture<?> garde = null;
         try {
@@ -182,10 +151,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
             if (cible.secret() != null) {
                 ajouterSecrets(run, Set.of(cible.secret())); // avant toute connexion
             }
-            garde = gardeDuDelai.schedule(() -> {
-                etat.delaiDepasse = true;
-                etat.fermer();
-            }, delai, TimeUnit.SECONDS);
+            garde = gardeDuDelai.schedule(etat::expirer, delai, TimeUnit.SECONDS);
             String sortie;
             try (AccesSsh.Ouverte ouverte = AccesSsh.ouvrir(cible, delai, etat::enregistrer)) {
                 etat.controler();
@@ -194,7 +160,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
                     etat.controler();
                     sortie = operer(demande, local, racine, sftp, etat);
                 } finally {
-                    fermerSilencieusement(sftp);
+                    OutilsSftp.fermerSilencieusement(sftp);
                 }
             }
             etat.controler();
@@ -217,13 +183,13 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
      * Échec du run. Annulé par un opérateur : aucun rapport (le run est ABORTED par l'opérateur ; une tentative de
      * relance ici le ferait repartir). Délai : code 124, comme SSH.
      */
-    private void rapporter(Run run, EtatRun etat, Integer code, Exception e, int delai) {
+    private void rapporter(Run run, EtatAnnulable etat, Integer code, Exception e, int delai) {
         try {
-            if (etat.annule) {
+            if (etat.annule()) {
                 LOG.info("Run {} SFTP annulé", run.getId());
                 return;
             }
-            if (etat.delaiDepasse || causeDeDelai(e)) {
+            if (etat.delaiDepasse() || OutilsSftp.causeDeDelai(e)) {
                 fail(run, 124, "Délai dépassé (" + delai + " s)");
                 return;
             }
@@ -233,26 +199,9 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
         }
     }
 
-    private static boolean causeDeDelai(Throwable e) {
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof TimeoutException) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** Ouvre le sous-système SFTP (version la plus haute négociée) ; surchargeable pour forcer une version en test. */
     protected SftpClient ouvrirSftp(ClientSession session) throws IOException {
         return SftpClientFactory.instance().createSftpClient(session);
-    }
-
-    private static void fermerSilencieusement(SftpClient sftp) {
-        try {
-            sftp.close();
-        } catch (Exception e) {
-            // la session est fermée juste après : une fermeture en échec ne change pas l'issue de l'opération
-        }
     }
 
     // ---- lecture de la demande ----
@@ -297,7 +246,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
 
     // ---- opérations ----
 
-    private String operer(Demande d, Path local, CheminsLocaux racine, SftpClient sftp, EtatRun etat)
+    private String operer(Demande d, Path local, CheminsLocaux racine, SftpClient sftp, EtatAnnulable etat)
             throws IOException {
         return switch (d.operation()) {
             case UPLOAD -> televerser(d, local, sftp, etat);
@@ -313,7 +262,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
         return d.maxBytes() == null ? global : Math.min(d.maxBytes(), global);
     }
 
-    private String televerser(Demande d, Path local, SftpClient sftp, EtatRun etat) throws IOException {
+    private String televerser(Demande d, Path local, SftpClient sftp, EtatAnnulable etat) throws IOException {
         if (!Files.isRegularFile(local)) {
             throw new IllegalStateException("Fichier local introuvable : " + d.local());
         }
@@ -323,7 +272,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
             throw new IllegalStateException("La taille du fichier local (" + taille + " octets) dépasse le maximum ("
                     + max + " octets)");
         }
-        SftpClient.Attributes existant = statOuNull(sftp, d.remote());
+        SftpClient.Attributes existant = OutilsSftp.statOuNull(sftp, d.remote());
         if (existant != null) {
             if (existant.isDirectory()) {
                 throw new IllegalStateException("Le chemin distant est un répertoire : " + d.remote());
@@ -368,9 +317,9 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
         }
     }
 
-    private String telecharger(Demande d, Path local, CheminsLocaux racine, SftpClient sftp, EtatRun etat)
+    private String telecharger(Demande d, Path local, CheminsLocaux racine, SftpClient sftp, EtatAnnulable etat)
             throws IOException {
-        SftpClient.Attributes distant = statOuNull(sftp, d.remote());
+        SftpClient.Attributes distant = OutilsSftp.statOuNull(sftp, d.remote());
         if (distant == null) {
             throw new IllegalStateException("Fichier distant introuvable : " + d.remote());
         }
@@ -422,7 +371,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     /** Copie bornée : s'arrête sur dépassement de {@code max}, d'abort ou de délai. */
-    private static long copier(InputStream in, OutputStream out, long max, EtatRun etat) throws IOException {
+    private static long copier(InputStream in, OutputStream out, long max, EtatAnnulable etat) throws IOException {
         byte[] tampon = new byte[TAILLE_TAMPON];
         long total = 0;
         int lu;
@@ -438,7 +387,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     private String supprimer(Demande d, SftpClient sftp) throws IOException {
-        SftpClient.Attributes distant = statOuNull(sftp, d.remote());
+        SftpClient.Attributes distant = OutilsSftp.statOuNull(sftp, d.remote());
         if (distant == null) {
             if (d.ignoreMissing()) {
                 return "DELETE " + d.remote() + " : absent (ignoré)";
@@ -469,7 +418,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
                 throw new IllegalStateException("Répertoire trop volumineux (plus de " + MAX_LECTURE_REPERTOIRE
                         + " entrées) : utiliser un motif ou un sous-répertoire");
             }
-            if (filtre == null || filtre.matches(Path.of(assainir(nom)))) {
+            if (filtre == null || filtre.matches(Path.of(OutilsSftp.assainir(nom)))) {
                 entrees.add(e);
             }
         }
@@ -484,14 +433,14 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
             String date = a.getModifyTime() == null ? "-"
                     : a.getModifyTime().toInstant().truncatedTo(ChronoUnit.SECONDS).toString();
             s.append('\n').append(type).append(' ').append(a.getSize()).append(' ').append(date).append(' ')
-                    .append(assainir(e.getFilename()));
+                    .append(OutilsSftp.assainir(e.getFilename()));
         }
         return s.toString();
     }
 
     private String creerRepertoire(Demande d, SftpClient sftp) throws IOException {
         if (!d.parents()) {
-            if (statOuNull(sftp, d.remote()) != null) {
+            if (OutilsSftp.statOuNull(sftp, d.remote()) != null) {
                 throw new IllegalStateException("Le chemin distant existe déjà : " + d.remote());
             }
             sftp.mkdir(d.remote());
@@ -508,7 +457,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
                 courant.append('/');
             }
             courant.append(segment);
-            SftpClient.Attributes existant = statOuNull(sftp, courant.toString());
+            SftpClient.Attributes existant = OutilsSftp.statOuNull(sftp, courant.toString());
             if (existant == null) {
                 sftp.mkdir(courant.toString());
                 cree = true;
@@ -519,26 +468,6 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
         return "MKDIR " + d.remote() + (cree ? " : créé" : " : déjà présent");
     }
 
-    /** Attributs du chemin distant, {@code null} s'il n'existe pas ; toute autre erreur est propagée. */
-    private static SftpClient.Attributes statOuNull(SftpClient sftp, String chemin) throws IOException {
-        try {
-            return sftp.stat(chemin);
-        } catch (SftpException e) {
-            if (e.getStatus() == SftpConstants.SSH_FX_NO_SUCH_FILE
-                    || e.getStatus() == SftpConstants.SSH_FX_NO_SUCH_PATH) {
-                return null;
-            }
-            throw e;
-        }
-    }
-
-    /** Un nom de fichier distant est une donnée non fiable : pas de caractère de contrôle dans la sortie. */
-    private static String assainir(String nom) {
-        StringBuilder s = new StringBuilder(nom.length());
-        nom.chars().forEach(c -> s.append(c < 0x20 || c == 0x7f ? '?' : (char) c));
-        return s.toString();
-    }
-
     /**
      * Annule le run : drapeau (aucune opération ne démarre ensuite) puis fermeture de la session. Limite : une
      * opération déjà acceptée par le serveur peut s'achever côté serveur ; seule la liaison est coupée, et un
@@ -546,12 +475,11 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
      */
     @Override
     public boolean abort(Run run) {
-        EtatRun etat = run.getId() == null ? null : enCours.get(run.getId());
+        EtatAnnulable etat = run.getId() == null ? null : enCours.get(run.getId());
         if (etat == null) {
             return false;
         }
-        etat.annule = true;
-        etat.fermer();
+        etat.annuler();
         return true;
     }
 }

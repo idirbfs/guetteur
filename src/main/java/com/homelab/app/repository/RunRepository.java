@@ -96,6 +96,19 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query(value = "UPDATE run SET forced = TRUE WHERE id = :id", nativeQuery = true)
     int markForced(@Param("id") Long id);
 
+    /**
+     * Progression d'une attente par poll (FILE_WATCH) : état reconstructible ({@code output_ref}) et détails lisibles.
+     * Requête ciblée conditionnée à {@code RUNNING} : un run terminé, annulé ou relancé entre-temps n'est jamais
+     * écrasé. Renvoie 1 si la progression a été écrite. Transaction propre : appelée depuis les threads de
+     * l'exécuteur, hors de toute transaction.
+     */
+    @Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("update Run r set r.outputRef = :outputRef, r.details = :details" +
+           " where r.id = :id and r.status = com.homelab.app.domain.RunStatus.RUNNING")
+    int updateProgression(@Param("id") Long id, @Param("outputRef") String outputRef,
+                          @Param("details") String details);
+
     /** Renseigne la date de fin d'un run qui n'en a pas (requête ciblée). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.endedAt = :endedAt where r.id = :id and r.endedAt is null")
