@@ -274,11 +274,11 @@ public class ConnexionService {
         }
     }
 
-    /** Types de job dont le payload JSON désigne une connexion par son nom. */
-    private static final java.util.Set<JobType> TYPES_A_CONNEXION =
-            java.util.EnumSet.of(JobType.SQL_SCRIPT, JobType.SSH, JobType.MESSAGE, JobType.EMAIL);
+    /** Types de job dont le payload JSON désigne une connexion par son nom (FILE_WATCH : champ facultatif). */
+    private static final java.util.Set<JobType> TYPES_A_CONNEXION = java.util.EnumSet.of(JobType.SQL_SCRIPT,
+            JobType.SSH, JobType.MESSAGE, JobType.EMAIL, JobType.SFTP, JobType.FILE_WATCH);
 
-    /** Noms des jobs SQL_SCRIPT / SSH / MESSAGE / EMAIL de l'application dont le payload JSON désigne cette connexion. */
+    /** Noms des jobs à connexion (SQL_SCRIPT, SSH, MESSAGE, EMAIL, SFTP, FILE_WATCH) de l'application dont le payload JSON désigne cette connexion. */
     @Transactional(readOnly = true)
     public List<String> jobsReferencant(Connexion connexion) {
         return jobRepository.findByApplicationIdOrderByName(connexion.getApplication().getId()).stream()

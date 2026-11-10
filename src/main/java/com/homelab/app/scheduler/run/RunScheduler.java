@@ -271,11 +271,15 @@ public class RunScheduler {
 
     /**
      * Un run RUNNING sans exécuteur vivant est un orphelin :
-     *  - SHELL / HTTP : exécution in-JVM, perdue si le pod a redémarré → DONE_KO au-delà du seuil ;
+     *  - SHELL / HTTP / SQL_SCRIPT / SSH / SFTP : exécution in-JVM, perdue si le pod a redémarré → DONE_KO
+     *    au-delà du seuil ;
      *  - K8S_JOB : le poll gère le job présent et dispose déjà de sa logique s'il a définitivement
      *    disparu : on ignore ces runs ici ;
      *  - SUB_CHAIN : aucune exécution locale, l'état est entièrement en base (production fille) et le poll
      *    le relit à chaque tick, quelle que soit la durée de la fille : on ignore ces runs aussi.
+     *  - FILE_WATCH : attente reconstructible depuis le run, reprise par le poll après un redémarrage ; le poll
+     *    échoue le run à son délai, donc le seuil (délai + 5 min) ne peut être franchi que si le poll ne conclut
+     *    plus (type désactivé, bogue) : filet de sécurité, avec un message qui le dit.
      * L'âge est mesuré depuis le début de la tentative en cours ({@code startedAt}).
      */
     @Transactional
@@ -305,7 +309,9 @@ public class RunScheduler {
                 fresh.ifPresent(r -> {
                     r.setExitCode(500);
                     r.setDetails((r.getDetails() == null ? "" : r.getDetails() + " | ")
-                            + "Réconcilié : l'orchestrateur a redémarré, l'exécution locale est considérée perdue après "
+                            + (r.getJob().getType() == JobType.FILE_WATCH
+                            ? "Réconcilié : le poll n'a pas conclu l'attente du fichier, considérée perdue après "
+                            : "Réconcilié : l'orchestrateur a redémarré, l'exécution locale est considérée perdue après ")
                             + seuilMinutes + " min");
                     runRepository.save(r);
                     log.warn("Run {} ORPHELIN réconcilié (type {}, age {} s) -> DONE_KO",

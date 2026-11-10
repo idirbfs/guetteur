@@ -10,5 +10,7 @@ public enum JobType {
     MESSAGE,
     EMAIL,
     /** Lance la production d'une autre chaîne et attend sa fin (voir {@code SousChaineCible}). */
-    SUB_CHAIN
+    SUB_CHAIN,
+    SFTP,
+    FILE_WATCH
 }

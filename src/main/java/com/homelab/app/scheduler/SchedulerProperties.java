@@ -65,9 +65,81 @@ public class SchedulerProperties {
             this.caFile = caFile;
         }
     }
+    private final Sftp sftp = new Sftp();
+
+    private final Filewatch filewatch = new Filewatch();
 
     public Secrets getSecrets() {
         return secrets;
+    }
+
+    public Sftp getSftp() {
+        return sftp;
+    }
+
+    public Filewatch getFilewatch() {
+        return filewatch;
+    }
+
+    /** Jobs SFTP ({@code scheduler.sftp.*}) ; l'activation passe par {@code scheduler.sftp.enabled}. */
+    public static class Sftp {
+        /** Racine locale confinée de tout accès au système de fichiers du pod ; vide = type SFTP refusé. */
+        private String localRoot = "";
+
+        /** Plafond de taille d'un transfert (octets) ; le payload d'un job peut le réduire, pas le dépasser. */
+        private long maxFileBytes = 1024L * 1024 * 1024;
+
+        /** Plafond du nombre d'entrées renvoyées par une opération LIST. */
+        private int maxEntries = 1000;
+
+        public String getLocalRoot() {
+            return localRoot;
+        }
+
+        public void setLocalRoot(String localRoot) {
+            this.localRoot = localRoot;
+        }
+
+        public long getMaxFileBytes() {
+            return maxFileBytes;
+        }
+
+        public void setMaxFileBytes(long maxFileBytes) {
+            this.maxFileBytes = maxFileBytes;
+        }
+
+        public int getMaxEntries() {
+            return maxEntries;
+        }
+
+        public void setMaxEntries(int maxEntries) {
+            this.maxEntries = maxEntries;
+        }
+    }
+
+    /** Jobs FILE_WATCH ({@code scheduler.filewatch.*}) ; l'activation passe par {@code scheduler.filewatch.enabled}. */
+    public static class Filewatch {
+        /** Racine locale confinée de la surveillance locale ; vide = celle de {@code scheduler.sftp.local-root}. */
+        private String localRoot = "";
+
+        /** Durée maximale d'un contrôle distant (connexion, authentification et lecture comprises), en secondes. */
+        private int checkTimeoutSeconds = 30;
+
+        public String getLocalRoot() {
+            return localRoot;
+        }
+
+        public void setLocalRoot(String localRoot) {
+            this.localRoot = localRoot;
+        }
+
+        public int getCheckTimeoutSeconds() {
+            return checkTimeoutSeconds;
+        }
+
+        public void setCheckTimeoutSeconds(int checkTimeoutSeconds) {
+            this.checkTimeoutSeconds = checkTimeoutSeconds;
+        }
     }
 
     public static class Secrets {

@@ -91,6 +91,12 @@
       <groupId>org.eclipse.angus</groupId>
       <artifactId>angus-mail</artifactId>
     </dependency>
+    <!-- Jobs SFTP et FILE_WATCH distant : sous-système SFTP (client en production, serveur embarqué en test) -->
+    <dependency>
+      <groupId>org.apache.sshd</groupId>
+      <artifactId>sshd-sftp</artifactId>
+      <version>2.14.0</version>
+    </dependency>
     <dependency>
       <groupId>io.micrometer</groupId>
       <artifactId>micrometer-registry-prometheus</artifactId>
