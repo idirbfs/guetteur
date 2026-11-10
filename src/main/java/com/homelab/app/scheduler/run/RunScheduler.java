@@ -273,7 +273,9 @@ public class RunScheduler {
      * Un run RUNNING sans exécuteur vivant est un orphelin :
      *  - SHELL / HTTP : exécution in-JVM, perdue si le pod a redémarré → DONE_KO au-delà du seuil ;
      *  - K8S_JOB : le poll gère le job présent et dispose déjà de sa logique s'il a définitivement
-     *    disparu : on ignore ces runs ici.
+     *    disparu : on ignore ces runs ici ;
+     *  - SUB_CHAIN : aucune exécution locale, l'état est entièrement en base (production fille) et le poll
+     *    le relit à chaque tick, quelle que soit la durée de la fille : on ignore ces runs aussi.
      * L'âge est mesuré depuis le début de la tentative en cours ({@code startedAt}).
      */
     @Transactional
@@ -293,6 +295,9 @@ public class RunScheduler {
             }
             if (run.getJob().getType() == JobType.K8S_JOB) {
                 continue; // géré par le poll (job k8s vivant, avec deadline k8s)
+            }
+            if (run.getJob().getType() == JobType.SUB_CHAIN) {
+                continue; // pas d'exécution locale : le poll relit la production fille
             }
             int rows = runRepository.cas(run.getId(), RunStatus.RUNNING, RunStatus.DONE_KO, null, now);
             if (rows == 1) {

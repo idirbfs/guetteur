@@ -73,6 +73,25 @@ public interface RunRepository extends JpaRepository<Run, Long> {
             @Param("startedAt") Instant startedAt,
             @Param("endedAt") Instant endedAt);
 
+    /**
+     * Référence de sortie d'un run, lue en base (projection scalaire : jamais servie par le cache de premier
+     * niveau). Vide si le run n'existe pas ; {@code Optional} ne portant pas de valeur nulle, une référence
+     * absente se lit {@code Optional.empty()} aussi.
+     */
+    @Query("select r.outputRef from Run r where r.id = :id")
+    java.util.Optional<String> findOutputRefById(@Param("id") Long id);
+
+    /** Pose la référence de sortie d'un run RUNNING (requête ciblée : ne réécrit jamais le statut). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.outputRef = :ref, r.details = :details where r.id = :id and r.status = :statut")
+    int setOutputRef(@Param("id") Long id, @Param("ref") String ref, @Param("details") String details,
+                     @Param("statut") RunStatus statut);
+
+    /** Efface la référence de sortie d'un run dans l'état donné (début d'une nouvelle tentative). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.outputRef = null where r.id = :id and r.status = :statut")
+    int clearOutputRef(@Param("id") Long id, @Param("statut") RunStatus statut);
+
     /** Met à jour uniquement le détail d'un run (requête ciblée, sans écraser les autres colonnes). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.details = :details where r.id = :id")
