@@ -79,3 +79,41 @@ obligatoire (`ssh-keygen -lf <(ssh-keyscan -t ed25519 hôte)`) ; en mode `KEY`, 
 
 Limites connues : l'abort d'un job SSH coupe la liaison mais ne tue pas une commande déjà démarrée sur la machine distante ; pas de PL/SQL ni de procédures à délimiteur `/` ; une transaction par script (les DDL
 MySQL/Oracle valident implicitement) ; pas de tunnel ni de rebond SSH.
+
+### Transferts de fichiers (SFTP) et attente de fichier (FILE_WATCH)
+
+Les deux types réutilisent les connexions **SSH** ci-dessus (empreinte d'hôte obligatoire, secret préfixé par le code de
+l'application) : aucune nouvelle sorte de connexion. Drapeaux (désactivés par défaut) : `scheduler.sftp.enabled=true`,
+`scheduler.filewatch.enabled=true` ; désactivés, un run du type échoue avec « Aucun exécuteur disponible pour le type … ».
+Le bouton « test » d'une connexion SSH exige `scheduler.ssh.enabled=true`, même si seuls SFTP ou FILE_WATCH sont activés.
+
+**Racine locale confinée** (obligatoire pour tout accès au système de fichiers du pod) :
+`scheduler.sftp.local-root=/data/transferts` (un volume dédié à l'ordonnanceur, sans écriture par des tiers).
+`scheduler.filewatch.local-root` la remplace pour la surveillance locale ; les deux vides : SFTP est refusé (le run échoue
+avec « aucune racine configurée ») et la surveillance **locale** l'est aussi (la surveillance distante reste possible).
+Refusés : `..`, chemin absolu hors de la racine, lien symbolique dont la cible sort de la racine. Les chemins distants sont
+des chaînes littérales du protocole SFTP (aucun shell). Réglages : `scheduler.sftp.max-file-bytes` (1 Gio),
+`scheduler.sftp.max-entries` (1000), `scheduler.filewatch.check-timeout-seconds` (30).
+
+**SFTP** : `taskPayload` = `{"connexion":"srv","operation":"UPLOAD|DOWNLOAD|DELETE|LIST|MKDIR","local":"sortie/x.csv",
+"remote":"/in/x.csv","overwrite":false,"maxBytes":N,"maxEntries":N,"pattern":"*.csv","parents":false,"ignoreMissing":false}`.
+`local` est relatif à la racine ; `{{NOM}}` (ex. `{{DATE_PRODUCTION}}`) est rendu dans `local`, `remote` et `pattern`
+uniquement ; un champ inconnu (faute de frappe) fait échouer le run. L'upload écrit `remote.part` puis renomme (pas de
+fichier partiel visible côté distant) ; le téléchargement passe par un fichier temporaire local. Écraser exige
+`"overwrite":true`. Délai global = `timeoutSeconds` (code 124) ; l'abort coupe la session.
+
+**FILE_WATCH** : `{"connexion":"srv"(facultatif),"path":"/in/x.csv","pattern":"*.csv"(facultatif),"mode":"APPEARS|DISAPPEARS",
+"stableSeconds":30}`. Sans `connexion`, surveillance locale. Avec `pattern`, `path` est un répertoire. `APPEARS` conclut
+quand un fichier correspond et que l'ensemble (noms, tailles) est inchangé depuis `stableSeconds` ; `DISAPPEARS` quand plus
+rien ne correspond. L'attente n'occupe **aucun thread** : le tick (`scheduler.tick-ms`, 30 s) fait un contrôle par run
+(donc la précision est celle du tick) ; le run reste `RUNNING`, ses détails disent ce qui est attendu ou la dernière erreur
+de contrôle. Délai = `timeoutSeconds` du job, échec « fichier non apparu avant le délai » (code 124, relances du job
+comprises). Un redémarrage de l'ordonnanceur ne perd rien : l'état est dans le run (`output_ref`), le tick suivant reprend.
+Erreurs de configuration (connexion, secret, empreinte inattendue, authentification refusée, chemin interdit) : échec
+immédiat ; erreurs réseau : tolérées jusqu'au délai. Si le poll ne conclut plus (type désactivé après coup), la
+réconciliation des orphelins échoue le run au-delà de délai + 5 min.
+
+Limites connues : pas de transfert récursif ni de reprise d'un transfert interrompu ; sur un serveur SFTP v3 (OpenSSH),
+`overwrite` supprime la cible puis renomme (non atomique) ; l'abort ne tue pas une opération déjà acceptée par le serveur ;
+les liens symboliques locaux ne correspondent jamais à un fichier surveillé ; un contrôle distant plus long que
+`check-timeout-seconds` est abandonné (erreur tolérée, nouvel essai au tick suivant).

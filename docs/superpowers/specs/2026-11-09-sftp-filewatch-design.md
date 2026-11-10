@@ -78,7 +78,8 @@ Payload : `{"connexion":"srv"(facultatif),"path":"…","pattern":"*.csv"(faculta
 "stableSeconds":N}`. Sans `connexion` : surveillance locale sous la racine confinée.
 Sans `pattern`, `path` désigne le fichier ; avec `pattern`, `path` est un répertoire et le glob porte sur les noms.
 
-- `dispatch` : `start(run)`, validation synchrone sans entrée-sortie, remise à zéro de l'état, premier contrôle immédiat.
+- `dispatch` : `start(run)`, remise à zéro de l'état (nouvelle tentative), puis premier contrôle immédiat soumis au pool ;
+  la validation du payload se fait dans le contrôle (payload invalide : échec immédiat du run).
 - `poll` (tick, **sans entrée-sortie réseau**) : délai dépassé (`started_at + timeoutSeconds`) → échec « fichier non
   apparu avant le délai » (ou « toujours présent » en `DISAPPEARS`) ; sinon soumet **un** contrôle au pool de workers
   (jamais deux en parallèle pour un même run) et rend la main.
@@ -110,4 +111,43 @@ répertoire temporaire (SFTP, FILE_WATCH distant), H2 en mémoire, horloge contr
 
 ## 6. Décisions de l'implémenteur
 
-(complétées au fil de l'implémentation)
+- **Racine vide = type SFTP refusé en entier** (y compris `LIST`/`DELETE`/`MKDIR` qui ne touchent pas le disque local) :
+  lecture littérale de la consigne, une seule règle simple. Pour FILE_WATCH, la surveillance locale est refusée mais la
+  surveillance distante reste possible (elle n'accède pas au disque du pod).
+- **Racine propre à FILE_WATCH** (`scheduler.filewatch.local-root`, repli sur celle de SFTP) : un déploiement qui n'active
+  que FILE_WATCH n'a pas à configurer une propriété `sftp`.
+- **Pas de nouveau `ConnexionType`, pas de migration** : `SFTP` et `FILE_WATCH` tiennent dans `job.type varchar(16)`
+  (`FILE_WATCH` = 10 caractères). La garde de suppression d'une connexion (`ConnexionService.jobsReferencant`) couvre ces
+  types ; le test de connexion (`ConnexionTester`) est inchangé : il exige `scheduler.ssh.enabled` (documenté au runbook).
+- **`AccesSsh` extrait de `SshExecutor`** (mêmes comportements, mêmes messages) pour ne pas dupliquer la vérification
+  d'empreinte et l'authentification ; il ajoute la distinction `RefusPermanent` (empreinte, authentification) / transitoire,
+  utile à FILE_WATCH, et annonce la session avant l'authentification (un abort la ferme aussitôt).
+- **Payload strict** : champs inconnus refusés (`overwite` ne doit pas être ignoré en silence) ; rendu des variables
+  champ par champ après lecture du JSON, jamais sur l'ensemble du payload (`operation`, `connexion`, `mode` ne sont pas
+  rendus) ; un sentinelle évite que `TemplateRenderer` prenne un chemin commençant par `[` pour du JSON.
+- **Upload par `.part` + renommage, téléchargement par fichier temporaire + déplacement** : un consommateur (ou un
+  FILE_WATCH de l'autre côté) ne voit jamais un fichier à moitié écrit. Écrasement : renommage avec écrasement (protocole
+  v5+, testé), sinon suppression puis renommage (v3, testé, non atomique).
+- **Abort silencieux** : après `abort`, le thread de SFTP/FILE_WATCH ne rapporte rien (ni échec ni relance) : le run est
+  `ABORTED` par l'opérateur ; un rapport concurrent pourrait déclencher une relance avant que l'opérateur n'ait commité.
+  Un échec ou un succès rapporté par un contrôle FILE_WATCH est ignoré si le run n'est plus `RUNNING` (forcé, annulé).
+- **Délai global SFTP** : minuterie qui ferme la session à l'échéance (le transfert bloqué en lecture se débloque), plus
+  des délais restants sur la connexion et l'authentification ; code 124 comme SSH.
+- **Précision de FILE_WATCH = tick** : pas de sommeil dans un worker pour affiner `stableSeconds` ; la stabilité se
+  constate sur deux contrôles espacés d'au moins un tick quand `stableSeconds` est inférieur au tick.
+- **Stabilité par taille seulement** (empreinte de l'ensemble noms+tailles), pas par date de modification : indépendant de
+  l'horloge des machines. Un fichier qui disparaît puis réapparaît repart de zéro.
+- **Liens symboliques jamais pris pour des fichiers surveillés** (local) ; `LIST` distant les signale par `l`.
+- **État vide non persisté** (`output_ref` nul) ; l'état persisté contient la dernière erreur de contrôle **déjà masquée** ;
+  les secrets de connexion ne restent pas en mémoire entre deux contrôles (`ExecutorSupport.oublierSecrets`).
+- **Réconciliation des orphelins** : règle générique conservée (filet à délai + 5 min) ; seul le message change pour
+  FILE_WATCH. `SFTP` est réconcilié comme `SSH`.
+- **`ChainDesignValidator`** : le message de type obligatoire est construit depuis `JobType.values()` (plus de liste à
+  tenir à jour à chaque nouveau type).
+
+## 7. Limites connues
+
+Pas de transfert récursif ni de reprise ; `overwrite` non atomique sur un serveur SFTP v3 ; l'abort ne tue pas une
+opération déjà acceptée par le serveur ; `MAX_LECTURE_REPERTOIRE` (200 000 entrées) borne `LIST` et FILE_WATCH avec motif ;
+une fuite de secret par encodage (le serveur renvoie le secret réencodé dans un nom de fichier) n'est pas masquée (limite
+générale d'`ExecutorSupport.redact`).
