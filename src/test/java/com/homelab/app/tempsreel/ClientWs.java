@@ -39,14 +39,20 @@ public final class ClientWs implements WebSocket.Listener {
         return client;
     }
 
-    /** Tente la connexion et renvoie la cause si elle est refusée, {@code null} si elle aboutit (puis ferme). */
-    public static Throwable refus(String url) throws Exception {
+    /**
+     * Tente la connexion : {@code null} si elle aboutit (la session est alors refermée), sinon le code HTTP de la
+     * réponse qui a refusé la poignée de main (0 si l'échec n'est pas une réponse HTTP).
+     */
+    public static Integer refus(String url) throws Exception {
         try {
             ClientWs c = connecter(url);
             c.fermer();
             return null;
         } catch (java.util.concurrent.ExecutionException e) {
-            return e.getCause();
+            if (e.getCause() instanceof java.net.http.WebSocketHandshakeException refus) {
+                return refus.getResponse().statusCode();
+            }
+            return 0;
         }
     }
 

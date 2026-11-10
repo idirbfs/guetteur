@@ -3,6 +3,8 @@ package com.homelab.app.web;
 import com.homelab.app.domain.*;
 import com.homelab.app.repository.*;
 import com.homelab.app.scheduler.AuditService;
+import com.homelab.app.tempsreel.EvenementTempsReel;
+import com.homelab.app.tempsreel.PublicateurTempsReel;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -44,13 +46,15 @@ public class ChainController {
     private final RunRepository runRepository;
     private final AppAuth auth;
     private final AuditService audit;
+    private final PublicateurTempsReel temps;
 
     public ChainController(ChainRepository chainRepository, ChainStepRepository stepRepository,
                            ChainDependencyRepository dependencyRepository, JobRepository jobRepository,
                            ApplicationRepository applicationRepository, JobTriggerRepository triggerRepository,
                            VariableRepository variableRepository, AlertRuleRepository alertRuleRepository,
                            ChainVersionRepository versionRepository, RunRepository runRepository,
-                           AppAuth auth, AuditService audit) {
+                           AppAuth auth, AuditService audit, PublicateurTempsReel temps) {
+        this.temps = temps;
         this.runRepository = runRepository;
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
@@ -100,6 +104,7 @@ public class ChainController {
         Chain saved = chainRepository.save(chain);
         audit.record("CREATE_CHAIN", chainTarget(saved.getId()), OperatorIdentity.resolve(who),
                 "chaîne « " + saved.getName() + " » créée");
+        temps.publier(EvenementTempsReel.chaine(saved.getId(), app.getCode()));
         return saved;
     }
 
@@ -125,6 +130,7 @@ public class ChainController {
                 .resume();
         audit.record("UPDATE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
                 "chaîne « " + saved.getName() + " » modifiée : " + details);
+        temps.publier(EvenementTempsReel.chaine(id, saved.getApplication().getCode()));
         return saved;
     }
 
@@ -146,6 +152,8 @@ public class ChainController {
         chainRepository.deleteById(id);
         audit.record("DELETE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
                 "chaîne « " + nom + " » supprimée");
+        // le code d'application est fourni : la chaîne n'existera plus quand l'événement sera diffusé
+        temps.publier(EvenementTempsReel.chaine(id, chain.getApplication().getCode()));
     }
 
     // ---- Étapes ----

@@ -6,6 +6,8 @@ import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobTriggerRepository;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
+import com.homelab.app.tempsreel.EvenementTempsReel;
+import com.homelab.app.tempsreel.PublicateurTempsReel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.support.CronExpression;
@@ -38,6 +40,7 @@ public class TriggerScheduler {
     private final CalendarService calendarService;
     private final ProductionDateResolver dateResolver;
     private final SchedulerProperties properties;
+    private final PublicateurTempsReel temps;
     /** Une transaction indépendante par déclencheur : l'échec de l'un n'annule pas les autres. */
     private final TransactionTemplate perTriggerTx;
 
@@ -45,7 +48,8 @@ public class TriggerScheduler {
                             RunRepository runRepository, ChainStepRepository stepRepository,
                             ChainRepository chainRepository,
                             CalendarService calendarService, ProductionDateResolver dateResolver,
-                            SchedulerProperties properties, PlatformTransactionManager txManager) {
+                            SchedulerProperties properties, PlatformTransactionManager txManager,
+                            PublicateurTempsReel temps) {
         this.triggerRepository = triggerRepository;
         this.productionRepository = productionRepository;
         this.runRepository = runRepository;
@@ -54,6 +58,7 @@ public class TriggerScheduler {
         this.calendarService = calendarService;
         this.dateResolver = dateResolver;
         this.properties = properties;
+        this.temps = temps;
         this.perTriggerTx = new TransactionTemplate(txManager);
         this.perTriggerTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -249,6 +254,9 @@ public class TriggerScheduler {
         }
         log.info("Production {} créée pour la chaîne {} (date de production {})",
                 production.getId(), trigger.getTargetId(), productionDate);
+        // un seul événement pour la production et ses runs WAITING (le client relit les runs), après le commit
+        temps.publier(EvenementTempsReel.production(trigger.getTargetId(), production.getId(),
+                ProductionStatus.PENDING.name(), null));
         return production;
     }
 }
