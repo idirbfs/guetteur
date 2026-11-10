@@ -32,7 +32,22 @@ public class Production {
     @Column(name = "ended_at")
     private Instant endedAt;
 
+    /**
+     * Run de l'étape SUB_CHAIN qui a créé cette production (nul : déclencheur, ou production adoptée).
+     * Écrit une seule fois, à la création.
+     */
+    @Column(name = "parent_run_id", updatable = false)
+    private Long parentRunId;
+
     public Production() {
+    }
+
+    public Long getParentRunId() {
+        return parentRunId;
+    }
+
+    public void setParentRunId(Long parentRunId) {
+        this.parentRunId = parentRunId;
     }
 
     public Long getId() {

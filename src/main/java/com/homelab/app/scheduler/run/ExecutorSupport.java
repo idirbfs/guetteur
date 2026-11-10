@@ -75,6 +75,16 @@ public abstract class ExecutorSupport {
     }
 
     /**
+     * Oublie les secrets mémorisés d'un run dont l'exécution continue sans nous (attente par poll) : ils sont relus
+     * au contrôle suivant, et aucun secret ne reste en mémoire entre deux ticks. Sans effet après un succès ou un échec.
+     */
+    protected void oublierSecrets(Run run) {
+        if (run.getId() != null) {
+            secretsInjectes.remove(run.getId());
+        }
+    }
+
+    /**
      * Payload du job rendu avec les variables du run ({@code {{NOM}}}).
      *
      * @throws UnknownVariableException si le payload référence une variable inexistante

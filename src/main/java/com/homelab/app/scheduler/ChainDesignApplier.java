@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
 /**
  * Écritures d'une publication déjà validée ({@link PlanDePublication}), dans la transaction de
  * {@link ChainDesignService#publish} : jobs, étapes, retrait ou suppression des étapes absentes, puis liens
- * (différence avec les liens actifs existants). Toute exception annule l'ensemble. Chaque changement réel
+ * (différence avec les liens actifs existants), positions des boîtes comprises. Toute exception annule l'ensemble. Chaque changement réel
  * est noté dans {@link ChangementsDePublication} pour le détail d'audit.
  */
 @Component
@@ -62,6 +62,7 @@ class ChainDesignApplier {
             Job job = job(chain, e.job(), modifies, changements);
             ChainStep step = e.existante() != null ? e.existante() : nouvelleEtape(chain);
             noterEtape(e, step, job, changements);
+            appliquerPosition(e, step, changements);
             step.setName(e.nom());
             step.setJob(job);
             step.setOrderHint(e.ordre());
@@ -102,6 +103,22 @@ class ChainDesignApplier {
         if (!job.getId().equals(step.getJob().getId())) {
             changements.jobDeLEtapeChange(e.nom(), step.getJob().getName(), job.getName());
         }
+    }
+
+    /**
+     * Position absente du corps : inchangée (NULL reste NULL). Étape existante dont la position change : notée
+     * comme déplacement (pas comme contenu). Étape nouvelle : position écrite, couverte par « étape ajoutée ».
+     */
+    private static void appliquerPosition(EtapeVoulue e, ChainStep step, ChangementsDePublication changements) {
+        if (e.x() == null || e.y() == null) {
+            return;
+        }
+        boolean change = !e.x().equals(step.getPosX()) || !e.y().equals(step.getPosY());
+        if (e.existante() != null && change) {
+            changements.etapeDeplacee(e.nom(), step.getPosX(), step.getPosY(), e.x(), e.y());
+        }
+        step.setPosX(e.x());
+        step.setPosY(e.y());
     }
 
     private Job job(Chain chain, ActionJob action, Map<Long, Job> modifies, ChangementsDePublication changements) {

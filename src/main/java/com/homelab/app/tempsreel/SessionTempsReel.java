@@ -1,0 +1,161 @@
+package com.homelab.app.tempsreel;
+
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.WebSocketMessage;
+
+import java.io.IOException;
+import java.time.Instant;
+import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
+
+/**
+ * Une connexion cliente : abonnement, droits d'accès, échéance du jeton et file d'envoi bornée.
+ *
+ * <p>Les trames ne sont jamais envoyées par l'appelant : elles sont déposées dans une file bornée, vidée par une
+ * tâche exécutée sur un thread virtuel, <b>un envoi à la fois</b> (l'ordre est conservé, et un WebSocket n'accepte
+ * pas deux écritures simultanées). Un client qui n'avale plus ses trames remplit sa file : {@link #offrir} renvoie
+ * alors {@code false} et le concentrateur le déconnecte, sans jamais bloquer ni ralentir celui qui diffuse.
+ */
+final class SessionTempsReel {
+
+    /** Canal réel d'une session (un WebSocket) ; remplaçable dans les tests. */
+    interface Canal {
+        void envoyer(WebSocketMessage<?> message) throws IOException;
+
+        void fermer(CloseStatus statut) throws IOException;
+    }
+
+    private final String id;
+    private final Canal canal;
+    private final Set<String> acces;
+    private final Instant echeance;
+    private final ArrayBlockingQueue<WebSocketMessage<?>> file;
+    private final Executor executeur;
+    private final BiConsumer<SessionTempsReel, String> surEchec;
+    private final AtomicBoolean envoiEnCours = new AtomicBoolean();
+    private final AtomicBoolean fermee = new AtomicBoolean();
+    private volatile Set<Long> abonnes;
+    private volatile long dernierSigneNanos = System.nanoTime();
+
+    SessionTempsReel(String id, Canal canal, Set<String> acces, Instant echeance, int tailleFile,
+                     Executor executeur, BiConsumer<SessionTempsReel, String> surEchec) {
+        this.id = id;
+        this.canal = canal;
+        this.acces = Set.copyOf(acces);
+        this.echeance = echeance;
+        this.file = new ArrayBlockingQueue<>(tailleFile);
+        this.executeur = executeur;
+        this.surEchec = surEchec;
+    }
+
+    String id() {
+        return id;
+    }
+
+    /** Remplace l'abonnement ; {@code null} ou vide = toutes les chaînes lisibles. */
+    void abonner(Set<Long> chainIds) {
+        this.abonnes = chainIds == null || chainIds.isEmpty() ? null : Set.copyOf(chainIds);
+    }
+
+    /** Vrai si l'événement doit être livré : chaîne abonnée (ou aucun abonnement) ET application accessible. */
+    boolean accepte(EvenementTempsReel evenement) {
+        Set<Long> chaines = abonnes;
+        if (chaines != null && !chaines.contains(evenement.chainId())) {
+            return false;
+        }
+        return acces.contains("*")
+                || (evenement.codeApplication() != null && acces.contains(evenement.codeApplication()));
+    }
+
+    /**
+     * Dépose une trame dans la file d'envoi. {@code false} = file pleine (client trop lent). Une session déjà
+     * fermée accepte et jette : il n'y a plus personne à servir, ce n'est pas une perte.
+     */
+    boolean offrir(WebSocketMessage<?> message) {
+        if (fermee.get()) {
+            return true;
+        }
+        if (!file.offer(message)) {
+            return false;
+        }
+        planifier();
+        return true;
+    }
+
+    private void planifier() {
+        if (envoiEnCours.compareAndSet(false, true)) {
+            try {
+                executeur.execute(this::vider);
+            } catch (RejectedExecutionException e) {
+                envoiEnCours.set(false); // arrêt de l'application
+            }
+        }
+    }
+
+    private void vider() {
+        try {
+            WebSocketMessage<?> message;
+            while (!fermee.get() && (message = file.poll()) != null) {
+                canal.envoyer(message);
+            }
+        } catch (Exception e) {
+            // client parti, délai d'envoi dépassé, session déjà fermée : plus aucun envoi vers cette session
+            echec("envoi");
+            return;
+        }
+        envoiEnCours.set(false);
+        if (!fermee.get() && !file.isEmpty()) {
+            planifier();
+        }
+    }
+
+    /** Session inutilisable : on la marque fermée et le concentrateur la retire (une seule fois). */
+    private void echec(String raison) {
+        if (fermee.compareAndSet(false, true)) {
+            file.clear();
+            surEchec.accept(this, raison);
+        }
+    }
+
+    /** Fermeture demandée par le serveur ; asynchrone (la poignée de fermeture peut attendre un client bloqué). */
+    void fermer(CloseStatus statut) {
+        if (!fermee.compareAndSet(false, true)) {
+            return;
+        }
+        file.clear();
+        try {
+            executeur.execute(() -> {
+                try {
+                    canal.fermer(statut);
+                } catch (Exception ignore) {
+                    // déjà fermée ou client injoignable : la session est de toute façon retirée
+                }
+            });
+        } catch (RejectedExecutionException ignore) {
+            // arrêt de l'application
+        }
+    }
+
+    boolean estFermee() {
+        return fermee.get();
+    }
+
+    /** Une trame est arrivée du client (texte ou Pong) : la session est vivante. */
+    void signeDeVie() {
+        dernierSigneNanos = System.nanoTime();
+    }
+
+    /** Vrai si aucun signe de vie depuis plus de {@code delaiNanos}. */
+    boolean estMuette(long delaiNanos) {
+        return System.nanoTime() - dernierSigneNanos > delaiNanos;
+    }
+
+    /** Vrai si le jeton de la session est arrivé à échéance. */
+    boolean estExpiree(Instant maintenant) {
+        return echeance != null && !maintenant.isBefore(echeance);
+    }
+}

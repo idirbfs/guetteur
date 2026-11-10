@@ -27,6 +27,10 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
 
     Optional<Production> findByChainIdAndDateProduction(Long chainId, LocalDate dateProduction);
 
+    /** Statut d'une production, lu en base (projection scalaire : jamais servie par le cache de premier niveau). */
+    @Query("select p.status from Production p where p.id = :id")
+    Optional<ProductionStatus> findStatusById(@Param("id") Long id);
+
     /** Chaîne d'une production, en projection scalaire (ne charge pas l'entité avant son verrou). */
     @Query("select p.chain.id from Production p where p.id = :id")
     Optional<Long> findChainIdById(@Param("id") Long id);

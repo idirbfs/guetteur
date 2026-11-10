@@ -29,8 +29,11 @@ record PlanDePublication(List<EtapeVoulue> etapes, List<LienVoulu> liens) {
     record ActionJob(ModeJob mode, Job existant, JobRequest champs) {
     }
 
-    /** {@code existante} nulle = nouvelle étape ; {@code ordre} = position dans le corps. */
-    record EtapeVoulue(String ref, ChainStep existante, String nom, int ordre, ActionJob job) {
+    /**
+     * {@code existante} nulle = nouvelle étape ; {@code ordre} = rang dans le corps ; {@code x}/{@code y}
+     * nuls = position inchangée (les deux, ou aucun).
+     */
+    record EtapeVoulue(String ref, ChainStep existante, String nom, int ordre, ActionJob job, Double x, Double y) {
     }
 
     /** L'étape {@code toRef} dépend de l'étape {@code fromRef}. */

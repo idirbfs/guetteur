@@ -8,6 +8,7 @@ import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.ExpectedDurationService;
+import com.homelab.app.scheduler.SousChaineService;
 import java.util.stream.Collectors;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -70,10 +71,12 @@ public class JobController {
     private final ExpectedDurationService expectedDuration;
     private final AuditService audit;
     private final ChainStepRepository stepRepository;
+    private final SousChaineService sousChaines;
 
     public JobController(JobRepository jobRepository, ApplicationRepository applicationRepository, AppAuth auth,
                          ExpectedDurationService expectedDuration, AuditService audit,
-                         ChainStepRepository stepRepository) {
+                         ChainStepRepository stepRepository, SousChaineService sousChaines) {
+        this.sousChaines = sousChaines;
         this.stepRepository = stepRepository;
         this.audit = audit;
         this.expectedDuration = expectedDuration;
@@ -126,6 +129,8 @@ public class JobController {
     public Job create(@Valid @RequestBody JobRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Application app = lookupApplication(req.applicationId());
         auth.assertOperate(app);
+        // job SUB_CHAIN : payload, cible et droits contrôlés avant toute écriture (400 sinon)
+        sousChaines.verifierJob(null, new SousChaineService.VueJob(req.type(), req.taskPayload(), app));
         Job job = new Job();
         job.setApplication(app);
         apply(job, req);
@@ -141,6 +146,10 @@ public class JobController {
         Job job = find(id);
         auth.assertOperate(job.getApplication());
         Long ancienneApplication = job.getApplication().getId();
+        Application applicationVoulue = ancienneApplication.equals(req.applicationId())
+                ? job.getApplication() : lookupApplication(req.applicationId());
+        // job SUB_CHAIN : cible, droits, cycle et profondeur (chaînes qui l'utilisent) contrôlés avant toute écriture
+        sousChaines.verifierJob(id, new SousChaineService.VueJob(req.type(), req.taskPayload(), applicationVoulue));
         String ancienNom = job.getName();
         String ancienneDescription = job.getDescription();
         JobType ancienType = job.getType();

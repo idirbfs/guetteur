@@ -1,6 +1,7 @@
 package com.homelab.app.repository;
 
 import com.homelab.app.domain.ChainStep;
+import com.homelab.app.domain.JobType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -17,4 +18,9 @@ public interface ChainStepRepository extends JpaRepository<ChainStep, Long> {
     /** Chaînes distinctes ayant au moins une étape non retirée sur ce job. */
     @Query("select distinct s.chain.id from ChainStep s where s.job.id = :jobId and s.retired = false")
     List<Long> findChainIdsUsingJob(@Param("jobId") Long jobId);
+
+    /** Étapes non retirées dont le job est de ce type, avec leur chaîne et leur job (graphe des sous-chaînes). */
+    @Query("select s from ChainStep s join fetch s.chain join fetch s.job j join fetch j.application"
+            + " where s.retired = false and j.type = :type")
+    List<ChainStep> findActiveByJobType(@Param("type") JobType type);
 }

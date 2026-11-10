@@ -40,14 +40,14 @@ du chart `monitoring-kube-prometheus` (pattern : `receivers → routes(match: ap
 
 Header optionnel `X-Operator: <nom>` pour la traçabilité (audit).
 
-## Connexions (SQL_SCRIPT, SSH) et secrets
+## Connexions (SQL_SCRIPT, SSH, EMAIL) et secrets
 
 Une **connexion** (`/api/v1/connexions`) décrit une base JDBC ou une machine SSH d'une application. Elle ne
 contient **jamais** de mot de passe : seulement `secretRef`, la référence de l'endroit où le lire. Les jobs la
 désignent par son nom dans leur `taskPayload` : `{"connexion":"prod-db","sql":"…"}` (SQL_SCRIPT) ou
-`{"connexion":"srv-batch","command":"…"}` (SSH).
+`{"connexion":"srv-batch","command":"…"}` (SSH) ou `{"connexion":"smtp","to":["…"],"subject":"…"}` (EMAIL).
 
-Drapeaux (désactivés par défaut) : `scheduler.sql.enabled=true`, `scheduler.ssh.enabled=true`. Désactivé, un
+Drapeaux (désactivés par défaut) : `scheduler.sql.enabled=true`, `scheduler.ssh.enabled=true`, `scheduler.email.enabled=true`. Désactivé, un
 run du type échoue avec « Aucun exécuteur disponible pour le type … ».
 
 Fournisseur de secrets : `scheduler.secrets.provider`.
@@ -79,3 +79,190 @@ obligatoire (`ssh-keygen -lf <(ssh-keyscan -t ed25519 hôte)`) ; en mode `KEY`, 
 
 Limites connues : l'abort d'un job SSH coupe la liaison mais ne tue pas une commande déjà démarrée sur la machine distante ; pas de PL/SQL ni de procédures à délimiteur `/` ; une transaction par script (les DDL
 MySQL/Oracle valident implicitement) ; pas de tunnel ni de rebond SSH.
+
+## Jobs MESSAGE (publication sur Apache Kafka)
+
+Un job `MESSAGE` publie un message sur un topic Kafka. Drapeau : `scheduler.message.enabled=true` (défaut
+`false` ; désactivé, un run du type échoue avec « Aucun exécuteur disponible pour le type MESSAGE » et le test
+d'une connexion répond « Type désactivé : scheduler.message.enabled »).
+
+**Connexion KAFKA** (`/api/v1/connexions`, `type":"KAFKA"`). Serveur d'amorçage : `host`/`port` (9092 par
+défaut) **ou** `options.bootstrapServers` (`"h1:9092,h2:9092"`), pas les deux. Options (JSON, liste blanche
+stricte : tout autre champ est refusé en 400) :
+
+| Champ | Rôle |
+|---|---|
+| `securityProtocol` (obligatoire) | `PLAINTEXT`, `SASL_PLAINTEXT`, `SASL_SSL` ou `SSL` |
+| `saslMechanism` | `PLAIN`, `SCRAM-SHA-256` ou `SCRAM-SHA-512` (obligatoire avec `SASL_*`, interdit sinon) |
+| `bootstrapServers` | liste `hôte:port,…` (10 au plus) à la place de `host`/`port` |
+| `caPem` | certificat d'autorité en PEM (public) pour un broker dont le certificat n'est pas signé par une autorité du JVM ; `SSL`/`SASL_SSL` seulement |
+
+Avec `SASL_*` : `username` et `secretRef` obligatoires (le secret est le mot de passe, lu par le
+`SecretProvider`, nom préfixé par le code de l'application comme pour JDBC/SSH). Avec `PLAINTEXT`/`SSL` ils sont
+refusés. La configuration JAAS est construite par l'ordonnanceur ; aucune propriété du client n'est modifiable.
+TLS : vérification du nom d'hôte toujours active, magasin de confiance du JVM ou `caPem`.
+
+Instance du homelab (dossier `kafka/`, chart Bitnami, un nœud KRaft) : listeners **PLAINTEXT**, donc
+`{"securityProtocol":"PLAINTEXT"}` avec `host` = le service Kafka du namespace et `port` 9092, sans `username` ni
+`secretRef`. Les messages circulent en clair : réseau de confiance seulement. Durcissement possible plus tard
+(SASL/SCRAM, TLS) sans changer les jobs : seules les options de la connexion changent.
+
+Payload du job : `{"connexion":"kafka-homelab","topic":"commandes","key":"{{DATE_PRODUCTION}}","value":{"date":"{{DATE_PRODUCTION}}"},"headers":{"source":"app0000"}}`.
+- `value` : texte, ou objet/tableau JSON publié sérialisé. Pour une valeur JSON avec variables, écrire un
+  **objet** (les variables y sont échappées correctement), pas un texte contenant du JSON.
+- Topic : `[A-Za-z0-9._-]{1,249}`. Taille : clé + valeur + en-têtes ≤ 1 000 000 octets UTF-8.
+- Délai : `timeoutSeconds` du job (3600 par défaut : le baisser, 30 à 60 s suffisent) ; abort pris en compte.
+- Sortie du run : `topic=… partition=… offset=…`, jamais le contenu du message.
+- **Secrets** : une variable secrète référencée dans le message, ou toute valeur d'un secret retrouvée dans la
+  clé, la valeur ou les en-têtes, fait **échouer le run sans rien envoyer** (le masquage de la sortie ne
+  protège pas le message publié).
+- **Au moins une fois** : si l'acquittement se perd (délai, abort, réseau), le retry du moteur publie de nouveau.
+  Les consommateurs doivent dédoublonner (clé fonctionnelle ou en-tête `{{DATE_PRODUCTION}}`).
+
+`POST /api/v1/connexions/{id}/test` joint le cluster, lit ses métadonnées et liste les topics (10 premiers noms).
+
+Limites connues : pas de TLS mutuel (certificat client), pas d'Avro ni de registre de schémas, pas de
+message sans valeur (tombstone), pas de propriétés de client libres. Si le broker applique des ACL,
+l'utilisateur SASL a besoin de `WRITE` sur le topic et de `IDEMPOTENT_WRITE` sur le cluster. SASL avec
+`kafka-clients` 3.8 sur un JDK ≥ 23 est à revalider (l'image est en Java 21). RabbitMQ : hors périmètre, suite
+possible (autre type de connexion et d'exécuteur).
+### Courrier (job EMAIL, connexion SMTP)
+
+Connexion de type `SMTP` : `host` (+ `port`, défaut 465 en `ssl`, 587 en `starttls`, sinon 25), `username` et `secretRef`
+(mot de passe ; les deux ou aucun), options `{"starttls":true,"ssl":false,"from":"ordonnanceur@homelab.local"}`. Seules
+ces trois clés sont admises. Un compte exige `ssl` ou `starttls` (jamais de mot de passe en clair) ; le certificat et le nom
+d'hôte sont toujours validés. Pour un serveur à certificat d'autorité interne (mkcert…), monter le PEM de l'autorité et
+poser `scheduler.email.ca-file=/chemin/ca.pem` : il s'ajoute aux autorités du JVM, il ne désactive aucune validation.
+`POST /api/v1/connexions/{id}/test` se connecte, négocie le TLS et s'authentifie sans envoyer de courrier.
+
+Payload du job : `{"connexion":"smtp","to":["a@x.fr"],"cc":[],"bcc":[],"subject":"Rapport {{DATE_PRODUCTION}}","body":"…","html":false}`
+(`connexion`, `to` et `subject` obligatoires ; 50 destinataires, sujet 255 et corps 100 000 caractères au plus ; pas de
+pièce jointe ; l'expéditeur vient de la connexion). `{{NOM}}` est rendu dans les adresses, le sujet et le corps ; en
+`html:true` les valeurs sont échappées dans le corps.
+
+À savoir :
+- **Refus, pas masquage** : un courrier qui contient la valeur d'un secret (variable secrète, mot de passe de la
+  connexion) n'est pas envoyé, le run échoue sans citer la valeur. Une variable ou une adresse contenant un saut de ligne
+  est refusée.
+- **Au moins une fois** : un envoi dont l'issue est incertaine (délai ou coupure entre le corps et la réponse du serveur)
+  est un échec, donc rejoué par les retries du job : le destinataire peut recevoir le courrier deux fois. Mettre
+  `retryCount` à 0 pour un courrier qui ne doit pas être doublé. Après un redémarrage, un run EMAIL perdu devient
+  `DONE_KO` (réconciliation) et n'est pas rejoué : le courrier a pu partir.
+- Un destinataire refusé par le serveur (`RCPT`) fait échouer l'envoi entier, personne ne reçoit le courrier.
+- Succès = message accepté par le serveur (la sortie du run donne sa réponse, ex. l'identifiant de file) ; la remise
+  finale au destinataire n'est pas suivie.
+- L'abort ferme la connexion ; un courrier dont le corps est déjà parti peut être livré malgré tout. En TLS implicite
+  (`ssl`), l'abort pendant la phase de connexion TCP n'agit qu'à la fin de celle-ci (bornée par le délai du job).
+### Transferts de fichiers (SFTP) et attente de fichier (FILE_WATCH)
+
+Les deux types réutilisent les connexions **SSH** ci-dessus (empreinte d'hôte obligatoire, secret préfixé par le code de
+l'application) : aucune nouvelle sorte de connexion. Drapeaux (désactivés par défaut) : `scheduler.sftp.enabled=true`,
+`scheduler.filewatch.enabled=true` ; désactivés, un run du type échoue avec « Aucun exécuteur disponible pour le type … ».
+Le bouton « test » d'une connexion SSH exige `scheduler.ssh.enabled=true`, même si seuls SFTP ou FILE_WATCH sont activés.
+
+**Racine locale confinée** (obligatoire pour tout accès au système de fichiers du pod) :
+`scheduler.sftp.local-root=/data/transferts` (un volume dédié à l'ordonnanceur, sans écriture par des tiers).
+`scheduler.filewatch.local-root` la remplace pour la surveillance locale ; les deux vides : SFTP est refusé (le run échoue
+avec « aucune racine configurée ») et la surveillance **locale** l'est aussi (la surveillance distante reste possible).
+Refusés : `..`, chemin absolu hors de la racine, lien symbolique dont la cible sort de la racine. Les chemins distants sont
+des chaînes littérales du protocole SFTP (aucun shell). Réglages : `scheduler.sftp.max-file-bytes` (1 Gio),
+`scheduler.sftp.max-entries` (1000), `scheduler.filewatch.check-timeout-seconds` (30).
+
+**SFTP** : `taskPayload` = `{"connexion":"srv","operation":"UPLOAD|DOWNLOAD|DELETE|LIST|MKDIR","local":"sortie/x.csv",
+"remote":"/in/x.csv","overwrite":false,"maxBytes":N,"maxEntries":N,"pattern":"*.csv","parents":false,"ignoreMissing":false}`.
+`local` est relatif à la racine ; `{{NOM}}` (ex. `{{DATE_PRODUCTION}}`) est rendu dans `local`, `remote` et `pattern`
+uniquement ; un champ inconnu (faute de frappe) fait échouer le run. L'upload écrit `remote.part` puis renomme (pas de
+fichier partiel visible côté distant) ; le téléchargement passe par un fichier temporaire local. Écraser exige
+`"overwrite":true`. Délai global = `timeoutSeconds` (code 124) ; l'abort coupe la session.
+
+**FILE_WATCH** : `{"connexion":"srv"(facultatif),"path":"/in/x.csv","pattern":"*.csv"(facultatif),"mode":"APPEARS|DISAPPEARS",
+"stableSeconds":30}`. Sans `connexion`, surveillance locale. Avec `pattern`, `path` est un répertoire. `APPEARS` conclut
+quand un fichier correspond et que l'ensemble (noms, tailles) est inchangé depuis `stableSeconds` ; `DISAPPEARS` quand plus
+rien ne correspond. L'attente n'occupe **aucun thread** : le tick (`scheduler.tick-ms`, 30 s) fait un contrôle par run
+(donc la précision est celle du tick) ; le run reste `RUNNING`, ses détails disent ce qui est attendu ou la dernière erreur
+de contrôle. Délai = `timeoutSeconds` du job, échec « fichier non apparu avant le délai » (code 124, relances du job
+comprises). Un redémarrage de l'ordonnanceur ne perd rien : l'état est dans le run (`output_ref`), le tick suivant reprend.
+Erreurs de configuration (connexion, secret, empreinte inattendue, authentification refusée, chemin interdit) : échec
+immédiat ; erreurs réseau : tolérées jusqu'au délai. Si le poll ne conclut plus (type désactivé après coup), la
+réconciliation des orphelins échoue le run au-delà de délai + 5 min.
+
+Limites connues : pas de transfert récursif ni de reprise d'un transfert interrompu ; sur un serveur SFTP v3 (OpenSSH),
+`overwrite` supprime la cible puis renomme (non atomique) ; l'abort ne tue pas une opération déjà acceptée par le serveur ;
+les liens symboliques locaux ne correspondent jamais à un fichier surveillé ; un contrôle distant plus long que
+`check-timeout-seconds` est abandonné (erreur tolérée, nouvel essai au tick suivant).
+## Canal temps réel (WebSocket)
+
+L'interface reçoit des **indices** (« ce run / cette production / cette chaîne a changé ») et relit alors en REST ;
+elle ne fait plus de polling toutes les 5 s. Point d'entrée : `/api/v1/ws/events` et `/api/ws/events` (WebSocket
+texte). Conception : `docs/superpowers/specs/2026-11-09-temps-reel-design.md`.
+
+Trames serveur : `HELLO` (à la connexion : le client relit tout), `RUN_UPDATED` / `PRODUCTION_UPDATED` /
+`CHAIN_UPDATED` (`chainId`, `productionId`, `runId`, `status`, `ts`), `PONG`. Client : `{"action":"subscribe","chainIds":[1,2]}`
+(remplace l'abonnement ; vide ou absent = toutes les chaînes lisibles), `{"action":"ping"}`. Aucune donnée métier
+dans les trames. Sécurité activée : jeton OIDC en `?access_token=` (un navigateur ne peut pas poser d'en-tête),
+validé comme pour le REST, événements filtrés par ACL d'application, session fermée (code 1008) à l'expiration du
+jeton. Si le WebSocket tombe, le client doit revenir à un polling lent : le canal est une optimisation, jamais la
+seule source de vérité (un indice peut se perdre : file pleine, base indisponible).
+
+### Configuration Nginx (front, `proxy_pass` vers l'API)
+
+```nginx
+# Dans le bloc http : l'en-tête Connection n'est « upgrade » que pour une ouverture WebSocket
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+
+location ~ ^/api(/v1)?/ws/events$ {
+    proxy_pass http://app:8080;
+    proxy_http_version 1.1;                          # obligatoire (WebSocket)
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host $host;
+    proxy_read_timeout 3600s;                        # connexion longue (défaut 60 s : coupe un client silencieux)
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
+    access_log off;                                  # ou un log_format avec $uri : $request_uri contient le jeton
+}
+location /api/ { proxy_pass http://app:8080; ... }   # le reste de l'API est inchangé
+```
+
+Points à vérifier : le serveur envoie un Ping toutes les 25 s (`scheduler.realtime.heartbeat-ms`), donc même le
+`proxy_read_timeout` par défaut de 60 s tient, mais 3600 s évite les coupures en cas de retard. **Ne pas journaliser
+`$request_uri` ni `$request` pour cette route** (le jeton y figure). Derrière un ingress Kubernetes (ingress-nginx),
+l'équivalent est l'annotation `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"` (et `proxy-send-timeout`) ;
+les en-têtes `Upgrade`/`Connection` y sont gérés seuls. Si `Host` n'est pas transmis, la poignée de main peut être
+refusée par le contrôle d'origine : par défaut toutes les origines sont acceptées
+(`scheduler.realtime.allowed-origins=*`), restreindre avec des motifs (`https://app.homelab.local`) si besoin.
+Journaux de l'application : jamais de DEBUG/TRACE sur `org.apache.coyote` ni TRACE sur `org.springframework.web`
+(ils écrivent l'URL ou les en-têtes bruts, jeton compris).
+
+### Deux répliques
+
+Une seule réplique fait avancer les runs (lease du tick), mais un navigateur peut être connecté à l'autre : chaque
+réplique écrit ses événements dans la table `realtime_event` (migration V12, purgée après 5 min) et lit ceux des
+autres **seulement si elle a des clients connectés**. **Latence attendue** : navigateur sur la réplique qui a émis,
+quelques dizaines de ms après le commit ; sur l'autre réplique, au plus `scheduler.realtime.outbox-poll-ms` (500 ms)
+plus le traitement du lot, soit 0,5 à 1 s. Avec une seule réplique, `scheduler.realtime.outbox-enabled=false` supprime
+toute écriture en base. Désactiver complètement le canal : `scheduler.realtime.enabled=false` (le point d'entrée
+répond alors 404, rien n'est émis).
+
+### Réglages (`scheduler.realtime.*`) et métriques
+
+| Propriété | Défaut | Rôle |
+|---|---|---|
+| `max-sessions` | 500 | clients simultanés par réplique (au-delà : 503 à la poignée de main) |
+| `session-queue-size` | 1024 | trames en attente par client ; pleine = client trop lent, déconnecté (il se reconnecte et relit) |
+| `send-timeout-ms` | 5000 | délai maximal d'un envoi vers un client |
+| `heartbeat-ms` | 25000 | Ping serveur ; client sans signe de vie depuis 3 intervalles = fermé |
+| `publish-queue-size` | 10000 | file mémoire du publicateur ; pleine = événement perdu (compté) |
+| `outbox-poll-ms` / `outbox-retention-ms` | 500 / 300000 | lecture et conservation de l'outbox |
+| `allowed-origins` | `*` | origines acceptées à la poignée de main |
+
+| Métrique (`/actuator/prometheus`) | Sens |
+|---|---|
+| `scheduler_realtime_clients_connected` | clients WebSocket connectés à cette réplique |
+| `scheduler_realtime_events_emitted_total` | événements acceptés après commit |
+| `scheduler_realtime_frames_sent_total` | trames déposées dans la file d'un client |
+| `scheduler_realtime_events_lost_total{raison}` | pertes : `file`, `resolution`, `client_lent`, `envoi`, `outbox` |
+
+Diagnostic : `client_lent` ou `envoi` qui montent = clients réseau lents ou coupés (normal en petite quantité) ;
+`outbox` qui monte = base indisponible ou migration V12 absente (le canal local continue) ; `file` qui monte =
+rafale supérieure à `publish-queue-size`.
