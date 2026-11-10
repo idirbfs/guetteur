@@ -18,6 +18,8 @@ import com.homelab.app.web.DesignDto.DesignRequest;
 import com.homelab.app.web.DesignDto.DesignResult;
 import com.homelab.app.web.DesignDto.StepDesign;
 import com.homelab.app.web.DesignDto.StepRef;
+import com.homelab.app.web.VersionDto.RestoreRequest;
+import com.homelab.app.web.VersionDto.RestoreResult;
 import com.homelab.app.web.DesignValidationException;
 import com.homelab.app.web.DesignValidationException.Problem;
 import com.homelab.app.web.OperatorIdentity;
@@ -55,6 +57,8 @@ import java.util.Set;
  * positions), incrémente {@code chain.version} (la détection de version périmée reste cohérente), n'écrit
  * pas d'instantané (ce n'est pas une version de conception) et s'inscrit à l'audit comme
  * {@code MOVE_CHAIN_STEPS}. Voir {@code docs/superpowers/specs/2026-11-09-placement-libre-design.md}.
+ * {@link #restaurer} republie l'état d'une version antérieure par ce même chemin (nouvelle version,
+ * audit {@code RESTORE_CHAIN_VERSION}).
  */
 @Service
 public class ChainDesignService {
@@ -81,6 +85,7 @@ public class ChainDesignService {
     private final AuditService audit;
     private final ClockService clock;
     private final ObjectMapper json;
+    private final ReconstructeurDeConception reconstructeur;
 
     public ChainDesignService(ChainRepository chainRepository, ChainStepRepository stepRepository,
                               JobRepository jobRepository, ProductionRepository productionRepository,
@@ -88,7 +93,9 @@ public class ChainDesignService {
                               ValidateurDesSections validateurDesSections,
                               ApplicateurDesSections applicateurDesSections, ChainSnapshotService snapshots,
                               DetecteurDeDeplacements deplacements, ChainVersionRepository versionRepository,
-                              AuditService audit, ClockService clock, ObjectMapper json) {
+                              AuditService audit, ClockService clock, ObjectMapper json,
+                              ReconstructeurDeConception reconstructeur) {
+        this.reconstructeur = reconstructeur;
         this.snapshots = snapshots;
         this.deplacements = deplacements;
         this.versionRepository = versionRepository;
@@ -123,32 +130,137 @@ public class ChainDesignService {
         // Verrou de version dès que le corps a une version et un commentaire valides (sinon 400 ci-dessus) :
         // une version périmée donne alors 409 « modifiée ailleurs » avant toute autre vérification, et la
         // ligne de la chaîne reste verrouillée jusqu'au commit (publications sérialisées).
-        if (chainRepository.compareAndBump(chainId, req.version()) == 0) {
-            throw new ConflictException("La chaîne a été modifiée ailleurs (version attendue " + req.version()
-                    + ", actuelle " + chainRepository.currentVersion(chainId) + ")");
-        }
-        long nouvelleVersion = req.version() + 1;
-        // le champ n'est jamais réécrit (updatable = false) : seulement pour garder le contexte cohérent.
-        // Ne pas relire chain.getVersion() pour l'ancienne version : prendre req.version().
-        chain.setVersion(nouvelleVersion);
+        long nouvelleVersion = verrouiller(chain, req.version());
 
         // Production en cours : refus 409, sauf pour une publication qui ne fait que déplacer des boîtes (le
         // moteur ne lit jamais les positions). Une section présente = publication normale, refusée sans même
         // valider ; sinon les étapes sont validées (lectures seules) pour classer le corps avant de décider.
         Optional<Production> enCours = premiereEnCours(chain.getId());
-        boolean sectionsPresentes = req.triggers() != null || req.variables() != null || req.alertRule() != null;
-        if (enCours.isPresent() && sectionsPresentes) {
+        if (enCours.isPresent() && sectionsPresentes(req)) {
             throw refusProductionEnCours(chain, enCours.get());
         }
 
-        // Tout est validé avant la première écriture de conception ; une erreur annule aussi le CAS.
-        // Validation avant la garde des jobs partagés : un job d'une autre application qu'on tenterait de
-        // modifier donne 400 (job.id) et non un 409 nommant une chaîne de cette autre application.
-        // Problèmes des étapes, des liens et des sections réunis dans une seule réponse 400.
+        Appliquee appliquee = validerEtAppliquer(chain, req, enCours);
+
+        String auteur = auteur(who);
+        String commentaire = req.comment() == null || req.comment().isBlank() ? null : req.comment();
+        ChangementsDePublication changements = appliquee.changements();
+        if (appliquee.deplacementsSeuls()) {
+            // Garde-fou : la classification et l'applicateur doivent s'accorder. Sinon du contenu aurait été
+            // publié sans la garde 409 : on annule tout.
+            if (changements.aDesChangements() || !changements.aDesDeplacements()) {
+                throw new IllegalStateException("Publication classée « déplacements seuls » mais l'application a"
+                        + " changé du contenu : " + changements.libelles());
+            }
+            // Ni instantané (pas une version de conception) ni PUBLISH_CHAIN_DESIGN : une trace à part.
+            audit.record("MOVE_CHAIN_STEPS", "chain " + chainId, auteur,
+                    detailsDAudit(req.version(), nouvelleVersion, changements.libellesDeDeplacement(), commentaire));
+            return new DesignResult(nouvelleVersion, appliquee.etapes(), appliquee.ids().declencheurs(),
+                    appliquee.ids().variables());
+        }
+
+        // Instantané puis audit, dans la même transaction : tout ou rien avec l'application.
+        enregistrerVersion(chainId, nouvelleVersion, auteur, commentaire);
+        audit.record("PUBLISH_CHAIN_DESIGN", "chain " + chainId, auteur,
+                detailsDAudit(req.version(), nouvelleVersion, changements.libellesDePublication(), null));
+        return new DesignResult(nouvelleVersion, appliquee.etapes(), appliquee.ids().declencheurs(),
+                appliquee.ids().variables());
+    }
+
+    private static boolean sectionsPresentes(DesignRequest req) {
+        return req.triggers() != null || req.variables() != null || req.alertRule() != null;
+    }
+
+    /**
+     * Retour arrière : republie l'état de la version {@code numero} comme NOUVELLE version de la chaîne (la
+     * version courante + 1 ; l'historique n'est jamais réécrit). Mêmes gardes et même ordre que
+     * {@link #publish} : chargement, droits (écriture), version source (404), version attendue et
+     * options (400), verrou de version (409), refus si une production est en cours (409) ; l'état voulu est
+     * ensuite reconstruit sous verrou ({@link ReconstructeurDeConception}) puis validé et appliqué par les mêmes
+     * validateurs et applicateurs que la publication, dans la même transaction. Audit
+     * {@code RESTORE_CHAIN_VERSION} avec la version source ; ni secret, ni payload, ni webhook.
+     */
+    @Transactional
+    public RestoreResult restaurer(Long chainId, Long numero, RestoreRequest req, String who) {
+        Chain chain = chainRepository.findById(chainId)
+                .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
+        auth.assertOperate(chain.getApplication());
+        ChainVersion source = versionRepository.findByChainIdAndNumero(chainId, numero)
+                .orElseThrow(() -> new ResourceNotFoundException("Version " + numero + " introuvable pour la chaîne "
+                        + chainId));
+        RestoreRequest demande = req == null ? new RestoreRequest(null, null, null, null) : req;
+        if (demande.version() == null) {
+            throw new DesignValidationException(List.of(
+                    new Problem(null, "version", "La version courante attendue de la chaîne est obligatoire")));
+        }
+        if (demande.comment() != null && demande.comment().length() > COMMENTAIRE_MAX) {
+            throw new DesignValidationException(List.of(new Problem(null, "comment",
+                    "Le commentaire de version dépasse " + COMMENTAIRE_MAX + " caractères")));
+        }
+        ReconstructeurDeConception.JobsPartages politique = ReconstructeurDeConception.JobsPartages
+                .de(demande.sharedJobs());
+        if (politique == null) {
+            throw new DesignValidationException(List.of(new Problem(null, "sharedJobs",
+                    "sharedJobs doit valoir REFUSE, MODIFY ou DUPLICATE : " + demande.sharedJobs())));
+        }
+
+        long nouvelleVersion = verrouiller(chain, demande.version());
+        refuserSiProductionEnCours(chain);
+
+        // l'état courant est lu sous le verrou de la chaîne : plus aucune publication ne peut le changer
+        List<String> avertissements = new ArrayList<>();
+        DesignRequest voulu;
+        try {
+            voulu = reconstructeur.reconstruire(chain, json.readTree(source.getSnapshot()), numero,
+                    demande.version(), politique, demande.secretValues(), avertissements);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Instantané illisible : chaîne " + chainId + ", version " + numero, e);
+        }
+        Appliquee appliquee = validerEtAppliquer(chain, voulu, Optional.empty());
+
+        String auteur = auteur(who);
+        String commentaire = demande.comment() == null || demande.comment().isBlank()
+                ? "Retour à la version " + numero : demande.comment();
+        enregistrerVersion(chainId, nouvelleVersion, auteur, commentaire);
+        audit.record("RESTORE_CHAIN_VERSION", "chain " + chainId, auteur,
+                detailsDAuditDeRetour(numero, demande.version(), nouvelleVersion,
+                        appliquee.changements().libellesDePublication(), avertissements));
+        return new RestoreResult(nouvelleVersion, numero, List.copyOf(avertissements));
+    }
+
+    /** Résultat de l'application d'une conception : identifiants résolus et changements réels. */
+    private record Appliquee(List<StepRef> etapes, ApplicateurDesSections.Identifiants ids,
+                             ChangementsDePublication changements, boolean deplacementsSeuls) {
+    }
+
+    /**
+     * Verrou de version (CAS) puis refus si une production est en cours ; renvoie la nouvelle version.
+     * Toute exception annule aussi l'incrément.
+     */
+    private long verrouiller(Chain chain, long versionAttendue) {
+        if (chainRepository.compareAndBump(chain.getId(), versionAttendue) == 0) {
+            throw new ConflictException("La chaîne a été modifiée ailleurs (version attendue " + versionAttendue
+                    + ", actuelle " + chainRepository.currentVersion(chain.getId()) + ")");
+        }
+        long nouvelleVersion = versionAttendue + 1;
+        // le champ n'est jamais réécrit (updatable = false) : seulement pour garder le contexte cohérent.
+        // Ne pas relire chain.getVersion() pour l'ancienne version : prendre la version attendue.
+        chain.setVersion(nouvelleVersion);
+
+        return nouvelleVersion;
+    }
+
+    /**
+     * Tout est validé avant la première écriture de conception ; une erreur annule aussi le CAS.
+     * Validation avant la garde des jobs partagés : un job d'une autre application qu'on tenterait de
+     * modifier donne 400 (job.id) et non un 409 nommant une chaîne de cette autre application.
+     * Problèmes des étapes, des liens et des sections réunis dans une seule réponse 400.
+     */
+    private Appliquee validerEtAppliquer(Chain chain, DesignRequest req, Optional<Production> enCours) {
         List<Problem> problemes = new ArrayList<>();
         boolean etapesInchangees = req.etapesInchangees();
         PlanDePublication plan = etapesInchangees ? null : validator.valider(chain, req, problemes);
-        boolean deplacementsSeuls = !sectionsPresentes && problemes.isEmpty()
+        boolean deplacementsSeuls = !sectionsPresentes(req) && problemes.isEmpty()
                 && deplacements.neFaitQueDeplacer(chain, plan);
         if (enCours.isPresent() && !deplacementsSeuls) {
             throw refusProductionEnCours(chain, enCours.get());
@@ -161,29 +273,34 @@ public class ChainDesignService {
         ChangementsDePublication changements = new ChangementsDePublication();
         List<StepRef> etapes = etapesInchangees ? List.of() : applier.appliquer(chain, plan, changements);
         ApplicateurDesSections.Identifiants ids = applicateurDesSections.appliquer(chain, sections, changements);
+        return new Appliquee(etapes, ids, changements, deplacementsSeuls);
+    }
 
+    private static String auteur(String who) {
         String auteur = OperatorIdentity.resolve(who);
-        auteur = auteur.length() > AUTEUR_MAX ? auteur.substring(0, AUTEUR_MAX) : auteur;
-        String commentaire = req.comment() == null || req.comment().isBlank() ? null : req.comment();
-        if (deplacementsSeuls) {
-            // Garde-fou : la classification et l'applicateur doivent s'accorder. Sinon du contenu aurait été
-            // publié sans la garde 409 : on annule tout.
-            if (changements.aDesChangements() || !changements.aDesDeplacements()) {
-                throw new IllegalStateException("Publication classée « déplacements seuls » mais l'application a"
-                        + " changé du contenu : " + changements.libelles());
-            }
-            // Ni instantané (pas une version de conception) ni PUBLISH_CHAIN_DESIGN : une trace à part.
-            audit.record("MOVE_CHAIN_STEPS", "chain " + chainId, auteur,
-                    detailsDAudit(req.version(), nouvelleVersion, changements.libellesDeDeplacement(), commentaire));
-            return new DesignResult(nouvelleVersion, etapes, ids.declencheurs(), ids.variables());
-        }
+        return auteur.length() > AUTEUR_MAX ? auteur.substring(0, AUTEUR_MAX) : auteur;
+    }
 
-        // Instantané puis audit, dans la même transaction : tout ou rien avec l'application.
-        versionRepository.save(new ChainVersion(chainId, nouvelleVersion, snapshots.snapshot(chainId), auteur,
-                commentaire, "PUBLISHED", clock.now()));
-        audit.record("PUBLISH_CHAIN_DESIGN", "chain " + chainId, auteur,
-                detailsDAudit(req.version(), nouvelleVersion, changements.libellesDePublication(), null));
-        return new DesignResult(nouvelleVersion, etapes, ids.declencheurs(), ids.variables());
+    /** Instantané immuable de l'état qui vient d'être appliqué ({@code chain_version}). */
+    private void enregistrerVersion(Long chainId, long numero, String auteur, String commentaire) {
+        versionRepository.save(new ChainVersion(chainId, numero, snapshots.snapshot(chainId), auteur, commentaire,
+                "PUBLISHED", clock.now()));
+    }
+
+    /** {@code {"versionSource": S, "versionAvant": N, "versionApres": N+1, "changes": [...], "warnings": [...]}}. */
+    private String detailsDAuditDeRetour(long source, long avant, long apres, List<String> changes,
+                                         List<String> avertissements) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("versionSource", source);
+        details.put("versionAvant", avant);
+        details.put("versionApres", apres);
+        details.put("changes", changes);
+        details.put("warnings", avertissements);
+        try {
+            return json.writeValueAsString(details);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Détail d'audit impossible à sérialiser", e);
+        }
     }
 
     /**
@@ -203,6 +320,12 @@ public class ChainDesignService {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Détail d'audit impossible à sérialiser", e);
         }
+    }
+
+    private void refuserSiProductionEnCours(Chain chain) {
+        premiereEnCours(chain.getId()).ifPresent(p -> {
+            throw refusProductionEnCours(chain, p);
+        });
     }
 
     private ConflictException refusProductionEnCours(Chain chain, Production p) {
