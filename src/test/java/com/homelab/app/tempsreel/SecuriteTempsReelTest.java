@@ -1,0 +1,225 @@
+package com.homelab.app.tempsreel;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Chain;
+import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.repository.ChainRepository;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.security.oauth2.jwt.BadJwtException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClient;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Sécurité activée : le jeton OIDC est accepté en paramètre {@code access_token} (jamais ailleurs que sur le
+ * WebSocket), validé comme pour le REST, et les événements sont filtrés par application. Le décodeur de jetons est
+ * remplacé par un décodeur de test (pas d'émetteur OIDC réel) : la validation de signature n'est pas l'objet ici.
+ */
+@TestPropertySource(properties = {
+        "scheduler.security.enabled=true",
+        "scheduler.realtime.heartbeat-ms=400",
+})
+class SecuriteTempsReelTest extends AbstractTempsReelTest {
+
+    private static final Map<String, Jwt> JETONS = new ConcurrentHashMap<>();
+
+    @TestBean
+    JwtDecoder jwtDecoder;
+
+    static JwtDecoder jwtDecoder() {
+        return token -> {
+            Jwt jwt = JETONS.get(token);
+            if (jwt == null) {
+                throw new BadJwtException("jeton inconnu");
+            }
+            return jwt;
+        };
+    }
+
+    @Autowired ApplicationRepository applicationRepository;
+    @Autowired ChainRepository chainRepository;
+
+    private static String jeton(String nom, List<String> roles, List<String> apps, long validiteSecondes) {
+        String valeur = nom + "-" + idUnique();
+        Instant maintenant = Instant.now();
+        Jwt.Builder builder = Jwt.withTokenValue(valeur).header("alg", "none").subject(nom)
+                .claim("roles", roles).issuedAt(maintenant).expiresAt(maintenant.plusSeconds(validiteSecondes));
+        if (apps != null) {
+            builder.claim("apps", apps);
+        }
+        JETONS.put(valeur, builder.build());
+        return valeur;
+    }
+
+    private long chaineDeLApplication(String code) {
+        Application a = new Application();
+        a.setCode(code);
+        a.setName(code);
+        a = applicationRepository.save(a);
+        Chain c = new Chain();
+        c.setApplication(a);
+        c.setName("chaine-" + code);
+        return chainRepository.save(c).getId();
+    }
+
+    private String urlAvec(String jeton) {
+        return url() + "?access_token=" + jeton;
+    }
+
+    @Test
+    void sansJetonLaPoigneeDeMainEstRefusee() throws Exception {
+        assertThat(ClientWs.refus(url())).as("poignée de main refusée en 401").isEqualTo(401);
+    }
+
+    @Test
+    void unJetonInconnuEstRefuse() throws Exception {
+        assertThat(ClientWs.refus(urlAvec("n-importe-quoi"))).isEqualTo(401);
+    }
+
+    @Test
+    void unJetonValideEnParametreOuvreLaSession() throws Exception {
+        ClientWs client = ClientWs.connecter(urlAvec(jeton("alice", List.of("reader"), List.of("X"), 3600)));
+        try {
+            assertThat(client.suivante(5000).get("type").asText()).isEqualTo("HELLO");
+        } finally {
+            client.fermer();
+        }
+    }
+
+    @Test
+    void leParametreAccessTokenNEstJamaisAccepteSurLeRest() {
+        String jeton = jeton("alice", List.of("admin"), null, 3600);
+        RestClient rest = RestClient.builder().requestFactory(new SimpleClientHttpRequestFactory())
+                .baseUrl("http://localhost:" + port).build();
+        assertThatThrownBy(() -> rest.get().uri("/api/v1/chains?access_token=" + jeton).retrieve().toBodilessEntity())
+                .isInstanceOfSatisfying(HttpClientErrorException.class,
+                        e -> assertThat(e.getStatusCode().value()).isEqualTo(401));
+        // avec l'en-tête, le même jeton passe : le jeton est bon, c'est la route qui ne l'accepte pas en paramètre
+        assertThat(rest.get().uri("/api/v1/chains").header("Authorization", "Bearer " + jeton)
+                .retrieve().toBodilessEntity().getStatusCode().is2xxSuccessful()).isTrue();
+    }
+
+    @Test
+    void chaqueUtilisateurNeRecoitQueLesEvenementsDeSesApplications() throws Exception {
+        String fin = "FIN" + idUnique();
+        String rh = "RH" + idUnique();
+        String commun = "COM" + idUnique(); // application dont tous les clients restreints voient la sentinelle
+        long chaineFin = chaineDeLApplication(fin);
+        long chaineRh = chaineDeLApplication(rh);
+
+        ClientWs admin = ClientWs.connecter(urlAvec(jeton("root", List.of("admin"), null, 3600)));
+        ClientWs delaFin = ClientWs.connecter(urlAvec(jeton("fin", List.of("reader"), List.of(fin, commun), 3600)));
+        ClientWs delaRh = ClientWs.connecter(urlAvec(jeton("rh", List.of("reader"), List.of(rh, commun), 3600)));
+        ClientWs sansDroit = ClientWs.connecter(urlAvec(jeton("nul", List.of("reader"), null, 3600)));
+        ClientWs tous = ClientWs.connecter(urlAvec(jeton("multi", List.of("reader"), List.of(fin, rh, commun), 3600)));
+        try {
+            for (ClientWs c : List.of(admin, delaFin, delaRh, sansDroit, tous)) {
+                c.suivante(5000); // HELLO
+            }
+            long sentinelle = idUnique();
+            // un abonnement explicite à la chaîne d'une application étrangère ne contourne pas l'ACL
+            delaFin.envoyer("{\"action\":\"subscribe\",\"chainIds\":[" + chaineFin + "," + chaineRh + ","
+                    + sentinelle + "]}");
+            delaFin.envoyer("{\"action\":\"ping\"}");
+            delaFin.attendre(t -> "PONG".equals(t.get("type").asText()), 5000);
+
+            // codes d'application non fournis : résolus côté serveur depuis la chaîne
+            dansUneTransaction(() -> {
+                publicateur.publier(EvenementTempsReel.chaine(chaineFin));
+                publicateur.publier(EvenementTempsReel.chaine(chaineRh));
+            });
+            dansUneTransaction(() -> publicateur.publier(EvenementTempsReel.chaine(sentinelle, commun)));
+
+            assertThat(ids(jusquALaSentinelle(admin, sentinelle))).containsExactly(chaineFin, chaineRh);
+            assertThat(ids(jusquALaSentinelle(delaFin, sentinelle))).containsExactly(chaineFin);
+            assertThat(ids(jusquALaSentinelle(delaRh, sentinelle))).containsExactly(chaineRh);
+            assertThat(ids(jusquALaSentinelle(tous, sentinelle))).containsExactly(chaineFin, chaineRh);
+            assertThat(ids(sansDroit.videLaFile())).as("aucun droit : aucun événement").isEmpty();
+        } finally {
+            for (ClientWs c : List.of(admin, delaFin, delaRh, sansDroit, tous)) {
+                c.fermer();
+            }
+        }
+    }
+
+    @Test
+    void leJetonNApparaitDansAucunJournalEnDebug() throws Exception {
+        ch.qos.logback.classic.Logger racine =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        ch.qos.logback.classic.Logger spring = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger("org.springframework");
+        ch.qos.logback.classic.Logger nous = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger("com.homelab.app.tempsreel");
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        racine.addAppender(appender);
+        ch.qos.logback.classic.Level niveauSpring = spring.getLevel();
+        ch.qos.logback.classic.Level niveauNous = nous.getLevel();
+        spring.setLevel(ch.qos.logback.classic.Level.DEBUG);
+        nous.setLevel(ch.qos.logback.classic.Level.DEBUG);
+        String jeton = jeton("secret", List.of("admin"), null, 3600);
+        try {
+            ClientWs client = ClientWs.connecter(urlAvec(jeton));
+            client.suivante(5000);
+            client.envoyer("{\"action\":\"ping\"}");
+            client.suivante(5000);
+            client.fermer();
+            client.attendreFermeture(5000);
+            assertThat(appender.list).as("des journaux ont bien été produits").isNotEmpty();
+            assertThat(appender.list).noneMatch(e -> e.getFormattedMessage().contains(jeton)
+                    || String.valueOf(e.getArgumentArray() == null ? "" : java.util.Arrays.toString(e.getArgumentArray()))
+                    .contains(jeton));
+        } finally {
+            racine.detachAppender(appender);
+            spring.setLevel(niveauSpring);
+            nous.setLevel(niveauNous);
+        }
+    }
+
+    @Test
+    void leServeurEnvoieDesPingsEtLaSessionTientGraceAuxPong() throws Exception {
+        ClientWs client = ClientWs.connecter(urlAvec(jeton("alice", List.of("admin"), null, 3600)));
+        try {
+            client.suivante(5000); // HELLO
+            long fin = System.currentTimeMillis() + 10_000;
+            while (client.pings.get() < 4 && System.currentTimeMillis() < fin) {
+                Thread.sleep(50);
+            }
+            assertThat(client.pings.get()).as("Ping du serveur toutes les 400 ms").isGreaterThanOrEqualTo(4);
+            // plus de 3 intervalles écoulés sans message du client : seul le Pong automatique le garde en vie
+            client.envoyer("{\"action\":\"ping\"}");
+            assertThat(client.suivante(5000).get("type").asText()).isEqualTo("PONG");
+            assertThat(client.attendreFermeture(0)).isFalse();
+        } finally {
+            client.fermer();
+        }
+    }
+
+    @Test
+    void laSessionSeFermeALEcheanceDuJeton() throws Exception {
+        ClientWs client = ClientWs.connecter(urlAvec(jeton("alice", List.of("admin"), null, 2)));
+        client.suivante(5000); // HELLO
+        long debut = System.currentTimeMillis();
+        assertThat(client.attendreFermeture(10_000)).as("fermée par le serveur").isTrue();
+        assertThat(System.currentTimeMillis() - debut).as("pas avant l'échéance").isGreaterThanOrEqualTo(1000);
+        assertThat(client.codeFermeture()).isEqualTo(1008);
+        assertThat(client.motifFermeture()).isEqualTo("jeton expiré");
+    }
+
+    private static List<Long> ids(List<JsonNode> trames) {
+        return trames.stream().map(t -> t.get("chainId").asLong()).toList();
+    }
+}

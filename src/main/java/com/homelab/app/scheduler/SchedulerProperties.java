@@ -33,8 +33,113 @@ public class SchedulerProperties {
 
     private final Secrets secrets = new Secrets();
 
+    private final Email email = new Email();
+
+    public Email getEmail() {
+        return email;
+    }
+
+    public static class Email {
+        /** Active les jobs EMAIL (SMTP) ; lu par {@code @ConditionalOnProperty} sur {@code EmailExecutor}. */
+        private boolean enabled = false;
+
+        /**
+         * Fichier PEM facultatif : certificats d'une autorité interne (mkcert…) qui s'ajoutent aux autorités du JVM
+         * pour valider le TLS des serveurs SMTP. La validation du certificat reste toujours active.
+         */
+        private String caFile = "";
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getCaFile() {
+            return caFile;
+        }
+
+        public void setCaFile(String caFile) {
+            this.caFile = caFile;
+        }
+    }
+    private final Sftp sftp = new Sftp();
+
+    private final Filewatch filewatch = new Filewatch();
+
     public Secrets getSecrets() {
         return secrets;
+    }
+
+    public Sftp getSftp() {
+        return sftp;
+    }
+
+    public Filewatch getFilewatch() {
+        return filewatch;
+    }
+
+    /** Jobs SFTP ({@code scheduler.sftp.*}) ; l'activation passe par {@code scheduler.sftp.enabled}. */
+    public static class Sftp {
+        /** Racine locale confinée de tout accès au système de fichiers du pod ; vide = type SFTP refusé. */
+        private String localRoot = "";
+
+        /** Plafond de taille d'un transfert (octets) ; le payload d'un job peut le réduire, pas le dépasser. */
+        private long maxFileBytes = 1024L * 1024 * 1024;
+
+        /** Plafond du nombre d'entrées renvoyées par une opération LIST. */
+        private int maxEntries = 1000;
+
+        public String getLocalRoot() {
+            return localRoot;
+        }
+
+        public void setLocalRoot(String localRoot) {
+            this.localRoot = localRoot;
+        }
+
+        public long getMaxFileBytes() {
+            return maxFileBytes;
+        }
+
+        public void setMaxFileBytes(long maxFileBytes) {
+            this.maxFileBytes = maxFileBytes;
+        }
+
+        public int getMaxEntries() {
+            return maxEntries;
+        }
+
+        public void setMaxEntries(int maxEntries) {
+            this.maxEntries = maxEntries;
+        }
+    }
+
+    /** Jobs FILE_WATCH ({@code scheduler.filewatch.*}) ; l'activation passe par {@code scheduler.filewatch.enabled}. */
+    public static class Filewatch {
+        /** Racine locale confinée de la surveillance locale ; vide = celle de {@code scheduler.sftp.local-root}. */
+        private String localRoot = "";
+
+        /** Durée maximale d'un contrôle distant (connexion, authentification et lecture comprises), en secondes. */
+        private int checkTimeoutSeconds = 30;
+
+        public String getLocalRoot() {
+            return localRoot;
+        }
+
+        public void setLocalRoot(String localRoot) {
+            this.localRoot = localRoot;
+        }
+
+        public int getCheckTimeoutSeconds() {
+            return checkTimeoutSeconds;
+        }
+
+        public void setCheckTimeoutSeconds(int checkTimeoutSeconds) {
+            this.checkTimeoutSeconds = checkTimeoutSeconds;
+        }
     }
 
     public static class Secrets {
@@ -151,6 +256,26 @@ public class SchedulerProperties {
     }
 
     private final Security security = new Security();
+
+    /** Sous-chaînes (étapes SUB_CHAIN). */
+    public static class SubChain {
+        /** Profondeur d'imbrication maximale : plus long chemin chaîne -> chaîne cible, en arcs. */
+        private int maxDepth = 5;
+
+        public int getMaxDepth() {
+            return maxDepth;
+        }
+
+        public void setMaxDepth(int maxDepth) {
+            this.maxDepth = maxDepth;
+        }
+    }
+
+    private final SubChain subchain = new SubChain();
+
+    public SubChain getSubchain() {
+        return subchain;
+    }
 
     public boolean isEnabled() {
         return enabled;

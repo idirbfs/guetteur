@@ -73,6 +73,25 @@ public interface RunRepository extends JpaRepository<Run, Long> {
             @Param("startedAt") Instant startedAt,
             @Param("endedAt") Instant endedAt);
 
+    /**
+     * Référence de sortie d'un run, lue en base (projection scalaire : jamais servie par le cache de premier
+     * niveau). Vide si le run n'existe pas ; {@code Optional} ne portant pas de valeur nulle, une référence
+     * absente se lit {@code Optional.empty()} aussi.
+     */
+    @Query("select r.outputRef from Run r where r.id = :id")
+    java.util.Optional<String> findOutputRefById(@Param("id") Long id);
+
+    /** Pose la référence de sortie d'un run RUNNING (requête ciblée : ne réécrit jamais le statut). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.outputRef = :ref, r.details = :details where r.id = :id and r.status = :statut")
+    int setOutputRef(@Param("id") Long id, @Param("ref") String ref, @Param("details") String details,
+                     @Param("statut") RunStatus statut);
+
+    /** Efface la référence de sortie d'un run dans l'état donné (début d'une nouvelle tentative). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.outputRef = null where r.id = :id and r.status = :statut")
+    int clearOutputRef(@Param("id") Long id, @Param("statut") RunStatus statut);
+
     /** Met à jour uniquement le détail d'un run (requête ciblée, sans écraser les autres colonnes). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.details = :details where r.id = :id")
@@ -105,6 +124,19 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "UPDATE run SET forced = TRUE WHERE id = :id", nativeQuery = true)
     int markForced(@Param("id") Long id);
+
+    /**
+     * Progression d'une attente par poll (FILE_WATCH) : état reconstructible ({@code output_ref}) et détails lisibles.
+     * Requête ciblée conditionnée à {@code RUNNING} : un run terminé, annulé ou relancé entre-temps n'est jamais
+     * écrasé. Renvoie 1 si la progression a été écrite. Transaction propre : appelée depuis les threads de
+     * l'exécuteur, hors de toute transaction.
+     */
+    @Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("update Run r set r.outputRef = :outputRef, r.details = :details" +
+           " where r.id = :id and r.status = com.homelab.app.domain.RunStatus.RUNNING")
+    int updateProgression(@Param("id") Long id, @Param("outputRef") String outputRef,
+                          @Param("details") String details);
 
     /** Renseigne la date de fin d'un run qui n'en a pas (requête ciblée). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
