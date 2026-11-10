@@ -7,12 +7,14 @@ import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.web.AuditDiff;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Libellés lisibles des changements réels d'une publication, pour le détail d'audit
- * {@code PUBLISH_CHAIN_DESIGN} : un libellé par changement, rien pour un élément inchangé. Remplis par
+ * {@code PUBLISH_CHAIN_DESIGN} : un libellé par changement, rien pour un élément inchangé. Les déplacements
+ * de boîtes sont tenus à part ({@code MOVE_CHAIN_STEPS} quand ils sont seuls). Remplis par
  * {@link ChainDesignApplier} et {@link ApplicateurDesSections} au fil de l'application (comparaison avant /
  * après). Jamais écrits : le {@code taskPayload} d'un job (il peut contenir des jetons, seulement
  * « taskPayload modifié »), la valeur d'une variable qui est ou était secrète (« valeur modifiée ») et l'URL
@@ -24,6 +26,7 @@ final class ChangementsDePublication {
     static final int MAX = 200;
 
     private final List<String> libelles = new ArrayList<>();
+    private final List<String> deplacements = new ArrayList<>();
 
     /** État d'un job avant modification, pour le comparer à l'état appliqué. */
     record EtatJob(String name, String description, JobType type, String taskPayload, Integer timeoutSeconds,
@@ -139,13 +142,55 @@ final class ChangementsDePublication {
         libelles.add("règle d'alerte : créée (valeurs par défaut)");
     }
 
-    /** Libellés dans l'ordre d'application, au plus {@link #MAX} (le dernier résume alors le reste). */
+    /**
+     * Étape existante dont la position change. {@code ancienX}/{@code ancienY} nuls = elle n'en avait pas
+     * (« placée »). Les déplacements ne sont pas des changements de contenu : liste à part, voir
+     * {@link #aDesChangements()}. Une étape créée avec sa position n'est pas notée ici (« étape ajoutée »).
+     */
+    void etapeDeplacee(String nom, Double ancienX, Double ancienY, double x, double y) {
+        String nouvelle = nombre(x) + " ; " + nombre(y);
+        deplacements.add(ancienX == null || ancienY == null
+                ? "étape placée : " + nom + " (" + nouvelle + ")"
+                : "étape déplacée : " + nom + " (" + nombre(ancienX) + " ; " + nombre(ancienY) + " → " + nouvelle + ")");
+    }
+
+    /** Nombre sans zéros inutiles ni notation scientifique : {@code 12.0} donne « 12 », {@code 120.5} « 120.5 ». */
+    private static String nombre(double valeur) {
+        return BigDecimal.valueOf(valeur).stripTrailingZeros().toPlainString();
+    }
+
+    /** Vrai si la publication a changé du contenu (étapes, jobs, liens, sections), hors simples déplacements. */
+    boolean aDesChangements() {
+        return !libelles.isEmpty();
+    }
+
+    boolean aDesDeplacements() {
+        return !deplacements.isEmpty();
+    }
+
+    /** Libellés de contenu dans l'ordre d'application, au plus {@link #MAX} (le dernier résume alors le reste). */
     List<String> libelles() {
-        if (libelles.size() <= MAX) {
-            return List.copyOf(libelles);
+        return borner(libelles);
+    }
+
+    /** Libellés des seuls déplacements, bornés comme {@link #libelles()}. */
+    List<String> libellesDeDeplacement() {
+        return borner(deplacements);
+    }
+
+    /** Libellés d'une publication normale : le contenu d'abord, puis les déplacements ; bornés ensemble. */
+    List<String> libellesDePublication() {
+        List<String> tous = new ArrayList<>(libelles);
+        tous.addAll(deplacements);
+        return borner(tous);
+    }
+
+    private static List<String> borner(List<String> tous) {
+        if (tous.size() <= MAX) {
+            return List.copyOf(tous);
         }
-        List<String> bornes = new ArrayList<>(libelles.subList(0, MAX - 1));
-        bornes.add("… " + (libelles.size() - (MAX - 1)) + " autres changements");
+        List<String> bornes = new ArrayList<>(tous.subList(0, MAX - 1));
+        bornes.add("… " + (tous.size() - (MAX - 1)) + " autres changements");
         return List.copyOf(bornes);
     }
 }

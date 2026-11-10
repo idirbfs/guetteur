@@ -35,13 +35,16 @@ import java.util.stream.Collectors;
  * collectés, avec ceux des sections ({@link ValidateurDesSections}), puis renvoyés ensemble par
  * {@link ChainDesignService} ({@link DesignValidationException}, HTTP 400). Chaque problème désigne l'élément
  * fautif : {@code ref} de l'étape, ou {@code "fromRef>toRef"} pour un lien ; {@code field} = champ
- * concerné ({@code job.<champ>} pour un champ de job).
+ * concerné ({@code job.<champ>} pour un champ de job, {@code x} ou {@code y} pour une position).
  */
 @Component
 class ChainDesignValidator {
 
     /** Longueur des colonnes {@code chain_step.name} et {@code job.name}. */
     private static final int NOM_MAX = 128;
+
+    /** Borne des coordonnées d'une boîte (valeur absolue) ; même valeur que la contrainte de la migration V10. */
+    static final double POSITION_MAX = 100_000;
 
     private final ChainStepRepository stepRepository;
     private final JobRepository jobRepository;
@@ -125,10 +128,43 @@ class ChainDesignValidator {
                 }
             }
 
+            boolean positionValide = validerPosition(ref, step.x(), step.y(), problemes);
             ActionJob job = validerJob(chain, ref, step.job(), modifications, problemes);
-            etapes.add(new EtapeVoulue(ref, existante, nom, i, job));
+            // -0.0 + 0.0 = 0.0 : un zéro négatif ne doit pas passer pour un déplacement
+            etapes.add(new EtapeVoulue(ref, existante, nom, i, job,
+                    positionValide && step.x() != null ? step.x() + 0.0 : null,
+                    positionValide && step.y() != null ? step.y() + 0.0 : null));
         }
         return etapes;
+    }
+
+    /**
+     * Position d'une boîte : les deux coordonnées absentes (inchangée) ou les deux présentes, finies, de
+     * valeur absolue au plus {@link #POSITION_MAX}. Faux si un problème a été ajouté.
+     */
+    private boolean validerPosition(String ref, Double x, Double y, List<Problem> problemes) {
+        if (x == null && y == null) {
+            return true;
+        }
+        if (x == null || y == null) {
+            problemes.add(new Problem(ref, x == null ? "x" : "y", "La position est incomplète : x et y vont"
+                    + " ensemble (les deux absents = position inchangée)"));
+            return false;
+        }
+        int avant = problemes.size();
+        validerCoordonnee(ref, "x", x, problemes);
+        validerCoordonnee(ref, "y", y, problemes);
+        return problemes.size() == avant;
+    }
+
+    private void validerCoordonnee(String ref, String champ, double valeur, List<Problem> problemes) {
+        if (!Double.isFinite(valeur)) {
+            problemes.add(new Problem(ref, champ, "La coordonnée " + champ + " doit être un nombre fini"
+                    + " (ni NaN ni infini)"));
+        } else if (Math.abs(valeur) > POSITION_MAX) {
+            problemes.add(new Problem(ref, champ, "La coordonnée " + champ + " doit être comprise entre -"
+                    + (long) POSITION_MAX + " et " + (long) POSITION_MAX + " (reçu " + valeur + ")"));
+        }
     }
 
     /** Décide ce que la publication fait du job de l'étape (voir {@link ModeJob}) ; nul si invalide. */
