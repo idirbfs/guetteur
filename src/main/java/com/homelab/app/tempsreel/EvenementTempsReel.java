@@ -1,0 +1,88 @@
+package com.homelab.app.tempsreel;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Indice d'état poussé aux clients : jamais de donnée métier, seulement ce qui a changé (le client relit en REST).
+ *
+ * <p>{@code chainId}, {@code productionId} ou {@code codeApplication} peuvent être {@code null} à l'émission : le
+ * publicateur complète alors l'événement par lecture SQL, hors du chemin de l'appelant. {@code codeApplication}
+ * sert au filtre ACL et n'apparaît jamais dans la trame.
+ *
+ * @param type            RUN_UPDATED, PRODUCTION_UPDATED ou CHAIN_UPDATED
+ * @param chainId         chaîne concernée (obligatoire une fois l'événement complété)
+ * @param productionId    production concernée, ou {@code null} (CHAIN_UPDATED)
+ * @param runId           run concerné, ou {@code null}
+ * @param statut          statut du run ou de la production, {@code null} pour CHAIN_UPDATED
+ * @param ts              instant d'émission
+ * @param codeApplication code de l'application de la chaîne (filtre ACL), interne
+ */
+public record EvenementTempsReel(Type type, Long chainId, Long productionId, Long runId, String statut, Instant ts,
+                                 String codeApplication) {
+
+    public enum Type {
+        RUN_UPDATED, PRODUCTION_UPDATED, CHAIN_UPDATED
+    }
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** Run dont le statut vient de changer ; chaîne et production sont complétées par le publicateur. */
+    public static EvenementTempsReel run(Long runId, String statut) {
+        return new EvenementTempsReel(Type.RUN_UPDATED, null, null, runId, statut, null, null);
+    }
+
+    /** Run dont on connaît déjà le contexte (aucune lecture à faire). */
+    public static EvenementTempsReel run(Long chainId, Long productionId, Long runId, String statut,
+                                         String codeApplication) {
+        return new EvenementTempsReel(Type.RUN_UPDATED, chainId, productionId, runId, statut, null, codeApplication);
+    }
+
+    /** Production dont le statut vient de changer ; la chaîne est complétée par le publicateur. */
+    public static EvenementTempsReel production(Long productionId, String statut) {
+        return new EvenementTempsReel(Type.PRODUCTION_UPDATED, null, productionId, null, statut, null, null);
+    }
+
+    public static EvenementTempsReel production(Long chainId, Long productionId, String statut,
+                                                String codeApplication) {
+        return new EvenementTempsReel(Type.PRODUCTION_UPDATED, chainId, productionId, null, statut, null,
+                codeApplication);
+    }
+
+    /** Conception d'une chaîne modifiée ; le code d'application est complété par le publicateur. */
+    public static EvenementTempsReel chaine(Long chainId) {
+        return new EvenementTempsReel(Type.CHAIN_UPDATED, chainId, null, null, null, null, null);
+    }
+
+    public static EvenementTempsReel chaine(Long chainId, String codeApplication) {
+        return new EvenementTempsReel(Type.CHAIN_UPDATED, chainId, null, null, null, null, codeApplication);
+    }
+
+    public EvenementTempsReel avecTs(Instant instant) {
+        return new EvenementTempsReel(type, chainId, productionId, runId, statut, instant, codeApplication);
+    }
+
+    public EvenementTempsReel avecContexte(Long chaine, Long production, String code) {
+        return new EvenementTempsReel(type, chaine, production, runId, statut, ts, code);
+    }
+
+    /** Trame JSON du contrat : {@code {"type","chainId","productionId","runId","status","ts"}}, champs nuls inclus. */
+    public String versJson() {
+        Map<String, Object> trame = new LinkedHashMap<>();
+        trame.put("type", type.name());
+        trame.put("chainId", chainId);
+        trame.put("productionId", productionId);
+        trame.put("runId", runId);
+        trame.put("status", statut);
+        trame.put("ts", ts == null ? null : ts.toString());
+        try {
+            return JSON.writeValueAsString(trame);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Trame temps réel impossible à sérialiser", e);
+        }
+    }
+}

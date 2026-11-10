@@ -1,0 +1,157 @@
+package com.homelab.app.tempsreel;
+
+import com.homelab.app.scheduler.ClockService;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.socket.TextMessage;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+
+/**
+ * Point d'entrée de l'émission : {@link #publier} est appelé par ceux qui changent un état (aspect sur les CAS des
+ * dépôts, actions opérateur, création de production…).
+ *
+ * <p>Garanties :
+ * <ul>
+ *   <li><b>jamais avant le commit</b> : dans une transaction, l'événement est enregistré en {@code afterCommit}
+ *       (annulée = rien n'est émis) ; hors transaction il part tout de suite ;</li>
+ *   <li><b>jamais d'attente ni d'échec côté appelant</b> : seul un {@code offer} non bloquant dans une file mémoire
+ *       bornée est fait sur son thread ; file pleine = événement perdu et compté ; toute exception est avalée ;</li>
+ *   <li>un thread dédié ({@code temps-reel-dispatch}) complète l'événement, le diffuse aux sessions locales puis
+ *       l'écrit dans l'outbox pour les autres répliques ; l'ordre d'émission est conservé.</li>
+ * </ul>
+ */
+@Component
+public class PublicateurTempsReel {
+
+    private static final Logger log = LoggerFactory.getLogger(PublicateurTempsReel.class);
+    private static final int TAILLE_MAX_LOT = 200;
+
+    private final TempsReelProperties proprietes;
+    private final ClockService clock;
+    private final TempsReelMetrics metrics;
+    private final ConcentrateurSessions concentrateur;
+    private final ResolveurContexte contexte;
+    private final BlockingQueue<EvenementTempsReel> file;
+    private volatile boolean arret;
+    private Thread dispatch;
+
+    public PublicateurTempsReel(TempsReelProperties proprietes, ClockService clock, TempsReelMetrics metrics,
+                                ConcentrateurSessions concentrateur, ResolveurContexte contexte) {
+        this.proprietes = proprietes;
+        this.clock = clock;
+        this.metrics = metrics;
+        this.concentrateur = concentrateur;
+        this.contexte = contexte;
+        this.file = new ArrayBlockingQueue<>(proprietes.getPublishQueueSize());
+    }
+
+    @PostConstruct
+    void demarrer() {
+        dispatch = new Thread(this::boucle, "temps-reel-dispatch");
+        dispatch.setDaemon(true);
+        dispatch.start();
+    }
+
+    @PreDestroy
+    void arreter() {
+        arret = true;
+        if (dispatch != null) {
+            dispatch.interrupt();
+        }
+    }
+
+    /**
+     * Annonce un changement d'état. À appeler au moment où l'état est modifié : l'émission réelle est différée
+     * après le commit de la transaction en cours.
+     */
+    public void publier(EvenementTempsReel evenement) {
+        if (!proprietes.isEnabled()) {
+            return;
+        }
+        try {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        deposer(evenement);
+                    }
+                });
+            } else {
+                deposer(evenement);
+            }
+        } catch (RuntimeException e) {
+            // le canal temps réel ne doit jamais faire échouer une transition d'état
+            metrics.perte(TempsReelMetrics.FILE);
+            log.warn("Événement temps réel non enregistré ({})", e.getClass().getSimpleName());
+        }
+    }
+
+    private void deposer(EvenementTempsReel evenement) {
+        try {
+            if (file.offer(evenement.avecTs(clock.now()))) {
+                metrics.evenementEmis();
+            } else {
+                metrics.perte(TempsReelMetrics.FILE);
+            }
+        } catch (RuntimeException e) {
+            metrics.perte(TempsReelMetrics.FILE);
+        }
+    }
+
+    private void boucle() {
+        List<EvenementTempsReel> lot = new ArrayList<>(TAILLE_MAX_LOT);
+        while (!arret) {
+            try {
+                lot.clear();
+                lot.add(file.take());
+                file.drainTo(lot, TAILLE_MAX_LOT - 1);
+                traiter(lot);
+            } catch (InterruptedException e) {
+                return;
+            } catch (RuntimeException e) {
+                // jamais de mort silencieuse du thread de diffusion
+                log.warn("Lot d'événements temps réel abandonné ({})", e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private void traiter(List<EvenementTempsReel> lot) {
+        List<EvenementTempsReel> complets = new ArrayList<>(lot.size());
+        for (EvenementTempsReel brut : lot) {
+            try {
+                EvenementTempsReel complet = contexte.completer(brut);
+                if (complet == null) {
+                    metrics.perte(TempsReelMetrics.RESOLUTION); // chaîne, production ou run supprimé entre-temps
+                } else {
+                    complets.add(complet);
+                }
+            } catch (RuntimeException e) {
+                metrics.perte(TempsReelMetrics.RESOLUTION);
+                log.warn("Événement temps réel non complété ({})", e.getClass().getSimpleName());
+            }
+        }
+        for (EvenementTempsReel complet : complets) {
+            diffuserLocalement(complet);
+        }
+    }
+
+    /** Dépose la trame chez les sessions de cette réplique (aucun appel réseau sur ce thread). */
+    void diffuserLocalement(EvenementTempsReel complet) {
+        try {
+            if (concentrateur.nombre() > 0) {
+                concentrateur.diffuser(complet, new TextMessage(complet.versJson()));
+            }
+        } catch (RuntimeException e) {
+            log.warn("Diffusion locale en échec ({})", e.getClass().getSimpleName());
+        }
+    }
+}

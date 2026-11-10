@@ -51,7 +51,28 @@ public class AppAuth {
         if (isAdmin()) {
             return Set.of("*");
         }
-        Authentication auth = current();
+        return appsDuJeton(current());
+    }
+
+    /**
+     * Même règle que {@link #allowedAppsCodes()} pour une authentification fournie : le canal temps réel la
+     * calcule une fois à la connexion, hors du thread de la requête (le contexte de sécurité n'y est plus lié).
+     * Sécurité activée et aucune authentification : aucun accès (jamais le mode ouvert).
+     */
+    public Set<String> allowedAppsCodes(Authentication auth) {
+        if (!properties.getSecurity().isEnabled()) {
+            return Set.of("*");
+        }
+        if (auth == null) {
+            return Set.of();
+        }
+        if (roles(auth).contains(properties.getSecurity().getAdminRole())) {
+            return Set.of("*");
+        }
+        return appsDuJeton(auth);
+    }
+
+    private Set<String> appsDuJeton(Authentication auth) {
         if (auth instanceof JwtAuthenticationToken jwt) {
             Object claim = jwt.getToken().getClaims().get(properties.getSecurity().getAppsClaim());
             if (claim instanceof List<?> list) {
