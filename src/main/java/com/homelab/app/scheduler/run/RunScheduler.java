@@ -248,18 +248,6 @@ public class RunScheduler {
     // ---- Points d'entrée des exécuteurs ----
     // (transitions gérées par RunStateService : markRunning / markTerminal / handleFailure)
 
-    private boolean transition(Run run, RunStatus newStatus, Instant now, String details) {
-        run.setStatus(newStatus);
-        if (newStatus == RunStatus.SKIPPED) {
-            run.setEndedAt(now);
-        }
-        if (details != null) {
-            run.setDetails(details);
-        }
-        runRepository.save(run);
-        return true;
-    }
-
     private static String truncate(String s, int max) {
         if (s == null || s.length() <= max) {
             return s;
