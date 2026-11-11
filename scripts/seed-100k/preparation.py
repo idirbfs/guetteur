@@ -31,11 +31,13 @@ def assurer_applications(api: Ordonnanceur, inv: dict) -> dict[str, int]:
 def assurer_variables(api: Ordonnanceur, applications: dict[str, int], variables: dict[str, str] | None = None) -> None:
     """Crée les variables secrètes attendues par les jobs de sauvegarde."""
     variables = variables or {nom: os.environ.get(nom) for nom in VARIABLES_ATTENDUES}
-    paires = (
-        ("CHARGE-BKP", "MDP_AIRFLOW"),
-        ("CHARGE-BKP", "MDP_SCHEDULER"),
-        ("SUPERVISION-150", "MDP_AIRFLOW"),
-        ("SUPERVISION-150", "MDP_SCHEDULER"),
+    # Les variables sont résolues depuis l'APPLICATION DE LA CHAÎNE (et non celle du job) :
+    # toute application qui porte une chaîne exécutant des jobs de sauvegarde
+    # doit donc disposer des variables.
+    paires = tuple(
+        (code, nom)
+        for code in ("CHARGE-INFRA", "CHARGE-API", "CHARGE-K8S", "CHARGE-BKP", "SUPERVISION-150")
+        for nom in ("MDP_AIRFLOW", "MDP_SCHEDULER")
     )
     for app_code, nom in paires:
         valeur = variables.get(nom)

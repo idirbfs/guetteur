@@ -118,11 +118,36 @@ lecture seule, aucune écriture sur les bases.
 
 - L'exécuteur `HTTP` n'envoie pas d'en-tête (`headers` du payload est ignoré) :
   les API nécessitant une authentification par en-tête ne sont pas testables.
-- L'exécuteur `K8S_JOB` ne gère que des variables **littérales** : le mot de
-  passe d'une base apparaît dans la spécification du Job Kubernetes (secret
-  applicatif utilisé, mais lisible par quiconque peut lire les Jobs du
-  namespace).
-- Le tick du moteur est à 30 s : une chaîne de N niveaux demande N ticks.
-  L'exécution en masse est donc limitée par ce délai, pas par la charge.
+- L'exécuteur `HTTP` crée un `HttpClient` par appel : le coût mémoire monte
+  avec le parallélisme (mesuré : ~240 Ko par job en cours).
+- `URI.create(url)` refuse `{`, `}` et `=` : les requêtes PromQL/LogQL doivent
+  être percent-encodées dans le payload.
+- L'exécuteur `K8S_JOB` ne supprime jamais les Jobs qu'il crée : ils
+  s'accumulent dans le namespace (2 064 Jobs et 2 061 pods après une campagne
+  de 10 000 jobs). Nettoyage manuel nécessaire.
+- Les variables d'un run sont résolues depuis l'**application de la chaîne**,
+  pas depuis celle du job : une chaîne qui mélange des jobs de plusieurs
+  applications doit porter les variables sur sa propre application.
+- Le tick du moteur est à 30 s, et son coût croît de façon quadratique avec le
+  nombre de liens d'une chaîne (le moteur recharge tous les liens de la chaîne
+  pour chaque run) : au-delà de quelques centaines d'étapes, mieux vaut
+  enchaîner des productions courtes.
 - `kubernetes.default.svc` n'est pas joignable en HTTP simple sur le port 80
   (l'API n'écoute que en TLS sur 443).
+- Le pod de l'ordonnanceur (`eclipse-temurin:21-jre-alpine`, `/bin/sh`,
+  `wget`, `nc`, `nslookup`) ne dispose ni de `curl`, ni de `ssh`, ni de
+  `psql`/`pg_dump` : les opérations sur les bases passent par des Jobs
+  Kubernetes en image `postgres:16-alpine`.
+
+## 8. Ressources du pod de l'ordonnanceur
+
+| | Avant | Après campagne |
+|---|---|---|
+| requêtes CPU | 100m | 250m |
+| limite CPU | 500m | 1 |
+| requêtes mémoire | 256Mi | 512Mi |
+| limite mémoire | 512Mi | 1Gi |
+
+À `500m`/`512Mi`, la campagne faisait répondre 503 par l'ingress (le tick
+dépassait le délai de la sonde de vivacité) et la JVM tournait à 87 % de sa
+limite de mémoire.

@@ -44,10 +44,13 @@ def charger_manifeste(chemin: str) -> list[dict]:
 class Selecteur:
     """Tire les jobs du catalogue vague par vague, en mélangeant les familles."""
 
-    def __init__(self, entrees: list[dict]):
+    def __init__(self, entrees: list[dict], deja_utilises: set[int] | None = None):
         self.entrees = entrees
+        self.deja_utilises = deja_utilises or set()
         self.par_famille: dict[str, list[dict]] = defaultdict(list)
         for e in entrees:
+            if e["id"] in self.deja_utilises:
+                continue
             self.par_famille[e["famille"]].append(e)
         self.positions = {f: 0 for f in self.par_famille}
         self.familles = sorted(self.par_famille)
@@ -56,7 +59,7 @@ class Selecteur:
         choisis: list[dict] = []
         k8s_pris = 0
         index = 0
-        while len(choisis) < nombre and index < 100_000:
+        while len(choisis) < nombre and index < 1_000_000:
             for famille in self.familles:
                 if len(choisis) >= nombre:
                     break
@@ -65,46 +68,52 @@ class Selecteur:
                 if pos >= len(lot):
                     continue
                 entree = lot[pos]
+                if entree["type"] == "K8S_JOB" and k8s_pris >= max_k8s:
+                    # plafond atteint : l'entrée n'est PAS consommée (elle
+                    # restera pour une vague suivante)
+                    continue
                 self.positions[famille] = pos + 1
                 if entree["type"] == "K8S_JOB":
-                    if k8s_pris >= max_k8s:
-                        continue
                     k8s_pris += 1
                 choisis.append(entree)
             index += 1
         return choisis
 
 
-def construire_conception(entrees: list[dict], prefixe: str, taille_niveau: int) -> tuple[list[dict], list[dict]]:
-    """Étapes (par niveaux) et liens du graphe d'une vague.
+def construire_conception(entrees: list[dict], prefixe: str, taille_niveau: int,
+                         liens: str = "aucun") -> tuple[list[dict], list[dict]]:
+    """Étapes et liens du graphe d'une vague.
 
-    Les portes de niveau sont liées en `ALWAYS` : une vague de charge doit
-    exécuter tous ses jobs, même si l'un d'eux échoue. La propagation
-    d'échec (`ON_SUCCESS`) reste démontrée : l'étape qui suit un job attendu en
-    échec est liée à celui-ci et se retrouve `SKIPPED`.
+    Par défaut **aucun lien** : tous les jobs de la vague sont indépendants et
+    s'exécutent en parallèle. C'est un choix de charge, pas de_Modelé : le
+    moteur recalcule, à chaque tick, la liste complète des liens de la chaîne
+    pour chaque run (coût quadratique en nombre de liens). Sur une chaîne de
+    1000 étapes et 830 liens, un tick passait de 30 s à plus de 5 minutes.
+
+    `niveaux` : chaque niveau dépend de la porte du niveau précédent (les
+    portes sont liées en `ALWAYS` pour qu'une vague exécute tous ses jobs).
     """
     etapes: list[dict] = []
-    liens: list[dict] = []
+    liens_out: list[dict] = []
     paires: set[tuple[str, str]] = set()
     porte_precedente: str | None = None
     porte_courante: str | None = None
     for i, entree in enumerate(entrees):
-        if i % taille_niveau == 0:
-            # nouveau niveau : ses étapes démarrent quand la porte du niveau précédent est terminée
+        if liens == "niveaux" and i % taille_niveau == 0:
             porte_precedente = porte_courante
             porte_courante = f"s{i:04d}"
         ref = f"s{i:04d}"
         etapes.append({"ref": ref, "name": f"{prefixe}-{ref}", "job": {"id": entree["id"]}})
-        if porte_precedente is not None:
-            liens.append({"fromRef": porte_precedente, "toRef": ref, "condition": "ALWAYS"})
+        if liens == "niveaux" and porte_precedente is not None:
+            liens_out.append({"fromRef": porte_precedente, "toRef": ref, "condition": "ALWAYS"})
             paires.add((porte_precedente, ref))
         # propagation d'échec : l'étape suivante dépend du job en échec attendu
         precedent = entrees[i - 1] if i > 0 else None
         if (precedent is not None and precedent.get("attendu") == "KO"
-                and i % taille_niveau != 0 and (f"s{i - 1:04d}", ref) not in paires):
-            liens.append({"fromRef": f"s{i - 1:04d}", "toRef": ref, "condition": "ON_SUCCESS"})
+                and (f"s{i - 1:04d}", ref) not in paires):
+            liens_out.append({"fromRef": f"s{i - 1:04d}", "toRef": ref, "condition": "ON_SUCCESS"})
             paires.add((f"s{i - 1:04d}", ref))
-    return etapes, liens
+    return etapes, liens_out
 
 
 def etat_runs(api: Ordonnanceur, production_id: int) -> Counter:
@@ -134,6 +143,12 @@ def main() -> int:
     parseur.add_argument("--max-k8s", type=int, default=200, help="jobs K8S_JOB maximum par vague")
     parseur.add_argument("--delai-max", type=int, default=1800, help="attente maximale d'une vague (s)")
     parseur.add_argument("--niveau", type=int, default=200, help="jobs exécutés en parallèle par niveau")
+    parseur.add_argument("--liens", choices=["aucun", "niveaux"], default="aucun",
+                         help="structure de dépendances de la vague (défaut : aucun lien)")
+    parseur.add_argument("--exclus", default="", help="fichier listant les identifiants de jobs déjà utilisés")
+    parseur.add_argument("--jobs-fichier", default="",
+                         help="fichier listant les identifiants de jobs à exécuter (reprise d'échecs)")
+    parseur.add_argument("--suivi", default="", help="fichier des identifiants déjà exécutés (reprise)")
     parseur.add_argument("--manifeste", default=os.path.join(DOSSIER_SORTIE, "manifeste-catalogue.jsonl"))
     parseur.add_argument("--application", default="CHARGE-INFRA")
     parseur.add_argument("--sortie", default=DOSSIER_SORTIE, help="dossier du bilan")
@@ -141,7 +156,26 @@ def main() -> int:
 
     entrees = charger_manifeste(args.manifeste)
     log(f"catalogue : {len(entrees)} jobs")
-    selecteur = Selecteur(entrees)
+    if args.jobs_fichier:
+        avec_ids = []
+        for ligne in open(args.jobs_fichier, encoding="utf-8"):
+            ligne = ligne.strip()
+            if ligne:
+                avec_ids.append(int(ligne))
+        par_id = {e["id"]: e for e in entrees}
+        entrees = [par_id[i] for i in avec_ids if i in par_id]
+        log(f"reprise ciblée : {len(entrees)} jobs du fichier {args.jobs_fichier}")
+
+    deja_utilises: set[int] = set()
+    if args.suivi and os.path.exists(args.suivi):
+        with open(args.suivi, encoding="utf-8") as f:
+            deja_utilises = {int(l.strip()) for l in f if l.strip().isdigit()}
+        log(f"{len(deja_utilises)} jobs déjà exécutés (suivi) : exclus")
+    if args.exclus and os.path.exists(args.exclus):
+        with open(args.exclus, encoding="utf-8") as f:
+            deja_utilises |= {int(l.strip()) for l in f if l.strip().isdigit()}
+        log(f"{len(deja_utilises)} jobs déjà utilisés par les vagues précédentes : exclus")
+    selecteur = Selecteur(entrees, deja_utilises)
 
     api = Ordonnanceur()
     applications = api.applications()
@@ -159,9 +193,12 @@ def main() -> int:
             break
         par_type = Counter(c["type"] for c in choisis)
         log(f"vague {numero} : {len(choisis)} jobs {dict(par_type)}")
+        if args.suivi:
+            with open(args.suivi, "a", encoding="utf-8") as f:
+                f.write("".join(f"{c['id']}\n" for c in choisis))
 
         chaine = api.creer_chaine(app_id, nom, f"Vague de charge n° {numero} ({len(choisis)} jobs)")
-        etapes, liens = construire_conception(choisis, nom, args.niveau)
+        etapes, liens = construire_conception(choisis, nom, args.niveau, args.liens)
         try:
             api.publier_conception(chaine["id"], {
                 "version": chaine.get("version") or 0,

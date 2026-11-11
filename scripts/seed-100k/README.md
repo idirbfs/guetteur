@@ -65,16 +65,33 @@ python3 rapport.py
 ## Garde-fous
 
 - **Nombre de vrais Jobs Kubernetes** : plafonné par vague (`--max-k8s`, 200 par
-  défaut) pour ne pas saturer l'API server ni `etcd`.
+  défaut) pour ne pas saturer l'API server ni `etcd`. *Attention : l'exécuteur
+  `K8S_JOB` ne supprime jamais les Jobs qu'il crée — un nettoyage
+  (`kubectl -n app0000 delete jobs -l app.kubernetes.io/managed-by=app0000-ordonnanceur`)
+  est nécessaire après la campagne.*
 - **Taille de vague** : `--taille` (jobs par vague) et `--niveau` (jobs
-  exécutés en parallèle dans un niveau) — le nombre de ticks du moteur
-  (30 s) est le facteur limitant, pas la charge.
-- **Propreté du catalogue** : les portes de niveau sont liées en `ALWAYS`
-  (une vague exécute tous ses jobs), tandis que la propagation d'échec
-  (`ON_SUCCESS`) reste démontrée sur les cas en échec attendu.
+  exécutés en parallèle dans un niveau).
+- **Pas de liens entre les jobs d'une vague** (`--liens aucun`, par défaut) :
+  le moteur recharge la liste complète des liens de la chaîne pour chaque run,
+  si bien qu'une chaîne de 1 000 étapes et 830 liens fait passer le tick de
+  30 s à plus de 5 minutes. Avec `--liens niveaux`, les niveaux sont enchaînés
+  par des portes `ALWAYS`.
+- **Variables** : elles sont résolues depuis l'**application de la chaîne** ;
+  `preparation.py` crée donc `MDP_AIRFLOW` et `MDP_SCHEDULER` dans toutes les
+  applications de charge.
 - **Aucune écriture destructive** : les jobs de sauvegarde font des
   `pg_dump` en lecture seule ; les contrôles sont des lectures (métriques,
   pages de santé, ports TCP, PromQL, LogQL).
+
+## Reprise
+
+Les scripts sont reprisables :
+
+- `seed_catalogue.py` ignore les jobs déjà présents (reprise après une
+  interruption) ;
+- `lancer_vagues.py` accepte `--exclus` (jobs déjà utilisés), `--suivi`
+  (identifiants exécutés, ajoutés à chaque vague) et `--jobs-fichier`
+  (rejouer un lot précis, typiquement les jobs en échec).
 
 ## Sorties
 
