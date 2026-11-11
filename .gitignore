@@ -4,3 +4,8 @@ target/
 .vscode/
 *.iml
 .m2/
+
+# Sorties de la campagne de charge (manifestes, bilans)
+scripts/seed-100k/.sortie/
+__pycache__/
+*.pyc

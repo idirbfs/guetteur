@@ -1,0 +1,176 @@
+{
+  "version": 1,
+  "maj_le": "2026-11-10",
+  "source": "découverte automatique (kubectl, qm list, ssh, sondes depuis le pod APP0000)",
+  "cluster": {
+    "nom": "homelab",
+    "api_pod": "192.168.20.10",
+    "api_port": 6443,
+    "ingress_ip": "192.168.20.100",
+    "ingress_http": 80,
+    "ingress_https": 443,
+    "namespace_ordonnanceur": "app0000",
+    "service_ordonnanceur": "http://app.app0000.svc.cluster.local",
+    "service_account": "scheduler"
+  },
+  "proxmox": [
+    {
+      "nom": "minipc1",
+      "ip": "192.168.1.200",
+      "api_port": 8006,
+      "ssh_port": 22,
+      "exporter_port": 9100,
+      "vms": ["pihole", "opensense", "postgres", "k8s-node"]
+    },
+    {
+      "nom": "laptop",
+      "ip": "192.168.10.201",
+      "api_port": 8006,
+      "ssh_port": 22,
+      "exporter_port": 9100,
+      "vms": ["k8s-worker"]
+    },
+    {
+      "nom": "dell",
+      "ip": "192.168.10.202",
+      "api_port": 8006,
+      "ssh_port": 22,
+      "exporter_port": 9100,
+      "vms": ["k8s-worker2"]
+    }
+  ],
+  "vms": [
+    {
+      "nom": "pihole",
+      "ip": "192.168.1.5",
+      "role": "DNS / Pi-hole",
+      "ports": [53, 80]
+    },
+    {
+      "nom": "opnsense",
+      "ip": "192.168.20.1",
+      "role": "pare-feu / routeur",
+      "ports": [80, 443]
+    },
+    {
+      "nom": "postgres-vm",
+      "ip": "192.168.1.13",
+      "role": "PostgreSQL (airflow, app0003)",
+      "ports": [5432, 22]
+    },
+    {
+      "nom": "k8s-node",
+      "ip": "192.168.20.10",
+      "role": "nœud maître Kubernetes",
+      "ports": [6443, 10250]
+    },
+    {
+      "nom": "k8s-worker",
+      "ip": "192.168.20.50",
+      "role": "nœud worker Kubernetes",
+      "ports": [9100]
+    },
+    {
+      "nom": "k8s-worker2",
+      "ip": "192.168.20.70",
+      "role": "nœud worker Kubernetes",
+      "ports": [9100]
+    }
+  ],
+  "exporters": [
+    { "nom": "minipc1", "ip": "192.168.1.200", "port": 9100 },
+    { "nom": "laptop", "ip": "192.168.10.201", "port": 9100 },
+    { "nom": "dell", "ip": "192.168.10.202", "port": 9100 },
+    { "nom": "postgres-vm", "ip": "192.168.1.13", "port": 9100 },
+    { "nom": "k8s-node", "ip": "192.168.20.10", "port": 9100 },
+    { "nom": "k8s-worker", "ip": "192.168.20.50", "port": 9100 },
+    { "nom": "k8s-worker2", "ip": "192.168.20.70", "port": 9100 }
+  ],
+  "services_http": [
+    { "nom": "app0000", "url": "http://app.app0000.svc.cluster.local/actuator/health", "famille": "applications" },
+    { "nom": "app0001", "url": "http://app0001.app0001.svc.cluster.local/actuator/health", "famille": "applications" },
+    { "nom": "app0002", "url": "http://app0002.app0002.svc.cluster.local/actuator/health", "famille": "applications" },
+    { "nom": "app0003", "url": "http://app0003.app0003.svc.cluster.local/actuator/health", "famille": "applications" },
+    { "nom": "app0000-ui", "url": "http://ui.app0000-ui.svc.cluster.local/", "famille": "applications" },
+    { "nom": "gitea", "url": "http://gitea.homelab.local/api/healthz", "famille": "forge" },
+    { "nom": "argocd", "url": "http://argocd.homelab.local/", "famille": "gitops" },
+    { "nom": "grafana", "url": "http://monitoring-grafana.monitoring.svc.cluster.local/api/health", "famille": "observabilite" },
+    { "nom": "grafana-ingress", "url": "http://grafana.homelab.local/api/health", "famille": "observabilite" },
+    { "nom": "prometheus", "url": "http://monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090/-/healthy", "famille": "observabilite" },
+    { "nom": "alertmanager", "url": "http://monitoring-kube-prometheus-alertmanager.monitoring.svc.cluster.local:9093/-/healthy", "famille": "observabilite" },
+    { "nom": "alertmanager-api", "url": "http://monitoring-kube-prometheus-alertmanager.monitoring.svc.cluster.local:9093/api/v2/status", "famille": "observabilite" },
+    { "nom": "loki", "url": "http://loki.monitoring.svc.cluster.local:3100/ready", "famille": "observabilite" },
+    { "nom": "loki-labels", "url": "http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/labels", "famille": "observabilite" },
+    { "nom": "kube-state-metrics", "url": "http://monitoring-kube-state-metrics.monitoring.svc.cluster.local:8080/metrics", "famille": "observabilite" },
+    { "nom": "node-exporter-cluster", "url": "http://monitoring-prometheus-node-exporter.monitoring.svc.cluster.local:9100/metrics", "famille": "observabilite" },
+    { "nom": "postgres-exporter-gitea", "url": "http://postgres-exporter-gitea-prometheus-postgres-exporter.monitoring.svc.cluster.local/metrics", "famille": "observabilite" },
+    { "nom": "postgres-exporter-keycloak", "url": "http://postgres-exporter-keycloak-prometheus-postgres-exporter.monitoring.svc.cluster.local/metrics", "famille": "observabilite" },
+    { "nom": "vault", "url": "http://vault.vault.svc.cluster.local:8200/v1/sys/health", "famille": "secrets" },
+    { "nom": "minio", "url": "http://minio.homelab.local/minio/health/live", "famille": "stockage" },
+    { "nom": "nexus", "url": "http://nexus.nexus.svc.cluster.local:8081/", "famille": "forge" },
+    { "nom": "longhorn", "url": "http://longhorn-frontend.longhorn-system.svc.cluster.local/healthz", "famille": "stockage" },
+    { "nom": "airflow-api", "url": "http://airflow-api-server.airflow.svc.cluster.local:8080/", "famille": "orchestration" },
+    { "nom": "jellyfin", "url": "http://jellyfin.media.svc.cluster.local:8096/health", "famille": "media" },
+    { "nom": "sonarr", "url": "http://sonarr.media.svc.cluster.local:8989/ping", "famille": "media" },
+    { "nom": "radarr", "url": "http://radarr.media.svc.cluster.local:7878/ping", "famille": "media" },
+    { "nom": "lidarr", "url": "http://lidarr.media.svc.cluster.local:8686/ping", "famille": "media" },
+    { "nom": "prowlarr", "url": "http://prowlarr.media.svc.cluster.local:9696/ping", "famille": "media" },
+    { "nom": "qbittorrent", "url": "http://qbittorrent.media.svc.cluster.local:8080/", "famille": "media" }
+  ],
+  "requetes_prometheus": [
+    "up",
+    "count(up{job=\"node-exporter\"})",
+    "sum(rate(node_network_receive_bytes_total[5m]))",
+    "100 - (avg by (instance) (rate(node_cpu_seconds_total{mode=\"idle\"}[5m])) * 100)",
+    "kube_pod_status_phase{phase=\"Running\"} == 1",
+    "up{namespace=\"app0000\"}",
+    "container_memory_working_set_bytes{namespace=\"app0000\"}",
+    "ALERTS{alertstate=\"firing\"}",
+    "time() - process_start_time_seconds{namespace=\"app0000\"}",
+    "count(container_last_seen{namespace=\"app0000\"})"
+  ],
+  "requetes_loki": [
+    "count_over_time({namespace=\"app0000\"}[5m])",
+    "rate({namespace=\"app0000\"} |= \"ERROR\" [5m])",
+    "count_over_time({namespace=\"monitoring\"}[5m])"
+  ],
+  "noms_dns": [
+    "app0000.homelab.local",
+    "app0000-ui.homelab.local",
+    "gitea.homelab.local",
+    "grafana.homelab.local",
+    "minio.homelab.local",
+    "nexus.homelab.local",
+    "app.app0000.svc.cluster.local",
+    "postgres.app0000.svc.cluster.local",
+    "kubernetes.default.svc.cluster.local",
+    "monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local"
+  ],
+  "bases": [
+    {
+      "nom": "airflow",
+      "hote": "192.168.1.13",
+      "port": 5432,
+      "base": "airflow",
+      "role": "airflow",
+      "variable_secret": "MDP_AIRFLOW",
+      "origine": "secret airflow/airflow-metadata-secret (clé connection)"
+    },
+    {
+      "nom": "scheduler",
+      "hote": "postgres.app0000.svc.cluster.local",
+      "port": 5432,
+      "base": "scheduler",
+      "role": "scheduler",
+      "variable_secret": "MDP_SCHEDULER",
+      "origine": "secret app0000/scheduler-db"
+    }
+  ],
+  "applications": [
+    { "code": "CHARGE-INFRA", "nom": "Charge — contrôles infra" },
+    { "code": "CHARGE-API", "nom": "Charge — contrôles HTTP" },
+    { "code": "CHARGE-K8S", "nom": "Charge — Jobs Kubernetes" },
+    { "code": "CHARGE-BKP", "nom": "Charge — sauvegardes" },
+    { "code": "SUPERVISION-150", "nom": "Supervision — graphe 150 étapes" }
+  ]
+}
