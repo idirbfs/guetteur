@@ -22,7 +22,7 @@ spec:
           command: ["sh", "-c", "until pg_isready -h postgres -U scheduler; do sleep 2; done"]
       containers:
         - name: app
-          image: registry.homelab.local/spring-boot/app0000:4b076bb8
+          image: registry.homelab.local/spring-boot/app0000:370df06e
           ports:
             - containerPort: 8080
           envFrom:
