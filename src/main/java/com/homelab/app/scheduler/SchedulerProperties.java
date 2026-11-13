@@ -181,6 +181,20 @@ public class SchedulerProperties {
         /** Threads qui créent les Jobs dans le cluster (la création ne bloque plus le tick). */
         private int dispatchThreads = 16;
 
+        /**
+         * Surveillance des Jobs (watch) : délai (ms) entre deux tentatives de reconnexion, et période du réveil de secours
+         * tant que le watch est coupé (le moteur relit alors l'état des Jobs toutes les 500 ms).
+         */
+        private long watchDelaiMs = 500;
+
+        public long getWatchDelaiMs() {
+            return watchDelaiMs;
+        }
+
+        public void setWatchDelaiMs(long watchDelaiMs) {
+            this.watchDelaiMs = watchDelaiMs;
+        }
+
         /** Durée (s) au-delà de laquelle un run RUNNING sans Job référencé est déclaré perdu (redémarrage pendant la création). */
         private int creationPerdueApresSecondes = 300;
 
