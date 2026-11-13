@@ -16,6 +16,17 @@ public interface RunExecutor {
     /** Démarre l'exécution (passe le run en RUNNING) ; ne bloque pas le tick. */
     void dispatch(Run run);
 
+    /**
+     * Appelé une fois par passe d'avancement et par production, avant les {@link #poll} : permet de lire l'état de
+     * toutes les exécutions en cours d'un coup (un appel réseau au lieu d'un par run). Sans effet par défaut.
+     */
+    default void preparerPoll(java.util.List<Run> enCours) {
+    }
+
+    /** Appelé après les {@link #poll} de la passe : libère ce que {@link #preparerPoll} a gardé. */
+    default void terminerPoll() {
+    }
+
     /** Interrogation d'un run en RUNNING. Retourne true si l'état a changé. */
     default boolean poll(Run run) {
         return false;

@@ -70,15 +70,45 @@ public class RunScheduler {
      * le lancement des threads asynchrones des exécuteurs).
      */
     public synchronized void advance() {
-        List<Production> active = productionRepository
-                .findByStatusIn(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
-        for (Production production : active) {
-            try {
-                advanceProduction(production);
-            } catch (Exception e) {
-                log.error("Echec d'avancement de la production {}", production.getId(), e);
+        advance(1);
+    }
+
+    /**
+     * Avancement « en chaîne » : rejoue l'avancement tant qu'au moins un run a changé d'état (au plus
+     * {@code scheduler.max-passes-per-tick} passes). Un run prêt est ainsi lancé dans le même tick, et un prérequis
+     * terminé débloque ses dépendants sans attendre le tick suivant. Chaque passe relit les runs en base ; les
+     * transitions restent des CAS, une par run et par passe.
+     *
+     * @return nombre de passes effectuées (la dernière n'a rien changé, sauf si la borne est atteinte)
+     */
+    public synchronized int advanceEnChaine() {
+        return advance(Math.max(1, properties.getMaxPassesPerTick()));
+    }
+
+    private int advance(int maxPasses) {
+        int passes = 0;
+        while (passes < maxPasses) {
+            passes++;
+            boolean change = false;
+            List<Production> active = productionRepository
+                    .findByStatusIn(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
+            for (Production production : active) {
+                try {
+                    change |= advanceProduction(production);
+                } catch (Exception e) {
+                    log.error("Echec d'avancement de la production {}", production.getId(), e);
+                }
+            }
+            if (!change) {
+                break;
             }
         }
+        return passes;
+    }
+
+    /** Vrai s'il existe au moins une production à faire avancer (le tick rapide ne tourne que dans ce cas). */
+    public boolean hasActiveProductions() {
+        return productionRepository.existsByStatusIn(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
     }
 
     /**
@@ -90,14 +120,14 @@ public class RunScheduler {
      */
     public void advanceAfterCommit() {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            advance();
+            advanceEnChaine();
             return;
         }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 try {
-                    advance();
+                    advanceEnChaine();
                 } catch (Exception e) {
                     log.error("Echec de l'avancement après commit", e);
                 }
@@ -105,17 +135,42 @@ public class RunScheduler {
         });
     }
 
-    private void advanceProduction(Production production) {
+    /** @return vrai si au moins un run a changé d'état pendant cette passe */
+    private boolean advanceProduction(Production production) {
         Instant now = Instant.now();
         List<Run> runs = runRepository.findByProductionId(production.getId());
 
-        for (Run run : runs) {
-            processRun(run, now);
+        // lecture groupée de l'état des exécutions en cours (un appel par type plutôt qu'un par run)
+        Map<JobType, List<Run>> enCours = runs.stream().filter(r -> r.getStatus() == RunStatus.RUNNING)
+                .collect(Collectors.groupingBy(r -> r.getJob().getType()));
+        enCours.forEach((type, liste) -> {
+            RunExecutor executor = executors.get(type);
+            if (executor != null) {
+                try {
+                    executor.preparerPoll(liste);
+                } catch (Exception e) {
+                    log.warn("Lecture groupée impossible pour le type {} (lecture run par run)", type, e);
+                }
+            }
+        });
+        boolean change = false;
+        try {
+            for (Run run : runs) {
+                change |= processRun(run, now);
+            }
+        } finally {
+            enCours.keySet().forEach(type -> {
+                RunExecutor executor = executors.get(type);
+                if (executor != null) {
+                    executor.terminerPoll();
+                }
+            });
         }
         // statuts relus en base : dans le rappel afterCommit d'une action opérateur, le contexte de
         // persistance de la transaction close sert encore les entités Run dans leur état d'avant les CAS
         // (REQUIRES_NEW) de cet avancement
         reconcile(production, runRepository.findStatusesByProductionId(production.getId()));
+        return change;
     }
 
     private boolean processRun(Run run, Instant now) {

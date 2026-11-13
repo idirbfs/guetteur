@@ -21,13 +21,29 @@ public class SchedulerTickRunner {
         this.metrics = metrics;
     }
 
-    @Scheduled(fixedDelayString = "${scheduler.tick-ms:30000}", initialDelay = 5000)
+    /** Instant (nanosecondes) du dernier tick complet ; 0 : aucun encore. */
+    private long dernierComplet;
+
+    /**
+     * Passe toutes les {@code scheduler.tick-fast-ms} (2 s) : tick complet quand {@code scheduler.tick-ms} (30 s)
+     * est écoulé, sinon tick rapide (avancement seul) tant qu'une production est active. Au repos, le moteur ne
+     * fait donc rien de plus qu'avant.
+     */
+    @Scheduled(fixedDelayString = "${scheduler.tick-fast-ms:2000}", initialDelay = 5000)
     public void tickScheduled() {
         if (!properties.isEnabled()) {
             return;
         }
+        long maintenant = System.nanoTime();
+        boolean complet = dernierComplet == 0
+                || (maintenant - dernierComplet) / 1_000_000 >= properties.getTickMs();
         try {
-            engine.tick();
+            if (complet) {
+                engine.tick();
+                dernierComplet = System.nanoTime();
+            } else if (properties.getTickFastMs() < properties.getTickMs()) {
+                engine.tickRapide();
+            }
         } finally {
             metrics.tickDone();
         }
