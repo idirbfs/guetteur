@@ -34,6 +34,9 @@ public class RunStateService {
     private final SchedulerMetrics metrics;
     private final AlertService alerts;
     private final ClockService clock;
+    /** Publie {@link com.homelab.app.scheduler.AvancementDemande} (absent dans les tests qui construisent le service à la main). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher evenements;
 
     public RunStateService(RunRepository runRepository, ProductionRepository productionRepository,
                            SchedulerMetrics metrics, AlertService alerts, ClockService clock) {
@@ -107,6 +110,7 @@ public class RunStateService {
         }
         runRepository.saveAndFlush(saved);
         log.info("Run {} (production {}) -> {}", run.getId(), saved.getProduction().getId(), finalStatus);
+        demanderAvancement(run.getId());
         if (finalStatus == RunStatus.DONE_KO) {
             // aiguillage et envoi après le commit, hors de cette transaction ; ne lève jamais d'exception
             alerts.runFailed(saved);
@@ -159,7 +163,22 @@ public class RunStateService {
     public boolean casRun(Long runId, RunStatus expected, RunStatus target) {
         Instant endedAt = (target == RunStatus.SKIPPED || target == RunStatus.ABORTED) ? clock.now() : null;
         int rows = runRepository.cas(runId, expected, target, null, endedAt);
+        if (rows == 1 && (target == RunStatus.SKIPPED || target == RunStatus.ABORTED || target == RunStatus.DONE_OK
+                || target == RunStatus.DONE_KO)) {
+            demanderAvancement(runId);
+        }
         return rows == 1;
+    }
+
+    /** Annonce qu'un run a changé d'état ; livrée après le commit de cette transaction, ne lève jamais d'exception. */
+    private void demanderAvancement(Long runId) {
+        if (evenements != null) {
+            try {
+                evenements.publishEvent(new com.homelab.app.scheduler.AvancementDemande(runId));
+            } catch (RuntimeException e) {
+                log.warn("Publication de la demande d'avancement impossible (le tick prendra le relais)", e);
+            }
+        }
     }
 
     /** Statuts d'un run non terminé : leur présence interdit la fin de la production. */

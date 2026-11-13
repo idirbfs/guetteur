@@ -77,18 +77,23 @@ public class Engine {
      * @return vrai si un avancement a eu lieu
      */
     public boolean tickRapide() {
+        return essayerAvancement() == ReveilMoteur.Resultat.AVANCE;
+    }
+
+    /** Comme {@link #tickRapide()}, en distinguant « rien à faire » de « un tick tourne déjà » (le réveil rejoue alors son signal). */
+    public ReveilMoteur.Resultat essayerAvancement() {
         if (!tickLock.tryLock()) {
-            return false;
+            return ReveilMoteur.Resultat.OCCUPE;
         }
         try {
             if (!runScheduler.hasActiveProductions() || !leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
-                return false;
+                return ReveilMoteur.Resultat.RIEN;
             }
             runScheduler.advanceEnChaine();
-            return true;
+            return ReveilMoteur.Resultat.AVANCE;
         } catch (Exception e) {
             log.error("Echec du tick rapide", e);
-            return false;
+            return ReveilMoteur.Resultat.RIEN;
         } finally {
             tickLock.unlock();
         }
