@@ -15,6 +15,11 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByProductionId(Long productionId);
 
+    /** Runs d'une production avec leur job, l'application du job et leur étape (une seule requête, sans lectures une à une). */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "job.application", "chainStep", "production", "production.chain"})
+    @Query("select r from Run r where r.production.id = :productionId order by r.id")
+    List<Run> chargerDeLaProduction(@Param("productionId") Long productionId);
+
     /** Nombre de runs d'un statut pour un type de job (limite de runs K8S_JOB simultanés). */
     @org.springframework.data.jpa.repository.Query("select count(r) from Run r where r.status = :statut and r.job.type = :type")
     long compter(@org.springframework.data.repository.query.Param("statut") RunStatus statut,

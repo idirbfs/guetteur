@@ -98,10 +98,18 @@ public class RunScheduler {
     private int advance(int maxPasses) {
         boolean dejaEnAvancement = EN_AVANCEMENT.get();
         EN_AVANCEMENT.set(true);
+        long debut = System.nanoTime();
+        int passes = 0;
         try {
-            return avancer(maxPasses);
+            passes = avancer(maxPasses);
+            return passes;
         } finally {
             EN_AVANCEMENT.set(dejaEnAvancement);
+            long ms = (System.nanoTime() - debut) / 1_000_000;
+            if (ms > 2000) {
+                // un avancement long retarde la détection des fins : à surveiller
+                log.warn("Avancement long : {} passes en {} ms", passes, ms);
+            }
         }
     }
 
@@ -169,7 +177,8 @@ public class RunScheduler {
     /** @return vrai si au moins un run a changé d'état pendant cette passe */
     private boolean advanceProduction(Production production) {
         Instant now = Instant.now();
-        List<Run> runs = runRepository.findByProductionId(production.getId());
+        List<Run> runs = runRepository.chargerDeLaProduction(production.getId());
+        ContextePasse contexte = contexteDeLaPasse(production, runs);
 
         // lecture groupée de l'état des exécutions en cours (un appel par type plutôt qu'un par run)
         Map<JobType, List<Run>> enCours = runs.stream().filter(r -> r.getStatus() == RunStatus.RUNNING)
@@ -187,7 +196,7 @@ public class RunScheduler {
         boolean change = false;
         try {
             for (Run run : runs) {
-                change |= processRun(run, now);
+                change |= processRun(run, now, contexte);
             }
         } finally {
             enCours.keySet().forEach(type -> {
@@ -204,10 +213,34 @@ public class RunScheduler {
         return change;
     }
 
-    private boolean processRun(Run run, Instant now) {
+    /**
+     * Ce que la passe lit pour évaluer les dépendances, relu UNE fois par production et par passe : dépendances de la chaîne par
+     * étape, et dernier run de chaque étape (le plus récent : une relance d'étape crée un nouveau run). Un prérequis passé à
+     * l'état terminal pendant la passe est vu à la passe suivante (l'avancement en chaîne rejoue les passes).
+     */
+    private record ContextePasse(Map<Long, List<DependanceLegere>> dependances, Map<Long, Run> runParEtape) {
+    }
+
+    private ContextePasse contexteDeLaPasse(Production production, List<Run> runs) {
+        Map<Long, List<DependanceLegere>> deps = new java.util.HashMap<>();
+        if (runs.stream().anyMatch(r -> r.getStatus() == RunStatus.WAITING && r.getChainStep() != null)) {
+            for (DependanceLegere d : dependencyRepository.dependancesLegeres(production.getChain().getId())) {
+                deps.computeIfAbsent(d.etapeId(), k -> new java.util.ArrayList<>()).add(d);
+            }
+        }
+        Map<Long, Run> parEtape = new java.util.HashMap<>();
+        for (Run r : runs) {
+            if (r.getChainStep() != null) {
+                parEtape.merge(r.getChainStep().getId(), r, (a, b) -> a.getId() >= b.getId() ? a : b);
+            }
+        }
+        return new ContextePasse(deps, parEtape);
+    }
+
+    private boolean processRun(Run run, Instant now, ContextePasse contexte) {
         switch (run.getStatus()) {
             case WAITING: {
-                DependencyOutcome outcome = evaluateDependencies(run);
+                DependencyOutcome outcome = evaluateDependencies(run, contexte);
                 if (outcome == DependencyOutcome.NOT_YET) {
                     return false;
                 }
@@ -219,6 +252,9 @@ public class RunScheduler {
             case PENDING: {
                 if (run.getNextAttemptAt() != null && now.isBefore(run.getNextAttemptAt())) {
                     return false; // retry différé
+                }
+                if (run.getJob().getType() == JobType.K8S_JOB && placesK8s <= 0) {
+                    return false; // limite atteinte : inutile de relire le run, il reste PENDING
                 }
                 // garde-fou anti double-dispatch (reprend le run à la base)
                 Optional<Run> fresh = runRepository.findById(run.getId());
@@ -259,38 +295,33 @@ public class RunScheduler {
         FAIL_PROPAGATE
     }
 
-    private DependencyOutcome evaluateDependencies(Run run) {
+    private DependencyOutcome evaluateDependencies(Run run, ContextePasse contexte) {
         if (run.getChainStep() == null) {
             return DependencyOutcome.SATISFIED;
         }
-        List<ChainDependency> deps = dependencyRepository
-                .findByStepChainId(run.getChainStep().getChain().getId()).stream()
-                .filter(dep -> dep.getStep().getId().equals(run.getChainStep().getId()))
-                .toList();
+        List<DependanceLegere> deps = contexte.dependances().getOrDefault(run.getChainStep().getId(), List.of());
 
         // jointure : toutes les dépendances sont évaluées (un prérequis non terminal fait attendre,
         // sinon l'étape n'est lancée que si chaque dépendance est satisfaite)
         boolean toutesSatisfaites = true;
-        for (ChainDependency dep : deps) {
-            List<Run> prereqRuns = runRepository.findByProductionIdAndChainStepId(
-                    run.getProduction().getId(), dep.getDependsOnStep().getId());
-            if (prereqRuns.isEmpty()) {
+        for (DependanceLegere dep : deps) {
+            Run prerequis = contexte.runParEtape().get(dep.prerequisId());
+            if (prerequis == null) {
                 // un prérequis retiré n'a pas de run dans les productions créées après son retrait :
                 // on l'ignore ; s'il a un run (production plus ancienne), il est attendu comme avant
-                if (dep.getDependsOnStep().isRetired()) {
+                if (dep.prerequisRetire()) {
                     continue;
                 }
                 return DependencyOutcome.NOT_YET;
             }
-            RunStatus st = prereqRuns.get(0).getStatus();
+            RunStatus st = prerequis.getStatus();
             if (st == RunStatus.WAITING || st == RunStatus.PENDING || st == RunStatus.RUNNING || st == RunStatus.HELD) {
                 return DependencyOutcome.NOT_YET;
             }
             boolean ok = st == RunStatus.DONE_OK;
             boolean failed = st == RunStatus.DONE_KO || st == RunStatus.ABORTED || st == RunStatus.SKIPPED;
 
-            DependencyCondition condition =
-                    dep.getCondition() != null ? dep.getCondition() : DependencyCondition.ON_SUCCESS;
+            DependencyCondition condition = dep.condition() != null ? dep.condition() : DependencyCondition.ON_SUCCESS;
             boolean satisfaite;
             switch (condition) {
                 case ON_SUCCESS:
