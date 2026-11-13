@@ -18,6 +18,8 @@ public class SchedulerProperties {
     private long tickFastMs = 2000;
     /** Nombre maximal de passes d'avancement d'un même tick (une passe = une transition par run). */
     private int maxPassesPerTick = 50;
+    /** Regroupement (ms) des réveils du moteur : une rafale de fins d'exécution ne déclenche qu'un avancement. */
+    private long reveilRegroupementMs = 25;
 
     /** Fuseau des calendriers et fenêtres de temps. */
     private String timezone = "Europe/Paris";
@@ -335,6 +337,14 @@ public class SchedulerProperties {
 
     public void setTickFastMs(long tickFastMs) {
         this.tickFastMs = tickFastMs;
+    }
+
+    public long getReveilRegroupementMs() {
+        return reveilRegroupementMs;
+    }
+
+    public void setReveilRegroupementMs(long reveilRegroupementMs) {
+        this.reveilRegroupementMs = reveilRegroupementMs;
     }
 
     public int getMaxPassesPerTick() {

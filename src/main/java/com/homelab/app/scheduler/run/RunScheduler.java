@@ -88,7 +88,24 @@ public class RunScheduler {
     /** Places restantes pour lancer des runs K8S_JOB pendant la passe en cours (limite scheduler.k8s.max-concurrent). */
     private int placesK8s;
 
+    /** Vrai pendant qu'un avancement tourne sur ce thread : ses propres transitions ne réveillent pas le moteur (il rejoue ses passes). */
+    private static final ThreadLocal<Boolean> EN_AVANCEMENT = ThreadLocal.withInitial(() -> false);
+
+    public static boolean enAvancement() {
+        return EN_AVANCEMENT.get();
+    }
+
     private int advance(int maxPasses) {
+        boolean dejaEnAvancement = EN_AVANCEMENT.get();
+        EN_AVANCEMENT.set(true);
+        try {
+            return avancer(maxPasses);
+        } finally {
+            EN_AVANCEMENT.set(dejaEnAvancement);
+        }
+    }
+
+    private int avancer(int maxPasses) {
         int passes = 0;
         while (passes < maxPasses) {
             passes++;
