@@ -14,6 +14,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -85,8 +87,30 @@ public class JobController {
         this.auth = auth;
     }
 
+    /**
+     * Sans paramètre {@code page} : ancien format (tableau JSON). Avec {@code page} : enveloppe paginée
+     * {items,page,size,total}, triée par nom, filtrable par {@code q} (fragment du nom ou de la description). Le filtre ACL
+     * est appliqué aux items de la page (avec la sécurité activée, une page peut contenir moins de {@code size} éléments).
+     */
     @GetMapping
-    public List<Job> list(@RequestParam(required = false) Long applicationId) {
+    public Object list(@RequestParam(required = false) Long applicationId,
+                       @RequestParam(required = false) Integer page,
+                       @RequestParam(required = false) Integer size,
+                       @RequestParam(required = false) String q) {
+        if (page != null) {
+            Long appId = applicationId != null ? lookupApplicationForRead(applicationId).getId() : null;
+            String motif = "%" + (q == null ? "" : q.trim().toLowerCase()) + "%";
+            Page<Job> result = jobRepository.rechercher(appId, motif,
+                    PageResponse.pageable(page, size, Sort.by(Sort.Order.asc("name").ignoreCase(), Sort.Order.asc("id"))));
+            List<Job> visibles = result.getContent().stream()
+                    .filter(j -> auth.canAccessApplication(j.getApplication().getCode()))
+                    .collect(Collectors.toList());
+            return new PageResponse<>(visibles, result.getNumber(), result.getSize(), result.getTotalElements());
+        }
+        return listeComplete(applicationId);
+    }
+
+    private List<Job> listeComplete(Long applicationId) {
         if (applicationId != null) {
             Application app = lookupApplicationForRead(applicationId);
             return jobRepository.findByApplicationIdOrderByName(app.getId());

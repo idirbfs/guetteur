@@ -2,6 +2,8 @@ package com.homelab.app.repository;
 
 import com.homelab.app.domain.Job;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -13,6 +15,11 @@ import java.util.Optional;
 public interface JobRepository extends JpaRepository<Job, Long> {
 
     List<Job> findByApplicationIdOrderByName(Long applicationId);
+
+    /** Page de jobs filtrée par application (facultative) et par fragment de nom ou de description (motif LIKE en minuscules). */
+    @Query("select j from Job j where (:appId is null or j.application.id = :appId) "
+            + "and (lower(j.name) like :motif or lower(coalesce(j.description, '')) like :motif)")
+    Page<Job> rechercher(@Param("appId") Long appId, @Param("motif") String motif, Pageable pageable);
 
     boolean existsByApplicationIdAndNameIgnoreCase(Long applicationId, String name);
 
