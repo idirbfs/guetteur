@@ -81,4 +81,16 @@ class JobPaginationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(61));
     }
+
+    @Test
+    void lesJobsDesignesParIdSontRenvoyesSansLireLeCatalogue() throws Exception {
+        String json = mockMvc.perform(get("/api/v1/jobs?page=0&size=2&applicationId=" + appId)).andReturn().getResponse().getContentAsString();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"id\":(\\d+)").matcher(json);
+        m.find();
+        String id1 = m.group(1);
+        mockMvc.perform(get("/api/v1/jobs?ids=" + id1 + ",999999999"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(Long.parseLong(id1)));
+    }
 }

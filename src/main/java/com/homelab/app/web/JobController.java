@@ -88,7 +88,7 @@ public class JobController {
     }
 
     /**
-     * Sans paramètre {@code page} : ancien format (tableau JSON). Avec {@code page} : enveloppe paginée
+     * Avec {@code ids} (liste séparée par des virgules) : tableau des jobs désignés. Sans paramètre {@code page} : ancien format (tableau JSON). Avec {@code page} : enveloppe paginée
      * {items,page,size,total}, triée par nom, filtrable par {@code q} (fragment du nom ou de la description). Le filtre ACL
      * est appliqué aux items de la page (avec la sécurité activée, une page peut contenir moins de {@code size} éléments).
      */
@@ -96,7 +96,15 @@ public class JobController {
     public Object list(@RequestParam(required = false) Long applicationId,
                        @RequestParam(required = false) Integer page,
                        @RequestParam(required = false) Integer size,
-                       @RequestParam(required = false) String q) {
+                       @RequestParam(required = false) String q,
+                       @RequestParam(required = false) List<Long> ids) {
+        if (ids != null) {
+            // jobs désignés par leur id (ceux des étapes d'une chaîne) : pas de lecture du catalogue entier
+            return jobRepository.findAllById(ids).stream()
+                    .filter(j -> auth.canAccessApplication(j.getApplication().getCode()))
+                    .sorted(java.util.Comparator.comparing(Job::getName, String.CASE_INSENSITIVE_ORDER))
+                    .collect(Collectors.toList());
+        }
         if (page != null) {
             Long appId = applicationId != null ? lookupApplicationForRead(applicationId).getId() : null;
             String motif = "%" + (q == null ? "" : q.trim().toLowerCase()) + "%";
