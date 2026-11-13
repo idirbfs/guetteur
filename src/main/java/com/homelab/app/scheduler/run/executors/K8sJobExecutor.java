@@ -77,6 +77,33 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
         creations.shutdown();
     }
 
+    /**
+     * Ouvre un watch sur les Jobs lancés par l'ordonnanceur (label {@code app.kubernetes.io/managed-by}) : chaque
+     * évènement (hors suppression) est transmis à {@code surJob}. {@code surFermeture} est appelé quand le watch se ferme
+     * (erreur, ressource trop ancienne…) : à l'appelant de le rouvrir.
+     */
+    public AutoCloseable surveillerJobs(java.util.function.Consumer<Job> surJob, java.util.function.Consumer<Throwable> surFermeture) {
+        return client.batch().jobs().inNamespace(namespace).withLabel("app.kubernetes.io/managed-by", "app0000-ordonnanceur")
+                .watch(new io.fabric8.kubernetes.client.Watcher<Job>() {
+                    @Override
+                    public void eventReceived(Action action, Job job) {
+                        if (action != Action.DELETED && job != null) {
+                            surJob.accept(job);
+                        }
+                    }
+
+                    @Override
+                    public void onClose(io.fabric8.kubernetes.client.WatcherException cause) {
+                        surFermeture.accept(cause);
+                    }
+
+                    @Override
+                    public void onClose() {
+                        surFermeture.accept(null);
+                    }
+                });
+    }
+
     /** Exécute une création de Job (point d'accès isolé : les tests l'exécutent dans le thread appelant). */
     protected void executer(Runnable creation) {
         creations.execute(creation);

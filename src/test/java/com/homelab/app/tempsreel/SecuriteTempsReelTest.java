@@ -162,8 +162,16 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
                 (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
         ch.qos.logback.classic.Logger spring = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger("org.springframework");
         ch.qos.logback.classic.Logger nous = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger("com.homelab.app.tempsreel");
-        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
-                new ch.qos.logback.core.read.ListAppender<>();
+        // liste sûre pour plusieurs threads : l'appender est attaché à la racine, donc écrit par tous les threads de la JVM de test
+        // (une ArrayList ordinaire levait ConcurrentModificationException de façon intermittente)
+        java.util.List<ch.qos.logback.classic.spi.ILoggingEvent> evenements = new java.util.concurrent.CopyOnWriteArrayList<>();
+        ch.qos.logback.core.AppenderBase<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.AppenderBase<>() {
+                    @Override
+                    protected void append(ch.qos.logback.classic.spi.ILoggingEvent e) {
+                        evenements.add(e);
+                    }
+                };
         appender.start();
         racine.addAppender(appender);
         ch.qos.logback.classic.Level niveauSpring = spring.getLevel();
@@ -178,8 +186,8 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
             client.suivante(5000);
             client.fermer();
             client.attendreFermeture(5000);
-            assertThat(appender.list).as("des journaux ont bien été produits").isNotEmpty();
-            assertThat(appender.list).noneMatch(e -> e.getFormattedMessage().contains(jeton)
+            assertThat(evenements).as("des journaux ont bien été produits").isNotEmpty();
+            assertThat(evenements).noneMatch(e -> e.getFormattedMessage().contains(jeton)
                     || String.valueOf(e.getArgumentArray() == null ? "" : java.util.Arrays.toString(e.getArgumentArray()))
                     .contains(jeton));
         } finally {
