@@ -67,6 +67,48 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
         return client.batch().jobs().inNamespace(namespace).withName(jobName).delete().size() > 0;
     }
 
+    /** Lecture d'un Job par son nom (point d'accès isolé pour les tests) ; null s'il n'existe pas. */
+    protected Job lireJob(String jobName) {
+        return client.batch().jobs().inNamespace(namespace).withName(jobName).get();
+    }
+
+    /** Jobs des runs donnés, lus en un seul appel par leur label {@code ordonnanceur/run-id} (point d'accès isolé pour les tests). */
+    protected List<Job> listerJobs(List<String> runIds) {
+        return client.batch().jobs().inNamespace(namespace)
+                .withLabelIn("ordonnanceur/run-id", runIds.toArray(new String[0])).list().getItems();
+    }
+
+    /** Jobs lus d'un coup pour la passe en cours, par nom ; null hors passe ou si la lecture groupée a échoué. */
+    private Map<String, Job> jobsDeLaPasse;
+
+    @Override
+    public void preparerPoll(List<Run> enCours) {
+        List<String> ids = enCours.stream()
+                .filter(r -> r.getOutputRef() != null && r.getOutputRef().startsWith("k8s-job:"))
+                .map(r -> String.valueOf(r.getId())).collect(Collectors.toList());
+        jobsDeLaPasse = null;
+        if (ids.isEmpty()) {
+            return;
+        }
+        try {
+            Map<String, Job> lus = new HashMap<>();
+            // par lots : le sélecteur « in (...) » reste de taille raisonnable
+            for (int i = 0; i < ids.size(); i += 100) {
+                for (Job j : listerJobs(ids.subList(i, Math.min(i + 100, ids.size())))) {
+                    lus.put(j.getMetadata().getName(), j);
+                }
+            }
+            jobsDeLaPasse = lus;
+        } catch (Exception e) {
+            LOG.warn("Lecture groupée des jobs k8s impossible, lecture run par run : {}", e.getMessage());
+        }
+    }
+
+    @Override
+    public void terminerPoll() {
+        jobsDeLaPasse = null;
+    }
+
     @Override
     public JobType type() {
         return JobType.K8S_JOB;
@@ -194,7 +236,11 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
         }
         String jobName = ref.substring("k8s-job:".length()).split("/", 2)[1];
         try {
-            Job job = client.batch().jobs().inNamespace(namespace).withName(jobName).get();
+            Job job = jobsDeLaPasse != null ? jobsDeLaPasse.get(jobName) : null;
+            // absent de la lecture groupée (ou pas de lecture groupée) : lecture individuelle, qui reste l'autorité
+            if (job == null) {
+                job = lireJob(jobName);
+            }
             if (job == null) {
                 run.setDetails("Job k8s introuvable : " + jobName);
                 return false;

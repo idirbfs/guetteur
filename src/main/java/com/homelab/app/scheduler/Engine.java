@@ -54,7 +54,7 @@ public class Engine {
             }
             Instant now = clock.now();
             triggerScheduler.computeProductions(now);
-            runScheduler.advance();
+            runScheduler.advanceEnChaine();
             try {
                 // détection des dépassements de durée : rapide, envoi asynchrone, ne doit pas interrompre le tick
                 alertService.checkOverruns(clock.now());
@@ -64,6 +64,31 @@ public class Engine {
             runScheduler.reconcileOrphans();
         } catch (Exception e) {
             log.error("Echec du tick", e);
+        } finally {
+            tickLock.unlock();
+        }
+    }
+
+    /**
+     * Tick rapide : tant qu'une production est active, la fait avancer sans recalculer les déclencheurs ni
+     * relancer les contrôles de durée et d'orphelins (réservés au tick complet). Même exclusion et même lease que
+     * le tick complet. Sans production active : ne fait rien.
+     *
+     * @return vrai si un avancement a eu lieu
+     */
+    public boolean tickRapide() {
+        if (!tickLock.tryLock()) {
+            return false;
+        }
+        try {
+            if (!runScheduler.hasActiveProductions() || !leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
+                return false;
+            }
+            runScheduler.advanceEnChaine();
+            return true;
+        } catch (Exception e) {
+            log.error("Echec du tick rapide", e);
+            return false;
         } finally {
             tickLock.unlock();
         }

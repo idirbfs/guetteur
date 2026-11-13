@@ -23,6 +23,8 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
 
     List<Production> findByStatusIn(List<ProductionStatus> statuses);
 
+    boolean existsByStatusIn(List<ProductionStatus> statuses);
+
     List<Production> findByChainIdAndStatusIn(Long chainId, java.util.Collection<ProductionStatus> statuses);
 
     Optional<Production> findByChainIdAndDateProduction(Long chainId, LocalDate dateProduction);

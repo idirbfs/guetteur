@@ -10,6 +10,14 @@ public class SchedulerProperties {
 
     /** Intervalle du tick en ms. */
     private long tickMs = 30000;
+    /**
+     * Intervalle (ms) du tick rapide : tant qu'une production est active, le moteur la fait avancer à ce rythme
+     * (sans recalculer les déclencheurs) ; au repos seul le tick complet (tick-ms) tourne. Une valeur supérieure ou
+     * égale à tick-ms désactive le tick rapide.
+     */
+    private long tickFastMs = 2000;
+    /** Nombre maximal de passes d'avancement d'un même tick (une passe = une transition par run). */
+    private int maxPassesPerTick = 50;
 
     /** Fuseau des calendriers et fenêtres de temps. */
     private String timezone = "Europe/Paris";
@@ -283,6 +291,22 @@ public class SchedulerProperties {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public long getTickFastMs() {
+        return tickFastMs;
+    }
+
+    public void setTickFastMs(long tickFastMs) {
+        this.tickFastMs = tickFastMs;
+    }
+
+    public int getMaxPassesPerTick() {
+        return maxPassesPerTick;
+    }
+
+    public void setMaxPassesPerTick(int maxPassesPerTick) {
+        this.maxPassesPerTick = maxPassesPerTick;
     }
 
     public long getTickMs() {
