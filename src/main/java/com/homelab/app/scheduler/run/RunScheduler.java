@@ -85,11 +85,15 @@ public class RunScheduler {
         return advance(Math.max(1, properties.getMaxPassesPerTick()));
     }
 
+    /** Places restantes pour lancer des runs K8S_JOB pendant la passe en cours (limite scheduler.k8s.max-concurrent). */
+    private int placesK8s;
+
     private int advance(int maxPasses) {
         int passes = 0;
         while (passes < maxPasses) {
             passes++;
             boolean change = false;
+            calculerPlacesK8s();
             List<Production> active = productionRepository
                     .findByStatusIn(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
             for (Production production : active) {
@@ -104,6 +108,16 @@ public class RunScheduler {
             }
         }
         return passes;
+    }
+
+    /** Places libres = limite - runs K8S_JOB déjà RUNNING (relus en base : valable aussi après un redémarrage ou avec 2 instances). */
+    private void calculerPlacesK8s() {
+        if (!executors.containsKey(JobType.K8S_JOB)) {
+            placesK8s = Integer.MAX_VALUE;
+            return;
+        }
+        long enCours = runRepository.compter(RunStatus.RUNNING, JobType.K8S_JOB);
+        placesK8s = (int) Math.max(0, properties.getK8s().getMaxConcurrent() - enCours);
     }
 
     /** Vrai s'il existe au moins une production à faire avancer (le tick rapide ne tourne que dans ce cas). */
@@ -200,6 +214,12 @@ public class RunScheduler {
                     runState.markTerminal(run, RunStatus.DONE_KO, null, null,
                             "Aucun exécuteur disponible pour le type " + run.getJob().getType());
                     return false;
+                }
+                if (run.getJob().getType() == JobType.K8S_JOB) {
+                    if (placesK8s <= 0) {
+                        return false; // limite atteinte : le run reste PENDING, il partira dès qu'une place se libère
+                    }
+                    placesK8s--;
                 }
                 executor.dispatch(run);
                 return true;

@@ -170,6 +170,42 @@ public class SchedulerProperties {
         /** Namespace de lancement des Jobs K8S. */
         private String namespace = "app0000";
 
+        /**
+         * Nombre maximal de runs K8S_JOB en cours (RUNNING) en même temps, toutes productions confondues : les runs prêts
+         * au-delà restent PENDING jusqu'à ce qu'une place se libère. Protège l'API Kubernetes et le cluster.
+         */
+        private int maxConcurrent = 40;
+
+        /** Threads qui créent les Jobs dans le cluster (la création ne bloque plus le tick). */
+        private int dispatchThreads = 16;
+
+        /** Durée (s) au-delà de laquelle un run RUNNING sans Job référencé est déclaré perdu (redémarrage pendant la création). */
+        private int creationPerdueApresSecondes = 300;
+
+        public int getMaxConcurrent() {
+            return maxConcurrent;
+        }
+
+        public void setMaxConcurrent(int maxConcurrent) {
+            this.maxConcurrent = maxConcurrent;
+        }
+
+        public int getDispatchThreads() {
+            return dispatchThreads;
+        }
+
+        public void setDispatchThreads(int dispatchThreads) {
+            this.dispatchThreads = dispatchThreads;
+        }
+
+        public int getCreationPerdueApresSecondes() {
+            return creationPerdueApresSecondes;
+        }
+
+        public void setCreationPerdueApresSecondes(int creationPerdueApresSecondes) {
+            this.creationPerdueApresSecondes = creationPerdueApresSecondes;
+        }
+
         public boolean isEnabled() {
             return enabled;
         }
