@@ -17,8 +17,17 @@ public interface RunExecutor {
     void dispatch(Run run);
 
     /**
-     * Appelé une fois par passe d'avancement et par production, avant les {@link #poll} : permet de lire l'état de
-     * toutes les exécutions en cours d'un coup (un appel réseau au lieu d'un par run). Sans effet par défaut.
+     * Vrai si l'état d'un run RUNNING de ce type ne se connaît qu'en l'interrogeant ({@link #poll}) : le moteur doit alors
+     * le revisiter à chaque avancement. Faux pour les exécuteurs qui terminent eux-mêmes leurs runs (SHELL, HTTP, SSH…) :
+     * leur fin arrive par événement.
+     */
+    default boolean sondeParPoll() {
+        return false;
+    }
+
+    /**
+     * Appelé une fois par passe d'avancement, avant les {@link #poll} : permet de lire l'état de toutes les exécutions
+     * en cours de toutes les productions d'un coup (un appel réseau au lieu d'un par run ou par production). Sans effet par défaut.
      */
     default void preparerPoll(java.util.List<Run> enCours) {
     }

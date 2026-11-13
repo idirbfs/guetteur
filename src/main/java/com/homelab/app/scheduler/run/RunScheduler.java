@@ -21,6 +21,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -95,11 +96,31 @@ public class RunScheduler {
         return EN_AVANCEMENT.get();
     }
 
+    /** Mesures d'un avancement (durées par phase en ns, compteurs) : détaillées dans l'avertissement « Avancement long ». */
+    private static final class Chrono {
+        long selection;
+        long lecture;
+        long poll;
+        long dependances;
+        long traitement;
+        long reconciliation;
+        int productions;
+        int lancements;
+        int ignorees;
+
+        static long ms(long ns) {
+            return ns / 1_000_000;
+        }
+    }
+
+    private Chrono chrono = new Chrono();
+
     private int advance(int maxPasses) {
         boolean dejaEnAvancement = EN_AVANCEMENT.get();
         EN_AVANCEMENT.set(true);
         long debut = System.nanoTime();
         int passes = 0;
+        chrono = new Chrono();
         try {
             passes = avancer(maxPasses);
             return passes;
@@ -108,31 +129,83 @@ public class RunScheduler {
             long ms = (System.nanoTime() - debut) / 1_000_000;
             if (ms > 2000) {
                 // un avancement long retarde la détection des fins : à surveiller
-                log.warn("Avancement long : {} passes en {} ms", passes, ms);
+                Chrono c = chrono;
+                log.warn("Avancement long : {} passes en {} ms (sélection {} ms, lecture {} ms, poll {} ms, dépendances {} ms, "
+                                + "runs {} ms dont {} lancements, réconciliation {} ms ; {} productions traitées, {} sans travail ignorées)",
+                        passes, ms, Chrono.ms(c.selection), Chrono.ms(c.lecture), Chrono.ms(c.poll), Chrono.ms(c.dependances),
+                        Chrono.ms(c.traitement), c.lancements, Chrono.ms(c.reconciliation), c.productions, c.ignorees);
             }
         }
     }
 
+    /**
+     * Passes d'avancement. La première ne retient que les productions qui ont du travail ; les suivantes reprennent seulement
+     * celles dont un run a changé à la passe précédente (les autres n'ont aucune raison d'avoir bougé : leurs fins arrivent
+     * par événement et réveillent un nouvel avancement).
+     */
     private int avancer(int maxPasses) {
         int passes = 0;
+        Set<Long> aSurveiller = null;
         while (passes < maxPasses) {
             passes++;
-            boolean change = false;
             calculerPlacesK8s();
-            List<Production> active = productionRepository
-                    .findByStatusIn(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
-            for (Production production : active) {
-                try {
-                    change |= advanceProduction(production);
-                } catch (Exception e) {
-                    log.error("Echec d'avancement de la production {}", production.getId(), e);
-                }
-            }
-            if (!change) {
+            long t = System.nanoTime();
+            List<Production> actives = productionRepository.chargerParStatut(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
+            final Set<Long> cible = aSurveiller;
+            List<Production> aTraiter = cible == null ? avecTravail(actives) : actives.stream().filter(p -> cible.contains(p.getId())).toList();
+            chrono.selection += System.nanoTime() - t;
+            if (aTraiter.isEmpty()) {
                 break;
             }
+            Set<Long> changees = avancerLesProductions(aTraiter);
+            if (changees.isEmpty()) {
+                break;
+            }
+            aSurveiller = changees;
         }
         return passes;
+    }
+
+    /** Types de job dont les runs RUNNING doivent être interrogés à chaque avancement (K8S_JOB, SUB_CHAIN, FILE_WATCH). */
+    private Set<JobType> typesSondes() {
+        return executors.values().stream().filter(RunExecutor::sondeParPoll).map(RunExecutor::type).collect(Collectors.toSet());
+    }
+
+    /**
+     * Productions qui ont quelque chose à faire : une production PENDING (démarrage), un run WAITING (dépendances) ou PENDING
+     * (lancement, retry), un run RUNNING d'un type interrogé par poll, ou aucun run actif (clôture de la production).
+     * Une seule requête groupée ; une production dont tous les runs actifs sont des SHELL / HTTP / SSH… en cours n'est pas lue.
+     */
+    private List<Production> avecTravail(List<Production> actives) {
+        if (actives.isEmpty()) {
+            return actives;
+        }
+        Set<JobType> sondes = typesSondes();
+        Map<Long, Boolean> travail = new java.util.HashMap<>();
+        Map<Long, Boolean> actifs = new java.util.HashMap<>();
+        for (Object[] ligne : runRepository.statutsParProduction(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING))) {
+            Long id = (Long) ligne[0];
+            RunStatus statut = (RunStatus) ligne[1];
+            JobType type = (JobType) ligne[2];
+            boolean actif = statut == RunStatus.WAITING || statut == RunStatus.PENDING || statut == RunStatus.RUNNING
+                    || statut == RunStatus.HELD;
+            actifs.merge(id, actif, Boolean::logicalOr);
+            if (statut == RunStatus.WAITING || statut == RunStatus.PENDING || (statut == RunStatus.RUNNING && sondes.contains(type))) {
+                travail.put(id, true);
+            }
+        }
+        List<Production> retenues = new java.util.ArrayList<>();
+        for (Production p : actives) {
+            boolean aTravail = p.getStatus() == ProductionStatus.PENDING
+                    || Boolean.TRUE.equals(travail.get(p.getId()))
+                    || !Boolean.TRUE.equals(actifs.get(p.getId()));
+            if (aTravail) {
+                retenues.add(p);
+            } else {
+                chrono.ignorees++;
+            }
+        }
+        return retenues;
     }
 
     /** Places libres = limite - runs K8S_JOB déjà RUNNING (relus en base : valable aussi après un redémarrage ou avec 2 instances). */
@@ -174,18 +247,49 @@ public class RunScheduler {
         });
     }
 
-    /** @return vrai si au moins un run a changé d'état pendant cette passe */
-    private boolean advanceProduction(Production production) {
+    /**
+     * Fait avancer ces productions d'un cran : leurs runs et leurs dépendances sont lus en une requête chacun pour toutes, et l'état des
+     * exécutions en cours en un appel par type (un seul {@code list} Kubernetes pour tous les runs K8S).
+     *
+     * @return identifiants des productions dont au moins un run a changé d'état
+     */
+    private Set<Long> avancerLesProductions(List<Production> productions) {
         Instant now = Instant.now();
-        List<Run> runs = runRepository.chargerDeLaProduction(production.getId());
-        ContextePasse contexte = contexteDeLaPasse(production, runs);
+        Set<Long> changees = new java.util.HashSet<>();
+        chrono.productions += productions.size();
 
-        // lecture groupée de l'état des exécutions en cours (un appel par type plutôt qu'un par run)
-        Map<JobType, List<Run>> enCours = runs.stream().filter(r -> r.getStatus() == RunStatus.RUNNING)
+        long t = System.nanoTime();
+        Map<Long, List<Run>> runsParProduction = new java.util.HashMap<>();
+        for (Run r : runRepository.chargerDesProductions(productions.stream().map(Production::getId).toList())) {
+            runsParProduction.computeIfAbsent(r.getProduction().getId(), k -> new java.util.ArrayList<>()).add(r);
+        }
+        chrono.lecture += System.nanoTime() - t;
+
+        t = System.nanoTime();
+        Set<Long> chainesAvecAttente = new java.util.HashSet<>();
+        for (Production p : productions) {
+            if (runsParProduction.getOrDefault(p.getId(), List.of()).stream()
+                    .anyMatch(r -> r.getStatus() == RunStatus.WAITING && r.getChainStep() != null)) {
+                chainesAvecAttente.add(p.getChain().getId());
+            }
+        }
+        Map<Long, Map<Long, List<DependanceLegere>>> dependances = new java.util.HashMap<>();
+        if (!chainesAvecAttente.isEmpty()) {
+            for (DependanceLegere d : dependencyRepository.dependancesLegeresDesChaines(chainesAvecAttente)) {
+                dependances.computeIfAbsent(d.chaineId(), k -> new java.util.HashMap<>())
+                        .computeIfAbsent(d.etapeId(), k -> new java.util.ArrayList<>()).add(d);
+            }
+        }
+        chrono.dependances += System.nanoTime() - t;
+
+        // lecture groupée de l'état des exécutions en cours de TOUTES les productions (un appel par type)
+        t = System.nanoTime();
+        Map<JobType, List<Run>> enCours = runsParProduction.values().stream().flatMap(List::stream)
+                .filter(r -> r.getStatus() == RunStatus.RUNNING)
                 .collect(Collectors.groupingBy(r -> r.getJob().getType()));
         enCours.forEach((type, liste) -> {
             RunExecutor executor = executors.get(type);
-            if (executor != null) {
+            if (executor != null && executor.sondeParPoll()) {
                 try {
                     executor.preparerPoll(liste);
                 } catch (Exception e) {
@@ -193,24 +297,44 @@ public class RunScheduler {
                 }
             }
         });
-        boolean change = false;
+        chrono.poll += System.nanoTime() - t;
         try {
-            for (Run run : runs) {
-                change |= processRun(run, now, contexte);
+            for (Production production : productions) {
+                try {
+                    List<Run> runs = runsParProduction.getOrDefault(production.getId(), List.of());
+                    ContextePasse contexte = contexteDeLaPasse(runs, dependances.getOrDefault(production.getChain().getId(), Map.of()));
+                    long debutRuns = System.nanoTime();
+                    boolean change = false;
+                    for (Run run : runs) {
+                        change |= processRun(run, now, contexte);
+                    }
+                    chrono.traitement += System.nanoTime() - debutRuns;
+                    if (change) {
+                        changees.add(production.getId());
+                    }
+                    // statuts relus en base : dans le rappel afterCommit d'une action opérateur, le contexte de
+                    // persistance de la transaction close sert encore les entités Run dans leur état d'avant les CAS
+                    // (REQUIRES_NEW) de cet avancement. Inutile quand rien n'a changé et qu'il reste des runs actifs.
+                    boolean runsActifs = runs.stream().anyMatch(r -> r.getStatus() == RunStatus.WAITING
+                            || r.getStatus() == RunStatus.PENDING || r.getStatus() == RunStatus.RUNNING || r.getStatus() == RunStatus.HELD);
+                    if (change || production.getStatus() == ProductionStatus.PENDING || !runsActifs) {
+                        long debutRec = System.nanoTime();
+                        reconcile(production, runRepository.findStatusesByProductionId(production.getId()));
+                        chrono.reconciliation += System.nanoTime() - debutRec;
+                    }
+                } catch (Exception e) {
+                    log.error("Echec d'avancement de la production {}", production.getId(), e);
+                }
             }
         } finally {
             enCours.keySet().forEach(type -> {
                 RunExecutor executor = executors.get(type);
-                if (executor != null) {
+                if (executor != null && executor.sondeParPoll()) {
                     executor.terminerPoll();
                 }
             });
         }
-        // statuts relus en base : dans le rappel afterCommit d'une action opérateur, le contexte de
-        // persistance de la transaction close sert encore les entités Run dans leur état d'avant les CAS
-        // (REQUIRES_NEW) de cet avancement
-        reconcile(production, runRepository.findStatusesByProductionId(production.getId()));
-        return change;
+        return changees;
     }
 
     /**
@@ -221,13 +345,7 @@ public class RunScheduler {
     private record ContextePasse(Map<Long, List<DependanceLegere>> dependances, Map<Long, Run> runParEtape) {
     }
 
-    private ContextePasse contexteDeLaPasse(Production production, List<Run> runs) {
-        Map<Long, List<DependanceLegere>> deps = new java.util.HashMap<>();
-        if (runs.stream().anyMatch(r -> r.getStatus() == RunStatus.WAITING && r.getChainStep() != null)) {
-            for (DependanceLegere d : dependencyRepository.dependancesLegeres(production.getChain().getId())) {
-                deps.computeIfAbsent(d.etapeId(), k -> new java.util.ArrayList<>()).add(d);
-            }
-        }
+    private ContextePasse contexteDeLaPasse(List<Run> runs, Map<Long, List<DependanceLegere>> deps) {
         Map<Long, Run> parEtape = new java.util.HashMap<>();
         for (Run r : runs) {
             if (r.getChainStep() != null) {
@@ -266,7 +384,7 @@ public class RunScheduler {
                 if (executor == null) {
                     runState.markTerminal(run, RunStatus.DONE_KO, null, null,
                             "Aucun exécuteur disponible pour le type " + run.getJob().getType());
-                    return false;
+                    return true; // le run a changé d'état : la production doit être réévaluée (clôture)
                 }
                 if (run.getJob().getType() == JobType.K8S_JOB) {
                     if (placesK8s <= 0) {
@@ -275,6 +393,7 @@ public class RunScheduler {
                     placesK8s--;
                 }
                 executor.dispatch(run);
+                chrono.lancements++;
                 return true;
             }
             case RUNNING: {
