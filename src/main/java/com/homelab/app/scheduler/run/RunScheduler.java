@@ -374,10 +374,10 @@ public class RunScheduler {
                 if (run.getJob().getType() == JobType.K8S_JOB && placesK8s <= 0) {
                     return false; // limite atteinte : inutile de relire le run, il reste PENDING
                 }
-                // garde-fou anti double-dispatch (reprend le run à la base)
-                Optional<Run> fresh = runRepository.findById(run.getId());
-                if (fresh.isPresent() && fresh.get().getStatus() != RunStatus.PENDING) {
-                    log.info("Run {} n'est plus PENDING ({}), dispatch annulé", run.getId(), fresh.get().getStatus());
+                // garde-fou anti double-dispatch : statut relu EN BASE (pas l'entité, éventuellement périmée)
+                RunStatus reel = runRepository.statutDe(run.getId());
+                if (reel != RunStatus.PENDING) {
+                    log.info("Run {} n'est plus PENDING ({}), dispatch annulé", run.getId(), reel);
                     return false;
                 }
                 RunExecutor executor = executors.get(run.getJob().getType());
@@ -394,12 +394,15 @@ public class RunScheduler {
                 }
                 executor.dispatch(run);
                 chrono.lancements++;
-                return true;
+                // changement seulement si le CAS du lancement a abouti (un autre fil peut avoir pris le run entre-temps) : sinon
+                // la boucle d'avancement se croirait toujours en mouvement et irait jusqu'à sa borne de passes
+                return runRepository.statutDe(run.getId()) != RunStatus.PENDING;
             }
             case RUNNING: {
                 RunExecutor executor = executors.get(run.getJob().getType());
-                if (executor != null) {
-                    return executor.poll(run);
+                if (executor != null && executor.poll(run)) {
+                    // idem : le run est-il réellement sorti de RUNNING en base ?
+                    return runRepository.statutDe(run.getId()) != RunStatus.RUNNING;
                 }
                 return false;
             }

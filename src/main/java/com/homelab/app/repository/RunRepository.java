@@ -15,6 +15,13 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByProductionId(Long productionId);
 
+    /**
+     * Statut d'un run lu en base par une requête scalaire : jamais servi par le cache de persistance d'un appelant (une action
+     * opérateur lance l'avancement dans le rappel « après commit » de sa transaction, dont le contexte garde des runs périmés).
+     */
+    @Query("select r.status from Run r where r.id = :id")
+    RunStatus statutDe(@Param("id") Long id);
+
     /** Runs de plusieurs productions avec job, application, étape et production, en une seule requête. */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "job.application", "chainStep", "production", "production.chain"})
     @Query("select r from Run r where r.production.id in :productionIds order by r.id")

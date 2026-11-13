@@ -60,6 +60,7 @@ class MoteurReactifTest {
     @Autowired SchedulerMetrics metrics;
     @Autowired AlertService alerts;
     @Autowired com.homelab.app.scheduler.Engine engine;
+    @Autowired org.springframework.transaction.PlatformTransactionManager txManager;
 
     /** Exécuteur SHELL factice : lancé, le run se termine tout de suite en succès ; mémorise l'ordre des lancements. */
     private class Instantane implements RunExecutor {
@@ -280,6 +281,39 @@ class MoteurReactifTest {
             runRepository.save(r);
         }
         return prod;
+    }
+
+    @Test
+    void unRunDejaPrisParUnAutreFilNeFaitPasTournerLesPassesJusquALaBorne() {
+        // Cas de la relance d'une production depuis une requête HTTP : l'avancement tourne dans le rappel « après commit » et
+        // partage le contexte de persistance de l'appelant, qui garde des runs dans un état périmé (PENDING alors que la base dit
+        // RUNNING). Le lancement échoue alors (CAS perdu) : cela ne doit pas compter comme un changement, sinon la boucle va
+        // jusqu'à la borne de passes en relançant 16 fois le même run.
+        JobsQuiTournent executeur = new JobsQuiTournent();
+        Production prod = independantes(16, JobType.K8S_JOB);
+        int avantPlaces = properties.getK8s().getMaxConcurrent();
+        properties.getK8s().setMaxConcurrent(1000);
+        try {
+            int[] passes = new int[1];
+            new org.springframework.transaction.support.TransactionTemplate(txManager).executeWithoutResult(st -> {
+                runRepository.findByProductionId(prod.getId()).forEach(r -> { }); // charge les runs (PENDING) dans le contexte de l'appelant
+                // un autre fil les prend en base, hors de ce contexte
+                runRepository.findByProductionId(prod.getId());
+                new org.springframework.transaction.support.TransactionTemplate(txManager,
+                        new org.springframework.transaction.support.DefaultTransactionDefinition(
+                                org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW))
+                        .executeWithoutResult(autre -> runRepository.findByProductionId(prod.getId()).stream().skip(1)
+                                .forEach(r -> runRepository.cas(r.getId(), RunStatus.PENDING, RunStatus.RUNNING, Instant.now(), null)));
+                passes[0] = moteur(executeur).advanceEnChaine();
+            });
+            assertThat(passes[0]).as("converge au lieu d'aller à la borne de 50 passes").isLessThanOrEqualTo(3);
+            // le premier run (resté PENDING en base) est lancé une fois ; les 15 pris par l'autre fil ne sont jamais relancés
+            assertThat(executeur.lances.stream().filter(id -> runRepository.findByProductionId(prod.getId()).stream().anyMatch(r -> r.getId().equals(id))))
+                    .as("un seul lancement").hasSize(1);
+        } finally {
+            properties.getK8s().setMaxConcurrent(avantPlaces);
+            runRepository.findByProductionId(prod.getId()).forEach(r -> runState.casRun(r.getId(), RunStatus.RUNNING, RunStatus.DONE_OK));
+        }
     }
 
     private List<RunStatus> statuts(Production prod) {
