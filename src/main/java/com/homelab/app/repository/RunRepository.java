@@ -15,6 +15,19 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByProductionId(Long productionId);
 
+    /** Runs de plusieurs productions avec job, application, étape et production, en une seule requête. */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "job.application", "chainStep", "production", "production.chain"})
+    @Query("select r from Run r where r.production.id in :productionIds order by r.id")
+    List<Run> chargerDesProductions(@Param("productionIds") java.util.Collection<Long> productionIds);
+
+    /**
+     * Combinaisons (production, statut du run, type du job) des productions de statut donné : de quoi décider, en une requête,
+     * quelles productions ont du travail, sans les lire une à une.
+     */
+    @Query("select r.production.id, r.status, r.job.type from Run r where r.production.status in :statuts "
+            + "group by r.production.id, r.status, r.job.type")
+    List<Object[]> statutsParProduction(@Param("statuts") List<com.homelab.app.domain.ProductionStatus> statuts);
+
     /** Runs d'une production avec leur job, l'application du job et leur étape (une seule requête, sans lectures une à une). */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "job.application", "chainStep", "production", "production.chain"})
     @Query("select r from Run r where r.production.id = :productionId order by r.id")

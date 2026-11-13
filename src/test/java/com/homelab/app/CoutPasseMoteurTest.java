@@ -79,6 +79,44 @@ class CoutPasseMoteurTest {
         assertThat(requetes).as("requêtes d'une passe sur 80 étapes").isLessThan(200L);
     }
 
+    @Test
+    void lesProductionsSansTravailNeSontNiLuesNiTraitees() {
+        // 45 productions dont les 20 runs sont des SHELL en cours (leur fin arrive par événement) + 5 productions avec du travail
+        List<Production> oisives = new ArrayList<>();
+        for (int i = 0; i < 45; i++) { oisives.add(enCours(20)); }
+        List<Production> occupees = new ArrayList<>();
+        for (int i = 0; i < 5; i++) { occupees.add(chaine(10, 10)); }
+        productionRepository.findByStatusIn(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING)).stream()
+                .filter(p -> oisives.stream().noneMatch(o -> o.getId().equals(p.getId()))
+                        && occupees.stream().noneMatch(o -> o.getId().equals(p.getId())))
+                .forEach(p -> { p.setStatus(ProductionStatus.ABORTED); productionRepository.save(p); });
+        var stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        stats.clear();
+
+        runScheduler.advance();
+
+        long requetes = stats.getPrepareStatementCount();
+        long runsLus = stats.getEntityStatistics(Run.class.getName()).getLoadCount() + stats.getEntityStatistics(Run.class.getName()).getFetchCount();
+        // les 5 productions occupées voient leurs dépendants passer PENDING ; les 45 autres ne sont pas relues
+        assertThat(occupees.stream().flatMap(p -> runRepository.findByProductionId(p.getId()).stream())
+                .filter(r -> r.getStatus() == RunStatus.PENDING).count()).isEqualTo(50);
+        assertThat(oisives.stream().flatMap(p -> runRepository.findByProductionId(p.getId()).stream())
+                .allMatch(r -> r.getStatus() == RunStatus.RUNNING)).isTrue();
+        assertThat(requetes).as("requêtes d'une passe sur 50 productions dont 45 sans travail").isLessThan(100L); // 64 mesurées dont ~50 pour les 50 transitions ; l'ancien parcours : plus de 250 avant même les transitions
+        assertThat(runsLus).as("seuls les runs des productions occupées sont lus").isLessThanOrEqualTo(5L * 20);
+    }
+
+    /** Production dont les `n` runs sont des SHELL RUNNING (leur fin n'est pas à interroger). */
+    private Production enCours(int n) {
+        Production prod = chaine(n, 0);
+        runRepository.findByProductionId(prod.getId()).forEach(r -> {
+            r.setStatus(RunStatus.RUNNING);
+            r.setStartedAt(Instant.now());
+            runRepository.save(r);
+        });
+        return prod;
+    }
+
     /** `racines` étapes DONE_OK, puis `dependants` étapes WAITING qui dépendent chacune de deux racines. */
     private Production chaine(int racines, int dependants) {
         String code = "COUT-" + SEQUENCE.incrementAndGet();

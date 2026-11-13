@@ -54,6 +54,11 @@ public class SubChainExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     @Override
+    public boolean sondeParPoll() {
+        return true;
+    }
+
+    @Override
     public JobType type() {
         return JobType.SUB_CHAIN;
     }
