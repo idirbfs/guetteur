@@ -15,6 +15,11 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByProductionId(Long productionId);
 
+    /** Nombre de runs d'un statut pour un type de job (limite de runs K8S_JOB simultanés). */
+    @org.springframework.data.jpa.repository.Query("select count(r) from Run r where r.status = :statut and r.job.type = :type")
+    long compter(@org.springframework.data.repository.query.Param("statut") RunStatus statut,
+                 @org.springframework.data.repository.query.Param("type") com.homelab.app.domain.JobType type);
+
     List<Run> findByProductionIdAndChainStepId(Long productionId, Long chainStepId);
 
     List<Run> findByStatusIn(List<RunStatus> statuses);

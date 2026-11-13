@@ -78,6 +78,22 @@ class MoteurReactifTest {
         }
     }
 
+    /** Exécuteur K8S factice : le run reste RUNNING (un Job qui tourne) jusqu'à ce que le test le termine. */
+    private class JobsQuiTournent implements RunExecutor {
+        final List<Long> lances = new ArrayList<>();
+
+        @Override
+        public JobType type() {
+            return JobType.K8S_JOB;
+        }
+
+        @Override
+        public void dispatch(Run run) {
+            lances.add(run.getId());
+            assertThat(runState.casRun(run.getId(), RunStatus.PENDING, RunStatus.RUNNING)).isTrue();
+        }
+    }
+
     private RunScheduler moteur(RunExecutor... executeurs) {
         return new RunScheduler(productionRepository, runRepository, dependencyRepository, List.of(executeurs),
                 metrics, alerts, runState, clock, properties);
@@ -172,6 +188,98 @@ class MoteurReactifTest {
     private List<Long> siennes(Instantane executeur, Production prod) {
         List<Long> ids = runRepository.findByProductionId(prod.getId()).stream().map(Run::getId).toList();
         return executeur.lances.stream().filter(ids::contains).toList();
+    }
+
+    @Test
+    void laLimiteDeRunsK8sSimultanesRetientLesAutresEnPending() {
+        JobsQuiTournent executeur = new JobsQuiTournent();
+        Production prod = independantes(8, JobType.K8S_JOB);
+        int avant = properties.getK8s().getMaxConcurrent();
+        long dejaEnCours = runRepository.compter(RunStatus.RUNNING, JobType.K8S_JOB);
+        try {
+            properties.getK8s().setMaxConcurrent((int) dejaEnCours + 3);
+            RunScheduler moteur = moteur(executeur);
+
+            moteur.advanceEnChaine();
+            List<Run> siens = runRepository.findByProductionId(prod.getId());
+            assertThat(siens.stream().filter(r -> r.getStatus() == RunStatus.RUNNING)).as("3 places").hasSize(3);
+            assertThat(siens.stream().filter(r -> r.getStatus() == RunStatus.PENDING)).as("les autres attendent").hasSize(5);
+
+            // un Job se termine : une place se libère, un seul run de plus est lancé
+            Run fini = siens.stream().filter(r -> r.getStatus() == RunStatus.RUNNING).findFirst().orElseThrow();
+            assertThat(runState.casRun(fini.getId(), RunStatus.RUNNING, RunStatus.DONE_OK)).isTrue();
+            moteur.advanceEnChaine();
+            siens = runRepository.findByProductionId(prod.getId());
+            assertThat(siens.stream().filter(r -> r.getStatus() == RunStatus.RUNNING)).hasSize(3);
+            assertThat(siens.stream().filter(r -> r.getStatus() == RunStatus.PENDING)).hasSize(4);
+
+            // sans place libre, rien de plus n'est lancé
+            int lancesAvant = executeur.lances.size();
+            moteur.advanceEnChaine();
+            assertThat(executeur.lances).hasSize(lancesAvant);
+        } finally {
+            properties.getK8s().setMaxConcurrent(avant);
+            // rien ne doit rester actif pour les autres tests
+            runRepository.findByProductionId(prod.getId()).forEach(r -> {
+                runState.casRun(r.getId(), RunStatus.RUNNING, RunStatus.DONE_OK);
+                runState.casRun(r.getId(), RunStatus.PENDING, RunStatus.ABORTED);
+                runState.casRun(r.getId(), RunStatus.WAITING, RunStatus.ABORTED);
+            });
+        }
+    }
+
+    @Test
+    void laLimiteNeConcernePasLesAutresTypes() {
+        Instantane executeur = new Instantane();
+        Production prod = independantes(6, JobType.SHELL);
+        int avant = properties.getK8s().getMaxConcurrent();
+        try {
+            properties.getK8s().setMaxConcurrent(0);
+            moteur(executeur).advanceEnChaine();
+            assertThat(statuts(prod)).containsOnly(RunStatus.DONE_OK);
+        } finally {
+            properties.getK8s().setMaxConcurrent(avant);
+        }
+    }
+
+    /** n étapes sans dépendance du type donné, runs PENDING. */
+    private Production independantes(int n, JobType type) {
+        String code = "LIMITE-" + SEQUENCE.incrementAndGet();
+        Application app = new Application();
+        app.setCode(code);
+        app.setName(code);
+        app = applicationRepository.save(app);
+        Chain chain = new Chain();
+        chain.setApplication(app);
+        chain.setName("chaine-" + code);
+        chain = chainRepository.save(chain);
+        Job job = new Job();
+        job.setApplication(app);
+        job.setName("job-" + code);
+        job.setType(type);
+        job.setTaskPayload("true");
+        job = jobRepository.save(job);
+        Production prod = new Production();
+        prod.setChain(chain);
+        prod.setDateProduction(LocalDate.now());
+        prod.setStatus(ProductionStatus.RUNNING);
+        prod.setStartedAt(Instant.now());
+        prod = productionRepository.save(prod);
+        for (int i = 0; i < n; i++) {
+            ChainStep s = new ChainStep();
+            s.setChain(chain);
+            s.setJob(job);
+            s.setName("S" + i);
+            s = chainStepRepository.save(s);
+            Run r = new Run();
+            r.setProduction(prod);
+            r.setJob(job);
+            r.setChainStep(s);
+            r.setStatus(RunStatus.PENDING);
+            r.setAttempt(0);
+            runRepository.save(r);
+        }
+        return prod;
     }
 
     private List<RunStatus> statuts(Production prod) {

@@ -62,6 +62,12 @@ class K8sDispatchCasTest {
             super(runState, properties, variableService, null);
         }
 
+        /** La création s'exécute dans le thread appelant : les assertions suivent immédiatement le dispatch. */
+        @Override
+        protected void executer(Runnable creation) {
+            creation.run();
+        }
+
         @Override
         protected void creerJob(io.fabric8.kubernetes.api.model.batch.v1.Job job) {
             crees.add(job.getMetadata().getName());
@@ -76,6 +82,80 @@ class K8sDispatchCasTest {
             supprimes.add(jobName);
             return true;
         }
+    }
+
+    /** Exécuteur qui garde le pool réel de création : la création est bloquée jusqu'à ce que le test la libère. */
+    private class K8sAsynchrone extends K8sJobExecutor {
+        final java.util.concurrent.CountDownLatch debut = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch liberation = new java.util.concurrent.CountDownLatch(1);
+        final List<String> noms = new java.util.concurrent.CopyOnWriteArrayList<>();
+        volatile String threadDeCreation;
+
+        K8sAsynchrone() {
+            super(runState, properties, variableService, null);
+        }
+
+        @Override
+        protected void creerJob(io.fabric8.kubernetes.api.model.batch.v1.Job job) {
+            threadDeCreation = Thread.currentThread().getName();
+            debut.countDown();
+            try {
+                liberation.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            noms.add(job.getMetadata().getName());
+        }
+    }
+
+    @Test
+    void leDispatchRendLaMainAvantLaCreationDuJob() throws Exception {
+        K8sAsynchrone executeur = new K8sAsynchrone();
+        Run lu = runPending();
+
+        executeur.dispatch(lu);
+
+        // le tick a la main alors que le Job n'est pas encore créé : le run est RUNNING, sans référence
+        assertThat(executeur.debut.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        Run pendant = runRepository.findById(lu.getId()).orElseThrow();
+        assertThat(pendant.getStatus()).isEqualTo(RunStatus.RUNNING);
+        assertThat(pendant.getOutputRef()).isNull();
+        assertThat(executeur.threadDeCreation).as("création hors du thread appelant").startsWith("k8s-dispatch-");
+        executeur.liberation.countDown();
+        for (int i = 0; i < 100 && runRepository.findById(lu.getId()).orElseThrow().getOutputRef() == null; i++) {
+            Thread.sleep(50);
+        }
+        assertThat(runRepository.findById(lu.getId()).orElseThrow().getOutputRef())
+                .isEqualTo("k8s-job:app0000/sched-run-" + lu.getId());
+        executeur.arreter();
+    }
+
+    @Test
+    void unRunRunningSansJobReferenceDepuisTropLongtempsEstDeclarePerdu() {
+        K8sFactice executeur = new K8sFactice();
+        Run lu = runPending();
+        assertThat(runState.markRunning(lu)).isTrue(); // CAS du dispatch : tentative 1, début de tentative posé
+        Run run = runRepository.findById(lu.getId()).orElseThrow();
+        run.setStartedAt(Instant.now().minusSeconds(3600));
+
+        assertThat(executeur.poll(run)).isTrue();
+
+        Run apres = runRepository.findById(lu.getId()).orElseThrow();
+        assertThat(apres.getStatus()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(apres.getDetails()).contains("Création du job k8s perdue");
+    }
+
+    @Test
+    void unRunRunningSansJobReferenceRecemmentAttendLaCreation() {
+        K8sFactice executeur = new K8sFactice();
+        Run lu = runPending();
+        assertThat(runState.markRunning(lu)).isTrue();
+        Run run = runRepository.findById(lu.getId()).orElseThrow();
+        run.setStartedAt(Instant.now().minusSeconds(5));
+
+        assertThat(executeur.poll(run)).isFalse();
+
+        assertThat(runRepository.findById(lu.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.RUNNING);
     }
 
     @Test

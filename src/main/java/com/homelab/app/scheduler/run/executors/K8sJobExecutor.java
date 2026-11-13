@@ -20,9 +20,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
+import jakarta.annotation.PreDestroy;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
@@ -43,6 +48,9 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
 
     private final KubernetesClient client;
     private final String namespace;
+    private final SchedulerProperties properties;
+    /** Threads de création des Jobs : le tick ne les attend pas (le CAS PENDING -> RUNNING reste fait dans le tick). */
+    private final ExecutorService creations;
 
     @Autowired
     public K8sJobExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService) {
@@ -54,7 +62,24 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
                              VariableService variableService, KubernetesClient client) {
         super(runState, variableService);
         this.client = client;
+        this.properties = properties;
         this.namespace = properties.getK8s().getNamespace();
+        AtomicInteger numero = new AtomicInteger();
+        this.creations = Executors.newFixedThreadPool(Math.max(1, properties.getK8s().getDispatchThreads()), r -> {
+            Thread t = new Thread(r, "k8s-dispatch-" + numero.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    @PreDestroy
+    public void arreter() {
+        creations.shutdown();
+    }
+
+    /** Exécute une création de Job (point d'accès isolé : les tests l'exécutent dans le thread appelant). */
+    protected void executer(Runnable creation) {
+        creations.execute(creation);
     }
 
     /** Création du Job dans le cluster (point d'accès isolé pour les tests). */
@@ -119,6 +144,18 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
         if (!start(run)) {
             return; // CAS PENDING -> RUNNING perdu : aucun job k8s créé
         }
+        // le run est RUNNING (commité) : la création du Job part dans un thread, le tick enchaîne sur les runs suivants
+        executer(() -> {
+            try {
+                creerLeJob(run);
+            } catch (RuntimeException e) {
+                fail(run, 500, "Création du job k8s impossible : " + e.getMessage());
+            }
+        });
+    }
+
+    /** Rend le payload, crée le Job et enregistre sa référence (exécuté dans un thread de création). */
+    private void creerLeJob(Run run) {
         String payload;
         try {
             payload = renderPayload(run);
@@ -231,7 +268,18 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
     @Override
     public boolean poll(Run run) {
         String ref = run.getOutputRef();
-        if (ref == null || !ref.startsWith("k8s-job:")) {
+        if (ref == null) {
+            // RUNNING sans Job référencé : la création est en cours dans un thread ; trop ancienne, elle a été perdue
+            // (redémarrage de l'orchestrateur entre le CAS et la création) : le run échoue au lieu d'attendre indéfiniment
+            Instant debut = run.getStartedAt();
+            long limite = properties.getK8s().getCreationPerdueApresSecondes();
+            if (debut != null && Instant.now().isAfter(debut.plusSeconds(limite))) {
+                fail(run, 500, "Création du job k8s perdue (aucun Job référencé depuis plus de " + limite + " s)");
+                return true;
+            }
+            return false;
+        }
+        if (!ref.startsWith("k8s-job:")) {
             return false;
         }
         String jobName = ref.substring("k8s-job:".length()).split("/", 2)[1];
