@@ -123,18 +123,23 @@ class ReveilMoteurTest {
     }
 
     @Test
-    void uneRafaleDeFinsNeDeclencheQuePeuDAvancements() throws Exception {
-        List<Run> runs = java.util.stream.IntStream.range(0, 30).mapToObj(i -> runRunning()).toList();
-        Thread.sleep(150);
-        int avant = AVANCEMENTS.get();
-
-        Thread t = new Thread(() -> runs.forEach(r -> runState.markTerminal(r, RunStatus.DONE_OK, 0, null, "ok")));
-        t.start();
-        t.join();
-        Thread.sleep(400);
-
-        int declenches = AVANCEMENTS.get() - avant;
-        assertThat(declenches).as("30 fins regroupées").isBetween(1, 6);
+    void uneRafaleDeSignauxNeDeclencheQuePeuDAvancements() throws Exception {
+        // déterministe : 1000 demandes en quelques millisecondes, bien en deçà de la fenêtre de regroupement de 200 ms
+        AtomicInteger avancements = new AtomicInteger();
+        ReveilMoteur reveil = new ReveilMoteur(() -> {
+            avancements.incrementAndGet();
+            return ReveilMoteur.Resultat.AVANCE;
+        }, 200);
+        reveil.demarrer();
+        try {
+            for (int i = 0; i < 1000; i++) {
+                reveil.demander();
+            }
+            Thread.sleep(600);
+            assertThat(avancements.get()).as("1000 signaux regroupés").isBetween(1, 2);
+        } finally {
+            reveil.arreter();
+        }
     }
 
     @Test
