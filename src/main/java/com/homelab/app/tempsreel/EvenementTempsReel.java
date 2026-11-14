@@ -14,19 +14,28 @@ import java.util.Map;
  * publicateur complète alors l'événement par lecture SQL, hors du chemin de l'appelant. {@code codeApplication}
  * sert au filtre ACL et n'apparaît jamais dans la trame.
  *
- * @param type            RUN_UPDATED, PRODUCTION_UPDATED ou CHAIN_UPDATED
+ * @param type            RUN_UPDATED, PRODUCTION_UPDATED, CHAIN_UPDATED ou AGENT_UPDATED
  * @param chainId         chaîne concernée (obligatoire une fois l'événement complété)
  * @param productionId    production concernée, ou {@code null} (CHAIN_UPDATED)
  * @param runId           run concerné, ou {@code null}
  * @param statut          statut du run ou de la production, {@code null} pour CHAIN_UPDATED
  * @param ts              instant d'émission
  * @param codeApplication code de l'application de la chaîne (filtre ACL), interne
+ * @param agentId         agent concerné (AGENT_UPDATED uniquement), sinon {@code null}
  */
 public record EvenementTempsReel(Type type, Long chainId, Long productionId, Long runId, String statut, Instant ts,
-                                 String codeApplication) {
+                                 String codeApplication, Long agentId) {
 
     public enum Type {
-        RUN_UPDATED, PRODUCTION_UPDATED, CHAIN_UPDATED
+        RUN_UPDATED, PRODUCTION_UPDATED, CHAIN_UPDATED,
+        /** État d'un agent d'exécution modifié (connexion, suspension, version…) ; sans chaîne ni application. */
+        AGENT_UPDATED
+    }
+
+    /** Événement d'une chaîne, d'une production ou d'un run : sans agent. */
+    public EvenementTempsReel(Type type, Long chainId, Long productionId, Long runId, String statut, Instant ts,
+                              String codeApplication) {
+        this(type, chainId, productionId, runId, statut, ts, codeApplication, null);
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -62,23 +71,41 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
         return new EvenementTempsReel(Type.CHAIN_UPDATED, chainId, null, null, null, null, codeApplication);
     }
 
+    /**
+     * État d'un agent modifié. Aucune chaîne ni application : l'événement n'est visible que des sessions sans
+     * restriction d'application (administrateurs, opérateurs, ou sécurité désactivée).
+     */
+    public static EvenementTempsReel agent(Long agentId) {
+        return new EvenementTempsReel(Type.AGENT_UPDATED, null, null, null, null, null, null, agentId);
+    }
+
     public EvenementTempsReel avecTs(Instant instant) {
-        return new EvenementTempsReel(type, chainId, productionId, runId, statut, instant, codeApplication);
+        return new EvenementTempsReel(type, chainId, productionId, runId, statut, instant, codeApplication, agentId);
     }
 
     public EvenementTempsReel avecContexte(Long chaine, Long production, String code) {
-        return new EvenementTempsReel(type, chaine, production, runId, statut, ts, code);
+        return new EvenementTempsReel(type, chaine, production, runId, statut, ts, code, agentId);
     }
 
     /** Trame JSON du contrat : {@code {"type","chainId","productionId","runId","status","ts"}}, champs nuls inclus. */
     public String versJson() {
         Map<String, Object> trame = new LinkedHashMap<>();
         trame.put("type", type.name());
+        if (type == Type.AGENT_UPDATED) {
+            // trame propre aux agents : {"type","agentId","ts"}, rien d'autre
+            trame.put("agentId", agentId);
+            trame.put("ts", ts == null ? null : ts.toString());
+            return ecrire(trame);
+        }
         trame.put("chainId", chainId);
         trame.put("productionId", productionId);
         trame.put("runId", runId);
         trame.put("status", statut);
         trame.put("ts", ts == null ? null : ts.toString());
+        return ecrire(trame);
+    }
+
+    private static String ecrire(Map<String, Object> trame) {
         try {
             return JSON.writeValueAsString(trame);
         } catch (JsonProcessingException e) {

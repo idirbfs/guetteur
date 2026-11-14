@@ -166,7 +166,7 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
 
         // GARDEE conservée, EXECUTEE (a des runs) retirée puis son nom réutilisé, JAMAIS (sans run) supprimée
         JobRequest champs = new JobRequest(app.getId(), "j-neuf", null, JobType.SHELL, "echo neuf",
-                null, null, null, null);
+                null, null, null, null, null);
         DesignResult resultat = designService.publish(chain.getId(), new DesignRequest(0L, "pg", List.of(
                         new StepDesign("g", gardee.getId(), "GARDEE", new JobDesign(job.getId(), null, null, null)),
                         new StepDesign("n", null, "EXECUTEE", new JobDesign(null, champs, null, null))),
@@ -222,7 +222,7 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
 
         // succès : payload et timeout modifiés, étape B et lien ajoutés
         JobRequest champs = new JobRequest(app.getId(), "appel", null, JobType.SHELL,
-                "curl -H 'Authorization: Bearer SECRET123'", 120, null, null, null);
+                "curl -H 'Authorization: Bearer SECRET123'", 120, null, null, null, null);
         designService.publish(chainId, new DesignRequest(0L, "première version", List.of(
                         new StepDesign("a", a.getId(), "A", new JobDesign(jobId, champs, null, null)),
                         new StepDesign("b", null, "B", new JobDesign(jobId, null, null, null))),

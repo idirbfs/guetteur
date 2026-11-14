@@ -121,6 +121,21 @@ public class NotificationService {
         }
     }
 
+    /**
+     * Agent d'exécution hors ligne alors que des runs l'attendent (webhook global, sans effet s'il est vide). Le corps
+     * ne contient ni jeton ni empreinte : seulement le nom de l'agent et des comptes.
+     */
+    public void agentHorsLigne(String nom, long runsEnCours, long runsEnAttente, Instant depuis) {
+        String webhook = webhookGlobal();
+        if (webhook == null) {
+            return;
+        }
+        String message = "Agent « " + nom + " » hors ligne depuis " + depuis + " : " + runsEnCours
+                + " run(s) en cours et " + runsEnAttente + " en attente de son retour";
+        AlertPayload p = new AlertPayload("agent " + nom, 0L, 0L, "AGENT_HORS_LIGNE", message, clock.now());
+        envoyerHistorique(webhook, p, "[ORDONNANCEUR] " + message);
+    }
+
     /** Webhook global, ou {@code null} s'il n'est pas configuré. */
     String webhookGlobal() {
         String webhook = properties.getNotifications().getWebhookUrl();

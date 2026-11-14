@@ -2,6 +2,7 @@ package com.homelab.app.scheduler;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.AlertRule;
 import com.homelab.app.domain.CatchUpPolicy;
 import com.homelab.app.domain.Chain;
@@ -14,6 +15,7 @@ import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.domain.TargetType;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
+import com.homelab.app.repository.AgentRepository;
 import com.homelab.app.repository.AlertRuleRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -84,13 +86,15 @@ class ReconstructeurDeConception {
     private final VariableRepository variableRepository;
     private final AlertRuleRepository alertRuleRepository;
     private final ConnexionRepository connexionRepository;
+    private final AgentRepository agentRepository;
     private final ObjectMapper json;
 
     ReconstructeurDeConception(ChainRepository chainRepository, ChainStepRepository stepRepository,
                                JobRepository jobRepository,
                                JobTriggerRepository triggerRepository, VariableRepository variableRepository,
                                AlertRuleRepository alertRuleRepository, ConnexionRepository connexionRepository,
-                               ObjectMapper json) {
+                               AgentRepository agentRepository, ObjectMapper json) {
+        this.agentRepository = agentRepository;
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.jobRepository = jobRepository;
@@ -166,12 +170,27 @@ class ReconstructeurDeConception {
                     + " : " + j.path("type").asText()));
             return null;
         }
+        Long agentId = null;
+        if (type == JobType.AGENT) {
+            // l'instantané porte le NOM de l'agent : il est retrouvé par son nom (l'id peut avoir été supprimé)
+            String nomAgent = j.hasNonNull("agent") ? j.get("agent").asText() : null;
+            Agent agent = nomAgent == null ? null : agentRepository.findByNom(nomAgent).orElse(null);
+            if (agent == null) {
+                problemes.add(new Problem(ref, "job.agentId", nomAgent == null
+                        ? "La version " + numeroSource + " ne désigne aucun agent pour le job « "
+                                + j.path("name").asText() + " »"
+                        : "L'agent « " + nomAgent + " » du job « " + j.path("name").asText() + " » (version "
+                                + numeroSource + ") n'existe plus : le recréer avant de rétablir cette version"));
+                return null;
+            }
+            agentId = agent.getId();
+        }
         Job courant = jobRepository.findById(jobId).orElse(null);
         Long application = courant == null ? chain.getApplication().getId() : courant.getApplication().getId();
         // description et enabled ne sont pas dans l'instantané : valeurs actuelles gardées (job recréé : défauts)
         JobRequest champs = new JobRequest(application, j.path("name").asText(), courant == null ? null
                 : courant.getDescription(), type, j.hasNonNull("taskPayload") ? j.get("taskPayload").asText() : null,
-                entier(j, "timeoutSeconds"), entier(j, "retryCount"), entier(j, "retryDelaySeconds"), null);
+                entier(j, "timeoutSeconds"), entier(j, "retryCount"), entier(j, "retryDelaySeconds"), null, agentId);
         signalerConnexionAbsente(application, jobId, champs, jobsSignales, avertissements);
         if (courant == null) {
             return new JobDesign(null, champs, null, null);

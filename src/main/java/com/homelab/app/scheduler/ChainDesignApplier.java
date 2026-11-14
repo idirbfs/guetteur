@@ -1,10 +1,12 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.DependencyCondition;
 import com.homelab.app.domain.Job;
+import com.homelab.app.repository.AgentRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -15,6 +17,7 @@ import com.homelab.app.scheduler.PlanDePublication.ActionJob;
 import com.homelab.app.scheduler.PlanDePublication.EtapeVoulue;
 import com.homelab.app.scheduler.PlanDePublication.LienVoulu;
 import com.homelab.app.web.DesignDto.StepRef;
+import com.homelab.app.web.JobController.JobRequest;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -40,9 +43,12 @@ class ChainDesignApplier {
     private final JobRepository jobRepository;
     private final RunRepository runRepository;
     private final ChainRepository chainRepository;
+    private final AgentRepository agentRepository;
 
     ChainDesignApplier(ChainStepRepository stepRepository, ChainDependencyRepository dependencyRepository,
-                       JobRepository jobRepository, RunRepository runRepository, ChainRepository chainRepository) {
+                       JobRepository jobRepository, RunRepository runRepository, ChainRepository chainRepository,
+                       AgentRepository agentRepository) {
+        this.agentRepository = agentRepository;
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.dependencyRepository = dependencyRepository;
@@ -131,7 +137,7 @@ class ChainDesignApplier {
                 }
                 EtatJob avant = EtatJob.de(existant);
                 List<String> autresChaines = autresChainesUtilisant(chain, existant);
-                action.champs().appliquerA(existant);
+                action.champs().appliquerA(existant, agentDe(action.champs()));
                 Job sauve = jobRepository.save(existant);
                 modifies.put(existant.getId(), sauve);
                 changements.jobModifie(avant, sauve, autresChaines);
@@ -140,20 +146,25 @@ class ChainDesignApplier {
             case CREER -> {
                 Job neuf = new Job();
                 neuf.setApplication(chain.getApplication());
-                action.champs().appliquerA(neuf);
+                action.champs().appliquerA(neuf, agentDe(action.champs()));
                 Job sauve = jobRepository.save(neuf);
                 changements.jobCree(sauve.getName());
                 yield sauve;
             }
             case DUPLIQUER -> {
                 Job copie = copier(action.existant());
-                action.champs().appliquerA(copie);
+                action.champs().appliquerA(copie, agentDe(action.champs()));
                 copie.setName(nomDeCopie(copie.getApplication().getId(), action.champs().name()));
                 Job sauve = jobRepository.save(copie);
                 changements.jobDuplique(action.existant().getName(), sauve.getName());
                 yield sauve;
             }
         };
+    }
+
+    /** Agent désigné par les champs voulus (existence déjà validée) ; nul si le job n'a pas d'agent. */
+    private Agent agentDe(JobRequest champs) {
+        return champs.agentId() == null ? null : agentRepository.getReferenceById(champs.agentId());
     }
 
     /** Noms des autres chaînes (étapes non retirées) qui utilisent le job, triés : chaînes touchées. */
@@ -176,6 +187,7 @@ class ChainDesignApplier {
         copie.setRetryCount(origine.getRetryCount());
         copie.setRetryDelaySeconds(origine.getRetryDelaySeconds());
         copie.setEnabled(origine.getEnabled());
+        copie.setAgent(origine.getAgent());
         return copie;
     }
 

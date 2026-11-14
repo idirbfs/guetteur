@@ -347,6 +347,126 @@ public class SchedulerProperties {
 
     private final SubChain subchain = new SubChain();
 
+    /** Agents d'exécution distants ({@code scheduler.agents.*}). */
+    public static class Agents {
+        /** Active la connexion des agents (WebSocket, remise des runs) ; l'API de déclaration reste disponible. */
+        private boolean enabled = true;
+        /** Version du protocole agent supportée ; un agent annonçant une autre version est refusé (INCOMPATIBLE). */
+        private int protocole = 1;
+        /** Intervalle (s) des battements annoncé aux agents. */
+        private int battementSecondes = 10;
+        /** Un agent sans contact depuis plus de ce délai (s) est hors ligne. */
+        private int horsLigneSecondes = 30;
+        /** Nombre maximal de runs simultanés d'un agent créé sans {@code runsMax}. */
+        private int runsMaxParDefaut = 10;
+        /** Délai (s) avant de renvoyer un LANCER resté sans RECU. */
+        private int renvoiSecondes = 60;
+        /** Période (ms) de la relecture « filet » des runs à remettre. */
+        private long relectureMs = 5000;
+        /** Délai (s) d'indisponibilité avant l'alerte « agent hors ligne ». */
+        private int alerteHorsLigneSecondes = 120;
+        /** Période (s) du ping WebSocket envoyé par le serveur à chaque session d'agent (garde la connexion ouverte). */
+        private int pingSecondes = 20;
+        /** Une session d'agent sans battement valide depuis ce délai (s) est fermée (connexion à moitié morte). */
+        private int silenceMaxSecondes = 45;
+        /** Une session d'agent sans BONJOUR accepté ce délai (s) après son ouverture est fermée. */
+        private int attenteBonjourSecondes = 10;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getProtocole() {
+            return protocole;
+        }
+
+        public void setProtocole(int protocole) {
+            this.protocole = protocole;
+        }
+
+        public int getBattementSecondes() {
+            return battementSecondes;
+        }
+
+        public void setBattementSecondes(int battementSecondes) {
+            this.battementSecondes = battementSecondes;
+        }
+
+        public int getHorsLigneSecondes() {
+            return horsLigneSecondes;
+        }
+
+        public void setHorsLigneSecondes(int horsLigneSecondes) {
+            this.horsLigneSecondes = horsLigneSecondes;
+        }
+
+        public int getRunsMaxParDefaut() {
+            return runsMaxParDefaut;
+        }
+
+        public void setRunsMaxParDefaut(int runsMaxParDefaut) {
+            this.runsMaxParDefaut = runsMaxParDefaut;
+        }
+
+        public int getRenvoiSecondes() {
+            return renvoiSecondes;
+        }
+
+        public void setRenvoiSecondes(int renvoiSecondes) {
+            this.renvoiSecondes = renvoiSecondes;
+        }
+
+        public long getRelectureMs() {
+            return relectureMs;
+        }
+
+        public void setRelectureMs(long relectureMs) {
+            this.relectureMs = relectureMs;
+        }
+
+        public int getAlerteHorsLigneSecondes() {
+            return alerteHorsLigneSecondes;
+        }
+
+        public void setAlerteHorsLigneSecondes(int alerteHorsLigneSecondes) {
+            this.alerteHorsLigneSecondes = alerteHorsLigneSecondes;
+        }
+
+        public int getPingSecondes() {
+            return pingSecondes;
+        }
+
+        public void setPingSecondes(int pingSecondes) {
+            this.pingSecondes = pingSecondes;
+        }
+
+        public int getSilenceMaxSecondes() {
+            return silenceMaxSecondes;
+        }
+
+        public void setSilenceMaxSecondes(int silenceMaxSecondes) {
+            this.silenceMaxSecondes = silenceMaxSecondes;
+        }
+
+        public int getAttenteBonjourSecondes() {
+            return attenteBonjourSecondes;
+        }
+
+        public void setAttenteBonjourSecondes(int attenteBonjourSecondes) {
+            this.attenteBonjourSecondes = attenteBonjourSecondes;
+        }
+    }
+
+    private final Agents agents = new Agents();
+
+    public Agents getAgents() {
+        return agents;
+    }
+
     public SubChain getSubchain() {
         return subchain;
     }

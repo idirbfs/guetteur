@@ -12,5 +12,7 @@ public enum JobType {
     /** Lance la production d'une autre chaîne et attend sa fin (voir {@code SousChaineCible}). */
     SUB_CHAIN,
     SFTP,
-    FILE_WATCH
+    FILE_WATCH,
+    /** Script exécuté sur un agent distant à connexion persistante (voir {@code Agent}) ; remis par le serveur, pas par un exécuteur local. */
+    AGENT
 }

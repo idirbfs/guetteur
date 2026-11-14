@@ -1,5 +1,6 @@
 package com.homelab.app.config;
 
+import com.homelab.app.agent.AgentWebSocketConfig;
 import com.homelab.app.scheduler.SchedulerProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -9,7 +10,11 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
+
+import java.util.Set;
 
 @Configuration
 public class SecurityConfig {
@@ -34,10 +39,28 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health/**", "/actuator/prometheus", "/actuator/info").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/error").permitAll()
+                        // connexion des agents : authentifiée par le jeton de l'agent (AuthentificationAgent), pas OIDC
+                        .requestMatchers(AgentWebSocketConfig.CHEMINS).permitAll()
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().authenticated())
-                .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> {}));
+                .oauth2ResourceServer(oauth -> oauth
+                        .bearerTokenResolver(jetonOidcHorsConnexionAgent())
+                        .jwt(jwt -> {}));
         return http.build();
+    }
+
+    /**
+     * Le jeton {@code Authorization: Bearer} d'une connexion d'agent n'est pas un JWT : il n'est pas lu comme tel (sinon
+     * Spring Security le refuserait en 401 avant la poignée de main). Partout ailleurs, lecture par défaut.
+     */
+    private static BearerTokenResolver jetonOidcHorsConnexionAgent() {
+        DefaultBearerTokenResolver parDefaut = new DefaultBearerTokenResolver();
+        Set<String> connexionsAgent = Set.of(AgentWebSocketConfig.CHEMINS);
+        return request -> {
+            String contexte = request.getContextPath() == null ? "" : request.getContextPath();
+            String chemin = request.getRequestURI().substring(contexte.length());
+            return connexionsAgent.contains(chemin) ? null : parDefaut.resolve(request);
+        };
     }
 
     /**

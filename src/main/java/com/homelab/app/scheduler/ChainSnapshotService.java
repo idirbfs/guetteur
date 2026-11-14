@@ -116,6 +116,8 @@ public class ChainSnapshotService {
         m.put("timeoutSeconds", j.getTimeoutSeconds());
         m.put("retryCount", j.getRetryCount());
         m.put("retryDelaySeconds", j.getRetryDelaySeconds());
+        // le NOM de l'agent (ni son id, ni son jeton, ni son empreinte) : un retour arrière le retrouve par son nom
+        m.put("agent", j.getAgent() == null ? null : j.getAgent().getNom());
         return m;
     }
 

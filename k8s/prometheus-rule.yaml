@@ -29,3 +29,12 @@ spec:
           annotations:
             summary: "Production(s) KO sur l'ordonnanceur"
             description: "{{ $value }} production(s) terminées DONE_KO dans les 10 dernières minutes — voir l'UI, onglet Production/Historique."
+        - alert: AgentHorsLigne
+          expr: scheduler_agents{etat="HORS_LIGNE"} > 0
+          for: 5m
+          labels:
+            severity: warning
+            application: app0000
+          annotations:
+            summary: "Agent d'exécution hors ligne"
+            description: "{{ $value }} agent(s) d'exécution hors ligne depuis plus de 5 min : les runs qui leur sont destinés attendent leur retour (voir le RUNBOOK, section agents)."

@@ -34,6 +34,14 @@ public class LeaseService {
         this.instanceId = instanceName() + "-" + UUID.randomUUID().toString().substring(0, 4);
     }
 
+    /**
+     * Identifiant de cette instance (réplique) : porteur du lease, et réplique qui tient la session d'un agent
+     * ({@code agent.replique_connectee}). Stable pendant toute la vie du processus.
+     */
+    public String instanceId() {
+        return instanceId;
+    }
+
     private String instanceName() {
         try {
             return InetAddress.getLocalHost().getHostName();

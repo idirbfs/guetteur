@@ -10,10 +10,142 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByProductionId(Long productionId);
+
+    /**
+     * Run remis à un agent sous cet identifiant de lancement (unique) : RECU, DEMARRE, FINI et reprise de session le
+     * retrouvent par là. Job, production, chaîne et application sont chargés (secrets du run lus hors transaction).
+     */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
+            "production.chain.application"})
+    Optional<Run> findByLancementId(String lancementId);
+
+    /**
+     * Runs à remettre à un agent : PENDING, job de type AGENT rattaché à cet agent, retry échu ou sans délai, production
+     * RUNNING, dans l'ordre des identifiants. Job, production, chaîne et application sont chargés (la remise les lit
+     * hors transaction pour construire le LANCER et ses variables).
+     */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
+            "production.chain.application"})
+    @Query("select r from Run r where r.status = com.homelab.app.domain.RunStatus.PENDING"
+            + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent.id = :agentId"
+            + " and (r.nextAttemptAt is null or r.nextAttemptAt <= :now)"
+            + " and r.production.status = com.homelab.app.domain.ProductionStatus.RUNNING order by r.id")
+    List<Run> pendingsPourAgent(@Param("agentId") Long agentId, @Param("now") Instant now);
+
+    /** Agent du job d'un run, ou {@code null} si le run n'existe pas ou si son job n'est pas de type AGENT. */
+    @Query("select r.job.agent.id from Run r where r.id = :runId and r.job.type = com.homelab.app.domain.JobType.AGENT")
+    Long agentDuJobDuRun(@Param("runId") Long runId);
+
+    /** Nombre de runs RUNNING figés sur cet agent (limite {@code runs_max}). */
+    @Query("select count(r) from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING and r.agent.id = :agentId")
+    long compterRunningDeLAgent(@Param("agentId") Long agentId);
+
+    /** Nombre de runs RUNNING figés par agent : {@code [agentId, nombre]}, une seule requête pour la liste des agents. */
+    @Query("select r.agent.id, count(r) from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING"
+            + " and r.agent is not null group by r.agent.id")
+    List<Object[]> compterRunningParAgent();
+
+    /** Nombre de runs PENDING dont le job vise un agent : {@code [agentId, nombre]}, une seule requête. */
+    @Query("select r.job.agent.id, count(r) from Run r where r.status = com.homelab.app.domain.RunStatus.PENDING"
+            + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent is not null"
+            + " group by r.job.agent.id")
+    List<Object[]> compterPendingParAgent();
+
+    /** Nombre de runs PENDING dont le job vise cet agent. */
+    @Query("select count(r) from Run r where r.status = com.homelab.app.domain.RunStatus.PENDING"
+            + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent.id = :agentId")
+    long compterPendingDeLAgent(@Param("agentId") Long agentId);
+
+    /** Nombre de runs (tous statuts) figés sur cet agent : l'agent ne peut pas être supprimé tant que l'historique le cite. */
+    @Query("select count(r) from Run r where r.agent.id = :agentId")
+    long compterRunsDeLAgent(@Param("agentId") Long agentId);
+
+    /**
+     * Runs actifs d'un agent pour son détail : RUNNING figés sur lui, puis PENDING dont le job le vise (le tri
+     * alphabétique décroissant du statut place RUNNING avant PENDING ; puis par identifiant).
+     */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain"})
+    @Query("select r from Run r where (r.status = com.homelab.app.domain.RunStatus.RUNNING and r.agent.id = :agentId)"
+            + " or (r.status = com.homelab.app.domain.RunStatus.PENDING"
+            + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent.id = :agentId)"
+            + " order by r.status desc, r.id")
+    List<Run> actifsDeLAgent(@Param("agentId") Long agentId);
+
+    /** Derniers runs terminés (DONE_OK, DONE_KO, ABORTED) exécutés par cet agent, du plus récent au plus ancien. */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain"})
+    @Query("select r from Run r where r.agent.id = :agentId and r.status in :statuts"
+            + " order by r.endedAt desc nulls last, r.id desc")
+    List<Run> terminesDeLAgent(@Param("agentId") Long agentId, @Param("statuts") List<RunStatus> statuts,
+                               Pageable page);
+
+    /** Runs RUNNING remis à l'agent avant {@code avant} et sans RECU : leur LANCER est à renvoyer (même lancementId). */
+    @Query("select r from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING and r.agent.id = :agentId"
+            + " and r.recuLe is null and r.remisLe < :avant order by r.id")
+    List<Run> remisSansRecu(@Param("agentId") Long agentId, @Param("avant") Instant avant);
+
+    /**
+     * Remise à un agent (CAS {@code PENDING -> RUNNING}) : pose le lancement, fige l'agent, horodate la remise, efface
+     * l'accusé d'une tentative précédente, démarre la tentative ({@code started_at}, {@code attempt + 1}, plus de
+     * prochain essai). N'aboutit (1) que si le run est encore {@code PENDING}, que son retry est échu et que son job
+     * vise toujours cet agent ; sinon 0 et rien n'est écrit. À appeler par {@code RunStateService.remettreAgent}.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = com.homelab.app.domain.RunStatus.RUNNING, r.lancementId = :lancementId,"
+            + " r.agent = :agent, r.remisLe = :maintenant, r.recuLe = null, r.startedAt = :maintenant,"
+            + " r.attempt = coalesce(r.attempt, 0) + 1, r.nextAttemptAt = null"
+            + " where r.id = :id and r.status = com.homelab.app.domain.RunStatus.PENDING"
+            + " and (r.nextAttemptAt is null or r.nextAttemptAt <= :maintenant)"
+            + " and r.job.id in (select j.id from Job j where j.type = com.homelab.app.domain.JobType.AGENT"
+            + " and j.agent = :agent)")
+    int remettreAgent(@Param("id") Long id, @Param("agent") com.homelab.app.domain.Agent agent,
+                      @Param("lancementId") String lancementId, @Param("maintenant") Instant maintenant);
+
+    /**
+     * Réserve le renvoi d'un LANCER resté sans RECU (CAS sur {@code remis_le}) : 1 si cet appel a avancé
+     * {@code remis_le}, 0 si le run n'est plus RUNNING sous ce lancement, a été reçu, ou a déjà été renvoyé depuis
+     * {@code avant} (par un autre fil ou une autre réplique). Seul l'appelant qui obtient 1 renvoie.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.remisLe = :maintenant where r.id = :id and r.lancementId = :lancementId"
+            + " and r.status = com.homelab.app.domain.RunStatus.RUNNING and r.recuLe is null and r.remisLe < :avant")
+    int marquerRenvoi(@Param("id") Long id, @Param("lancementId") String lancementId, @Param("avant") Instant avant,
+                      @Param("maintenant") Instant maintenant);
+
+    /**
+     * Résultat d'un agent (CAS {@code RUNNING → cible}) conditionné AU MÊME lancement : un {@code FINI} rejoué, ou
+     * celui d'une tentative précédente (le run a été relancé sous un autre {@code lancementId}, ou n'est plus
+     * {@code RUNNING}), ne change rien (0). Pose code retour, détails, fin et prochain essai ({@code cible = PENDING}
+     * pour une relance, {@code fin} nulle ; terminal, {@code prochain} nul). À appeler par {@code RunStateService}.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = :cible, r.exitCode = :code, r.details = :details, r.endedAt = :fin,"
+            + " r.nextAttemptAt = :prochain"
+            + " where r.id = :id and r.lancementId = :lancementId and r.status = com.homelab.app.domain.RunStatus.RUNNING")
+    int terminerAgent(@Param("id") Long id, @Param("lancementId") String lancementId, @Param("cible") RunStatus cible,
+                      @Param("code") Integer code, @Param("details") String details, @Param("fin") Instant fin,
+                      @Param("prochain") Instant prochain);
+
+    /**
+     * {@code DEMARRE} d'un agent : début réel de la tentative et référence du process ({@code pid:<n>}), par un UPDATE
+     * ciblé sur un run encore {@code RUNNING} sous ce lancement ; aucun statut touché. Référence nulle : inchangée.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.startedAt = :debut, r.outputRef = coalesce(:ref, r.outputRef)"
+            + " where r.lancementId = :lancementId and r.status = com.homelab.app.domain.RunStatus.RUNNING")
+    int demarrageAgent(@Param("lancementId") String lancementId, @Param("debut") Instant debut,
+                       @Param("ref") String ref);
+
+    /** Accusé RECU d'un lancement figé sur cet agent (le premier seulement) : 1 si posé. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.recuLe = :maintenant where r.lancementId = :lancementId and r.agent = :agent"
+            + " and r.recuLe is null")
+    int marquerRecu(@Param("lancementId") String lancementId, @Param("agent") com.homelab.app.domain.Agent agent,
+                    @Param("maintenant") Instant maintenant);
 
     /**
      * Statut d'un run lu en base par une requête scalaire : jamais servi par le cache de persistance d'un appelant (une action

@@ -1,8 +1,11 @@
 package com.homelab.app.web;
 
+import com.homelab.app.agent.ValidationJobAgent;
+import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
+import com.homelab.app.repository.AgentRepository;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
@@ -29,17 +32,20 @@ public class JobController {
     public record JobRequest(@NotNull Long applicationId, @NotBlank String name, String description,
                              @NotNull JobType type, String taskPayload,
                              @Min(1) Integer timeoutSeconds, @Min(0) Integer retryCount,
-                             @Min(0) Integer retryDelaySeconds, Boolean enabled) {
+                             @Min(0) Integer retryDelaySeconds, Boolean enabled, Long agentId) {
 
         /**
          * Recopie les champs sur le job (l'application n'est pas touchée). Les compteurs et {@code enabled}
-         * absents gardent la valeur du job ; description et payload absents sont effacés.
+         * absents gardent la valeur du job ; description, payload et agent absents sont effacés. {@code agent} est
+         * l'entité désignée par {@link #agentId()} (nulle si {@code agentId} est nul) : le record ne sait pas la
+         * résoudre, l'appelant la fournit après avoir validé l'agent ({@code ValidationJobAgent}).
          */
-        public void appliquerA(Job job) {
+        public void appliquerA(Job job, Agent agent) {
             job.setName(name);
             job.setDescription(description);
             job.setType(type);
             job.setTaskPayload(taskPayload);
+            job.setAgent(agent);
             if (timeoutSeconds != null) {
                 job.setTimeoutSeconds(timeoutSeconds);
             }
@@ -63,7 +69,8 @@ public class JobController {
                     || (timeoutSeconds != null && !timeoutSeconds.equals(job.getTimeoutSeconds()))
                     || (retryCount != null && !retryCount.equals(job.getRetryCount()))
                     || (retryDelaySeconds != null && !retryDelaySeconds.equals(job.getRetryDelaySeconds()))
-                    || (enabled != null && !enabled.equals(job.getEnabled()));
+                    || (enabled != null && !enabled.equals(job.getEnabled()))
+                    || !Objects.equals(agentId, job.getAgentId());
         }
     }
 
@@ -74,10 +81,15 @@ public class JobController {
     private final AuditService audit;
     private final ChainStepRepository stepRepository;
     private final SousChaineService sousChaines;
+    private final AgentRepository agentRepository;
+    private final ValidationJobAgent validationAgent;
 
     public JobController(JobRepository jobRepository, ApplicationRepository applicationRepository, AppAuth auth,
                          ExpectedDurationService expectedDuration, AuditService audit,
-                         ChainStepRepository stepRepository, SousChaineService sousChaines) {
+                         ChainStepRepository stepRepository, SousChaineService sousChaines,
+                         AgentRepository agentRepository, ValidationJobAgent validationAgent) {
+        this.agentRepository = agentRepository;
+        this.validationAgent = validationAgent;
         this.sousChaines = sousChaines;
         this.stepRepository = stepRepository;
         this.audit = audit;
@@ -163,6 +175,7 @@ public class JobController {
         auth.assertOperate(app);
         // job SUB_CHAIN : payload, cible et droits contrôlés avant toute écriture (400 sinon)
         sousChaines.verifierJob(null, new SousChaineService.VueJob(req.type(), req.taskPayload(), app));
+        verifierAgent(req);
         Job job = new Job();
         job.setApplication(app);
         apply(job, req);
@@ -182,6 +195,7 @@ public class JobController {
                 ? job.getApplication() : lookupApplication(req.applicationId());
         // job SUB_CHAIN : cible, droits, cycle et profondeur (chaînes qui l'utilisent) contrôlés avant toute écriture
         sousChaines.verifierJob(id, new SousChaineService.VueJob(req.type(), req.taskPayload(), applicationVoulue));
+        verifierAgent(req);
         String ancienNom = job.getName();
         String ancienneDescription = job.getDescription();
         JobType ancienType = job.getType();
@@ -190,6 +204,7 @@ public class JobController {
         Integer ancienRetry = job.getRetryCount();
         Integer ancienDelai = job.getRetryDelaySeconds();
         Boolean ancienActif = job.getEnabled();
+        String ancienAgent = nomDeLAgent(job);
         if (!job.getApplication().getId().equals(req.applicationId())) {
             job.setApplication(lookupApplication(req.applicationId()));
         }
@@ -205,6 +220,7 @@ public class JobController {
                 .champ("retryCount", ancienRetry, saved.getRetryCount())
                 .champ("retryDelaySeconds", ancienDelai, saved.getRetryDelaySeconds())
                 .champ("enabled", ancienActif, saved.getEnabled())
+                .champ("agent", ancienAgent, nomDeLAgent(saved))
                 .resume();
         audit.record("UPDATE_JOB", cible(id), OperatorIdentity.resolve(who), details);
         return saved;
@@ -226,7 +242,20 @@ public class JobController {
     }
 
     private void apply(Job job, JobRequest req) {
-        req.appliquerA(job);
+        req.appliquerA(job, req.agentId() == null ? null : agentRepository.getReferenceById(req.agentId()));
+    }
+
+    /** Job AGENT : agent existant et script absolu ; autre type : pas d'agent (400 sinon, avant toute écriture). */
+    private void verifierAgent(JobRequest req) {
+        String probleme = validationAgent.probleme(req.type(), req.taskPayload(), req.agentId());
+        if (probleme != null) {
+            throw new IllegalArgumentException(probleme);
+        }
+    }
+
+    /** Nom de l'agent (le nom n'est pas un secret : il peut figurer dans l'audit), nul sans agent. */
+    private static String nomDeLAgent(Job job) {
+        return job.getAgent() == null ? null : job.getAgent().getNom();
     }
 
     private Job find(Long id) {
