@@ -111,6 +111,7 @@ public class RunStateService {
         runRepository.saveAndFlush(saved);
         log.info("Run {} (production {}) -> {}", run.getId(), saved.getProduction().getId(), finalStatus);
         demanderAvancement(run.getId());
+        metrics.runTermine(saved.getJob().getType().name(), finalStatus.name());
         if (finalStatus == RunStatus.DONE_KO) {
             // aiguillage et envoi après le commit, hors de cette transaction ; ne lève jamais d'exception
             alerts.runFailed(saved);

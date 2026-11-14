@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 @Component
 public class SchedulerMetrics {
 
+    private final MeterRegistry registry;
     private final AtomicLong lastTickEpochMs = new AtomicLong(0);
     private final Counter runsDispatched;
     private final Counter runsAborted;
@@ -22,6 +23,7 @@ public class SchedulerMetrics {
     private final GaugeAgeLastTick gaugeRef;
 
     public SchedulerMetrics(MeterRegistry registry) {
+        this.registry = registry;
         GaugeAgeLastTick gauge = new GaugeAgeLastTick();
         this.gaugeRef = gauge;
         io.micrometer.core.instrument.Gauge.builder("scheduler_last_tick_seconds_ago", gauge, GaugeAgeLastTick::ageOf)
@@ -41,6 +43,14 @@ public class SchedulerMetrics {
     /** Appelé après chaque tick (dans tickDone). */
     public void tickDone() {
         lastTickEpochMs.set(Instant.now().toEpochMilli());
+    }
+
+    /** Run terminé (une fin par run) : débit des fins par type de job et statut, à rapprocher des lancements. */
+    public void runTermine(String type, String statut) {
+        Counter.builder("scheduler_runs_termines_total")
+                .description("Runs terminés par type de job et statut final")
+                .tags("type", type, "statut", statut)
+                .register(registry).increment();
     }
 
     public void runDispatched() {

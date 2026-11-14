@@ -22,6 +22,10 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("select r.status from Run r where r.id = :id")
     RunStatus statutDe(@Param("id") Long id);
 
+    /** Nombre de runs non terminés par type de job et statut (métriques de parallélisme) : une requête groupée. */
+    @Query("select r.job.type, r.status, count(r) from Run r where r.status in :statuts group by r.job.type, r.status")
+    List<Object[]> compterActifsParTypeEtStatut(@Param("statuts") List<RunStatus> statuts);
+
     /** Runs de plusieurs productions avec job, application, étape et production, en une seule requête. */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "job.application", "chainStep", "production", "production.chain"})
     @Query("select r from Run r where r.production.id in :productionIds order by r.id")

@@ -96,6 +96,390 @@ data:
           "gridPos": { "h": 8, "w": 18, "x": 0, "y": 6 },
           "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
           "options": { "legend": { "displayMode": "table", "placement": "bottom" } }
+        },
+        {
+          "id": 6,
+          "type": "stat",
+          "title": "Runs en cours (RUNNING)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum(scheduler_runs_en_cours{statut=\"RUNNING\"})"
+            }
+          ],
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 18,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "description": "Exécutions simultanées à cet instant, tous types confondus."
+        },
+        {
+          "id": 7,
+          "type": "stat",
+          "title": "Pic de parallélisme (période)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "max_over_time(sum(scheduler_runs_en_cours{statut=\"RUNNING\"})[$__range:30s])"
+            }
+          ],
+          "gridPos": {
+            "h": 4,
+            "w": 4,
+            "x": 18,
+            "y": 4
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "orange",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "description": "Maximum de runs RUNNING simultanés sur la période affichée."
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "Parallélisme — runs en cours par type de job",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum by (type) (scheduler_runs_en_cours{statut=\"RUNNING\"})",
+              "legendFormat": "{{type}}"
+            },
+            {
+              "expr": "sum(scheduler_runs_en_cours{statut=\"RUNNING\"})",
+              "legendFormat": "total"
+            }
+          ],
+          "gridPos": {
+            "h": 10,
+            "w": 24,
+            "x": 0,
+            "y": 14
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 25,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "total"
+                },
+                "properties": [
+                  {
+                    "id": "custom.stacking",
+                    "value": {
+                      "mode": "none",
+                      "group": "A"
+                    }
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 0
+                  },
+                  {
+                    "id": "custom.lineWidth",
+                    "value": 2
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "white"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Nombre de runs RUNNING en même temps, empilés par type (SHELL local, SSH, pods K8S_JOB, HTTP…). La ligne « total » est la somme."
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "Runs actifs par statut",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum by (statut) (scheduler_runs_en_cours)",
+              "legendFormat": "{{statut}}"
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 24
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 25,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "WAITING = attend ses prérequis, PENDING = prêt/en cours de lancement, RUNNING = en exécution, HELD = retenu."
+        },
+        {
+          "id": 10,
+          "type": "timeseries",
+          "title": "Débit : lancements et fins par minute",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum(rate(scheduler_runs_dispatched_total[2m])) * 60",
+              "legendFormat": "lancés"
+            },
+            {
+              "expr": "sum by (statut) (rate(scheduler_runs_termines_total[2m])) * 60",
+              "legendFormat": "terminés {{statut}}"
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 24
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "min": 0,
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Lancements (dispatch) et fins de runs par statut final, en runs/min."
+        },
+        {
+          "id": 11,
+          "type": "timeseries",
+          "title": "Productions actives",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum by (statut) (scheduler_productions_en_cours)",
+              "legendFormat": "{{statut}}"
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 32
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 25,
+                "showPoints": "never",
+                "stacking": {
+                  "mode": "normal",
+                  "group": "A"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Productions PENDING / RUNNING (une par chaîne et date de production)."
+        },
+        {
+          "id": 12,
+          "type": "timeseries",
+          "title": "Charge du backend : threads JVM et CPU",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "max(jvm_threads_live_threads{job=\"app\"})",
+              "legendFormat": "threads JVM"
+            },
+            {
+              "expr": "max(process_cpu_usage{job=\"app\"}) * 100",
+              "legendFormat": "CPU % (axe droit)"
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 32
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "CPU % (axe droit)"
+                },
+                "properties": [
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Threads vivants de la JVM (un run SHELL/SSH/HTTP occupe un thread) et CPU du processus (1 = 1 cœur)."
         }
       ]
     }
