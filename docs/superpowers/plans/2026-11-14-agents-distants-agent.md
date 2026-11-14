@@ -18,6 +18,14 @@
 - Délais : battement **10 s** (ou `battementSecondes` reçu) ; rien reçu du serveur depuis **45 s** ⇒ reconnexion ; reconnexion exponentielle **1 s → 30 s** avec gigue ±20 % ; arrêt : SIGTERM puis SIGKILL après **10 s** ; `finSortie` = fin de stdout + stderr, **24 000** caractères max.
 - Jamais `sh -c` avec une chaîne construite : script et arguments passent en `argv`.
 - Version : lue du manifeste (`Implementation-Version`), envoyée dans `BONJOUR`.
+- Contraintes apprises de l'implémentation du back (PR #31) :
+  - `BONJOUR` est envoyé **immédiatement** après l'ouverture : une session sans BONJOUR accepté est fermée au bout de 10 s.
+  - Seul un `BATTEMENT` valide maintient la session en vie (les pongs et les autres messages ne comptent pas) : battement obligatoire toutes les 10 s, sinon fermeture à 45 s.
+  - Messages entrants plafonnés à 1 MiB côté serveur : au plus **20** résultats dans `BONJOUR.resultats`, les autres envoyés en `FINI` séparés après `BIENVENUE`.
+  - Un `FINI` sans `lancementId` ou sans `code` est rejeté par le serveur : ne jamais en produire.
+  - Un `ARRETER` pour un lancement inconnu ou déjà fini est ignoré ; le serveur peut envoyer deux fois le même `ARRETER` (idempotent).
+  - Les nuls sont écrits explicitement par le serveur (`"motif":null`) ; la lecture doit accepter absent ou nul.
+  - JSON de référence : copier à l'identique les constantes de `src/test/java/com/homelab/app/CodecMessagesTest.java` du dépôt back (BONJOUR, FINI avec et sans motif, LANCER) dans `MessagesTest`.
 - Français partout (code, journaux, README).
 
 ## Review Focus
