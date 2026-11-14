@@ -160,7 +160,7 @@ public class ResultatsAgent {
 
     /**
      * Sortie masquée avec les secrets du run (et leur forme échappée JSON, comme les autres exécuteurs), puis bornée à
-     * {@link #SORTIE_MAX} caractères (début conservé, comme SHELL). Secrets illisibles : la sortie n'est pas conservée.
+     * {@link #SORTIE_MAX} caractères (fin conservée : c'est là que se trouve le message d'erreur). Secrets illisibles : la sortie n'est pas conservée.
      */
     private String sortieMasquee(Run run, String sortie) {
         if (vide(sortie)) {
@@ -177,7 +177,7 @@ public class ResultatsAgent {
             return "[sortie non conservée : secrets du run indisponibles]";
         }
         String masquee = ExecutorSupport.redact(sortie, secrets);
-        return masquee.length() <= SORTIE_MAX ? masquee : masquee.substring(0, SORTIE_MAX);
+        return masquee.length() <= SORTIE_MAX ? masquee : masquee.substring(masquee.length() - SORTIE_MAX);
     }
 
     /** Motif lisible en tête des détails, suivi de la sortie s'il y en a une. */

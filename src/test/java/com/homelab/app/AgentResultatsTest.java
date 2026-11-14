@@ -355,9 +355,10 @@ class AgentResultatsTest {
         // sortie trop longue (agent non conforme) : bornée à 24 000 caractères côté serveur aussi
         Run long_ = runPending(job);
         String l2 = remettre(a, fa, long_);
-        fa.envoyer(new Fini(l2, 0, Instant.now(), "x".repeat(30_000), null));
+        fa.envoyer(new Fini(l2, 0, Instant.now(), "A".repeat(6_000) + "B".repeat(24_000), null));
         assertThat(fa.attendre(MessageAgent.Acquitte.class, DELAI).lancementId()).isEqualTo(l2);
-        assertThat(runs.findById(long_.getId()).orElseThrow().getDetails()).hasSize(24_000);
+        assertThat(runs.findById(long_.getId()).orElseThrow().getDetails())
+                .isEqualTo("B".repeat(24_000));
     }
 
     // ------------------------------------------------------------------ BONJOUR
