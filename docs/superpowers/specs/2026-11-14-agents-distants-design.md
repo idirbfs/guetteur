@@ -104,7 +104,8 @@ ordres et appliquer ses résultats ; aucune ne garde d'état qui ne soit pas en 
 - L'agent est connecté à **une** réplique (celle que l'ingress a choisie). Elle enregistre en base
   `agent.replique_connectee` + `agent.connecte_depuis`.
 - Le tick (sur la détentrice du lease) **ne parle jamais directement** à un agent. Pour un run `AGENT` prêt, il le
-  laisse `PENDING` ; `run.agent_id` est figé au passage en `PENDING` (copie de `job.agent_id`) ; la remise est faite par la réplique connectée.
+  laisse `PENDING` ; `run.agent_id` est figé à la remise (copie de `job.agent_id`, *choix de conception* : les runs
+  sont créés `PENDING` par plusieurs chemins — relance, reprise, retry —, la remise est le seul point de passage commun) ; la remise est faite par la réplique connectée.
 - La réplique connectée est réveillée : (a) localement par l'événement temps réel du run (`RUN_UPDATED`, statut
   `PENDING`) ; (b) depuis l'autre réplique par l'outbox `realtime_event` déjà en place ; (c) en filet de sécurité, par
   une relecture toutes les 5 s des runs `PENDING` de ses agents. Attention : `RelaisOutbox.lire()` ne lit rien sans
@@ -271,7 +272,8 @@ ALTER TABLE job ADD COLUMN agent_id BIGINT REFERENCES agent(id);
 CREATE INDEX idx_job_agent ON job(agent_id);
 ALTER TABLE run ADD COLUMN lancement_id VARCHAR(36);
 CREATE UNIQUE INDEX uq_run_lancement ON run(lancement_id);
--- agent figé sur le run à son passage en PENDING : un changement d'agent du job ne déplace pas un run en cours
+-- agent figé sur le run à sa REMISE (PENDING -> RUNNING) : un changement d'agent du job ne déplace pas un run en cours ;
+-- un run PENDING suit l'agent actuel de son job
 ALTER TABLE run ADD COLUMN agent_id BIGINT REFERENCES agent(id);
 CREATE INDEX idx_run_agent_statut ON run(agent_id, status);
 ALTER TABLE run ADD COLUMN remis_le TIMESTAMP;     -- envoi du LANCER
