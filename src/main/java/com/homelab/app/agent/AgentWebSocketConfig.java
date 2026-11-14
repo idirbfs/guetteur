@@ -26,13 +26,15 @@ public class AgentWebSocketConfig implements WebSocketConfigurer {
 
     private final AgentRegistry registre;
     private final RemiseDesRuns remise;
+    private final ResultatsAgent resultats;
     private final AgentRepository agents;
     private final SchedulerProperties proprietes;
 
-    public AgentWebSocketConfig(AgentRegistry registre, RemiseDesRuns remise, AgentRepository agents,
-                                SchedulerProperties proprietes) {
+    public AgentWebSocketConfig(AgentRegistry registre, RemiseDesRuns remise, ResultatsAgent resultats,
+                                AgentRepository agents, SchedulerProperties proprietes) {
         this.registre = registre;
         this.remise = remise;
+        this.resultats = resultats;
         this.agents = agents;
         this.proprietes = proprietes;
     }
@@ -47,7 +49,7 @@ public class AgentWebSocketConfig implements WebSocketConfigurer {
         if (registry instanceof ServletWebSocketHandlerRegistry servlet) {
             servlet.setOrder(Ordered.HIGHEST_PRECEDENCE);
         }
-        registry.addHandler(new AgentWebSocketHandler(registre, remise, proprietes), CHEMINS)
+        registry.addHandler(new AgentWebSocketHandler(registre, remise, resultats, proprietes), CHEMINS)
                 .addInterceptors(new AuthentificationAgent(agents));
     }
 }

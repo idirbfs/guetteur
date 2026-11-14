@@ -211,12 +211,8 @@ public class RunStateService {
             log.info("Run {} déjà ABORTED par un opérateur, retry annulé", run.getId());
             return;
         }
-        Job job = fresh.getJob();
-        int retries = job.getRetryCount() != null ? job.getRetryCount() : 0;
-        int attempt = fresh.getAttempt() != null ? fresh.getAttempt() : 0;
-        if (attempt < 1 + retries) {
-            long delayMs = (job.getRetryDelaySeconds() != null
-                    ? job.getRetryDelaySeconds() : 60) * 1000L;
+        Long delayMs = delaiDeRelanceMs(fresh);
+        if (delayMs != null) {
             int rows = runRepository.cas(run.getId(), fresh.getStatus(), RunStatus.PENDING,
                     fresh.getStartedAt(), null);
             if (rows == 1) {
@@ -227,12 +223,109 @@ public class RunStateService {
                     saved.setDetails(truncate(details, 32 * 1024));
                 }
                 runRepository.saveAndFlush(saved);
-                log.warn("Run {} en échec, tentative suivante dans {} s ({}/{})",
-                        run.getId(), delayMs / 1000, attempt, 1 + retries);
+                log.warn("Run {} en échec, tentative suivante dans {} s ({})",
+                        run.getId(), delayMs / 1000, tentatives(fresh));
                 return;
             }
         }
         markTerminal(fresh, RunStatus.DONE_KO, exitCode, fresh.getOutputRef(), details);
+    }
+
+    /**
+     * Délai avant la tentative suivante si le job en permet encore une ({@code retryCount}, {@code retryDelaySeconds},
+     * 60 s par défaut), sinon {@code null}.
+     */
+    private static Long delaiDeRelanceMs(Run fresh) {
+        Job job = fresh.getJob();
+        int retries = job.getRetryCount() != null ? job.getRetryCount() : 0;
+        int attempt = fresh.getAttempt() != null ? fresh.getAttempt() : 0;
+        if (attempt >= 1 + retries) {
+            return null;
+        }
+        return (job.getRetryDelaySeconds() != null ? job.getRetryDelaySeconds() : 60) * 1000L;
+    }
+
+    private static String tentatives(Run fresh) {
+        Job job = fresh.getJob();
+        return (fresh.getAttempt() != null ? fresh.getAttempt() : 0) + "/"
+                + (1 + (job.getRetryCount() != null ? job.getRetryCount() : 0));
+    }
+
+    // ------------------------------------------------------------------ résultats d'un agent (spec §7, §7.3, §7.4)
+
+    /**
+     * Résultat d'un agent : CAS {@code RUNNING → statut} ({@code DONE_OK} ou {@code DONE_KO}) conditionné au statut ET
+     * au {@code lancementId} (variante de {@link #markTerminal} avec l'heure de fin). Un {@code FINI} rejoué, celui
+     * d'une tentative précédente, ou un run arrêté entre-temps ne changent rien. {@code ended_at = finCorrigee} (heure de
+     * fin remontée par l'agent, ramenée à l'heure du serveur). Puis, comme {@link #markTerminal} : avancement après
+     * commit, métrique, alerte d'échec.
+     *
+     * @return vrai si ce résultat a terminé le run
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean terminerAgent(Long runId, String lancementId, RunStatus statut, Integer code, String details,
+                                 Instant finCorrigee) {
+        if (statut != RunStatus.DONE_OK && statut != RunStatus.DONE_KO) {
+            throw new IllegalArgumentException("statut final attendu (DONE_OK ou DONE_KO) : " + statut);
+        }
+        return terminerAgentIci(runId, lancementId, statut, code, details, finCorrigee);
+    }
+
+    /**
+     * Échec remonté par un agent (code ≠ 0 ou délai du job dépassé) : variante de {@link #handleFailure} avec l'heure de
+     * fin, conditionnée au {@code lancementId}. Tant que le job permet une relance ({@code retryCount}) : CAS
+     * {@code RUNNING → PENDING} avec prochain essai différé (l'ancien {@code lancement_id} reste sur le run jusqu'à la
+     * remise suivante, qui le remplace) ; sinon {@code RUNNING → DONE_KO}. Un seul CAS dans les deux cas : deux
+     * applications concurrentes du même échec ne font jamais « relance puis échec ».
+     *
+     * @return vrai si ce résultat a changé le run
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean echecAgent(Long runId, String lancementId, Integer code, String details, Instant finCorrigee) {
+        Optional<Run> lu = runRepository.findById(runId);
+        if (lu.isEmpty() || lu.get().getStatus() != RunStatus.RUNNING
+                || !lancementId.equals(lu.get().getLancementId())) {
+            return false;
+        }
+        Run fresh = lu.get();
+        Long delayMs = delaiDeRelanceMs(fresh);
+        if (delayMs == null) {
+            return terminerAgentIci(runId, lancementId, RunStatus.DONE_KO, code, details, finCorrigee);
+        }
+        String tentatives = tentatives(fresh);
+        if (runRepository.terminerAgent(runId, lancementId, RunStatus.PENDING, code, truncate(details, 32 * 1024),
+                null, clock.now().plusMillis(delayMs)) != 1) {
+            return false;
+        }
+        log.warn("Run {} en échec sur l'agent, tentative suivante dans {} s ({})", runId, delayMs / 1000, tentatives);
+        return true;
+    }
+
+    /** CAS terminal d'un résultat d'agent, dans la transaction de l'appelant. */
+    private boolean terminerAgentIci(Long runId, String lancementId, RunStatus statut, Integer code, String details,
+                                     Instant finCorrigee) {
+        if (runRepository.terminerAgent(runId, lancementId, statut, code, truncate(details, 32 * 1024), finCorrigee,
+                null) != 1) {
+            return false;
+        }
+        Run saved = runRepository.findById(runId).orElseThrow();
+        log.info("Run {} (production {}) -> {} (résultat de l'agent)", runId, saved.getProduction().getId(), statut);
+        demanderAvancement(runId);
+        metrics.runTermine(saved.getJob().getType().name(), statut.name());
+        if (statut == RunStatus.DONE_KO) {
+            alerts.runFailed(saved);
+        }
+        return true;
+    }
+
+    /**
+     * {@code DEMARRE} d'un agent : {@code started_at = debutCorrige} et {@code output_ref = "pid:" + pid} (inchangée si
+     * le PID est inconnu), par un UPDATE ciblé seulement si le run est {@code RUNNING} sous ce lancement. Aucun
+     * changement de statut. Vrai si le run a été mis à jour.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean demarrageAgent(String lancementId, Instant debutCorrige, String pid) {
+        return runRepository.demarrageAgent(lancementId, debutCorrige, pid == null ? null : "pid:" + pid) == 1;
     }
 
     /** Transition CAS générique sur un run (WAITING->PENDING, WAITING->SKIPPED, etc.). */

@@ -16,7 +16,12 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByProductionId(Long productionId);
 
-    /** Run remis à un agent sous cet identifiant de lancement (unique) : RECU, DEMARRE, FINI et reprise de session le retrouvent par là. */
+    /**
+     * Run remis à un agent sous cet identifiant de lancement (unique) : RECU, DEMARRE, FINI et reprise de session le
+     * retrouvent par là. Job, production, chaîne et application sont chargés (secrets du run lus hors transaction).
+     */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
+            "production.chain.application"})
     Optional<Run> findByLancementId(String lancementId);
 
     /**
@@ -106,6 +111,30 @@ public interface RunRepository extends JpaRepository<Run, Long> {
             + " and r.status = com.homelab.app.domain.RunStatus.RUNNING and r.recuLe is null and r.remisLe < :avant")
     int marquerRenvoi(@Param("id") Long id, @Param("lancementId") String lancementId, @Param("avant") Instant avant,
                       @Param("maintenant") Instant maintenant);
+
+    /**
+     * Résultat d'un agent (CAS {@code RUNNING → cible}) conditionné AU MÊME lancement : un {@code FINI} rejoué, ou
+     * celui d'une tentative précédente (le run a été relancé sous un autre {@code lancementId}, ou n'est plus
+     * {@code RUNNING}), ne change rien (0). Pose code retour, détails, fin et prochain essai ({@code cible = PENDING}
+     * pour une relance, {@code fin} nulle ; terminal, {@code prochain} nul). À appeler par {@code RunStateService}.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = :cible, r.exitCode = :code, r.details = :details, r.endedAt = :fin,"
+            + " r.nextAttemptAt = :prochain"
+            + " where r.id = :id and r.lancementId = :lancementId and r.status = com.homelab.app.domain.RunStatus.RUNNING")
+    int terminerAgent(@Param("id") Long id, @Param("lancementId") String lancementId, @Param("cible") RunStatus cible,
+                      @Param("code") Integer code, @Param("details") String details, @Param("fin") Instant fin,
+                      @Param("prochain") Instant prochain);
+
+    /**
+     * {@code DEMARRE} d'un agent : début réel de la tentative et référence du process ({@code pid:<n>}), par un UPDATE
+     * ciblé sur un run encore {@code RUNNING} sous ce lancement ; aucun statut touché. Référence nulle : inchangée.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.startedAt = :debut, r.outputRef = coalesce(:ref, r.outputRef)"
+            + " where r.lancementId = :lancementId and r.status = com.homelab.app.domain.RunStatus.RUNNING")
+    int demarrageAgent(@Param("lancementId") String lancementId, @Param("debut") Instant debut,
+                       @Param("ref") String ref);
 
     /** Accusé RECU d'un lancement figé sur cet agent (le premier seulement) : 1 si posé. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)

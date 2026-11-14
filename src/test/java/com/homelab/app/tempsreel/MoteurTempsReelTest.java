@@ -62,6 +62,7 @@ class MoteurTempsReelTest extends AbstractTempsReelTest {
     @Autowired com.homelab.app.agent.AgentService agentService;
     @Autowired com.homelab.app.repository.AgentRepository agentRepository;
     @Autowired com.homelab.app.scheduler.run.RunStateService runState;
+    @Autowired com.homelab.app.agent.ResultatsAgent resultatsAgent;
 
     // ---- exécution réelle ----
 
@@ -168,6 +169,44 @@ class MoteurTempsReelTest extends AbstractTempsReelTest {
             }
             assertThat(t).as("sentinelle reçue").isNotNull();
             assertThat(suivantes).noneMatch(x -> "RUN_UPDATED".equals(x.get("type").asText()));
+        } finally {
+            client.fermer();
+        }
+    }
+
+    @Test
+    void leFiniDUnAgentEstAnnonceAvecLeStatutObtenu() throws Exception {
+        Fx f = new Fx(ProductionStatus.RUNNING);
+        ChainStep etape = f.step("A", "inutilise");
+        Long agentId = agentService.creer("rt-fini-" + NUMERO.incrementAndGet() + "-" + System.nanoTime(), null, null,
+                "test").agent().getId();
+        Job job = jobRepository.findById(etape.getJob().getId()).orElseThrow();
+        job.setType(JobType.AGENT);
+        job.setTaskPayload("{\"script\": \"/opt/x.sh\"}");
+        job.setAgent(agentRepository.findById(agentId).orElseThrow());
+        job.setRetryCount(2); // la fixture crée le run PENDING à la tentative 1 : la remise en fait la 2e sur 3
+        job.setRetryDelaySeconds(0);
+        jobRepository.save(job);
+        Run run = f.run(etape, RunStatus.PENDING);
+        ClientWs client = connecterAbonne(f.chain.getId());
+        try {
+            String l1 = java.util.UUID.randomUUID().toString();
+            assertThat(runState.remettreAgent(run.getId(), agentId, l1)).isTrue();
+            assertThat(client.attendre(estRun(run, "RUNNING"), 10_000)).isNotNull();
+
+            // échec avec relance : RUNNING -> PENDING annoncé
+            assertThat(resultatsAgent.appliquer(agentId,
+                    new com.homelab.app.agent.protocole.MessageAgent.Fini(l1, 1, Instant.now(), "ko", null))).isTrue();
+            assertThat(client.attendre(estRun(run, "PENDING"), 10_000)).as("relance annoncée").isNotNull();
+
+            String l2 = java.util.UUID.randomUUID().toString();
+            assertThat(runState.remettreAgent(run.getId(), agentId, l2)).isTrue();
+            assertThat(client.attendre(estRun(run, "RUNNING"), 10_000)).isNotNull();
+            assertThat(resultatsAgent.appliquer(agentId,
+                    new com.homelab.app.agent.protocole.MessageAgent.Fini(l2, 0, Instant.now(), "ok", null))).isTrue();
+            JsonNode fin = client.attendre(estRun(run, "DONE_OK"), 10_000);
+            assertThat(fin).as("FINI annoncé avec le statut final").isNotNull();
+            assertThat(fin.get("productionId").asLong()).isEqualTo(f.production.getId());
         } finally {
             client.fermer();
         }

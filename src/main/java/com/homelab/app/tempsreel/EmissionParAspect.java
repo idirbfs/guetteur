@@ -12,8 +12,9 @@ import org.springframework.stereotype.Component;
  *   <li>les CAS SQL {@code RunRepository.cas} et {@code ProductionRepository.cas} / {@code casTerminal} : toutes les
  *       transitions de {@code RunStateService}, la réconciliation des orphelins et le forçage OK y passent ;</li>
  *   <li>le CAS de remise à un agent {@code RunRepository.remettreAgent} ({@code PENDING -> RUNNING} d'un run
- *       {@code AGENT}). Les UPDATE ciblés {@code marquerRecu} / {@code marquerRenvoi} ne changent pas le statut :
- *       aucun événement ;</li>
+ *       {@code AGENT}) et le CAS du résultat d'un agent {@code RunRepository.terminerAgent} ({@code RUNNING ->
+ *       DONE_OK / DONE_KO}, ou {@code PENDING} pour une relance). Les UPDATE ciblés {@code marquerRecu} /
+ *       {@code marquerRenvoi} / {@code demarrageAgent} ne changent pas le statut : aucun événement ;</li>
  *   <li>{@code ChainRepository.bumpVersion} / {@code compareAndBump} : la version de conception d'une chaîne est
  *       incrémentée par la publication et par tous les écrans hérités (règle de CLAUDE.md), donc chaque
  *       changement de conception est annoncé sans rien ajouter à l'écran.</li>
@@ -45,6 +46,14 @@ class EmissionParAspect {
     void remiseAUnAgent(Long id, int lignes) {
         if (lignes == 1) {
             publicateur.publier(EvenementTempsReel.run(id, RunStatus.RUNNING.name()));
+        }
+    }
+
+    @AfterReturning(pointcut = "execution(int com.homelab.app.repository.RunRepository.terminerAgent(..))"
+            + " && args(id, lancementId, cible, ..)", returning = "lignes")
+    void resultatDAgent(Long id, String lancementId, RunStatus cible, int lignes) {
+        if (lignes == 1) {
+            publicateur.publier(EvenementTempsReel.run(id, cible.name()));
         }
     }
 

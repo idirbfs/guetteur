@@ -18,6 +18,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.socket.CloseStatus;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -69,6 +71,10 @@ public class AgentRegistry {
     private final String instance;
     /** Remise des runs après un BONJOUR (fournisseur : {@link RemiseDesRuns} dépend de ce registre). */
     private final ObjectProvider<RemiseDesRuns> remise;
+    /** Résultats rejoués dans le BONJOUR (fournisseur : {@link ResultatsAgent} dépend de ce registre). */
+    private final ObjectProvider<ResultatsAgent> resultats;
+    /** Décalage d'horloge de chaque agent, mesuré au BONJOUR et à chaque BATTEMENT. */
+    private final DecalageHorloge decalage;
 
     /** Toutes les connexions ouvertes (identifiant de session WebSocket → session), accueillies ou non. */
     private final Map<String, SessionAgent> connexions = new ConcurrentHashMap<>();
@@ -79,9 +85,12 @@ public class AgentRegistry {
     private ScheduledExecutorService planif;
 
     public AgentRegistry(AgentRepository agents, ClockService horloge, SchedulerProperties proprietes,
-                         LeaseService lease, ObjectProvider<RemiseDesRuns> remise) {
+                         LeaseService lease, ObjectProvider<RemiseDesRuns> remise,
+                         ObjectProvider<ResultatsAgent> resultats, DecalageHorloge decalage) {
         this.agents = agents;
         this.remise = remise;
+        this.resultats = resultats;
+        this.decalage = decalage;
         this.horloge = horloge;
         this.proprietes = proprietes.getAgents();
         this.instance = lease.instanceId();
@@ -137,23 +146,39 @@ public class AgentRegistry {
 
     /**
      * BONJOUR compatible : enregistre la session en base, remplace une session plus ancienne du même agent sur cette
-     * réplique et répond {@code BIENVENUE}. {@code Bonjour.resultats} ne sont pas appliqués ici.
+     * réplique et répond {@code BIENVENUE}. Puis, dans cet ordre : mesure du décalage d'horloge ({@code Bonjour.ts}),
+     * application des résultats rejoués ({@code Bonjour.resultats}, chacun acquitté) AVANT toute remise, renvoi des
+     * lancements sans {@code RECU} inconnus de l'agent (connus = {@code enCours} ∪ lancements des résultats), remise
+     * des runs prêts.
+     *
+     * <p>Un résultat qui ne peut pas être appliqué (base indisponible) fait remonter l'exception sans acquittement : la
+     * session est fermée et l'agent rejouera ses résultats à la reconnexion.
      *
      * <p>Sous {@link SessionAgent#verrou()} : un événement de suspension livré pendant l'accueil est soit déjà visible
      * dans la relecture qui suit l'inscription, soit poussé APRÈS le {@code BIENVENUE}.
      */
     void accueillir(SessionAgent s, MessageAgent.Bonjour b) {
+        Instant recuLe = horloge.now();
         if (!inscrire(s, b)) {
             return;
         }
-        // Task 7 : application des Bonjour.resultats (FINI rejoués) ICI, avant la remise.
+        decalage.mesurer(s.agentId(), b.ts(), recuLe);
+        ResultatsAgent res = resultats.getIfAvailable();
+        if (res != null) {
+            for (MessageAgent.Fini f : b.resultats()) {
+                res.appliquer(s.agentId(), f);
+            }
+        }
         RemiseDesRuns r = remise.getIfAvailable();
         if (r == null) {
             return;
         }
+        // lancements connus de l'agent (vivants, ou terminés avec un résultat) : accusés, jamais renvoyés ; les autres
+        // sans RECU depuis 60 s : renvoyés
+        Set<String> connus = new HashSet<>(b.enCours());
+        b.resultats().forEach(f -> connus.add(f.lancementId()));
         try {
-            // lancements connus de l'agent : accusés, jamais renvoyés ; les autres sans RECU depuis 60 s : renvoyés
-            r.renvoyerNonRecus(s.agentId(), Set.copyOf(b.enCours()));
+            r.renvoyerNonRecus(s.agentId(), connus);
             r.remettre(s.agentId());
         } catch (RuntimeException e) {
             // la session reste ouverte : la relecture périodique reprendra
@@ -222,14 +247,19 @@ public class AgentRegistry {
         s.fermer(CloseStatus.POLICY_VIOLATION.withReason("protocole incompatible"));
     }
 
-    /** Battement : dernier contact en base (R1), ou fermeture si la session n'est plus valide (R5). */
-    void battement(SessionAgent s) {
+    /**
+     * Battement : dernier contact en base (R1) et mesure du décalage d'horloge ({@code ts}, facultatif), ou fermeture
+     * si la session n'est plus valide (R5).
+     */
+    void battement(SessionAgent s, Instant ts) {
         if (!s.estAccueillie()) {
             log.debug("BATTEMENT de l'agent {} avant son BONJOUR : ignoré", s.agentId());
             return;
         }
-        if (agents.battement(s.agentId(), s.empreinte(), s.id(), horloge.now()) == 1) {
+        Instant maintenant = horloge.now();
+        if (agents.battement(s.agentId(), s.empreinte(), s.id(), maintenant) == 1) {
             s.signeDeVie(); // seul un battement valide (R5 vérifié) entretient la session
+            decalage.mesurer(s.agentId(), ts, maintenant);
             return;
         }
         String raison = agents.findById(s.agentId())
