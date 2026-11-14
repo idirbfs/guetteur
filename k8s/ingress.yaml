@@ -5,8 +5,17 @@ metadata:
   namespace: app0000
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    # WebSocket des agents d'exécution : connexion longue (délais nginx portés à 1 h)
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # le HTTP actuel continue de marcher tant que le secret app0000-tls n'est pas créé (voir le RUNBOOK)
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
 spec:
   ingressClassName: nginx
+  tls:
+    - hosts:
+        - app0000.homelab.local
+      secretName: app0000-tls
   rules:
     - host: app0000.homelab.local
       http:

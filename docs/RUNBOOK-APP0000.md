@@ -15,6 +15,8 @@
 | `scheduler_runs_dispatched_total` | runs démarrés (cumul) |
 | `scheduler_runs_aborted_total` | runs tués par opérateur |
 | `scheduler_productions_ko_total` | productions terminées DONE_KO |
+| `scheduler_agents{etat}` | agents d'exécution par état (toutes les valeurs, zéros compris) |
+| `scheduler_agent_runs_en_cours{agent}` | runs RUNNING par agent |
 
 ## Alertes (PrometheusRule `monitoring/app0000-scheduler`)
 1. **SchedulerHeartbeatLost** (critical) — `scheduler_last_tick_seconds_ago > 95` pendant 3 m
@@ -23,6 +25,8 @@
 2. **SchedulerProductionFailed** (warning) — `increase(scheduler_productions_ko_total[10m]) > 0`
    - Vérif : UI `Historique` (filtre chaîne + plage) puis ouvrir les runs KO avec la sortie.
    - Action : bouton **relancer** sur le run KO (retry) ou sur la production entière.
+3. **AgentHorsLigne** (warning) — `scheduler_agents{etat="HORS_LIGNE"} > 0` pendant 5 m
+   - Voir la section « Agents d'exécution distants » ci-dessous.
 
 ## Routage Alertmanager
 Les deux alertes portent le label `application=app0000` : ajouter un receiver
@@ -266,3 +270,51 @@ répond alors 404, rien n'est émis).
 Diagnostic : `client_lent` ou `envoi` qui montent = clients réseau lents ou coupés (normal en petite quantité) ;
 `outbox` qui monte = base indisponible ou migration V12 absente (le canal local continue) ; `file` qui monte =
 rafale supérieure à `publish-queue-size`.
+
+## Agents d'exécution distants (jobs de type AGENT)
+
+Un agent est un petit processus installé sur une machine distante : il se connecte en WebSocket au serveur
+(`/api/v1/agents/connexion`, sortant uniquement, aucun port à ouvrir sur la machine) et exécute les scripts des jobs
+`AGENT` qui le visent.
+
+### Déclarer un agent
+- UI : écran Agents, bouton de création ; ou API : `POST /api/agents` avec `{"nom": "srv-compta", "description": "...", "runsMax": 10}`.
+- Le **jeton** n'est affiché qu'à la création (réponse de `POST /api/agents`) : le copier immédiatement, il n'est ni
+  stocké en clair ni relisible (seule son empreinte SHA-256 est en base).
+- Un job de type `AGENT` désigne ensuite l'agent (`agentId`) et son script (`taskPayload`).
+
+### Installer l'agent
+Voir le README du dépôt de l'agent, `spring-boot/APP0000-AGENT` (installation, fichier de configuration, service
+systemd). Il faut y renseigner l'URL du serveur (`wss://app0000.homelab.local/api/v1/agents/connexion`) et le jeton.
+Après démarrage, l'agent passe `EN_LIGNE` dans l'écran Agents (dernier contact mis à jour toutes les 10 s).
+
+### Régénérer un jeton
+`POST /api/agents/{id}/jeton` (ou bouton de l'écran Agents). L'ancien jeton est refusé immédiatement (401) et la session
+ouverte est fermée : mettre à jour le jeton dans la configuration de l'agent puis le redémarrer. Les runs en cours
+continuent côté agent et seront repris à sa reconnexion.
+
+### TLS : secret `app0000-tls`
+L'ingress déclare le secret `app0000-tls` (il n'est pas commité). Tant qu'il n'existe pas, l'ingress sert son certificat
+par défaut et le HTTP reste utilisable (`ssl-redirect: "false"`). Création à partir de la CA mkcert :
+
+```bash
+mkcert -cert-file app0000.pem -key-file app0000-key.pem app0000.homelab.local
+kubectl -n app0000 create secret tls app0000-tls --cert=app0000.pem --key=app0000-key.pem
+```
+
+La machine de l'agent doit faire confiance à la CA mkcert (`mkcert -CAROOT` pour retrouver `rootCA.pem`).
+Les délais `proxy-read-timeout` / `proxy-send-timeout` de l'ingress (3600 s) laissent la connexion WebSocket ouverte ;
+le ping serveur (20 s) et les battements agent (10 s) la maintiennent active.
+
+### Agent hors ligne avec des runs en attente
+- Supervision : métrique `scheduler_agents{etat}` (état `HORS_LIGNE` : plus de contact depuis 30 s), alerte Prometheus
+  `AgentHorsLigne` (> 0 pendant 5 min) et notification webhook global après 2 min **si** l'agent a des runs `RUNNING` ou
+  `PENDING` (une seule notification par coupure).
+- Le serveur **attend indéfiniment** le retour de l'agent : ni le tick ni la reprise des orphelins ne touchent ses runs.
+  À la reconnexion, l'agent déclare ses lancements en cours et renvoie les résultats mis de côté ; un `LANCER` sans
+  `RECU` est renvoyé avec le même identifiant.
+- Options de l'opérateur : (1) attendre le retour de l'agent (cas normal : redémarrage, coupure réseau) ;
+  (2) « arrêter » le run (`POST /api/runs/{id}/abort`) : le run passe `ABORTED` tout de suite et l'ordre `ARRETER` est
+  transmis à l'agent dès qu'il se reconnecte ; (3) suspendre l'agent (`POST /api/agents/{id}/suspendre`) pour ne plus lui
+  remettre de nouveaux runs pendant une intervention.
+

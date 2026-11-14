@@ -480,6 +480,91 @@ data:
             }
           },
           "description": "Threads vivants de la JVM (un run SHELL/SSH/HTTP occupe un thread) et CPU du processus (1 = 1 cœur)."
+        },
+        {
+          "id": 13,
+          "type": "stat",
+          "title": "Agents par état",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum by (etat) (scheduler_agents)",
+              "legendFormat": "{{etat}}"
+            }
+          ],
+          "gridPos": {
+            "h": 6,
+            "w": 12,
+            "x": 0,
+            "y": 40
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "textMode": "value_and_name"
+          },
+          "description": "Agents d'exécution distants par état (EN_LIGNE, A_SURVEILLER, HORS_LIGNE, SUSPENDU, INCOMPATIBLE, JAMAIS_VU)."
+        },
+        {
+          "id": 14,
+          "type": "timeseries",
+          "title": "Runs en cours par agent",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "scheduler_agent_runs_en_cours",
+              "legendFormat": "{{agent}}"
+            }
+          ],
+          "gridPos": {
+            "h": 6,
+            "w": 12,
+            "x": 12,
+            "y": 40
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Runs RUNNING remis à chaque agent d'exécution (limite : runs_max de l'agent)."
         }
       ]
     }
