@@ -126,7 +126,7 @@ class K8sDispatchCasTest {
             Thread.sleep(50);
         }
         assertThat(runRepository.findById(lu.getId()).orElseThrow().getOutputRef())
-                .isEqualTo("k8s-job:app0000/sched-run-" + lu.getId());
+                .matches("k8s-job:app0000/sched-run-" + lu.getId() + "-[0-9a-f]{8}");
         executeur.arreter();
     }
 
@@ -159,6 +159,31 @@ class K8sDispatchCasTest {
     }
 
     @Test
+    void chaqueLancementCreeUnJobDeNomDifferentEtLeFaitExpirer() {
+        // une relance de production ou une nouvelle tentative réutilise le même run : un nom de Job fixe faisait adopter l'ancien
+        // Job terminé (faux succès ou faux échec immédiat)
+        List<io.fabric8.kubernetes.api.model.batch.v1.Job> jobs = new ArrayList<>();
+        K8sJobExecutor executeur = new K8sFactice() {
+            @Override
+            protected void creerJob(io.fabric8.kubernetes.api.model.batch.v1.Job job) {
+                jobs.add(job);
+                super.creerJob(job);
+            }
+        };
+        Run lu = runPending();
+
+        executeur.dispatch(lu);
+        runState.casRun(lu.getId(), RunStatus.RUNNING, RunStatus.PENDING); // relance : même run, de nouveau PENDING
+        executeur.dispatch(runRepository.findById(lu.getId()).orElseThrow());
+
+        assertThat(jobs).hasSize(2);
+        assertThat(jobs.get(0).getMetadata().getName()).isNotEqualTo(jobs.get(1).getMetadata().getName());
+        assertThat(jobs.get(0).getMetadata().getName()).startsWith("sched-run-" + lu.getId() + "-");
+        assertThat(jobs.get(0).getMetadata().getLabels()).containsEntry("ordonnanceur/run-id", String.valueOf(lu.getId()));
+        assertThat(jobs.get(0).getSpec().getTtlSecondsAfterFinished()).as("Job et pods supprimés par Kubernetes après 6 h").isEqualTo(21600);
+    }
+
+    @Test
     void leRunResteRunningApresLeDispatchAvecSaReference() {
         K8sFactice executeur = new K8sFactice();
         Run lu = runPending();
@@ -169,8 +194,9 @@ class K8sDispatchCasTest {
         assertThat(apres.getStatus()).as("le dispatch ne doit pas ramener le run à PENDING").isEqualTo(RunStatus.RUNNING);
         assertThat(apres.getAttempt()).as("la tentative posée par le CAS est conservée").isEqualTo(1);
         assertThat(apres.getStartedAt()).as("le début de tentative posé par le CAS est conservé").isNotNull();
-        assertThat(apres.getOutputRef()).isEqualTo("k8s-job:app0000/sched-run-" + lu.getId());
-        assertThat(executeur.crees).containsExactly("sched-run-" + lu.getId());
+        assertThat(executeur.crees).hasSize(1);
+        assertThat(executeur.crees.get(0)).matches("sched-run-" + lu.getId() + "-[0-9a-f]{8}");
+        assertThat(apres.getOutputRef()).isEqualTo("k8s-job:app0000/" + executeur.crees.get(0));
     }
 
     @Test
@@ -188,7 +214,7 @@ class K8sDispatchCasTest {
         assertThat(apres.getEndedAt()).isNotNull();
         assertThat(apres.getOutputRef()).as("aucune référence écrite sur un run qui n'est plus RUNNING").isNull();
         assertThat(executeur.supprimes).as("personne ne suivra ce Job : il est supprimé")
-                .containsExactly("sched-run-" + lu.getId());
+                .containsExactly(executeur.crees.get(0));
     }
 
     @Test
@@ -202,7 +228,7 @@ class K8sDispatchCasTest {
         Run apres = runRepository.findById(lu.getId()).orElseThrow();
         assertThat(apres.getStatus()).isEqualTo(RunStatus.RUNNING);
         assertThat(apres.getAttempt()).isEqualTo(1);
-        assertThat(apres.getOutputRef()).isEqualTo("k8s-job:app0000/sched-run-" + lu.getId());
+        assertThat(apres.getOutputRef()).isEqualTo("k8s-job:app0000/" + executeur.crees.get(0));
         assertThat(executeur.supprimes).as("le Job adopté appartient au run : jamais supprimé").isEmpty();
     }
 
@@ -220,7 +246,7 @@ class K8sDispatchCasTest {
         assertThat(apres.getStatus()).isEqualTo(RunStatus.ABORTED);
         assertThat(apres.getOutputRef()).isNull();
         assertThat(executeur.supprimes).as("le Job adopté d'un run arrêté ne sera pas suivi : supprimé")
-                .containsExactly("sched-run-" + lu.getId());
+                .containsExactly(executeur.crees.get(0));
     }
 
     @Test
