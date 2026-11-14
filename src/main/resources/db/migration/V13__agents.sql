@@ -36,3 +36,6 @@ CREATE TABLE agent_ordre_en_attente (
     cree_le      TIMESTAMP   NOT NULL
 );
 CREATE INDEX idx_agent_ordre_agent ON agent_ordre_en_attente(agent_id);
+-- Événements temps réel AGENT_UPDATED (outbox V12) : l'événement d'un agent n'a ni chaîne ni application
+ALTER TABLE realtime_event ALTER COLUMN chain_id DROP NOT NULL;
+ALTER TABLE realtime_event ADD COLUMN agent_id BIGINT;

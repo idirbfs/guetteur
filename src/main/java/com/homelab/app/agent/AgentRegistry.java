@@ -6,6 +6,9 @@ import com.homelab.app.repository.AgentRepository;
 import com.homelab.app.scheduler.ClockService;
 import com.homelab.app.scheduler.LeaseService;
 import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.tempsreel.ClientsLocaux;
+import com.homelab.app.tempsreel.EvenementTempsReel;
+import com.homelab.app.tempsreel.PublicateurTempsReel;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -54,7 +57,7 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 @Component
 @ConditionalOnProperty(prefix = "scheduler.agents", name = "enabled", havingValue = "true", matchIfMissing = true)
-public class AgentRegistry {
+public class AgentRegistry implements ClientsLocaux {
 
     private static final Logger log = LoggerFactory.getLogger(AgentRegistry.class);
 
@@ -75,6 +78,8 @@ public class AgentRegistry {
     private final ObjectProvider<ResultatsAgent> resultats;
     /** Décalage d'horloge de chaque agent, mesuré au BONJOUR et à chaque BATTEMENT. */
     private final DecalageHorloge decalage;
+    /** Événements {@code AGENT_UPDATED} vers les clients UI et les autres répliques (non bloquant, après commit). */
+    private final PublicateurTempsReel tempsReel;
 
     /** Toutes les connexions ouvertes (identifiant de session WebSocket → session), accueillies ou non. */
     private final Map<String, SessionAgent> connexions = new ConcurrentHashMap<>();
@@ -86,8 +91,10 @@ public class AgentRegistry {
 
     public AgentRegistry(AgentRepository agents, ClockService horloge, SchedulerProperties proprietes,
                          LeaseService lease, ObjectProvider<RemiseDesRuns> remise,
-                         ObjectProvider<ResultatsAgent> resultats, DecalageHorloge decalage) {
+                         ObjectProvider<ResultatsAgent> resultats, DecalageHorloge decalage,
+                         PublicateurTempsReel tempsReel) {
         this.agents = agents;
+        this.tempsReel = tempsReel;
         this.remise = remise;
         this.resultats = resultats;
         this.decalage = decalage;
@@ -128,6 +135,7 @@ public class AgentRegistry {
     }
 
     /** Nombre d'agents connectés (sessions accueillies) à cette réplique. */
+    @Override
     public int nombre() {
         return parAgent.size();
     }
@@ -162,6 +170,8 @@ public class AgentRegistry {
         if (!inscrire(s, b)) {
             return;
         }
+        tempsReel.clientLocalConnecte(); // l'outbox est lue dès maintenant (réveil de la remise entre répliques)
+        annoncer(s.agentId()); // connexion, version, hôte : les écrans relisent l'agent
         decalage.mesurer(s.agentId(), b.ts(), recuLe);
         ResultatsAgent res = resultats.getIfAvailable();
         if (res != null) {
@@ -246,6 +256,7 @@ public class AgentRegistry {
         s.envoyer(new MessageAgent.Refus("protocole " + b.protocole() + " non supporté (protocole attendu : "
                 + proprietes.getProtocole() + ")"));
         s.fermer(CloseStatus.POLICY_VIOLATION.withReason("protocole incompatible"));
+        annoncer(s.agentId()); // état INCOMPATIBLE, version enregistrée
     }
 
     /**
@@ -291,6 +302,14 @@ public class AgentRegistry {
             s.marquerTerminee();
             inscriptions.unlock();
         }
+        if (s.estAccueillie()) {
+            annoncer(s.agentId()); // hors ligne
+        }
+    }
+
+    /** {@code AGENT_UPDATED} : simple dépôt en file mémoire, jamais d'attente ni d'échec ici. */
+    private void annoncer(Long agentId) {
+        tempsReel.publier(EvenementTempsReel.agent(agentId));
     }
 
     // ------------------------------------------------------------------ événements (après commit)

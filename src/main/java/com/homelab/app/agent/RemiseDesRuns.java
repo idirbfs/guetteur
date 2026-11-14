@@ -86,6 +86,8 @@ public class RemiseDesRuns {
 
     /** Agents dont une remise est demandée et pas encore commencée (réveils coalescés). */
     private final Set<Long> signales = ConcurrentHashMap.newKeySet();
+    /** Runs dont le réveil par événement est demandé et pas encore traité (coalescés). */
+    private final Set<Long> runsSignales = ConcurrentHashMap.newKeySet();
     private volatile ScheduledExecutorService fil;
 
     public RemiseDesRuns(AgentRegistry registre, AgentRepository agents, RunRepository runs,
@@ -126,6 +128,35 @@ public class RemiseDesRuns {
             });
         } catch (RejectedExecutionException e) {
             signales.remove(agentId); // arrêt en cours
+        }
+    }
+
+    /**
+     * Un run vient de passer {@code PENDING} (événement temps réel, local ou lu dans l'outbox d'une autre réplique).
+     * Ne fait rien sur le thread appelant (thread de diffusion ou lecteur d'outbox) : la recherche de l'agent du job
+     * est faite sur le fil {@code agents-remise}, puis, si cet agent est connecté ici, la remise le concerne. Les
+     * demandes répétées pour un même run sont coalescées ; un job qui n'est pas de type {@code AGENT} ne coûte
+     * qu'une requête, sur le fil de remise.
+     */
+    public void signalerRun(Long runId) {
+        if (runId == null || registre.nombre() == 0 || fil == null || !runsSignales.add(runId)) {
+            return; // aucun agent ici : rien à réveiller, aucune requête
+        }
+        try {
+            fil.execute(() -> {
+                runsSignales.remove(runId);
+                try {
+                    Long agentId = runs.agentDuJobDuRun(runId);
+                    if (agentId != null && registre.estConnecteIci(agentId)) {
+                        remettre(agentId);
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("Réveil de la remise pour le run {} en échec ({}) : la relecture reprendra", runId,
+                            e.getClass().getSimpleName());
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            runsSignales.remove(runId); // arrêt en cours
         }
     }
 

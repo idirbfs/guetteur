@@ -37,6 +37,10 @@ public interface RunRepository extends JpaRepository<Run, Long> {
             + " and r.production.status = com.homelab.app.domain.ProductionStatus.RUNNING order by r.id")
     List<Run> pendingsPourAgent(@Param("agentId") Long agentId, @Param("now") Instant now);
 
+    /** Agent du job d'un run, ou {@code null} si le run n'existe pas ou si son job n'est pas de type AGENT. */
+    @Query("select r.job.agent.id from Run r where r.id = :runId and r.job.type = com.homelab.app.domain.JobType.AGENT")
+    Long agentDuJobDuRun(@Param("runId") Long runId);
+
     /** Nombre de runs RUNNING figés sur cet agent (limite {@code runs_max}). */
     @Query("select count(r) from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING and r.agent.id = :agentId")
     long compterRunningDeLAgent(@Param("agentId") Long agentId);

@@ -8,6 +8,8 @@ import com.homelab.app.repository.RunRepository;
 import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.ClockService;
 import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.tempsreel.EvenementTempsReel;
+import com.homelab.app.tempsreel.PublicateurTempsReel;
 import com.homelab.app.web.ConflictException;
 import com.homelab.app.web.ResourceNotFoundException;
 import org.springframework.context.ApplicationEventPublisher;
@@ -53,10 +55,13 @@ public class AgentService {
     private final ClockService horloge;
     private final SchedulerProperties proprietes;
     private final ApplicationEventPublisher evenements;
+    /** {@code AGENT_UPDATED} : publié dans la transaction, émis seulement après son commit. */
+    private final PublicateurTempsReel tempsReel;
 
     public AgentService(AgentRepository agents, AgentOrdreEnAttenteRepository ordres, JobRepository jobs,
                         RunRepository runs, AuditService audit, ClockService horloge, SchedulerProperties proprietes,
-                        ApplicationEventPublisher evenements) {
+                        ApplicationEventPublisher evenements, PublicateurTempsReel tempsReel) {
+        this.tempsReel = tempsReel;
         this.agents = agents;
         this.ordres = ordres;
         this.jobs = jobs;
@@ -89,6 +94,7 @@ public class AgentService {
         }
         audit.record("CREATE_AGENT", cible(enregistre), who,
                 "agent « " + enregistre.getNom() + " » créé (id " + enregistre.getId() + ", runsMax " + max + ")");
+        tempsReel.publier(EvenementTempsReel.agent(enregistre.getId()));
         return new AgentCree(enregistre, jeton);
     }
 
@@ -125,6 +131,7 @@ public class AgentService {
         agents.saveAndFlush(a);
         audit.record(action, cible(a), who, "agent « " + a.getNom() + " » " + verbe);
         evenements.publishEvent(new AgentSuspensionChangee(a.getId(), suspendu));
+        tempsReel.publier(EvenementTempsReel.agent(a.getId()));
         return a;
     }
 
@@ -152,6 +159,7 @@ public class AgentService {
         // uniquement les NOMS des champs modifiés : pas de valeurs dans l'audit
         audit.record("UPDATE_AGENT", cible(a), who,
                 "agent « " + a.getNom() + " » modifié (champs : " + String.join(", ", champs) + ")");
+        tempsReel.publier(EvenementTempsReel.agent(a.getId()));
         return a;
     }
 
@@ -178,6 +186,7 @@ public class AgentService {
         agents.delete(a);
         agents.flush();
         audit.record("DELETE_AGENT", "agent " + nom, who, "agent « " + nom + " » supprimé");
+        tempsReel.publier(EvenementTempsReel.agent(id));
     }
 
     /** Vrai si une réplique tient la session de l'agent ET que son dernier contact date d'au plus {@code horsLigneSecondes}. */

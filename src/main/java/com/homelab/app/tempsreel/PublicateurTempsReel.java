@@ -5,6 +5,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -42,6 +43,7 @@ public class PublicateurTempsReel {
     private final ResolveurContexte contexte;
     private final RelaisOutbox outbox;
     private final BlockingQueue<EvenementTempsReel> file;
+    private volatile Abonnes abonnes;
     private volatile boolean arret;
     private Thread dispatch;
 
@@ -55,6 +57,25 @@ public class PublicateurTempsReel {
         this.contexte = contexte;
         this.outbox = outbox;
         this.file = new ArrayBlockingQueue<>(proprietes.getPublishQueueSize());
+    }
+
+    /** Abonnés internes (facultatif : absent dans les tests unitaires). */
+    @Autowired(required = false)
+    void setAbonnes(Abonnes abonnes) {
+        this.abonnes = abonnes;
+    }
+
+    /**
+     * Un client local non navigateur (agent d'exécution) vient de se connecter : la lecture de l'outbox repart de sa
+     * fin, comme pour le premier navigateur, pour ne pas manquer ce qui est écrit entre cette connexion et la prochaine
+     * période de lecture. Ne lève jamais.
+     */
+    public void clientLocalConnecte() {
+        try {
+            outbox.initialiser();
+        } catch (RuntimeException e) {
+            log.warn("Initialisation de la lecture de l'outbox en échec ({})", e.getClass().getSimpleName());
+        }
     }
 
     @PostConstruct
@@ -148,6 +169,12 @@ public class PublicateurTempsReel {
                 concentrateur.diffuser(complet); // dépose dans des files : aucun appel réseau sur ce thread
             } catch (RuntimeException e) {
                 log.warn("Diffusion locale en échec ({})", e.getClass().getSimpleName());
+            }
+        }
+        Abonnes internes = abonnes;
+        if (internes != null) {
+            for (EvenementTempsReel complet : complets) {
+                internes.notifier(complet); // abonnés : ne font que déposer un travail (voir AbonneEvenements)
             }
         }
         outbox.ecrire(complets);

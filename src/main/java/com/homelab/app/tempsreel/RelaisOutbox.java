@@ -21,7 +21,7 @@ import java.util.TreeSet;
  *
  * <p><b>Écriture</b> ({@link #ecrire}) : appelée par le thread de diffusion, hors du chemin des transitions d'état,
  * une transaction par lot ; un échec est compté ({@code raison="outbox"}) et journalisé sans donnée, la diffusion
- * locale n'en dépend pas. <b>Lecture</b> ({@link #lire}) : périodique, seulement si cette réplique a des clients ;
+ * locale n'en dépend pas. <b>Lecture</b> ({@link #lire}) : périodique, seulement si cette réplique a des clients (navigateur ou agent) ;
  * les lignes de sa propre origine sont ignorées (déjà diffusées localement), les autres sont poussées à ses clients.
  *
  * <p><b>Déduplication</b> : le lecteur lit {@code id > filigrane - RECOUVREMENT} et retient les identifiants déjà
@@ -49,6 +49,7 @@ class RelaisOutbox {
     /** Plus grand identifiant lu ; {@code null} tant que cette réplique n'a pas de client. */
     private Long filigrane;
     private final TreeSet<Long> vus = new TreeSet<>();
+    private volatile Abonnes abonnes;
 
     /**
      * L'origine écrite dans l'outbox est l'identifiant d'instance de {@link LeaseService} : la même valeur que
@@ -72,6 +73,21 @@ class RelaisOutbox {
         this.instance = instance;
     }
 
+    /** Abonnés internes et clients non navigateurs (facultatif : absent dans les tests unitaires). */
+    @Autowired(required = false)
+    void setAbonnes(Abonnes abonnes) {
+        this.abonnes = abonnes;
+    }
+
+    /** Vrai si cette réplique a un client à servir : un navigateur ou un client local (agent d'exécution). */
+    private boolean aDesClients() {
+        if (concentrateur.nombre() > 0) {
+            return true;
+        }
+        Abonnes a = abonnes;
+        return a != null && a.clientsLocaux() > 0;
+    }
+
     String instance() {
         return instance;
     }
@@ -84,16 +100,17 @@ class RelaisOutbox {
         try {
             transaction.executeWithoutResult(status -> jdbc.batchUpdate(
                     "INSERT INTO realtime_event (origin, type, chain_id, production_id, run_id, status,"
-                            + " application_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            + " application_code, created_at, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     evenements, evenements.size(), (ps, e) -> {
                         ps.setString(1, instance);
                         ps.setString(2, e.type().name());
-                        ps.setLong(3, e.chainId());
+                        ps.setObject(3, e.chainId());
                         ps.setObject(4, e.productionId());
                         ps.setObject(5, e.runId());
                         ps.setString(6, e.statut());
                         ps.setString(7, e.codeApplication());
                         ps.setObject(8, OffsetDateTime.ofInstant(e.ts(), ZoneOffset.UTC));
+                        ps.setObject(9, e.agentId());
                     }));
         } catch (RuntimeException e) {
             metrics.pertes(TempsReelMetrics.OUTBOX, evenements.size());
@@ -127,7 +144,7 @@ class RelaisOutbox {
         if (!proprietes.isOutboxEnabled()) {
             return;
         }
-        if (concentrateur.nombre() == 0) {
+        if (!aDesClients()) {
             filigrane = null; // aucun client : aucune lecture ; la prochaine connexion repart de la fin
             vus.clear();
             return;
@@ -143,13 +160,13 @@ class RelaisOutbox {
             do {
                 long bas = Math.max(0, filigrane - RECOUVREMENT);
                 lignes = jdbc.query("SELECT id, origin, type, chain_id, production_id, run_id, status,"
-                                + " application_code, created_at FROM realtime_event WHERE id > ? ORDER BY id LIMIT ?",
+                                + " application_code, created_at, agent_id FROM realtime_event WHERE id > ? ORDER BY id LIMIT ?",
                         (rs, i) -> new Ligne(rs.getLong("id"), rs.getString("origin"),
                                 new EvenementTempsReel(EvenementTempsReel.Type.valueOf(rs.getString("type")),
-                                        rs.getLong("chain_id"), (Long) rs.getObject("production_id"),
+                                        (Long) rs.getObject("chain_id"), (Long) rs.getObject("production_id"),
                                         (Long) rs.getObject("run_id"), rs.getString("status"),
                                         rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                                        rs.getString("application_code"))),
+                                        rs.getString("application_code"), (Long) rs.getObject("agent_id"))),
                         bas, LOT);
                 List<Ligne> nouvelles = new ArrayList<>();
                 for (Ligne ligne : lignes) {
@@ -161,6 +178,10 @@ class RelaisOutbox {
                 for (Ligne ligne : nouvelles) {
                     if (!instance.equals(ligne.origine())) {
                         concentrateur.diffuser(ligne.evenement());
+                        Abonnes a = abonnes;
+                        if (a != null) {
+                            a.notifier(ligne.evenement()); // réveil de la remise : dépose seulement un travail
+                        }
                     }
                 }
                 vus.headSet(filigrane - RECOUVREMENT, true).clear();

@@ -63,6 +63,11 @@ final class SessionTempsReel {
 
     /** Vrai si l'événement doit être livré : chaîne abonnée (ou aucun abonnement) ET application accessible. */
     boolean accepte(EvenementTempsReel evenement) {
+        if (evenement.type() == EvenementTempsReel.Type.AGENT_UPDATED) {
+            // les agents ne dépendent d'aucune application ni chaîne : sessions sans restriction (admin, opérateur
+            // sur toutes les applications, ou sécurité désactivée) ; l'abonnement par chaîne ne s'y applique pas
+            return acces.contains("*");
+        }
         Set<Long> chaines = abonnes;
         if (chaines != null && !chaines.contains(evenement.chainId())) {
             return false;
