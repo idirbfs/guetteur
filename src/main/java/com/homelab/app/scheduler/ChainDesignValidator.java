@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.agent.ValidationJobAgent;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.DependencyCondition;
@@ -52,9 +53,11 @@ class ChainDesignValidator {
     private final ChainStepRepository stepRepository;
     private final JobRepository jobRepository;
     private final SousChaineService sousChaines;
+    private final ValidationJobAgent validationAgent;
 
     ChainDesignValidator(ChainStepRepository stepRepository, JobRepository jobRepository,
-                         SousChaineService sousChaines) {
+                         SousChaineService sousChaines, ValidationJobAgent validationAgent) {
+        this.validationAgent = validationAgent;
         this.stepRepository = stepRepository;
         this.jobRepository = jobRepository;
         this.sousChaines = sousChaines;
@@ -319,6 +322,16 @@ class ChainDesignValidator {
         if (f.retryDelaySeconds() != null && f.retryDelaySeconds() < 0) {
             problemes.add(new Problem(ref, "job.retryDelaySeconds",
                     "Le délai entre tentatives ne peut pas être négatif"));
+        }
+        if (f.type() != null) { // type absent : déjà signalé
+            String agent = validationAgent.problemeAgent(f.type(), f.agentId());
+            if (agent != null) {
+                problemes.add(new Problem(ref, "job.agentId", agent));
+            }
+            String payload = validationAgent.problemePayload(f.type(), f.taskPayload());
+            if (payload != null) {
+                problemes.add(new Problem(ref, "job.taskPayload", payload));
+            }
         }
         return problemes.size() == avant;
     }

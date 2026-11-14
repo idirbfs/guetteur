@@ -443,7 +443,7 @@ class ChainDesignLockTest {
 
         private static com.homelab.app.web.JobController.JobRequest champs(Chain chain, String nom, String payload) {
             return new com.homelab.app.web.JobController.JobRequest(chain.getApplication().getId(), nom, null,
-                    JobType.SHELL, payload, null, null, null, null);
+                    JobType.SHELL, payload, null, null, null, null, null);
         }
 
         private List<ChainStep> etapes(Chain chain) {
