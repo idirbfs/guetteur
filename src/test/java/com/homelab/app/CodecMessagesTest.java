@@ -190,11 +190,36 @@ class CodecMessagesTest {
 
     @Test
     void messageInvalideNeReveleJamaisLesValeurs() {
-        String json = "{\"type\":\"LANCER\",\"lancementId\":\"" + LANCEMENT + "\",\"script\":\"/s.sh\","
-                + "\"timeoutSeconds\":10,\"variables\":{\"MOT_DE_PASSE\":\"s3cr3t\"}}";
-        MessageInvalide e = assertThrows(MessageInvalide.class, () -> CodecMessages.lire(json));
-        assertFalse(String.valueOf(e.getMessage()).contains("s3cr3t"), e.getMessage());
-        assertNull(e.getCause(), "pas de cause Jackson : elle citerait un extrait du message");
+        List<String> messages = List.of(
+                // champ obligatoire absent
+                "{\"type\":\"LANCER\",\"lancementId\":\"" + LANCEMENT + "\",\"script\":\"/s.sh\","
+                        + "\"timeoutSeconds\":10,\"variables\":{\"MOT_DE_PASSE\":\"s3cr3t\"}}",
+                // champ obligatoire mal typé, avec la valeur secrète dedans
+                "{\"type\":\"LANCER\",\"lancementId\":\"x\",\"runId\":\"s3cr3t\",\"script\":\"/s.sh\","
+                        + "\"timeoutSeconds\":10}",
+                // variable non texte
+                "{\"type\":\"LANCER\",\"lancementId\":\"x\",\"runId\":1,\"script\":\"/s.sh\",\"timeoutSeconds\":10,"
+                        + "\"variables\":{\"s3cr3t\":1}}",
+                // erreur de syntaxe : Jackson recopierait « s3cr3tvalue » dans son message
+                "{\"type\":\"RECU\",\"lancementId\":s3cr3tvalue}",
+                "{\"type\":\"LANCER\",\"variables\":{\"A\":\"s3cr3t\" \"B\":\"x\"}}",
+                "{\"type\":\"RECU\",\"lancementId\":\"x\"} s3cr3tvalue",
+                "s3cr3tvalue",
+                "{\"type\":\"RECU\",\"lancementId\":\"s3cr3t",
+                // type inconnu : seul le type est cité
+                "{\"type\":\"TYPE_INCONNU\",\"variables\":{\"A\":\"s3cr3t\"}}");
+        for (String json : messages) {
+            MessageInvalide e = assertThrows(MessageInvalide.class, () -> CodecMessages.lire(json), json);
+            assertFalse(String.valueOf(e.getMessage()).contains("s3cr3t"), e.getMessage());
+            assertNull(e.getCause(), "pas de cause Jackson : elle citerait un extrait du message");
+        }
+    }
+
+    @Test
+    void erreurDeSyntaxeDonneUnTexteFixe() {
+        MessageInvalide e = assertThrows(MessageInvalide.class,
+                () -> CodecMessages.lire("{\"type\":\"RECU\",\"lancementId\":s3cr3tvalue}"));
+        assertEquals("JSON illisible", e.getMessage());
     }
 
     // ---- Lecture tolérante ----
@@ -222,6 +247,64 @@ class CodecMessagesTest {
         Demarre d = assertInstanceOf(Demarre.class, CodecMessages.lire("{\"type\":\"DEMARRE\",\"lancementId\":\"x\"}"));
         assertNull(d.pid());
         assertNull(d.ts());
+    }
+
+    @Test
+    void champsFacultatifsIllisiblesDeviennentNulsSansRefuserLeMessage() {
+        // Un FINI refusé ne serait jamais acquitté : l'agent le renverrait à chaque connexion.
+        for (String ts : List.of("\"hier\"", "\"2026-11-14T10:00:00\"", "\"2026-11-14T10:00Z\"", "1731578400", "true",
+                "{}", "[]")) {
+            Fini f = assertInstanceOf(Fini.class, CodecMessages.lire(
+                    "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":4,\"ts\":" + ts + "}"), ts);
+            assertEquals(new Fini("x", 4, null, null, null), f, ts);
+        }
+        for (String motif : List.of("\"OOM\"", "\"refuse\"", "\"\"", "12", "true", "{}")) {
+            Fini f = assertInstanceOf(Fini.class, CodecMessages.lire(
+                    "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":4,\"motif\":" + motif + "}"), motif);
+            assertEquals(new Fini("x", 4, null, null, null), f, motif);
+        }
+        for (String sortie : List.of("12", "true", "{\"a\":1}", "[\"a\"]")) {
+            Fini f = assertInstanceOf(Fini.class, CodecMessages.lire(
+                    "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":4,\"finSortie\":" + sortie + "}"), sortie);
+            assertEquals(new Fini("x", 4, null, null, null), f, sortie);
+        }
+        // Les champs lisibles voisins sont conservés.
+        Fini f = assertInstanceOf(Fini.class, CodecMessages.lire(
+                "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":4,\"ts\":\"hier\",\"finSortie\":\"sortie\","
+                        + "\"motif\":\"OOM\"}"));
+        assertEquals(new Fini("x", 4, null, "sortie", null), f);
+        // Même règle pour les autres horodatages indicatifs.
+        assertNull(assertInstanceOf(Demarre.class, CodecMessages.lire(
+                "{\"type\":\"DEMARRE\",\"lancementId\":\"x\",\"ts\":\"hier\"}")).ts());
+        assertNull(assertInstanceOf(Battement.class, CodecMessages.lire(
+                "{\"type\":\"BATTEMENT\",\"ts\":\"hier\",\"runsEnCours\":1}")).ts());
+        assertNull(assertInstanceOf(Bonjour.class, CodecMessages.lire(
+                "{\"type\":\"BONJOUR\",\"nom\":\"n\",\"version\":\"1\",\"protocole\":1,\"ts\":\"hier\"}")).ts());
+    }
+
+    @Test
+    void bonjourResteValideQuandUneEntreeDeResultatsEstIrrecuperable() {
+        // a, e : récupérables (e perd ses champs illisibles) ; les 7 autres sont écartées, les voisines conservées.
+        Bonjour b = assertInstanceOf(Bonjour.class, CodecMessages.lire(
+                "{\"type\":\"BONJOUR\",\"nom\":\"n\",\"version\":\"1\",\"protocole\":1,\"enCours\":[\"z\"],\"resultats\":["
+                        + "{\"type\":\"FINI\",\"lancementId\":\"a\",\"code\":0,\"ts\":\"2026-11-14T10:00:00Z\"},"
+                        + "{\"lancementId\":\"sans-code\"},"
+                        + "{\"code\":1},"
+                        + "{\"lancementId\":\"code-texte\",\"code\":\"1\"},"
+                        + "{\"type\":\"RECU\",\"lancementId\":\"mauvais-type\"},"
+                        + "42,\"x\",null,"
+                        + "{\"lancementId\":\"e\",\"code\":2,\"ts\":\"hier\",\"motif\":\"OOM\",\"finSortie\":12}]}"));
+        assertEquals(List.of("z"), b.enCours());
+        assertEquals(List.of(
+                new Fini("a", 0, Instant.parse("2026-11-14T10:00:00Z"), null, null),
+                new Fini("e", 2, null, null, null)), b.resultats());
+    }
+
+    @Test
+    void bonjourSansAucuneEntreeRecuperableResteValide() {
+        Bonjour b = assertInstanceOf(Bonjour.class, CodecMessages.lire(
+                "{\"type\":\"BONJOUR\",\"nom\":\"n\",\"version\":\"1\",\"protocole\":1,\"resultats\":[{},1]}"));
+        assertTrue(b.resultats().isEmpty());
     }
 
     @Test
@@ -264,17 +347,11 @@ class CodecMessagesTest {
             "{\"type\":\"RECU\"}", "{\"type\":\"RECU\",\"lancementId\":\"\"}", "{\"type\":\"RECU\",\"lancementId\":null}",
             "{\"type\":\"RECU\",\"lancementId\":12}", "{\"type\":\"ACQUITTE\"}", "{\"type\":\"ARRETER\"}",
             "{\"type\":\"DEMARRE\"}", "{\"type\":\"DEMARRE\",\"lancementId\":\"x\",\"pid\":\"12\"}",
-            "{\"type\":\"DEMARRE\",\"lancementId\":\"x\",\"ts\":\"hier\"}",
             // FINI
             "{\"type\":\"FINI\",\"lancementId\":\"x\"}", "{\"type\":\"FINI\",\"code\":0}",
             "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":\"0\"}",
             "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":1.5}",
             "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":99999999999}",
-            "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":0,\"motif\":\"BIZARRE\"}",
-            "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":0,\"motif\":\"refuse\"}",
-            "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":0,\"ts\":\"hier\"}",
-            "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":0,\"ts\":1731578400}",
-            "{\"type\":\"FINI\",\"lancementId\":\"x\",\"code\":0,\"finSortie\":12}",
             // LANCER
             "{\"type\":\"LANCER\",\"runId\":1,\"script\":\"/s.sh\",\"timeoutSeconds\":5}",
             "{\"type\":\"LANCER\",\"lancementId\":\"x\",\"script\":\"/s.sh\",\"timeoutSeconds\":5}",
@@ -296,10 +373,8 @@ class CodecMessagesTest {
             "{\"type\":\"BONJOUR\",\"nom\":\"n\",\"version\":\"1\",\"protocole\":\"1\"}",
             "{\"type\":\"BONJOUR\",\"nom\":\"n\",\"version\":\"1\",\"protocole\":1,\"enCours\":\"x\"}",
             "{\"type\":\"BONJOUR\",\"nom\":\"n\",\"version\":\"1\",\"protocole\":1,\"enCours\":[1]}",
-            "{\"type\":\"BONJOUR\",\"nom\":\"n\",\"version\":\"1\",\"protocole\":1,\"resultats\":[{\"lancementId\":\"x\"}]}",
-            "{\"type\":\"BONJOUR\",\"nom\":\"n\",\"version\":\"1\",\"protocole\":1,"
-                    + "\"resultats\":[{\"type\":\"RECU\",\"lancementId\":\"x\"}]}",
-            "{\"type\":\"BONJOUR\",\"nom\":\"n\",\"version\":\"1\",\"protocole\":1,\"ts\":\"hier\"}",
+            "{\"type\":\"BONJOUR\",\"nom\":\"n\",\"version\":\"1\",\"protocole\":1,\"resultats\":\"x\"}",
+            "{\"type\":\"BONJOUR\",\"nom\":\"n\",\"version\":\"1\",\"protocole\":1,\"resultats\":{}}",
             // BIENVENUE, REFUS, BATTEMENT, SUSPENSION
             "{\"type\":\"BIENVENUE\",\"suspendu\":false,\"battementSecondes\":10}",
             "{\"type\":\"BIENVENUE\",\"runsMax\":10,\"battementSecondes\":10}",

@@ -18,6 +18,8 @@ import com.homelab.app.agent.protocole.MessageAgent.Lancer;
 import com.homelab.app.agent.protocole.MessageAgent.Recu;
 import com.homelab.app.agent.protocole.MessageAgent.Refus;
 import com.homelab.app.agent.protocole.MessageAgent.Suspension;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -36,21 +38,28 @@ import java.util.Objects;
  * <ul>
  *   <li>Champ inconnu : ignoré (compatibilité ascendante).</li>
  *   <li>Type inconnu, JSON illisible, champ obligatoire absent / nul / vide / de mauvais type : {@link MessageInvalide}.
- *       Aucune coercition (« 0 » n'est pas un entier, un horodatage numérique n'est pas un instant).</li>
+ *       Aucune coercition sur les champs obligatoires (« 0 » n'est pas un entier).</li>
  *   <li>Obligatoires : ce sans quoi le serveur ne peut pas agir — les identifiants ({@code lancementId}, {@code runId}),
  *       et par type : BONJOUR {@code nom, version, protocole} ; BIENVENUE {@code runsMax, suspendu, battementSecondes} ;
  *       REFUS {@code raison} ; BATTEMENT {@code runsEnCours} ; LANCER {@code script, timeoutSeconds} ; FINI {@code code} ;
  *       SUSPENSION {@code suspendu}.</li>
- *   <li>Facultatifs (absents ou nuls acceptés) : tous les {@code ts}, BONJOUR {@code java, os, hote}, DEMARRE {@code pid},
- *       FINI {@code finSortie, motif}. Un résultat {@code FINI} n'est jamais refusé pour un détail : un message
- *       invalide n'est pas acquitté et l'agent le renverrait à chaque connexion.</li>
+ *   <li>Facultatifs : tous les {@code ts}, BONJOUR {@code java, os, hote}, DEMARRE {@code pid}, FINI {@code finSortie,
+ *       motif}. Absents ou nuls : acceptés. <b>Tolérants</b> : un {@code ts} illisible, un {@code motif} inconnu (ou non
+ *       texte) et une {@code finSortie} non texte deviennent {@code null} au lieu de faire refuser le message. Raison :
+ *       un message refusé n'est jamais acquitté, l'agent garde le résultat et le renvoie à chaque connexion ; ces
+ *       champs ne doivent donc pas pouvoir bloquer un résultat (ni, via {@code BONJOUR.resultats}, l'enregistrement de
+ *       l'agent). Seuls {@code lancementId} et {@code code} rendent un {@code FINI} irrécupérable.</li>
  *   <li>Collections ({@code enCours, resultats, args, variables}) : absentes ou nulles = vides.</li>
- *   <li>Les {@code FINI} imbriqués de {@code resultats} peuvent omettre {@code "type"} ; s'il est présent il vaut
- *       {@code FINI}.</li>
+ *   <li>{@code BONJOUR.resultats} : lecture <b>par entrée</b>. Une entrée irrécupérable (pas un objet, {@code type}
+ *       différent de {@code FINI}, {@code lancementId} ou {@code code} absent ou invalide) est écartée et signalée par
+ *       un avertissement sans valeur ; les autres sont conservées et le {@code BONJOUR} reste valide. Les {@code FINI}
+ *       imbriqués peuvent omettre {@code "type"}.</li>
  * </ul>
  *
- * <p>Les messages d'erreur ne contiennent jamais de valeur reçue (un {@code LANCER} porte des secrets) et la cause
- * Jackson n'est pas conservée (elle cite un extrait du texte). Sans état, thread-safe.
+ * <p>Les messages d'erreur ne contiennent jamais la valeur d'un champ reçu (un {@code LANCER} porte des secrets) :
+ * seuls le type du message et le nom du champ sont cités, plus un {@code type} inconnu (tronqué à 40 caractères).
+ * La cause Jackson n'est pas conservée et son texte non plus : il recopie un extrait du message reçu. Sans état,
+ * thread-safe.
  */
 public final class CodecMessages {
 
@@ -63,6 +72,7 @@ public final class CodecMessages {
         }
     }
 
+    private static final Logger JOURNAL = LoggerFactory.getLogger(CodecMessages.class);
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private static final JsonNodeFactory NOEUDS = JsonNodeFactory.instance;
@@ -190,8 +200,9 @@ public final class CodecMessages {
         try {
             racine = MAPPER.readTree(json);
         } catch (JsonProcessingException e) {
-            // Pas de cause : le message de Jackson cite un extrait du texte, qui peut porter des secrets.
-            throw new MessageInvalide("JSON illisible : " + e.getOriginalMessage());
+            // Ni cause ni texte de Jackson : il recopie un extrait du message reçu (jeton non reconnu, etc.), qui
+            // peut porter des secrets. Texte fixe.
+            throw new MessageInvalide("JSON illisible");
         }
         if (racine == null || !racine.isObject()) {
             throw new MessageInvalide("Le message doit être un objet JSON");
@@ -228,7 +239,7 @@ public final class CodecMessages {
 
     private static Fini decoderFini(Champs c) {
         return new Fini(c.texte("lancementId"), c.entier("code"), c.instantOuNull("ts"),
-                c.texteOuNull("finSortie"), c.motifOuNull("motif"));
+                c.texteTolerantOuNull("finSortie"), c.motifOuNull("motif"));
     }
 
     private static String afficher(String type) {
@@ -306,30 +317,35 @@ public final class CodecMessages {
             return v.booleanValue();
         }
 
+        /** Horodatage facultatif et indicatif : absent, nul ou illisible (non texte, ISO-8601 UTC invalide) => null. */
         Instant instantOuNull(String champ) {
             JsonNode v = valeur(champ);
-            if (v == null) {
+            if (v == null || !v.isTextual()) {
                 return null;
-            }
-            if (!v.isTextual()) {
-                throw invalide(champ);
             }
             try {
                 return Instant.parse(v.asText());
             } catch (DateTimeParseException e) {
-                throw invalide(champ);
+                return null;
             }
         }
 
+        /** Texte facultatif tolérant : absent, nul ou non texte => null (ne doit pas bloquer un résultat). */
+        String texteTolerantOuNull(String champ) {
+            JsonNode v = valeur(champ);
+            return v == null || !v.isTextual() ? null : v.asText();
+        }
+
+        /** Motif facultatif tolérant : absent, nul, non texte ou inconnu (agent plus récent) => null. */
         Fini.Motif motifOuNull(String champ) {
-            String t = texteOuNull(champ);
+            String t = texteTolerantOuNull(champ);
             if (t == null) {
                 return null;
             }
             try {
                 return Fini.Motif.valueOf(t);
             } catch (IllegalArgumentException e) {
-                throw invalide(champ);
+                return null;
             }
         }
 
@@ -369,7 +385,11 @@ public final class CodecMessages {
             return table;
         }
 
-        /** Résultats imbriqués du BONJOUR : des {@code FINI}, dont {@code "type"} peut être omis. */
+        /**
+         * Résultats imbriqués du BONJOUR : des {@code FINI}, dont {@code "type"} peut être omis. Lecture par entrée :
+         * une entrée irrécupérable est écartée (comptée, signalée sans valeur) et ne rend pas le BONJOUR invalide, sinon
+         * un seul résultat mal formé empêcherait l'agent de s'enregistrer et bloquerait tous ses autres résultats.
+         */
         List<Fini> resultats(String champ) {
             JsonNode v = valeur(champ);
             if (v == null) {
@@ -379,17 +399,35 @@ public final class CodecMessages {
                 throw invalide(champ);
             }
             List<Fini> liste = new ArrayList<>(v.size());
+            int ecartes = 0;
             for (JsonNode e : v) {
-                if (!e.isObject()) {
-                    throw invalide(champ);
+                Fini f = finiImbriqueOuNull(e);
+                if (f == null) {
+                    ecartes++;
+                } else {
+                    liste.add(f);
                 }
-                JsonNode t = e.get("type");
-                if (t != null && !t.isNull() && !(t.isTextual() && "FINI".equals(t.asText()))) {
-                    throw invalide(champ);
-                }
-                liste.add(decoderFini(new Champs("FINI", e)));
+            }
+            if (ecartes > 0) {
+                JOURNAL.warn("{} : {} résultat(s) irrécupérable(s) écarté(s) sur {} (lancementId ou code absent ou invalide)",
+                        type, ecartes, v.size());
             }
             return liste;
+        }
+
+        private static Fini finiImbriqueOuNull(JsonNode e) {
+            if (!e.isObject()) {
+                return null;
+            }
+            JsonNode t = e.get("type");
+            if (t != null && !t.isNull() && !(t.isTextual() && "FINI".equals(t.asText()))) {
+                return null;
+            }
+            try {
+                return decoderFini(new Champs("FINI", e));
+            } catch (MessageInvalide ignore) {
+                return null;
+            }
         }
     }
 }
