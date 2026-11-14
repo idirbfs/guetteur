@@ -1,0 +1,115 @@
+package com.homelab.app.domain;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.persistence.*;
+
+import java.time.Instant;
+
+/**
+ * Agent d'exécution distant (connexion persistante vers le serveur). Ne porte JAMAIS le jeton : seule son empreinte
+ * SHA-256 ({@code jetonEmpreinte}) est stockée. L'entité n'est pas faite pour être sérialisée telle quelle par l'API
+ * (des vues dédiées la remplacent) ; l'empreinte reste exclue du JSON par précaution.
+ */
+@Entity
+@Table(name = "agent")
+public class Agent {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false, unique = true, length = 64)
+    private String nom;
+
+    @Column(length = 255)
+    private String description;
+
+    /** SHA-256 hexadécimal du jeton ; jamais le jeton. */
+    @Column(name = "jeton_empreinte", nullable = false, unique = true, length = 64)
+    private String jetonEmpreinte;
+
+    @Column(nullable = false)
+    private boolean suspendu = false;
+
+    @Column(name = "runs_max", nullable = false)
+    private int runsMax = 10;
+
+    /** Version du logiciel de l'agent (annoncée au BONJOUR) ; sans rapport avec un verrou optimiste. */
+    @Column(length = 32)
+    private String version;
+
+    private Integer protocole;
+
+    @Column(length = 255)
+    private String hote;
+
+    @Column(length = 128)
+    private String os;
+
+    @Column(length = 64)
+    private String java;
+
+    /** Identifiant de la réplique qui détient la session ; nul = hors ligne. */
+    @Column(name = "replique_connectee", length = 128)
+    private String repliqueConnectee;
+
+    @Column(name = "session_id", length = 64)
+    private String sessionId;
+
+    @Column(name = "connecte_depuis")
+    private Instant connecteDepuis;
+
+    @Column(name = "dernier_contact")
+    private Instant dernierContact;
+
+    @Column(name = "cree_le", nullable = false)
+    private Instant creeLe;
+
+    public Agent() {
+    }
+
+    @PrePersist
+    void avantCreation() {
+        if (creeLe == null) {
+            creeLe = Instant.now();
+        }
+    }
+
+    public Long getId() { return id; }
+    public String getNom() { return nom; }
+    public void setNom(String nom) { this.nom = nom; }
+    public String getDescription() { return description; }
+    public void setDescription(String description) { this.description = description; }
+    @JsonIgnore
+    public String getJetonEmpreinte() { return jetonEmpreinte; }
+    public void setJetonEmpreinte(String jetonEmpreinte) { this.jetonEmpreinte = jetonEmpreinte; }
+    public boolean isSuspendu() { return suspendu; }
+    public void setSuspendu(boolean suspendu) { this.suspendu = suspendu; }
+    public int getRunsMax() { return runsMax; }
+    public void setRunsMax(int runsMax) { this.runsMax = runsMax; }
+    public String getVersion() { return version; }
+    public void setVersion(String version) { this.version = version; }
+    public Integer getProtocole() { return protocole; }
+    public void setProtocole(Integer protocole) { this.protocole = protocole; }
+    public String getHote() { return hote; }
+    public void setHote(String hote) { this.hote = hote; }
+    public String getOs() { return os; }
+    public void setOs(String os) { this.os = os; }
+    public String getJava() { return java; }
+    public void setJava(String java) { this.java = java; }
+    public String getRepliqueConnectee() { return repliqueConnectee; }
+    public void setRepliqueConnectee(String repliqueConnectee) { this.repliqueConnectee = repliqueConnectee; }
+    public String getSessionId() { return sessionId; }
+    public void setSessionId(String sessionId) { this.sessionId = sessionId; }
+    public Instant getConnecteDepuis() { return connecteDepuis; }
+    public void setConnecteDepuis(Instant connecteDepuis) { this.connecteDepuis = connecteDepuis; }
+    public Instant getDernierContact() { return dernierContact; }
+    public void setDernierContact(Instant dernierContact) { this.dernierContact = dernierContact; }
+    public Instant getCreeLe() { return creeLe; }
+    public void setCreeLe(Instant creeLe) { this.creeLe = creeLe; }
+
+    @Override
+    public String toString() {
+        return "Agent{id=" + id + ", nom=" + nom + "}";
+    }
+}

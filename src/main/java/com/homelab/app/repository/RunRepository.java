@@ -10,10 +10,34 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByProductionId(Long productionId);
+
+    /** Run remis à un agent sous cet identifiant de lancement (unique) : RECU, DEMARRE, FINI et reprise de session le retrouvent par là. */
+    Optional<Run> findByLancementId(String lancementId);
+
+    /**
+     * Runs à remettre à un agent : PENDING, job de type AGENT rattaché à cet agent, retry échu ou sans délai, production
+     * RUNNING, dans l'ordre des identifiants. Job et production sont chargés (la remise les lit hors transaction).
+     */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production"})
+    @Query("select r from Run r where r.status = com.homelab.app.domain.RunStatus.PENDING"
+            + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent.id = :agentId"
+            + " and (r.nextAttemptAt is null or r.nextAttemptAt <= :now)"
+            + " and r.production.status = com.homelab.app.domain.ProductionStatus.RUNNING order by r.id")
+    List<Run> pendingsPourAgent(@Param("agentId") Long agentId, @Param("now") Instant now);
+
+    /** Nombre de runs RUNNING figés sur cet agent (limite {@code runs_max}). */
+    @Query("select count(r) from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING and r.agent.id = :agentId")
+    long compterRunningDeLAgent(@Param("agentId") Long agentId);
+
+    /** Runs RUNNING remis à l'agent avant {@code avant} et sans RECU : leur LANCER est à renvoyer (même lancementId). */
+    @Query("select r from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING and r.agent.id = :agentId"
+            + " and r.recuLe is null and r.remisLe < :avant order by r.id")
+    List<Run> remisSansRecu(@Param("agentId") Long agentId, @Param("avant") Instant avant);
 
     /**
      * Statut d'un run lu en base par une requête scalaire : jamais servi par le cache de persistance d'un appelant (une action

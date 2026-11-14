@@ -1,5 +1,6 @@
 package com.homelab.app.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 
 @Entity
@@ -39,6 +40,11 @@ public class Job {
 
     @Column(nullable = false)
     private Boolean enabled = Boolean.TRUE;
+
+    /** Agent d'exécution distant d'un job de type {@code AGENT} (nul pour les autres types). */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "agent_id")
+    private Agent agent;
 
     public Job() {
     }
@@ -117,5 +123,20 @@ public class Job {
 
     public void setEnabled(Boolean enabled) {
         this.enabled = enabled;
+    }
+
+    /** Jamais sérialisé : l'entité Agent porte l'empreinte du jeton ; l'API n'expose que {@link #getAgentId()}. */
+    @JsonIgnore
+    public Agent getAgent() {
+        return agent;
+    }
+
+    public void setAgent(Agent agent) {
+        this.agent = agent;
+    }
+
+    /** Identifiant de l'agent (sans charger la relation paresseuse). */
+    public Long getAgentId() {
+        return agent == null ? null : agent.getId();
     }
 }

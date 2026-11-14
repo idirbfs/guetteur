@@ -1,5 +1,6 @@
 package com.homelab.app.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 
 import java.time.Instant;
@@ -70,6 +71,26 @@ public class Run {
      */
     @Column(name = "forced", nullable = false, insertable = false, updatable = false)
     private boolean forced;
+
+    /** Identifiant de remise à un agent distant (UUID) : un seul run par identifiant ; nul hors type {@code AGENT}. */
+    @Column(name = "lancement_id", length = 36)
+    private String lancementId;
+
+    /**
+     * Agent figé sur le run à sa remise (PENDING -> RUNNING) : un changement d'agent du job ne déplace pas un run en cours.
+     * Un run PENDING suit l'agent actuel de son job.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "agent_id")
+    private Agent agent;
+
+    /** Envoi du LANCER à l'agent. */
+    @Column(name = "remis_le")
+    private Instant remisLe;
+
+    /** Accusé RECU de l'agent. */
+    @Column(name = "recu_le")
+    private Instant recuLe;
 
     public Run() {
     }
@@ -180,5 +201,44 @@ public class Run {
 
     public boolean isForced() {
         return forced;
+    }
+
+    public String getLancementId() {
+        return lancementId;
+    }
+
+    public void setLancementId(String lancementId) {
+        this.lancementId = lancementId;
+    }
+
+    /** Jamais sérialisé : l'entité Agent porte l'empreinte du jeton ; l'API n'expose que {@link #getAgentId()}. */
+    @JsonIgnore
+    public Agent getAgent() {
+        return agent;
+    }
+
+    public void setAgent(Agent agent) {
+        this.agent = agent;
+    }
+
+    /** Identifiant de l'agent (sans charger la relation paresseuse). */
+    public Long getAgentId() {
+        return agent == null ? null : agent.getId();
+    }
+
+    public Instant getRemisLe() {
+        return remisLe;
+    }
+
+    public void setRemisLe(Instant remisLe) {
+        this.remisLe = remisLe;
+    }
+
+    public Instant getRecuLe() {
+        return recuLe;
+    }
+
+    public void setRecuLe(Instant recuLe) {
+        this.recuLe = recuLe;
     }
 }
