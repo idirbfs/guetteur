@@ -211,7 +211,9 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
             return;
         }
 
-        String jobName = "sched-run-" + run.getId();
+        // un nom unique par lancement : une relance de production ou une nouvelle tentative réutilise le même run, et un nom
+        // fixe faisait adopter l'ancien Job terminé (succès ou échec immédiat sans exécution)
+        String jobName = "sched-run-" + run.getId() + "-" + java.util.UUID.randomUUID().toString().substring(0, 8);
         try {
 
             Map<String, String> env = new HashMap<>();
@@ -232,6 +234,8 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
                     .endMetadata()
                     .withNewSpec()
                     .withBackoffLimit(0)
+                    .withTtlSecondsAfterFinished(properties.getK8s().getTtlApresFinSecondes() > 0
+                            ? properties.getK8s().getTtlApresFinSecondes() : null)
                     .withActiveDeadlineSeconds(deadlineSeconds(run))
                     .withNewTemplate()
                     .withNewSpec()

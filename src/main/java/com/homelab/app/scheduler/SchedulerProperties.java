@@ -195,6 +195,20 @@ public class SchedulerProperties {
             this.watchDelaiMs = watchDelaiMs;
         }
 
+        /**
+         * Durée (s) pendant laquelle Kubernetes garde un Job terminé (et ses pods, donc leurs logs) avant de le supprimer
+         * ({@code ttlSecondsAfterFinished}) ; 0 : jamais supprimé. Sans cela, chaque exécution laisse un Job et un pod.
+         */
+        private int ttlApresFinSecondes = 21600;
+
+        public int getTtlApresFinSecondes() {
+            return ttlApresFinSecondes;
+        }
+
+        public void setTtlApresFinSecondes(int ttlApresFinSecondes) {
+            this.ttlApresFinSecondes = ttlApresFinSecondes;
+        }
+
         /** Durée (s) au-delà de laquelle un run RUNNING sans Job référencé est déclaré perdu (redémarrage pendant la création). */
         private int creationPerdueApresSecondes = 300;
 
