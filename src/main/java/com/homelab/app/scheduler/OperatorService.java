@@ -5,6 +5,8 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
+import com.homelab.app.domain.Job;
+import com.homelab.app.repository.AgentRepository;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
 import com.homelab.app.repository.ChainRepository;
@@ -50,13 +52,14 @@ public class OperatorService {
     private final Map<JobType, RunExecutor> executors;
     private final ClockService clock;
     private final PublicateurTempsReel temps;
+    private final AgentRepository agentRepository;
 
     public OperatorService(RunRepository runRepository, ProductionRepository productionRepository,
                            ChainStepRepository stepRepository, ChainRepository chainRepository,
                            RunScheduler runScheduler, RunStateService runState, AuditService audit,
                            com.homelab.app.scheduler.SchedulerMetrics metrics,
                            java.util.List<RunExecutor> executorList, ClockService clock,
-                           PublicateurTempsReel temps) {
+                           PublicateurTempsReel temps, AgentRepository agentRepository) {
         this.runRepository = runRepository;
         this.productionRepository = productionRepository;
         this.stepRepository = stepRepository;
@@ -67,6 +70,7 @@ public class OperatorService {
         this.metrics = metrics;
         this.clock = clock;
         this.temps = temps;
+        this.agentRepository = agentRepository;
         this.executors = executorList.stream()
                 .collect(Collectors.toMap(RunExecutor::type, Function.identity()));
     }
@@ -76,6 +80,10 @@ public class OperatorService {
     public Run rerunRun(Long runId, String who) {
         verrouillerLaChaineDuRun(runId);
         Run source = findRun(runId);
+        Long etapeId = source.getChainStep() == null ? null : source.getChainStep().getId();
+        refuserSiRunAgentEnCours(source.getProduction().getId(),
+                r -> etapeId == null ? r.getId().equals(runId)
+                        : r.getChainStep() != null && etapeId.equals(r.getChainStep().getId()));
         Run fresh = new Run();
         fresh.setProduction(source.getProduction());
         fresh.setChainStep(source.getChainStep());
@@ -138,6 +146,7 @@ public class OperatorService {
     @Transactional
     public Production rerunProduction(Long productionId, String who) {
         verrouillerLaChaine(productionId);
+        refuserSiRunAgentEnCours(productionId, r -> true);
         Production production = findProduction(productionId);
         for (Run run : runRepository.findByProductionId(productionId)) {
             run.setStatus(RunStatus.WAITING);
@@ -389,6 +398,39 @@ public class OperatorService {
      */
     private void verrouillerLaChaine(Long productionId) {
         productionRepository.findChainIdById(productionId).ifPresent(chainRepository::lockById);
+    }
+
+    /**
+     * Refuse (409) une relance tant qu'un run {@code AGENT} concerné tourne encore sur un agent : la relancer
+     * donnerait deux exécutions du même script. Lignes verrouillées dans l'ordre chaîne (déjà prise) puis agents
+     * (identifiants croissants) puis runs : une remise concurrente ({@code remettreAgent}, verrou agent) est sérialisée
+     * avec la relance, et l'état des runs est relu en base après les verrous.
+     */
+    private void refuserSiRunAgentEnCours(Long productionId, java.util.function.Predicate<Run> concerne) {
+        List<Run> candidats = runRepository.findByProductionId(productionId).stream()
+                .filter(r -> r.getJob() != null && r.getJob().getType() == JobType.AGENT)
+                .filter(concerne)
+                .toList();
+        java.util.TreeSet<Long> agentIds = new java.util.TreeSet<>();
+        for (Run r : candidats) {
+            Job job = r.getJob();
+            if (r.getAgentId() != null) {
+                agentIds.add(r.getAgentId());
+            }
+            if (job.getAgentId() != null) {
+                agentIds.add(job.getAgentId());
+            }
+        }
+        agentIds.forEach(agentRepository::lockById);
+        for (Run r : candidats) {
+            if (runRepository.statutDe(r.getId()) == RunStatus.RUNNING) {
+                Long agentId = r.getAgentId() != null ? r.getAgentId() : r.getJob().getAgentId();
+                String nom = agentId == null ? "?"
+                        : agentRepository.findById(agentId).map(a -> a.getNom()).orElse("?");
+                throw new ConflictException("Relance impossible : un script tourne encore sur l'agent " + nom
+                        + " (run " + r.getId() + "), arrêtez d'abord le run");
+            }
+        }
     }
 
     private void verrouillerLaChaineDuRun(Long runId) {

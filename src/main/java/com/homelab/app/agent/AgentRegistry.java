@@ -178,6 +178,7 @@ public class AgentRegistry {
         Set<String> connus = new HashSet<>(b.enCours());
         b.resultats().forEach(f -> connus.add(f.lancementId()));
         try {
+            r.viderOrdres(s.agentId(), new HashSet<>(b.enCours()));
             r.renvoyerNonRecus(s.agentId(), connus);
             r.remettre(s.agentId());
         } catch (RuntimeException e) {

@@ -7,6 +7,8 @@ import com.homelab.app.agent.protocole.MessageAgent;
 import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.Run;
+import com.homelab.app.domain.AgentOrdreEnAttente;
+import com.homelab.app.repository.AgentOrdreEnAttenteRepository;
 import com.homelab.app.repository.AgentRepository;
 import com.homelab.app.repository.RunRepository;
 import com.homelab.app.scheduler.ClockService;
@@ -75,6 +77,7 @@ public class RemiseDesRuns {
     private final AgentRegistry registre;
     private final AgentRepository agents;
     private final RunRepository runs;
+    private final AgentOrdreEnAttenteRepository ordres;
     private final RunStateService runState;
     private final VariableService variables;
     private final ClockService horloge;
@@ -85,12 +88,14 @@ public class RemiseDesRuns {
     private final Set<Long> signales = ConcurrentHashMap.newKeySet();
     private volatile ScheduledExecutorService fil;
 
-    public RemiseDesRuns(AgentRegistry registre, AgentRepository agents, RunRepository runs, RunStateService runState,
+    public RemiseDesRuns(AgentRegistry registre, AgentRepository agents, RunRepository runs,
+                         AgentOrdreEnAttenteRepository ordres, RunStateService runState,
                          VariableService variables, ClockService horloge, ObjectMapper json,
                          SchedulerProperties proprietes) {
         this.registre = registre;
         this.agents = agents;
         this.runs = runs;
+        this.ordres = ordres;
         this.runState = runState;
         this.variables = variables;
         this.horloge = horloge;
@@ -251,10 +256,47 @@ public class RemiseDesRuns {
         int envoyes = 0;
         for (Long agentId : registre.agentsConnectesIci()) {
             try {
+                viderOrdres(agentId, null);
                 envoyes += renvoyerNonRecus(agentId, Set.of());
                 envoyes += remettre(agentId);
             } catch (RuntimeException e) {
                 log.warn("Relecture des runs de l'agent {} en échec ({})", agentId, e.getClass().getSimpleName());
+            }
+        }
+        return envoyes;
+    }
+
+    /**
+     * Rejoue les ordres mis en file pour l'agent (aujourd'hui {@code ARRETER}), dans l'ordre. Chaque ordre est d'abord
+     * réservé par sa suppression (un seul fil, une seule réplique l'envoie), puis envoyé ; un envoi impossible remet
+     * l'ordre en file. Appelé au {@code BONJOUR} (après l'application des résultats) avec les lancements que l'agent
+     * déclare en cours : un ordre pour un lancement qu'il ne connaît plus (déjà terminé) est supprimé sans envoi. À la
+     * relecture ({@code enCours} nul), tout est envoyé : un ordre mis en file par une autre réplique pendant que
+     * l'agent est connecté ici est ainsi délivré.
+     *
+     * @return nombre d'ordres envoyés
+     */
+    public int viderOrdres(Long agentId, Set<String> enCours) {
+        if (!registre.estConnecteIci(agentId)) {
+            return 0;
+        }
+        int envoyes = 0;
+        for (AgentOrdreEnAttente ordre : ordres.findByAgentIdOrderById(agentId)) {
+            if (ordres.supprimer(ordre.getId()) != 1) {
+                continue; // pris par un autre fil ou une autre réplique
+            }
+            if (enCours != null && !enCours.contains(ordre.getLancementId())) {
+                log.info("Ordre {} de l'agent {} pour le lancement {} supprimé : lancement déjà terminé", ordre.getType(),
+                        agentId, ordre.getLancementId());
+                continue;
+            }
+            if ("ARRETER".equals(ordre.getType())
+                    && registre.envoyer(agentId, new MessageAgent.Arreter(ordre.getLancementId()))) {
+                envoyes++;
+                log.info("ARRETER du lancement {} envoyé à l'agent {} (ordre en file)", ordre.getLancementId(), agentId);
+            } else if ("ARRETER".equals(ordre.getType())) {
+                ordres.save(new AgentOrdreEnAttente(agentId, ordre.getType(), ordre.getLancementId()));
+                break; // session perdue : la reconnexion reprendra
             }
         }
         return envoyes;
