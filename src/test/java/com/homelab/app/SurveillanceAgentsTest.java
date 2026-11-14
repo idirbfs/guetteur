@@ -29,7 +29,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.TestPropertySource;
+import com.homelab.app.tempsreel.AbonneEvenements;
+import com.homelab.app.tempsreel.EvenementTempsReel;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -52,6 +56,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SurveillanceAgentsTest {
 
     private static final AtomicInteger SEQ = new AtomicInteger();
+
+    /** Événements temps réel diffusés par cette réplique. */
+    static final List<EvenementTempsReel> VUS = new CopyOnWriteArrayList<>();
+
+    @TestConfiguration
+    static class Capture {
+        @Bean
+        AbonneEvenements captureSurveillance() {
+            return VUS::add;
+        }
+    }
 
     @Autowired AgentService agentService;
     @Autowired AgentRepository agents;
@@ -86,6 +101,60 @@ class SurveillanceAgentsTest {
     void arreter() {
         properties.getNotifications().setWebhookUrl(webhookAvant);
         server.stop(0);
+    }
+
+    private long evenementsAgent(Long id) {
+        return VUS.stream().filter(e -> e.type() == EvenementTempsReel.Type.AGENT_UPDATED && id.equals(e.agentId()))
+                .count();
+    }
+
+    /** Événements déjà reçus pour l'agent (sa création en publie un, diffusé de façon asynchrone). */
+    private long base(Long id) throws Exception {
+        Thread.sleep(400);
+        return evenementsAgent(id);
+    }
+
+    private void attendreEvenements(Long id, long attendu) throws Exception {
+        long limite = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (evenementsAgent(id) < attendu && System.nanoTime() < limite) {
+            Thread.sleep(20);
+        }
+        assertThat(evenementsAgent(id)).isEqualTo(attendu);
+    }
+
+    @Test
+    void uneCoupureSilencieusePublieAgentUpdatedUneSeuleFois() throws Exception {
+        Long id = agentHorsLigne("silence", 0);
+        jdbc.update("update agent set replique_connectee = 'r1', dernier_contact = ? where id = ?",
+                Timestamp.from(Instant.now()), id);
+        long base = base(id);
+        surveiller2();
+        // en ligne : rien à annoncer
+        Thread.sleep(300);
+        assertThat(evenementsAgent(id)).isEqualTo(base);
+
+        // plus de contact depuis 60 s, sans fermeture de session, sans run : seule la coupure est annoncée
+        jdbc.update("update agent set dernier_contact = ? where id = ?",
+                Timestamp.from(Instant.now().minusSeconds(60)), id);
+        surveiller2();
+        attendreEvenements(id, base + 1);
+        surveiller2();
+        Thread.sleep(300);
+        assertThat(evenementsAgent(id)).isEqualTo(base + 1);
+    }
+
+    @Test
+    void lAlertePublieAgentUpdated() throws Exception {
+        // jamais vu en ligne par cette surveillance : seule la branche de l'alerte publie
+        Long id = agentHorsLigne("alerte-evt", 600);
+        runSur(id, RunStatus.RUNNING);
+        long base = base(id);
+        surveiller2();
+        attendreEvenements(id, base + 1);
+    }
+
+    private void surveiller2() {
+        surveillance.surveiller();
     }
 
     @Test
