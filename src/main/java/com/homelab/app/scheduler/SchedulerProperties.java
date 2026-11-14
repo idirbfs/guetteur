@@ -367,8 +367,10 @@ public class SchedulerProperties {
         private int alerteHorsLigneSecondes = 120;
         /** Période (s) du ping WebSocket envoyé par le serveur à chaque session d'agent (garde la connexion ouverte). */
         private int pingSecondes = 20;
-        /** Une session d'agent sans aucun message reçu depuis ce délai (s) est fermée (connexion à moitié morte). */
+        /** Une session d'agent sans battement valide depuis ce délai (s) est fermée (connexion à moitié morte). */
         private int silenceMaxSecondes = 45;
+        /** Une session d'agent sans BONJOUR accepté ce délai (s) après son ouverture est fermée. */
+        private int attenteBonjourSecondes = 10;
 
         public boolean isEnabled() {
             return enabled;
@@ -448,6 +450,14 @@ public class SchedulerProperties {
 
         public void setSilenceMaxSecondes(int silenceMaxSecondes) {
             this.silenceMaxSecondes = silenceMaxSecondes;
+        }
+
+        public int getAttenteBonjourSecondes() {
+            return attenteBonjourSecondes;
+        }
+
+        public void setAttenteBonjourSecondes(int attenteBonjourSecondes) {
+            this.attenteBonjourSecondes = attenteBonjourSecondes;
         }
     }
 

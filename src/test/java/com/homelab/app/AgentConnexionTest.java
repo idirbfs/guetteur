@@ -350,11 +350,42 @@ class AgentConnexionTest {
         Declare d = declarer(null);
         try (FauxAgent agent = FauxAgent.connecter(port, d.jeton())) {
             agent.direBonjour(d.nom(), "1.0.0");
-            registre.fermerLesSessionsMuettes(Duration.ofHours(1));
+            registre.fermerLesSessionsMuettes(Duration.ofHours(1), Duration.ZERO);
             assertThat(agent.estOuvert()).as("pas muette depuis une heure").isTrue();
-            registre.fermerLesSessionsMuettes(Duration.ZERO);
+            registre.fermerLesSessionsMuettes(Duration.ZERO, Duration.ofHours(1));
             assertThat(agent.attendreFermeture(DELAI)).as("muette au-delà du délai : fermée").isTrue();
         }
         sonder("session retirée", () -> !registre.estConnecteIci(d.id()));
+    }
+
+    @Test
+    void uneSessionSansBonjourEstFermeeMalgreSesMessages() throws Exception {
+        Declare d = declarer(null);
+        try (FauxAgent agent = FauxAgent.connecter(port, d.jeton())) {
+            // avant le BONJOUR, rien d'autre n'entretient la session : ni battement, ni texte quelconque
+            agent.battre(0);
+            agent.envoyerBrut("n'importe quoi");
+            agent.battre(0);
+            registre.fermerLesSessionsMuettes(Duration.ofHours(1), Duration.ofHours(1));
+            assertThat(agent.estOuvert()).as("délai du BONJOUR non écoulé").isTrue();
+            registre.fermerLesSessionsMuettes(Duration.ofHours(1), Duration.ZERO);
+            assertThat(agent.attendreFermeture(DELAI)).as("pas de BONJOUR dans le délai : fermée").isTrue();
+        }
+        assertThat(registre.estConnecteIci(d.id())).isFalse();
+    }
+
+    @Test
+    void leDelaiDuBonjourNeConcernePasUneSessionAccueillie() throws Exception {
+        Declare d = declarer(null);
+        try (FauxAgent agent = FauxAgent.connecter(port, d.jeton())) {
+            agent.direBonjour(d.nom(), "1.0.0");
+            registre.fermerLesSessionsMuettes(Duration.ofHours(1), Duration.ZERO);
+            jdbc.update("update agent set dernier_contact = ? where id = ?",
+                    Timestamp.from(Instant.parse("2000-01-01T00:00:00Z")), d.id());
+            agent.battre(0); // traité seulement si la session est restée ouverte
+            sonder("battement traité après le balayage",
+                    () -> enBase(d.id()).getDernierContact().isAfter(Instant.parse("2001-01-01T00:00:00Z")));
+            assertThat(agent.estOuvert()).isTrue();
+        }
     }
 }

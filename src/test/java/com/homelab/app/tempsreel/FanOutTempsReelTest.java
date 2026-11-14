@@ -2,6 +2,7 @@ package com.homelab.app.tempsreel;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.homelab.app.Application;
+import com.homelab.app.scheduler.LeaseService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -69,6 +70,15 @@ class FanOutTempsReelTest extends AbstractTempsReelTest {
     void lesDeuxRepliquesSontDeuxInstancesDistinctes() {
         assertThat(repliqueB.getBean(RelaisOutbox.class).instance())
                 .isNotEqualTo(repliqueA.getBean(RelaisOutbox.class).instance());
+    }
+
+    /** L'origine de l'outbox est l'identifiant d'instance du lease, celui écrit dans {@code agent.replique_connectee}. */
+    @Test
+    void lOrigineDeLOutboxEstLIdentifiantDInstanceDeLaReplique() {
+        for (var replique : List.of(repliqueA, repliqueB)) {
+            assertThat(replique.getBean(RelaisOutbox.class).instance())
+                    .isEqualTo(replique.getBean(LeaseService.class).instanceId());
+        }
     }
 
     @Test

@@ -39,8 +39,11 @@ import java.util.concurrent.locks.ReentrantLock;
  *       est fermée. Couvre une régénération du jeton, une suppression ou une connexion plus récente faites sur une
  *       autre réplique, qui ne publient aucun événement ici.</li>
  *   <li><b>Fermeture</b> : {@code replique_connectee = NULL} seulement si {@code session_id} est encore le sien.</li>
- *   <li>Ping WebSocket toutes les {@code scheduler.agents.ping-secondes} (20 s) ; une session sans aucun message reçu
- *       depuis {@code scheduler.agents.silence-max-secondes} (45 s) est fermée.</li>
+ *   <li>Ping WebSocket toutes les {@code scheduler.agents.ping-secondes} (20 s). Signe de vie : le BONJOUR accepté, puis
+ *       chaque BATTEMENT valide ; une session accueillie sans signe de vie depuis
+ *       {@code scheduler.agents.silence-max-secondes} (45 s) est fermée, comme une session sans BONJOUR accepté
+ *       {@code scheduler.agents.attente-bonjour-secondes} (10 s) après son ouverture (un client au jeton révoqué ne
+ *       peut pas garder une connexion ouverte en envoyant autre chose qu'un BONJOUR).</li>
  * </ul>
  *
  * <p>Ordre des verrous : {@link SessionAgent#verrou()} (accueil, message poussé) puis {@link #inscriptions} (inscription
@@ -147,6 +150,7 @@ public class AgentRegistry {
                     return;
                 }
                 s.marquerAccueillie();
+                s.signeDeVie();
                 ancienne = parAgent.put(s.agentId(), s);
             } finally {
                 inscriptions.unlock();
@@ -185,6 +189,7 @@ public class AgentRegistry {
             return;
         }
         if (agents.battement(s.agentId(), s.empreinte(), s.id(), horloge.now()) == 1) {
+            s.signeDeVie(); // seul un battement valide (R5 vérifié) entretient la session
             return;
         }
         String raison = agents.findById(s.agentId())
@@ -254,18 +259,30 @@ public class AgentRegistry {
      * Ferme les connexions qui n'ont envoyé aucun message depuis au moins {@code silenceMax}. Une connexion déjà fermée
      * dont la fin n'a jamais été notifiée (transport mort) est retirée directement.
      */
-    public void fermerLesSessionsMuettes(Duration silenceMax) {
+    /**
+     * Ferme les connexions sans signe de vie : une session accueillie dont le dernier signe de vie (BONJOUR accepté,
+     * puis chaque BATTEMENT valide) date d'au moins {@code silenceMax} ; une session qui n'a pas été accueillie (aucun
+     * BONJOUR accepté) {@code attenteBonjour} après son ouverture, quels que soient les messages qu'elle envoie. Une
+     * connexion déjà fermée dont la fin n'a jamais été notifiée (transport mort) est retirée directement.
+     */
+    public void fermerLesSessionsMuettes(Duration silenceMax, Duration attenteBonjour) {
         long silenceNanos = silenceMax.toNanos();
+        long attenteNanos = attenteBonjour.toNanos();
         for (SessionAgent s : connexions.values()) {
-            if (!s.estMuette(silenceNanos)) {
+            boolean accueillie = s.estAccueillie();
+            if (!s.estMuette(accueillie ? silenceNanos : attenteNanos)) {
                 continue;
             }
-            if (s.estOuverte()) {
-                log.info("Session {} de l'agent {} fermée : aucun message depuis {} s", s.id(), s.agentId(),
-                        silenceMax.toSeconds());
-                s.fermer(CloseStatus.SESSION_NOT_RELIABLE.withReason("aucun message reçu"));
-            } else {
+            if (!s.estOuverte()) {
                 terminer(s.id());
+            } else if (accueillie) {
+                log.info("Session {} de l'agent {} fermée : aucun battement depuis {} s", s.id(), s.agentId(),
+                        silenceMax.toSeconds());
+                s.fermer(CloseStatus.SESSION_NOT_RELIABLE.withReason("aucun battement reçu"));
+            } else {
+                log.info("Session {} de l'agent {} fermée : pas de BONJOUR en {} s", s.id(), s.agentId(),
+                        attenteBonjour.toSeconds());
+                s.fermer(CloseStatus.POLICY_VIOLATION.withReason("BONJOUR attendu"));
             }
         }
     }
@@ -279,8 +296,9 @@ public class AgentRegistry {
         });
         long pingMs = TimeUnit.SECONDS.toMillis(proprietes.getPingSecondes());
         Duration silenceMax = Duration.ofSeconds(proprietes.getSilenceMaxSecondes());
+        Duration attenteBonjour = Duration.ofSeconds(proprietes.getAttenteBonjourSecondes());
         planifier(this::pinger, pingMs, pingMs);
-        planifier(() -> fermerLesSessionsMuettes(silenceMax), BALAYAGE_MS, BALAYAGE_MS);
+        planifier(() -> fermerLesSessionsMuettes(silenceMax, attenteBonjour), BALAYAGE_MS, BALAYAGE_MS);
     }
 
     /** Une exception ne doit jamais annuler la répétition d'une tâche. */

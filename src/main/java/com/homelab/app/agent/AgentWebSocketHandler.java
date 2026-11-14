@@ -17,6 +17,9 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
  * {@code BONJOUR} (accueil ou refus), {@code BATTEMENT} (dernier contact) ; tout autre type passe par
  * {@link #autreMessage}, point unique où brancher la suite du protocole (RECU, DEMARRE, FINI).
  *
+ * <p>Avant le BONJOUR accepté, seul un BONJOUR est pris en compte : les autres messages sont ignorés et n'entretiennent
+ * pas la session (fermée sans BONJOUR dans le délai, voir {@link AgentRegistry#fermerLesSessionsMuettes}).
+ *
  * <p>Un message illisible est ignoré (journalisé SANS son contenu, qui peut porter des secrets) et la session reste
  * ouverte : un {@code FINI} mal formé ne doit pas couper la connexion. Aucun journal ne contient de jeton, d'empreinte,
  * d'URL ni de contenu de message.
@@ -67,13 +70,17 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
         if (s == null) {
             return;
         }
-        s.signeDeVie();
         MessageAgent message;
         try {
             message = CodecMessages.lire(texte.getPayload());
         } catch (CodecMessages.MessageInvalide e) {
             // le texte de MessageInvalide ne cite jamais de valeur reçue (seulement le type et le nom du champ)
             log.warn("Message illisible de l'agent {} ignoré : {}", s.agentId(), e.getMessage());
+            return;
+        }
+        if (!s.estAccueillie() && !(message instanceof MessageAgent.Bonjour)) {
+            log.debug("Message {} de l'agent {} avant son BONJOUR : ignoré", message.getClass().getSimpleName(),
+                    s.agentId());
             return;
         }
         switch (message) {
@@ -97,12 +104,10 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
 
     /**
      * Messages autres que BONJOUR et BATTEMENT (RECU, DEMARRE, FINI, ou un type qu'un agent n'a pas à envoyer) :
-     * point d'extension de la suite du protocole. Pour l'instant ignorés ; un message reçu avant le BONJOUR le sera
-     * toujours.
+     * point d'extension de la suite du protocole, appelé seulement pour une session accueillie. Pour l'instant ignorés.
      */
     void autreMessage(SessionAgent s, MessageAgent message) {
-        log.debug("Message {} de l'agent {} ignoré{}", message.getClass().getSimpleName(), s.agentId(),
-                s.estAccueillie() ? "" : " (avant le BONJOUR)");
+        log.debug("Message {} de l'agent {} ignoré", message.getClass().getSimpleName(), s.agentId());
     }
 
     @Override

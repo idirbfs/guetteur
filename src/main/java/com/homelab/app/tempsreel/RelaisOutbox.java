@@ -1,6 +1,7 @@
 package com.homelab.app.tempsreel;
 
 import com.homelab.app.scheduler.ClockService;
+import com.homelab.app.scheduler.LeaseService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -9,13 +10,11 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.net.InetAddress;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
-import java.util.UUID;
 
 /**
  * Fan-out entre répliques par une table « outbox » ({@code realtime_event}, migration V12).
@@ -51,10 +50,15 @@ class RelaisOutbox {
     private Long filigrane;
     private final TreeSet<Long> vus = new TreeSet<>();
 
+    /**
+     * L'origine écrite dans l'outbox est l'identifiant d'instance de {@link LeaseService} : la même valeur que
+     * {@code agent.replique_connectee}, pour qu'une réplique reconnaisse ses propres événements et ses agents.
+     */
     @Autowired
     RelaisOutbox(JdbcTemplate jdbc, PlatformTransactionManager transactions, TempsReelProperties proprietes,
-                 ClockService clock, ConcentrateurSessions concentrateur, TempsReelMetrics metrics) {
-        this(jdbc, transactions, proprietes, clock, concentrateur, metrics, identifiantDInstance());
+                 ClockService clock, ConcentrateurSessions concentrateur, TempsReelMetrics metrics,
+                 LeaseService lease) {
+        this(jdbc, transactions, proprietes, clock, concentrateur, metrics, lease.instanceId());
     }
 
     RelaisOutbox(JdbcTemplate jdbc, PlatformTransactionManager transactions, TempsReelProperties proprietes,
@@ -66,16 +70,6 @@ class RelaisOutbox {
         this.concentrateur = concentrateur;
         this.metrics = metrics;
         this.instance = instance;
-    }
-
-    private static String identifiantDInstance() {
-        String hote;
-        try {
-            hote = InetAddress.getLocalHost().getHostName();
-        } catch (Exception e) {
-            hote = "node";
-        }
-        return hote + "-" + UUID.randomUUID().toString().substring(0, 4);
     }
 
     String instance() {

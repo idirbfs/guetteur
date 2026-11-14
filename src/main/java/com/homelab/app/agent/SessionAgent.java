@@ -103,12 +103,12 @@ public final class SessionAgent {
         }
     }
 
-    /** Un message vient d'être reçu de l'agent. */
+    /** Signe de vie de l'agent (BONJOUR accepté, battement valide). */
     void signeDeVie() {
         dernierMessageNanos = System.nanoTime();
     }
 
-    /** Vrai si aucun message n'a été reçu depuis au moins {@code silenceMaxNanos}. */
+    /** Vrai si aucun signe de vie depuis au moins {@code silenceMaxNanos} (depuis l'ouverture s'il n'y en a eu aucun). */
     boolean estMuette(long silenceMaxNanos) {
         return System.nanoTime() - dernierMessageNanos >= silenceMaxNanos;
     }
