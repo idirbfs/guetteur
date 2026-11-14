@@ -32,6 +32,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -74,6 +76,7 @@ class AgentOperateurTest {
     @Autowired ProductionRepository productions;
     @Autowired RunRepository runs;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager transactions;
 
     private final List<FauxAgent> ouverts = new ArrayList<>();
 
@@ -120,6 +123,45 @@ class AgentOperateurTest {
         FauxAgent retour = connecter(a, List.of(l)); // le script tourne encore côté agent
         assertThat(retour.attendre(MessageAgent.Arreter.class, DELAI).lancementId()).isEqualTo(l);
         sonder("file vidée", () -> ordres.findByAgentIdOrderById(a.id()).isEmpty());
+    }
+
+    @Test
+    void arreterQuiCroiseUneRemiseEnvoieQuandMemeArreter() throws Exception {
+        Declare a = declarer();
+        FauxAgent fa = connecter(a, List.of());
+        Run run = runPending(jobAgent(a.id()), null);
+        Long runId = run.getId();
+
+        // transaction de l'opérateur : le run est lu PENDING (cache de la session), puis la remise commite RUNNING
+        // avant le CAS de l'arrêt
+        TransactionTemplate tx = new TransactionTemplate(transactions);
+        tx.executeWithoutResult(st -> {
+            assertThat(runs.findById(runId).orElseThrow().getStatus()).isEqualTo(RunStatus.PENDING);
+            remise.remettre(a.id());
+            operateur.abortRun(runId, "op");
+        });
+
+        assertThat(runs.statutDe(runId)).isEqualTo(RunStatus.ABORTED);
+        MessageAgent.Lancer lancer = fa.attendre(MessageAgent.Lancer.class, DELAI);
+        assertThat(fa.attendre(MessageAgent.Arreter.class, DELAI).lancementId()).isEqualTo(lancer.lancementId());
+    }
+
+    @Test
+    void arreterPerduEstRenvoyeALaReconnexion() throws Exception {
+        Declare a = declarer();
+        FauxAgent fa = connecter(a, List.of());
+        Run run = runPending(jobAgent(a.id()), null);
+        String l = remettre(a, fa, run);
+        fa.close();
+        sonder("agent déconnecté", () -> !registre.estConnecteIci(a.id()));
+        // run ABORTED côté serveur, ARRETER perdu : ni envoi ni ordre en file
+        assertThat(jdbc.update("update run set status = 'ABORTED' where id = ? and status = 'RUNNING'", run.getId()))
+                .isEqualTo(1);
+        assertThat(ordres.findByAgentIdOrderById(a.id())).isEmpty();
+
+        FauxAgent retour = connecter(a, List.of(l)); // le script tourne encore côté agent
+
+        assertThat(retour.attendre(MessageAgent.Arreter.class, DELAI).lancementId()).isEqualTo(l);
     }
 
     @Test

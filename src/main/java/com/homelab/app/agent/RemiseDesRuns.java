@@ -7,6 +7,7 @@ import com.homelab.app.agent.protocole.MessageAgent;
 import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.Run;
+import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.AgentOrdreEnAttente;
 import com.homelab.app.repository.AgentOrdreEnAttenteRepository;
 import com.homelab.app.repository.AgentRepository;
@@ -204,6 +205,11 @@ public class RemiseDesRuns {
                 log.error("Run {} : {} ; run en échec sans remise", run.getId(), e.getMessage());
                 runState.echecAvantRemise(run.getId(), e.getMessage());
                 continue;
+            } catch (RuntimeException e) {
+                // un run en erreur (variables illisibles…) ne bloque pas les suivants ; ni message ni valeur (secrets)
+                log.error("Run {} : préparation du LANCER impossible ({}) ; run laissé PENDING, suivant", run.getId(),
+                        e.getClass().getSimpleName());
+                continue;
             }
             // CAS PENDING -> RUNNING commité : seul passage avant l'envoi
             if (!runState.remettreAgent(run.getId(), agentId, lancementId)) {
@@ -254,6 +260,10 @@ public class RemiseDesRuns {
             } catch (PayloadInvalide e) {
                 log.error("Run {} : {} ; LANCER {} non renvoyé", run.getId(), e.getMessage(), lancementId);
                 continue;
+            } catch (RuntimeException e) {
+                log.error("Run {} : préparation du renvoi du LANCER {} impossible ({}) ; suivant", run.getId(),
+                        lancementId, e.getClass().getSimpleName());
+                continue;
             }
             if (!runState.marquerRenvoi(run.getId(), lancementId, avant)) {
                 continue; // reçu, terminé, ou déjà renvoyé par un autre fil / une autre réplique
@@ -287,7 +297,7 @@ public class RemiseDesRuns {
         int envoyes = 0;
         for (Long agentId : registre.agentsConnectesIci()) {
             try {
-                viderOrdres(agentId, null);
+                viderOrdresSansBloquer(agentId, null);
                 envoyes += renvoyerNonRecus(agentId, Set.of());
                 envoyes += remettre(agentId);
             } catch (RuntimeException e) {
@@ -295,6 +305,16 @@ public class RemiseDesRuns {
             }
         }
         return envoyes;
+    }
+
+    /** {@link #viderOrdres} dont l'échec n'empêche ni le renvoi ni la remise qui suivent. */
+    public void viderOrdresSansBloquer(Long agentId, Set<String> enCours) {
+        try {
+            viderOrdres(agentId, enCours);
+        } catch (RuntimeException e) {
+            log.warn("Ordres en file de l'agent {} non rejoués ({}) : la relecture reprendra", agentId,
+                    e.getClass().getSimpleName());
+        }
     }
 
     /**
@@ -328,6 +348,29 @@ public class RemiseDesRuns {
             } else if ("ARRETER".equals(ordre.getType())) {
                 ordres.save(new AgentOrdreEnAttente(agentId, ordre.getType(), ordre.getLancementId()));
                 break; // session perdue : la reconnexion reprendra
+            }
+        }
+        if (enCours != null) {
+            envoyes += rejouerArretsPerdus(agentId, enCours);
+        }
+        return envoyes;
+    }
+
+    /**
+     * Renvoie {@code ARRETER} pour chaque lancement que l'agent déclare en cours alors que son run est {@code ABORTED}
+     * côté serveur et figé sur cet agent : l'{@code ARRETER} d'origine a pu être perdu (envoi accepté sur une
+     * connexion à moitié morte, ordre en file déjà supprimé). Idempotent côté agent.
+     */
+    private int rejouerArretsPerdus(Long agentId, Set<String> enCours) {
+        int envoyes = 0;
+        for (String lancementId : enCours) {
+            Optional<Run> run = runs.findByLancementId(lancementId);
+            if (run.isPresent() && run.get().getStatus() == RunStatus.ABORTED
+                    && agentId.equals(run.get().getAgentId())
+                    && registre.envoyer(agentId, new MessageAgent.Arreter(lancementId))) {
+                envoyes++;
+                log.info("ARRETER du lancement {} renvoyé à l'agent {} (run {} ABORTED, lancement encore en cours)",
+                        lancementId, agentId, run.get().getId());
             }
         }
         return envoyes;

@@ -317,4 +317,9 @@ le ping serveur (20 s) et les battements agent (10 s) la maintiennent active.
   (2) « arrêter » le run (`POST /api/runs/{id}/abort`) : le run passe `ABORTED` tout de suite et l'ordre `ARRETER` est
   transmis à l'agent dès qu'il se reconnecte ; (3) suspendre l'agent (`POST /api/agents/{id}/suspendre`) pour ne plus lui
   remettre de nouveaux runs pendant une intervention.
+- Relancer après un « arrêter » : le run étant `ABORTED` tout de suite, la relance est autorisée aussitôt, alors que
+  l'ancien script peut encore être en train d'être tué (SIGTERM puis SIGKILL après 10 s, ou agent hors ligne qui n'a pas
+  encore reçu l'ordre). Attendre la fin du script côté agent avant de relancer, sous peine de deux exécutions en parallèle.
+- Avec `scheduler.agents.enabled=false`, les runs `AGENT` restent `PENDING` indéfiniment : ils ne sont ni remis ni mis en
+  échec. Réactiver les agents (ou arrêter les runs) pour les débloquer.
 

@@ -188,7 +188,7 @@ public class AgentRegistry implements ClientsLocaux {
         Set<String> connus = new HashSet<>(b.enCours());
         b.resultats().forEach(f -> connus.add(f.lancementId()));
         try {
-            r.viderOrdres(s.agentId(), new HashSet<>(b.enCours()));
+            r.viderOrdresSansBloquer(s.agentId(), new HashSet<>(b.enCours()));
             r.renvoyerNonRecus(s.agentId(), connus);
             r.remettre(s.agentId());
         } catch (RuntimeException e) {
@@ -345,10 +345,6 @@ public class AgentRegistry implements ClientsLocaux {
         }
     }
 
-    /**
-     * Ferme les connexions qui n'ont envoyé aucun message depuis au moins {@code silenceMax}. Une connexion déjà fermée
-     * dont la fin n'a jamais été notifiée (transport mort) est retirée directement.
-     */
     /**
      * Ferme les connexions sans signe de vie : une session accueillie dont le dernier signe de vie (BONJOUR accepté,
      * puis chaque BATTEMENT valide) date d'au moins {@code silenceMax} ; une session qui n'a pas été accueillie (aucun

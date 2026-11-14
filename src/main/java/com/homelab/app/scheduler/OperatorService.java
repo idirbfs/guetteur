@@ -132,7 +132,7 @@ public class OperatorService {
         Run run = findRun(runId);
         RunExecutor executor = executors.get(run.getJob().getType());
         boolean killed = executor != null && executor.abort(run);
-        if (!abandonner(run, killed)) {
+        if (!abandonner(run, killed, executor)) {
             throw new ConflictException("Arrêt impossible : le run " + runId + " s'est terminé entre-temps");
         }
         metrics.runAborted();
@@ -309,7 +309,7 @@ public class OperatorService {
                     || run.getStatus() == RunStatus.WAITING || run.getStatus() == RunStatus.HELD) {
                 RunExecutor executor = executors.get(run.getJob().getType());
                 boolean killed = executor != null && executor.abort(run);
-                if (abandonner(run, killed)) {
+                if (abandonner(run, killed, executor)) {
                     metrics.runAborted();
                 } // sinon : terminé entre-temps, rien à arrêter (son résultat est conservé)
             }
@@ -342,20 +342,30 @@ public class OperatorService {
      * Clôt le run en ABORTED par CAS sur son statut (relu et retenté si le moteur l'a fait avancer entre-temps,
      * par exemple WAITING -> PENDING) ; le détail est complété par une requête ciblée.
      *
+     * <p>Si le CAS n'aboutit qu'au réessai, depuis un statut différent de celui vu par l'arrêt (remise à un agent
+     * commitée entre la lecture et le CAS : PENDING lu, RUNNING réel), l'arrêt déjà tenté sur le run périmé n'a rien
+     * transmis : il est refait sur le run frais, pour que l'{@code ARRETER} parte (après commit) et que le script
+     * ne reste pas en cours d'exécution.
+     *
      * @return faux si le run est devenu terminal entre-temps : il n'y a plus rien à arrêter et son résultat
      *         n'est pas écrasé
      */
-    private boolean abandonner(Run lu, boolean processTue) {
+    private boolean abandonner(Run lu, boolean processTue, RunExecutor executor) {
         Long runId = lu.getId();
         RunStatus statut = lu.getStatus();
         String details = (lu.getDetails() == null ? "" : lu.getDetails() + " | ")
                 + "ABORTED par opérateur" + (processTue ? " (process tué)" : "");
+        Run frais = null;
         for (int essai = 0; essai < 3; essai++) {
             if (runRepository.cas(runId, statut, RunStatus.ABORTED, null, Instant.now()) == 1) {
                 runRepository.updateDetails(runId, details);
+                if (frais != null && executor != null && statut == RunStatus.RUNNING) {
+                    executor.abort(frais); // arrêt refait sur le statut frais (ARRETER après commit)
+                }
                 return true;
             }
-            RunStatus courant = findRun(runId).getStatus();
+            frais = findRun(runId);
+            RunStatus courant = frais.getStatus();
             if (courant == RunStatus.DONE_OK || courant == RunStatus.DONE_KO || courant == RunStatus.ABORTED
                     || courant == RunStatus.SKIPPED) {
                 return false;
