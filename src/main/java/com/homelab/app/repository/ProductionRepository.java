@@ -25,6 +25,10 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
 
     boolean existsByStatusIn(List<ProductionStatus> statuses);
 
+    /** Nombre de productions par statut (métriques). */
+    @Query("select p.status, count(p) from Production p where p.status in :statuts group by p.status")
+    List<Object[]> compterParStatut(@org.springframework.data.repository.query.Param("statuts") List<ProductionStatus> statuts);
+
     /** Productions de statut donné avec leur chaîne (une seule requête, sans lecture des chaînes une à une). */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"chain"})
     @Query("select p from Production p where p.status in :statuts")
