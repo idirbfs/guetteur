@@ -170,7 +170,7 @@ SHA-256 du jeton ; jeton inconnu ou agent supprimé ⇒ refus 401.
 |---|---|---|---|
 | A→S | `BONJOUR` | nom, version, protocole, java, os, hôte, `enCours` (lancements vivants), `resultats` (non acquittés) | Le serveur vérifie le protocole (incompatible ⇒ `REFUS` + fermeture), enregistre la session, applique les résultats, répond `BIENVENUE` |
 | S→A | `BIENVENUE` | `runsMax`, `suspendu`, `battementSecondes` (10) | |
-| A→S | `BATTEMENT` | ts, nombre de runs en cours | Met à jour `dernier_contact` (écriture en base au plus toutes les 30 s) |
+| A→S | `BATTEMENT` | ts, nombre de runs en cours | Met à jour `dernier_contact` (écriture en base à chaque battement, toutes les 10 s : un seuil hors ligne de 30 s l’exige) |
 | S→A | `LANCER` | `lancementId` (UUID), runId, script, args, variables (secrets compris, jamais journalisés), `timeoutSeconds` (de `job.timeoutSeconds`) | |
 | A→S | `RECU` | lancementId | Accusé de remise |
 | A→S | `DEMARRE` | lancementId, pid, ts | Facultatif côté état (le run est déjà RUNNING), enregistre le PID dans `run.output_ref` |
