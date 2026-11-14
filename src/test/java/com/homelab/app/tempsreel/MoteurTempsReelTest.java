@@ -59,6 +59,9 @@ class MoteurTempsReelTest extends AbstractTempsReelTest {
     @Autowired JobTriggerRepository triggerRepository;
     @Autowired ProductionRepository productionRepository;
     @Autowired RunRepository runRepository;
+    @Autowired com.homelab.app.agent.AgentService agentService;
+    @Autowired com.homelab.app.repository.AgentRepository agentRepository;
+    @Autowired com.homelab.app.scheduler.run.RunStateService runState;
 
     // ---- exécution réelle ----
 
@@ -126,6 +129,45 @@ class MoteurTempsReelTest extends AbstractTempsReelTest {
             JsonNode reprise = client.attendre(est("PRODUCTION_UPDATED", "RUNNING"), 10_000);
             assertThat(reprise).as("PRODUCTION_UPDATED RUNNING après la reprise").isNotNull();
             assertThat(reprise.get("productionId").asLong()).isEqualTo(production.getId());
+        } finally {
+            client.fermer();
+        }
+    }
+
+    // ---- remise à un agent distant ----
+
+    @Test
+    void laRemiseDUnRunAgentEstAnnonceeMaisPasLAccuseNiLeRenvoi() throws Exception {
+        Fx f = new Fx(ProductionStatus.RUNNING);
+        ChainStep etape = f.step("A", "inutilise");
+        Long agentId = agentService.creer("rt-agent-" + NUMERO.incrementAndGet() + "-" + System.nanoTime(), null, null,
+                "test").agent().getId();
+        Job job = jobRepository.findById(etape.getJob().getId()).orElseThrow();
+        job.setType(JobType.AGENT);
+        job.setTaskPayload("{\"script\": \"/opt/x.sh\"}");
+        job.setAgent(agentRepository.findById(agentId).orElseThrow());
+        jobRepository.save(job);
+        Run run = f.run(etape, RunStatus.PENDING);
+        ClientWs client = connecterAbonne(f.chain.getId());
+        try {
+            String lancementId = java.util.UUID.randomUUID().toString();
+            assertThat(runState.remettreAgent(run.getId(), agentId, lancementId)).isTrue();
+            JsonNode trame = client.attendre(estRun(run, "RUNNING"), 10_000);
+            assertThat(trame).as("PENDING -> RUNNING d'un run AGENT annoncé").isNotNull();
+            assertThat(trame.get("productionId").asLong()).isEqualTo(f.production.getId());
+            assertThat(trame.get("chainId").asLong()).isEqualTo(f.chain.getId());
+
+            // accusé et renvoi : UPDATE ciblés sans changement de statut, donc sans événement
+            assertThat(runState.marquerRenvoi(run.getId(), lancementId, Instant.now().plusSeconds(3600))).isTrue();
+            assertThat(runState.marquerRecu(agentId, lancementId)).isTrue();
+            dansUneTransaction(() -> publicateur.publier(EvenementTempsReel.chaine(f.chain.getId(), "SENTINELLE")));
+            List<JsonNode> suivantes = new ArrayList<>();
+            JsonNode t;
+            while ((t = client.suivante(10_000)) != null && !"CHAIN_UPDATED".equals(t.get("type").asText())) {
+                suivantes.add(t);
+            }
+            assertThat(t).as("sentinelle reçue").isNotNull();
+            assertThat(suivantes).noneMatch(x -> "RUN_UPDATED".equals(x.get("type").asText()));
         } finally {
             client.fermer();
         }
