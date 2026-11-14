@@ -27,4 +27,8 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select j from Job j where j.id = :id")
     Optional<Job> lockById(@Param("id") Long id);
+
+    /** Noms des jobs rattachés à un agent (garde de suppression de l'agent). */
+    @Query("select j.name from Job j where j.agent.id = :agentId order by j.name")
+    List<String> nomsDesJobsDeLAgent(@Param("agentId") Long agentId);
 }

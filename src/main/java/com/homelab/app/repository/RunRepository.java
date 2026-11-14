@@ -34,6 +34,44 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("select count(r) from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING and r.agent.id = :agentId")
     long compterRunningDeLAgent(@Param("agentId") Long agentId);
 
+    /** Nombre de runs RUNNING figés par agent : {@code [agentId, nombre]}, une seule requête pour la liste des agents. */
+    @Query("select r.agent.id, count(r) from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING"
+            + " and r.agent is not null group by r.agent.id")
+    List<Object[]> compterRunningParAgent();
+
+    /** Nombre de runs PENDING dont le job vise un agent : {@code [agentId, nombre]}, une seule requête. */
+    @Query("select r.job.agent.id, count(r) from Run r where r.status = com.homelab.app.domain.RunStatus.PENDING"
+            + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent is not null"
+            + " group by r.job.agent.id")
+    List<Object[]> compterPendingParAgent();
+
+    /** Nombre de runs PENDING dont le job vise cet agent. */
+    @Query("select count(r) from Run r where r.status = com.homelab.app.domain.RunStatus.PENDING"
+            + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent.id = :agentId")
+    long compterPendingDeLAgent(@Param("agentId") Long agentId);
+
+    /** Nombre de runs (tous statuts) figés sur cet agent : l'agent ne peut pas être supprimé tant que l'historique le cite. */
+    @Query("select count(r) from Run r where r.agent.id = :agentId")
+    long compterRunsDeLAgent(@Param("agentId") Long agentId);
+
+    /**
+     * Runs actifs d'un agent pour son détail : RUNNING figés sur lui, puis PENDING dont le job le vise (le tri
+     * alphabétique décroissant du statut place RUNNING avant PENDING ; puis par identifiant).
+     */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain"})
+    @Query("select r from Run r where (r.status = com.homelab.app.domain.RunStatus.RUNNING and r.agent.id = :agentId)"
+            + " or (r.status = com.homelab.app.domain.RunStatus.PENDING"
+            + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent.id = :agentId)"
+            + " order by r.status desc, r.id")
+    List<Run> actifsDeLAgent(@Param("agentId") Long agentId);
+
+    /** Derniers runs terminés (DONE_OK, DONE_KO, ABORTED) exécutés par cet agent, du plus récent au plus ancien. */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain"})
+    @Query("select r from Run r where r.agent.id = :agentId and r.status in :statuts"
+            + " order by r.endedAt desc nulls last, r.id desc")
+    List<Run> terminesDeLAgent(@Param("agentId") Long agentId, @Param("statuts") List<RunStatus> statuts,
+                               Pageable page);
+
     /** Runs RUNNING remis à l'agent avant {@code avant} et sans RECU : leur LANCER est à renvoyer (même lancementId). */
     @Query("select r from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING and r.agent.id = :agentId"
             + " and r.recuLe is null and r.remisLe < :avant order by r.id")
