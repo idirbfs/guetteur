@@ -4,9 +4,12 @@ import com.homelab.app.domain.Agent;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -21,6 +24,48 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Agent a where a.id = :id")
     Optional<Agent> lockById(@Param("id") Long id);
+
+    /**
+     * Session acceptée (BONJOUR) : informations annoncées, réplique et identifiant de la session, connexion et dernier
+     * contact. Ciblée sur l'empreinte vue à la poignée de main : 0 ligne = agent supprimé ou jeton régénéré entre-temps.
+     * La dernière connexion gagne ({@code session_id} écrasé).
+     */
+    @Transactional
+    @Modifying
+    @Query("update Agent a set a.version = :version, a.protocole = :protocole, a.hote = :hote, a.os = :os,"
+           + " a.java = :java, a.repliqueConnectee = :replique, a.sessionId = :sessionId,"
+           + " a.connecteDepuis = :maintenant, a.dernierContact = :maintenant"
+           + " where a.id = :id and a.jetonEmpreinte = :empreinte")
+    int ouvrirSession(@Param("id") Long id, @Param("empreinte") String empreinte, @Param("version") String version,
+                      @Param("protocole") int protocole, @Param("hote") String hote, @Param("os") String os,
+                      @Param("java") String java, @Param("replique") String replique,
+                      @Param("sessionId") String sessionId, @Param("maintenant") Instant maintenant);
+
+    /** BONJOUR refusé (protocole incompatible) : seules les informations annoncées sont enregistrées (état INCOMPATIBLE). */
+    @Transactional
+    @Modifying
+    @Query("update Agent a set a.version = :version, a.protocole = :protocole, a.hote = :hote, a.os = :os,"
+           + " a.java = :java where a.id = :id and a.jetonEmpreinte = :empreinte")
+    int enregistrerIncompatible(@Param("id") Long id, @Param("empreinte") String empreinte,
+                                @Param("version") String version, @Param("protocole") int protocole,
+                                @Param("hote") String hote, @Param("os") String os, @Param("java") String java);
+
+    /**
+     * Battement : dernier contact, seulement si l'agent existe, que son jeton n'a pas changé et que la session est
+     * toujours la sienne. 0 ligne = la session doit être fermée (agent supprimé, jeton régénéré, connexion remplacée).
+     */
+    @Transactional
+    @Modifying
+    @Query("update Agent a set a.dernierContact = :maintenant"
+           + " where a.id = :id and a.jetonEmpreinte = :empreinte and a.sessionId = :sessionId")
+    int battement(@Param("id") Long id, @Param("empreinte") String empreinte, @Param("sessionId") String sessionId,
+                  @Param("maintenant") Instant maintenant);
+
+    /** Fin de session : hors ligne, seulement si la session enregistrée est encore celle-ci (pas une plus récente). */
+    @Transactional
+    @Modifying
+    @Query("update Agent a set a.repliqueConnectee = null where a.id = :id and a.sessionId = :sessionId")
+    int fermerSession(@Param("id") Long id, @Param("sessionId") String sessionId);
 
     /** Versions annoncées par les agents déjà connectés (de quoi trouver la plus haute), sans charger les entités. */
     @Query("select a.version from Agent a where a.version is not null")

@@ -1,0 +1,310 @@
+package com.homelab.app.agent;
+
+import com.homelab.app.agent.protocole.MessageAgent;
+import com.homelab.app.domain.Agent;
+import com.homelab.app.repository.AgentRepository;
+import com.homelab.app.scheduler.ClockService;
+import com.homelab.app.scheduler.LeaseService;
+import com.homelab.app.scheduler.SchedulerProperties;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.web.socket.CloseStatus;
+
+import java.time.Duration;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * Sessions des agents connectés à CETTE réplique (spec §5.1, §7, §7.5) et leur reflet en base.
+ *
+ * <ul>
+ *   <li><b>Connexion</b> (BONJOUR accepté) : UPDATE ciblé sur l'empreinte vue à la poignée de main (version, protocole,
+ *       hôte, OS, Java, {@code replique_connectee} = identifiant d'instance de {@link LeaseService}, {@code session_id},
+ *       {@code connecte_depuis}, {@code dernier_contact}). La dernière connexion gagne : une session plus ancienne du
+ *       même agent sur cette réplique est fermée.</li>
+ *   <li><b>Battement</b> : {@code dernier_contact} écrit à chaque battement, par un UPDATE qui vérifie en même temps que
+ *       l'agent existe, que son jeton n'a pas changé et que la session est toujours la sienne (R5) ; sinon la session
+ *       est fermée. Couvre une régénération du jeton, une suppression ou une connexion plus récente faites sur une
+ *       autre réplique, qui ne publient aucun événement ici.</li>
+ *   <li><b>Fermeture</b> : {@code replique_connectee = NULL} seulement si {@code session_id} est encore le sien.</li>
+ *   <li>Ping WebSocket toutes les {@code scheduler.agents.ping-secondes} (20 s) ; une session sans aucun message reçu
+ *       depuis {@code scheduler.agents.silence-max-secondes} (45 s) est fermée.</li>
+ * </ul>
+ *
+ * <p>Ordre des verrous : {@link SessionAgent#verrou()} (accueil, message poussé) puis {@link #inscriptions} (inscription
+ * et retrait, table locale + base, atomiques sur cette réplique). Aucun journal ne contient le jeton ni son empreinte.
+ */
+@Component
+@ConditionalOnProperty(prefix = "scheduler.agents", name = "enabled", havingValue = "true", matchIfMissing = true)
+public class AgentRegistry {
+
+    private static final Logger log = LoggerFactory.getLogger(AgentRegistry.class);
+
+    /** Longueurs des colonnes de {@code agent} : une valeur annoncée plus longue est tronquée. */
+    private static final int VERSION_MAX = 32;
+    private static final int HOTE_MAX = 255;
+    private static final int OS_MAX = 128;
+    private static final int JAVA_MAX = 64;
+    private static final long BALAYAGE_MS = 1000;
+
+    private final AgentRepository agents;
+    private final ClockService horloge;
+    private final SchedulerProperties.Agents proprietes;
+    private final String instance;
+
+    /** Toutes les connexions ouvertes (identifiant de session WebSocket → session), accueillies ou non. */
+    private final Map<String, SessionAgent> connexions = new ConcurrentHashMap<>();
+    /** Session accueillie de chaque agent connecté ici. */
+    private final Map<Long, SessionAgent> parAgent = new ConcurrentHashMap<>();
+    /** Rend atomiques, sur cette réplique, l'inscription (base + table) et le retrait d'une session. */
+    private final ReentrantLock inscriptions = new ReentrantLock();
+    private ScheduledExecutorService planif;
+
+    public AgentRegistry(AgentRepository agents, ClockService horloge, SchedulerProperties proprietes,
+                         LeaseService lease) {
+        this.agents = agents;
+        this.horloge = horloge;
+        this.proprietes = proprietes.getAgents();
+        this.instance = lease.instanceId();
+    }
+
+    // ------------------------------------------------------------------ API
+
+    /** Session accueillie de l'agent sur cette réplique. */
+    public Optional<SessionAgent> session(Long agentId) {
+        return Optional.ofNullable(parAgent.get(agentId));
+    }
+
+    /** Envoie un message à l'agent ; faux s'il n'a pas de session accueillie ici ou si l'envoi échoue. */
+    public boolean envoyer(Long agentId, MessageAgent message) {
+        SessionAgent s = parAgent.get(agentId);
+        return s != null && s.envoyer(message);
+    }
+
+    public boolean estConnecteIci(Long agentId) {
+        return parAgent.containsKey(agentId);
+    }
+
+    /** Agents dont la session accueillie est sur cette réplique (copie). */
+    public Set<Long> agentsConnectesIci() {
+        return Set.copyOf(parAgent.keySet());
+    }
+
+    /** Nombre d'agents connectés (sessions accueillies) à cette réplique. */
+    public int nombre() {
+        return parAgent.size();
+    }
+
+    // ------------------------------------------------------------------ cycle de vie d'une session
+
+    /** Nouvelle connexion authentifiée (poignée de main acceptée), en attente de son BONJOUR. */
+    void ouvrir(SessionAgent s) {
+        connexions.put(s.id(), s);
+    }
+
+    /** Connexion ouverte (accueillie ou non) par son identifiant de session WebSocket. */
+    SessionAgent connexion(String sessionId) {
+        return connexions.get(sessionId);
+    }
+
+    /**
+     * BONJOUR compatible : enregistre la session en base, remplace une session plus ancienne du même agent sur cette
+     * réplique et répond {@code BIENVENUE}. {@code Bonjour.resultats} ne sont pas appliqués ici.
+     *
+     * <p>Sous {@link SessionAgent#verrou()} : un événement de suspension livré pendant l'accueil est soit déjà visible
+     * dans la relecture qui suit l'inscription, soit poussé APRÈS le {@code BIENVENUE}.
+     */
+    void accueillir(SessionAgent s, MessageAgent.Bonjour b) {
+        synchronized (s.verrou()) {
+            if (s.estAccueillie()) {
+                log.debug("BONJOUR répété de l'agent {} ignoré", s.agentId());
+                return;
+            }
+            SessionAgent ancienne;
+            inscriptions.lock();
+            try {
+                if (s.estTerminee()) {
+                    return; // fermée entre-temps : rien à inscrire
+                }
+                int lignes = agents.ouvrirSession(s.agentId(), s.empreinte(), tronquer(b.version(), VERSION_MAX),
+                        b.protocole(), tronquer(b.hote(), HOTE_MAX), tronquer(b.os(), OS_MAX),
+                        tronquer(b.java(), JAVA_MAX), instance, s.id(), horloge.now());
+                if (lignes == 0) {
+                    log.info("Connexion de l'agent {} refusée : agent supprimé ou jeton régénéré", s.agentId());
+                    s.fermer(CloseStatus.POLICY_VIOLATION.withReason("agent inconnu ou jeton révoqué"));
+                    return;
+                }
+                s.marquerAccueillie();
+                ancienne = parAgent.put(s.agentId(), s);
+            } finally {
+                inscriptions.unlock();
+            }
+            if (ancienne != null && ancienne != s) {
+                log.info("Agent {} : connexion {} remplacée par {}", s.agentId(), ancienne.id(), s.id());
+                ancienne.fermer(CloseStatus.POLICY_VIOLATION.withReason("connexion remplacée par une plus récente"));
+            }
+            Optional<Agent> lu = agents.findById(s.agentId());
+            if (lu.isEmpty()) {
+                s.fermer(CloseStatus.POLICY_VIOLATION.withReason("agent inconnu ou jeton révoqué"));
+                return;
+            }
+            Agent a = lu.get();
+            s.envoyer(new MessageAgent.Bienvenue(a.getRunsMax(), a.isSuspendu(), proprietes.getBattementSecondes()));
+            log.info("Agent {} connecté (version {}, session {})", s.agentId(), tronquer(b.version(), VERSION_MAX),
+                    s.id());
+        }
+    }
+
+    /** BONJOUR d'un protocole non supporté : informations enregistrées (état INCOMPATIBLE), REFUS puis fermeture. */
+    void refuser(SessionAgent s, MessageAgent.Bonjour b) {
+        agents.enregistrerIncompatible(s.agentId(), s.empreinte(), tronquer(b.version(), VERSION_MAX), b.protocole(),
+                tronquer(b.hote(), HOTE_MAX), tronquer(b.os(), OS_MAX), tronquer(b.java(), JAVA_MAX));
+        log.warn("Agent {} refusé : protocole {} non supporté (attendu {})", s.agentId(), b.protocole(),
+                proprietes.getProtocole());
+        s.envoyer(new MessageAgent.Refus("protocole " + b.protocole() + " non supporté (protocole attendu : "
+                + proprietes.getProtocole() + ")"));
+        s.fermer(CloseStatus.POLICY_VIOLATION.withReason("protocole incompatible"));
+    }
+
+    /** Battement : dernier contact en base (R1), ou fermeture si la session n'est plus valide (R5). */
+    void battement(SessionAgent s) {
+        if (!s.estAccueillie()) {
+            log.debug("BATTEMENT de l'agent {} avant son BONJOUR : ignoré", s.agentId());
+            return;
+        }
+        if (agents.battement(s.agentId(), s.empreinte(), s.id(), horloge.now()) == 1) {
+            return;
+        }
+        String raison = agents.findById(s.agentId())
+                .map(a -> !s.empreinte().equals(a.getJetonEmpreinte()) ? "jeton régénéré"
+                        : "connexion remplacée par une plus récente")
+                .orElse("agent supprimé");
+        log.info("Session {} de l'agent {} fermée : {}", s.id(), s.agentId(), raison);
+        s.fermer(CloseStatus.POLICY_VIOLATION.withReason(raison));
+    }
+
+    /** Connexion fermée (par l'une ou l'autre partie) : retrait, et hors ligne en base si la session était la sienne. */
+    void terminer(String sessionId) {
+        SessionAgent s = connexions.remove(sessionId);
+        if (s == null) {
+            return;
+        }
+        inscriptions.lock();
+        try {
+            parAgent.remove(s.agentId(), s);
+            if (s.estAccueillie()) {
+                agents.fermerSession(s.agentId(), s.id());
+                log.info("Agent {} déconnecté (session {})", s.agentId(), s.id());
+            }
+        } catch (RuntimeException e) {
+            // base indisponible : le dernier contact vieillit, l'agent passera hors ligne au-delà du seuil
+            log.warn("Déconnexion de l'agent {} non enregistrée ({})", s.agentId(), e.getClass().getSimpleName());
+        } finally {
+            s.marquerTerminee();
+            inscriptions.unlock();
+        }
+    }
+
+    // ------------------------------------------------------------------ événements (après commit)
+
+    /** Suspension ou reprise : l'agent connecté ici en est informé ({@code SUSPENSION}). */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void surSuspension(AgentSuspensionChangee e) {
+        SessionAgent s = parAgent.get(e.agentId());
+        if (s != null) {
+            synchronized (s.verrou()) {
+                s.envoyer(new MessageAgent.Suspension(e.suspendu()));
+            }
+        }
+    }
+
+    /** Jeton régénéré : toute connexion de l'agent ouverte ici (accueillie ou non) est fermée. */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void surJetonRegenere(AgentJetonRegenere e) {
+        for (SessionAgent s : connexions.values()) {
+            if (s.agentId().equals(e.agentId())) {
+                log.info("Session {} de l'agent {} fermée : jeton régénéré", s.id(), s.agentId());
+                s.fermer(CloseStatus.POLICY_VIOLATION.withReason("jeton régénéré"));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ tâches périodiques
+
+    /** Ping WebSocket à chaque connexion ouverte. */
+    public void pinger() {
+        for (SessionAgent s : connexions.values()) {
+            s.pinger();
+        }
+    }
+
+    /**
+     * Ferme les connexions qui n'ont envoyé aucun message depuis au moins {@code silenceMax}. Une connexion déjà fermée
+     * dont la fin n'a jamais été notifiée (transport mort) est retirée directement.
+     */
+    public void fermerLesSessionsMuettes(Duration silenceMax) {
+        long silenceNanos = silenceMax.toNanos();
+        for (SessionAgent s : connexions.values()) {
+            if (!s.estMuette(silenceNanos)) {
+                continue;
+            }
+            if (s.estOuverte()) {
+                log.info("Session {} de l'agent {} fermée : aucun message depuis {} s", s.id(), s.agentId(),
+                        silenceMax.toSeconds());
+                s.fermer(CloseStatus.SESSION_NOT_RELIABLE.withReason("aucun message reçu"));
+            } else {
+                terminer(s.id());
+            }
+        }
+    }
+
+    @PostConstruct
+    void demarrer() {
+        planif = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "agents-planif");
+            t.setDaemon(true);
+            return t;
+        });
+        long pingMs = TimeUnit.SECONDS.toMillis(proprietes.getPingSecondes());
+        Duration silenceMax = Duration.ofSeconds(proprietes.getSilenceMaxSecondes());
+        planifier(this::pinger, pingMs, pingMs);
+        planifier(() -> fermerLesSessionsMuettes(silenceMax), BALAYAGE_MS, BALAYAGE_MS);
+    }
+
+    /** Une exception ne doit jamais annuler la répétition d'une tâche. */
+    private void planifier(Runnable tache, long departMs, long periodeMs) {
+        planif.scheduleWithFixedDelay(() -> {
+            try {
+                tache.run();
+            } catch (RuntimeException e) {
+                log.warn("Tâche des sessions d'agents en échec ({})", e.getClass().getSimpleName());
+            }
+        }, departMs, periodeMs, TimeUnit.MILLISECONDS);
+    }
+
+    @PreDestroy
+    void arreter() {
+        if (planif != null) {
+            planif.shutdownNow();
+        }
+        for (SessionAgent s : connexions.values()) {
+            s.fermer(CloseStatus.GOING_AWAY.withReason("arrêt du serveur"));
+        }
+    }
+
+    private static String tronquer(String valeur, int max) {
+        return valeur == null || valeur.length() <= max ? valeur : valeur.substring(0, max);
+    }
+}

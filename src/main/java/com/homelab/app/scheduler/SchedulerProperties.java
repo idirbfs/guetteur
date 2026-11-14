@@ -365,6 +365,10 @@ public class SchedulerProperties {
         private long relectureMs = 5000;
         /** Délai (s) d'indisponibilité avant l'alerte « agent hors ligne ». */
         private int alerteHorsLigneSecondes = 120;
+        /** Période (s) du ping WebSocket envoyé par le serveur à chaque session d'agent (garde la connexion ouverte). */
+        private int pingSecondes = 20;
+        /** Une session d'agent sans aucun message reçu depuis ce délai (s) est fermée (connexion à moitié morte). */
+        private int silenceMaxSecondes = 45;
 
         public boolean isEnabled() {
             return enabled;
@@ -428,6 +432,22 @@ public class SchedulerProperties {
 
         public void setAlerteHorsLigneSecondes(int alerteHorsLigneSecondes) {
             this.alerteHorsLigneSecondes = alerteHorsLigneSecondes;
+        }
+
+        public int getPingSecondes() {
+            return pingSecondes;
+        }
+
+        public void setPingSecondes(int pingSecondes) {
+            this.pingSecondes = pingSecondes;
+        }
+
+        public int getSilenceMaxSecondes() {
+            return silenceMaxSecondes;
+        }
+
+        public void setSilenceMaxSecondes(int silenceMaxSecondes) {
+            this.silenceMaxSecondes = silenceMaxSecondes;
         }
     }
 
