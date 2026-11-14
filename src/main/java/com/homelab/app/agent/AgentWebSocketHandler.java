@@ -14,8 +14,8 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 /**
  * Point d'entrée WebSocket des agents ({@code /api/v1/agents/connexion} et {@code /api/agents/connexion}), après
  * {@link AuthentificationAgent}. Lit chaque message par {@link CodecMessages} et l'aiguille :
- * {@code BONJOUR} (accueil ou refus), {@code BATTEMENT} (dernier contact) ; tout autre type passe par
- * {@link #autreMessage}, point unique où brancher la suite du protocole (RECU, DEMARRE, FINI).
+ * {@code BONJOUR} (accueil ou refus, puis remise des runs), {@code BATTEMENT} (dernier contact) ; tout autre type passe
+ * par {@link #autreMessage}, point unique où brancher la suite du protocole (RECU, DEMARRE, FINI).
  *
  * <p>Avant le BONJOUR accepté, seul un BONJOUR est pris en compte : les autres messages sont ignorés et n'entretiennent
  * pas la session (fermée sans BONJOUR dans le délai, voir {@link AgentRegistry#fermerLesSessionsMuettes}).
@@ -39,10 +39,12 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
     static final int TAMPON_ENVOI_OCTETS = 1024 * 1024;
 
     private final AgentRegistry registre;
+    private final RemiseDesRuns remise;
     private final SchedulerProperties.Agents proprietes;
 
-    public AgentWebSocketHandler(AgentRegistry registre, SchedulerProperties proprietes) {
+    public AgentWebSocketHandler(AgentRegistry registre, RemiseDesRuns remise, SchedulerProperties proprietes) {
         this.registre = registre;
+        this.remise = remise;
         this.proprietes = proprietes.getAgents();
     }
 
@@ -104,10 +106,14 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
 
     /**
      * Messages autres que BONJOUR et BATTEMENT (RECU, DEMARRE, FINI, ou un type qu'un agent n'a pas à envoyer) :
-     * point d'extension de la suite du protocole, appelé seulement pour une session accueillie. Pour l'instant ignorés.
+     * point d'extension de la suite du protocole, appelé seulement pour une session accueillie. {@code RECU} : accusé
+     * de remise ({@code recu_le}) ; DEMARRE et FINI : Task 7 ; les autres sont ignorés.
      */
     void autreMessage(SessionAgent s, MessageAgent message) {
-        log.debug("Message {} de l'agent {} ignoré", message.getClass().getSimpleName(), s.agentId());
+        switch (message) {
+            case MessageAgent.Recu r -> remise.recu(s.agentId(), r.lancementId());
+            default -> log.debug("Message {} de l'agent {} ignoré", message.getClass().getSimpleName(), s.agentId());
+        }
     }
 
     @Override

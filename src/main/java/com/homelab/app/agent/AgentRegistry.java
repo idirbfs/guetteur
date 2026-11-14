@@ -10,6 +10,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
@@ -66,6 +67,8 @@ public class AgentRegistry {
     private final ClockService horloge;
     private final SchedulerProperties.Agents proprietes;
     private final String instance;
+    /** Remise des runs après un BONJOUR (fournisseur : {@link RemiseDesRuns} dépend de ce registre). */
+    private final ObjectProvider<RemiseDesRuns> remise;
 
     /** Toutes les connexions ouvertes (identifiant de session WebSocket → session), accueillies ou non. */
     private final Map<String, SessionAgent> connexions = new ConcurrentHashMap<>();
@@ -76,8 +79,9 @@ public class AgentRegistry {
     private ScheduledExecutorService planif;
 
     public AgentRegistry(AgentRepository agents, ClockService horloge, SchedulerProperties proprietes,
-                         LeaseService lease) {
+                         LeaseService lease, ObjectProvider<RemiseDesRuns> remise) {
         this.agents = agents;
+        this.remise = remise;
         this.horloge = horloge;
         this.proprietes = proprietes.getAgents();
         this.instance = lease.instanceId();
@@ -90,10 +94,19 @@ public class AgentRegistry {
         return Optional.ofNullable(parAgent.get(agentId));
     }
 
-    /** Envoie un message à l'agent ; faux s'il n'a pas de session accueillie ici ou si l'envoi échoue. */
+    /**
+     * Envoie un message à l'agent ; faux s'il n'a pas de session accueillie ici ou si l'envoi échoue. Sous
+     * {@link SessionAgent#verrou()} : une session inscrite pendant son accueil n'envoie rien avant son {@code BIENVENUE}
+     * (une remise lancée par un autre fil attend la fin de l'accueil).
+     */
     public boolean envoyer(Long agentId, MessageAgent message) {
         SessionAgent s = parAgent.get(agentId);
-        return s != null && s.envoyer(message);
+        if (s == null) {
+            return false;
+        }
+        synchronized (s.verrou()) {
+            return s.envoyer(message);
+        }
     }
 
     public boolean estConnecteIci(Long agentId) {
@@ -130,16 +143,40 @@ public class AgentRegistry {
      * dans la relecture qui suit l'inscription, soit poussé APRÈS le {@code BIENVENUE}.
      */
     void accueillir(SessionAgent s, MessageAgent.Bonjour b) {
+        if (!inscrire(s, b)) {
+            return;
+        }
+        // Task 7 : application des Bonjour.resultats (FINI rejoués) ICI, avant la remise.
+        RemiseDesRuns r = remise.getIfAvailable();
+        if (r == null) {
+            return;
+        }
+        try {
+            // lancements connus de l'agent : accusés, jamais renvoyés ; les autres sans RECU depuis 60 s : renvoyés
+            r.renvoyerNonRecus(s.agentId(), Set.copyOf(b.enCours()));
+            r.remettre(s.agentId());
+        } catch (RuntimeException e) {
+            // la session reste ouverte : la relecture périodique reprendra
+            log.warn("Remise des runs de l'agent {} après son BONJOUR en échec ({})", s.agentId(),
+                    e.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Inscription et {@code BIENVENUE} (voir {@link #accueillir}). Vrai si la session est accueillie et a reçu son
+     * {@code BIENVENUE} ; faux pour un BONJOUR répété ou une session refusée / fermée entre-temps.
+     */
+    private boolean inscrire(SessionAgent s, MessageAgent.Bonjour b) {
         synchronized (s.verrou()) {
             if (s.estAccueillie()) {
                 log.debug("BONJOUR répété de l'agent {} ignoré", s.agentId());
-                return;
+                return false;
             }
             SessionAgent ancienne;
             inscriptions.lock();
             try {
                 if (s.estTerminee()) {
-                    return; // fermée entre-temps : rien à inscrire
+                    return false; // fermée entre-temps : rien à inscrire
                 }
                 int lignes = agents.ouvrirSession(s.agentId(), s.empreinte(), tronquer(b.version(), VERSION_MAX),
                         b.protocole(), tronquer(b.hote(), HOTE_MAX), tronquer(b.os(), OS_MAX),
@@ -147,7 +184,7 @@ public class AgentRegistry {
                 if (lignes == 0) {
                     log.info("Connexion de l'agent {} refusée : agent supprimé ou jeton régénéré", s.agentId());
                     s.fermer(CloseStatus.POLICY_VIOLATION.withReason("agent inconnu ou jeton révoqué"));
-                    return;
+                    return false;
                 }
                 s.marquerAccueillie();
                 s.signeDeVie();
@@ -162,12 +199,15 @@ public class AgentRegistry {
             Optional<Agent> lu = agents.findById(s.agentId());
             if (lu.isEmpty()) {
                 s.fermer(CloseStatus.POLICY_VIOLATION.withReason("agent inconnu ou jeton révoqué"));
-                return;
+                return false;
             }
             Agent a = lu.get();
-            s.envoyer(new MessageAgent.Bienvenue(a.getRunsMax(), a.isSuspendu(), proprietes.getBattementSecondes()));
+            if (!s.envoyer(new MessageAgent.Bienvenue(a.getRunsMax(), a.isSuspendu(), proprietes.getBattementSecondes()))) {
+                return false; // envoi impossible : la session est fermée
+            }
             log.info("Agent {} connecté (version {}, session {})", s.agentId(), tronquer(b.version(), VERSION_MAX),
                     s.id());
+            return true;
         }
     }
 

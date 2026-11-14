@@ -386,6 +386,13 @@ public class RunScheduler {
                             "Aucun exécuteur disponible pour le type " + run.getJob().getType());
                     return true; // le run a changé d'état : la production doit être réévaluée (clôture)
                 }
+                if (executor.remiseExterne()) {
+                    // run AGENT : le moteur ne parle jamais à un agent, il signale seulement le run prêt ; la remise (CAS
+                    // PENDING -> RUNNING puis LANCER) est faite par la réplique qui tient la session de l'agent. Le run
+                    // reste PENDING ici : ce n'est pas un changement d'état de cette passe.
+                    executor.dispatch(run);
+                    return false;
+                }
                 if (run.getJob().getType() == JobType.K8S_JOB) {
                     if (placesK8s <= 0) {
                         return false; // limite atteinte : le run reste PENDING, il partira dès qu'une place se libère
@@ -513,6 +520,9 @@ public class RunScheduler {
      *  - FILE_WATCH : attente reconstructible depuis le run, reprise par le poll après un redémarrage ; le poll
      *    échoue le run à son délai, donc le seuil (délai + 5 min) ne peut être franchi que si le poll ne conclut
      *    plus (type désactivé, bogue) : filet de sécurité, avec un message qui le dit.
+     *  - AGENT : le script tourne sur une machine distante et va au bout même si l'agent est injoignable ; le run reste
+     *    RUNNING sans limite de temps (spec §7.2) : seuls le FINI de l'agent, l'opérateur ou le délai du job appliqué par
+     *    l'agent y mettent fin. On ignore ces runs.
      * L'âge est mesuré depuis le début de la tentative en cours ({@code startedAt}).
      */
     @Transactional
@@ -535,6 +545,9 @@ public class RunScheduler {
             }
             if (run.getJob().getType() == JobType.SUB_CHAIN) {
                 continue; // pas d'exécution locale : le poll relit la production fille
+            }
+            if (run.getJob().getType() == JobType.AGENT) {
+                continue; // script sur l'agent distant : attente sans limite (spec §7.2), seul le FINI ou l'opérateur conclut
             }
             int rows = runRepository.cas(run.getId(), RunStatus.RUNNING, RunStatus.DONE_KO, null, now);
             if (rows == 1) {

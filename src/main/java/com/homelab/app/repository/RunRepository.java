@@ -21,9 +21,11 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     /**
      * Runs à remettre à un agent : PENDING, job de type AGENT rattaché à cet agent, retry échu ou sans délai, production
-     * RUNNING, dans l'ordre des identifiants. Job et production sont chargés (la remise les lit hors transaction).
+     * RUNNING, dans l'ordre des identifiants. Job, production, chaîne et application sont chargés (la remise les lit
+     * hors transaction pour construire le LANCER et ses variables).
      */
-    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production"})
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
+            "production.chain.application"})
     @Query("select r from Run r where r.status = com.homelab.app.domain.RunStatus.PENDING"
             + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent.id = :agentId"
             + " and (r.nextAttemptAt is null or r.nextAttemptAt <= :now)"
@@ -76,6 +78,41 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("select r from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING and r.agent.id = :agentId"
             + " and r.recuLe is null and r.remisLe < :avant order by r.id")
     List<Run> remisSansRecu(@Param("agentId") Long agentId, @Param("avant") Instant avant);
+
+    /**
+     * Remise à un agent (CAS {@code PENDING -> RUNNING}) : pose le lancement, fige l'agent, horodate la remise, efface
+     * l'accusé d'une tentative précédente, démarre la tentative ({@code started_at}, {@code attempt + 1}, plus de
+     * prochain essai). N'aboutit (1) que si le run est encore {@code PENDING}, que son retry est échu et que son job
+     * vise toujours cet agent ; sinon 0 et rien n'est écrit. À appeler par {@code RunStateService.remettreAgent}.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = com.homelab.app.domain.RunStatus.RUNNING, r.lancementId = :lancementId,"
+            + " r.agent = :agent, r.remisLe = :maintenant, r.recuLe = null, r.startedAt = :maintenant,"
+            + " r.attempt = coalesce(r.attempt, 0) + 1, r.nextAttemptAt = null"
+            + " where r.id = :id and r.status = com.homelab.app.domain.RunStatus.PENDING"
+            + " and (r.nextAttemptAt is null or r.nextAttemptAt <= :maintenant)"
+            + " and r.job.id in (select j.id from Job j where j.type = com.homelab.app.domain.JobType.AGENT"
+            + " and j.agent = :agent)")
+    int remettreAgent(@Param("id") Long id, @Param("agent") com.homelab.app.domain.Agent agent,
+                      @Param("lancementId") String lancementId, @Param("maintenant") Instant maintenant);
+
+    /**
+     * Réserve le renvoi d'un LANCER resté sans RECU (CAS sur {@code remis_le}) : 1 si cet appel a avancé
+     * {@code remis_le}, 0 si le run n'est plus RUNNING sous ce lancement, a été reçu, ou a déjà été renvoyé depuis
+     * {@code avant} (par un autre fil ou une autre réplique). Seul l'appelant qui obtient 1 renvoie.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.remisLe = :maintenant where r.id = :id and r.lancementId = :lancementId"
+            + " and r.status = com.homelab.app.domain.RunStatus.RUNNING and r.recuLe is null and r.remisLe < :avant")
+    int marquerRenvoi(@Param("id") Long id, @Param("lancementId") String lancementId, @Param("avant") Instant avant,
+                      @Param("maintenant") Instant maintenant);
+
+    /** Accusé RECU d'un lancement figé sur cet agent (le premier seulement) : 1 si posé. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.recuLe = :maintenant where r.lancementId = :lancementId and r.agent = :agent"
+            + " and r.recuLe is null")
+    int marquerRecu(@Param("lancementId") String lancementId, @Param("agent") com.homelab.app.domain.Agent agent,
+                    @Param("maintenant") Instant maintenant);
 
     /**
      * Statut d'un run lu en base par une requête scalaire : jamais servi par le cache de persistance d'un appelant (une action

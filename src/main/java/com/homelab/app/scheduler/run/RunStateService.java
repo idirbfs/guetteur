@@ -1,9 +1,11 @@
 package com.homelab.app.scheduler.run;
 
+import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
+import com.homelab.app.repository.AgentRepository;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
 import com.homelab.app.scheduler.ClockService;
@@ -37,6 +39,9 @@ public class RunStateService {
     /** Publie {@link com.homelab.app.scheduler.AvancementDemande} (absent dans les tests qui construisent le service à la main). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.ApplicationEventPublisher evenements;
+    /** Verrou de ligne de l'agent pour la remise (absent dans les tests qui construisent le service à la main). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AgentRepository agentRepository;
 
     public RunStateService(RunRepository runRepository, ProductionRepository productionRepository,
                            SchedulerMetrics metrics, AlertService alerts, ClockService clock) {
@@ -69,6 +74,77 @@ public class RunStateService {
             return true;
         }
         return false;
+    }
+
+    /**
+     * Remise d'un run {@code AGENT} à son agent : CAS {@code PENDING -> RUNNING} qui pose aussi {@code lancement_id},
+     * {@code agent_id} (agent figé sur le run), {@code remis_le}, {@code started_at}, {@code attempt + 1},
+     * {@code next_attempt_at = NULL} et efface le {@code recu_le} d'une tentative précédente. Commité avant l'envoi du
+     * {@code LANCER} : c'est le SEUL passage avant l'envoi (CAS perdu ⇒ rien n'est envoyé).
+     *
+     * <p>La ligne de l'agent est d'abord verrouillée ({@code SELECT … FOR UPDATE}) : les remises d'un même agent sont
+     * sérialisées entre fils et entre répliques, et la suspension et la limite {@code runs_max} sont relues en base
+     * sous ce verrou. Garantie : une remise n'aboutit jamais vers un agent suspendu (suspension commitée avant elle),
+     * et le nombre de runs {@code RUNNING} figés sur l'agent ne dépasse jamais {@code runs_max} (sauf baisse de
+     * {@code runs_max} par l'opérateur alors que des runs tournent : aucun n'est retiré, les remises attendent).
+     *
+     * @return vrai si ce run vient d'être remis sous ce {@code lancementId} ; faux si le run n'est plus {@code PENDING},
+     *     si son retry n'est pas échu, si son job ne vise plus cet agent, ou si l'agent est absent, suspendu ou plein
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean remettreAgent(Long runId, Long agentId, String lancementId) {
+        Optional<Agent> verrou = agentRepository.lockById(agentId);
+        if (verrou.isEmpty()) {
+            return false;
+        }
+        Agent agent = verrou.get();
+        if (agent.isSuspendu() || runRepository.compterRunningDeLAgent(agentId) >= agent.getRunsMax()) {
+            return false;
+        }
+        if (runRepository.remettreAgent(runId, agent, lancementId, clock.now()) != 1) {
+            return false;
+        }
+        metrics.runDispatched();
+        return true;
+    }
+
+    /**
+     * Échec d'un run {@code AGENT} avant toute remise (payload illisible) : CAS {@code PENDING -> DONE_KO} avec ce
+     * détail. Conditionné à {@code PENDING} : un run remis entre-temps (autre fil, autre réplique) n'est jamais touché.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean echecAvantRemise(Long runId, String details) {
+        if (runRepository.cas(runId, RunStatus.PENDING, RunStatus.DONE_KO, null, clock.now()) != 1) {
+            return false;
+        }
+        Run saved = runRepository.findById(runId).orElseThrow();
+        saved.setDetails(truncate(details, 32 * 1024));
+        runRepository.saveAndFlush(saved);
+        log.info("Run {} (production {}) -> DONE_KO avant remise", runId, saved.getProduction().getId());
+        demanderAvancement(runId);
+        metrics.runTermine(saved.getJob().getType().name(), RunStatus.DONE_KO.name());
+        alerts.runFailed(saved);
+        return true;
+    }
+
+    /**
+     * Réserve le renvoi du {@code LANCER} d'un run resté sans {@code RECU} (même {@code lancementId}) : avance
+     * {@code remis_le} si le run est encore {@code RUNNING} sous ce lancement, sans accusé, et remis avant
+     * {@code avant}. Vrai pour un seul appelant par fenêtre de renvoi (fils et répliques confondus).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean marquerRenvoi(Long runId, String lancementId, Instant avant) {
+        return runRepository.marquerRenvoi(runId, lancementId, avant, clock.now()) == 1;
+    }
+
+    /**
+     * Accusé de réception d'un lancement par l'agent ({@code RECU}, ou lancement cité dans les {@code enCours} de son
+     * {@code BONJOUR}) : {@code recu_le = maintenant} par un UPDATE ciblé sur le {@code lancementId}, seulement si le run
+     * est figé sur cet agent et n'a pas encore d'accusé. Vrai si l'accusé a été posé.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean marquerRecu(Long agentId, String lancementId) {
+        return runRepository.marquerRecu(lancementId, agentRepository.getReferenceById(agentId), clock.now()) == 1;
     }
 
     /**

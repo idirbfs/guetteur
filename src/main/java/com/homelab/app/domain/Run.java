@@ -72,8 +72,14 @@ public class Run {
     @Column(name = "forced", nullable = false, insertable = false, updatable = false)
     private boolean forced;
 
+    /*
+     * Colonnes de la remise à un agent (R4) : insertable (fixtures, copies) mais jamais réécrites par la sauvegarde de
+     * l'entité, qui les écraserait avec des valeurs lues avant la remise ou le RECU. Écrites seulement par les UPDATE
+     * ciblés de RunRepository (remettreAgent, marquerRenvoi, marquerRecu), via RunStateService.
+     */
+
     /** Identifiant de remise à un agent distant (UUID) : un seul run par identifiant ; nul hors type {@code AGENT}. */
-    @Column(name = "lancement_id", length = 36)
+    @Column(name = "lancement_id", length = 36, updatable = false)
     private String lancementId;
 
     /**
@@ -81,15 +87,15 @@ public class Run {
      * Un run PENDING suit l'agent actuel de son job.
      */
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "agent_id")
+    @JoinColumn(name = "agent_id", updatable = false)
     private Agent agent;
 
-    /** Envoi du LANCER à l'agent. */
-    @Column(name = "remis_le")
+    /** Envoi (ou dernier renvoi) du LANCER à l'agent. */
+    @Column(name = "remis_le", updatable = false)
     private Instant remisLe;
 
-    /** Accusé RECU de l'agent. */
-    @Column(name = "recu_le")
+    /** Accusé RECU de l'agent (ou lancement cité dans les {@code enCours} de son BONJOUR). */
+    @Column(name = "recu_le", updatable = false)
     private Instant recuLe;
 
     public Run() {

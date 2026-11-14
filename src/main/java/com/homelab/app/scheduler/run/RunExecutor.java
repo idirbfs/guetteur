@@ -17,6 +17,15 @@ public interface RunExecutor {
     void dispatch(Run run);
 
     /**
+     * Vrai si la remise des runs de ce type est faite ailleurs que par le moteur (agents distants : par la réplique qui
+     * tient la session de l'agent). {@link #dispatch} ne fait alors que signaler qu'un run est prêt : le moteur laisse le
+     * run {@code PENDING} et ne compte pas cet appel comme un changement d'état.
+     */
+    default boolean remiseExterne() {
+        return false;
+    }
+
+    /**
      * Vrai si l'état d'un run RUNNING de ce type ne se connaît qu'en l'interrogeant ({@link #poll}) : le moteur doit alors
      * le revisiter à chaque avancement. Faux pour les exécuteurs qui terminent eux-mêmes leurs runs (SHELL, HTTP, SSH…) :
      * leur fin arrive par événement.
