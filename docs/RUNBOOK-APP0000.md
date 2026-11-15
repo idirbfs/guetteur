@@ -350,7 +350,10 @@ kubectl -n ingress-nginx get secret wildcard-homelab-local-tls -o json \
   | python3 -c 'import sys,json; s=json.load(sys.stdin); s["metadata"]={"name":"app0000-ui-tls","namespace":"app0000-ui"}; print(json.dumps(s))' \
   | kubectl apply -f -
 # Le Secret `scheduler-db` (DB_USER, DB_PASSWORD) existe déjà dans le cluster : NE PAS le recréer, le mot de passe de
-# PostgreSQL en dépend. Il n'est simplement plus versionné dans le dépôt (k8s/postgres.yaml).
+# PostgreSQL en dépend. Il n'est simplement plus versionné dans le dépôt (k8s/postgres.yaml). Comme Argo CD pourrait
+# l'élaguer (prune) à la prochaine synchronisation, le protéger AVANT de synchroniser :
+kubectl -n app0000 annotate secret scheduler-db argocd.argoproj.io/sync-options=Prune=false --overwrite
+# (le mot de passe actuel est encore « change-me-prod » : à changer ensuite, en même temps dans PostgreSQL et dans le Secret)
 ```
 Sans le ConfigMap `mkcert-ca` le pod ne démarre pas (volume manquant) ; sans le secret `app0000-ui-tls` l'ingress sert encore
 en HTTP (`ssl-redirect: "false"`) mais la connexion OIDC échoue (contexte non sécurisé).
