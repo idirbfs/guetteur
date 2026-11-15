@@ -12,6 +12,7 @@ import com.homelab.app.repository.AgentRepository;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
+import com.homelab.app.scheduler.PorteLogique;
 import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.ExpectedDurationService;
 import com.homelab.app.scheduler.SousChaineService;
@@ -137,10 +138,12 @@ public class JobController {
     private List<Job> listeComplete(Long applicationId) {
         if (applicationId != null) {
             Application app = lookupApplicationForRead(applicationId);
-            return jobRepository.findByApplicationIdOrderByName(app.getId());
+            return jobRepository.findByApplicationIdOrderByName(app.getId()).stream()
+                    .filter(j -> j.getType() != JobType.GATE).collect(Collectors.toList());
         }
         Set<String> lisibles = auth.applicationsLisibles(TypeDroit.JOB);
         return jobRepository.findAll().stream()
+                .filter(j -> j.getType() != JobType.GATE) // les portes logiques font partie des chaînes, pas du catalogue de jobs
                 .filter(j -> AppAuth.dans(lisibles, j.getApplication().getCode()))
                 .collect(Collectors.toList());
     }
@@ -183,6 +186,7 @@ public class JobController {
         // job SUB_CHAIN : payload, cible et droits contrôlés avant toute écriture (400 sinon)
         sousChaines.verifierJob(null, new SousChaineService.VueJob(req.type(), req.taskPayload(), app));
         verifierAgent(req);
+        verifierPorte(req);
         Job job = new Job();
         job.setApplication(app);
         apply(job, req);
@@ -205,6 +209,7 @@ public class JobController {
         // job SUB_CHAIN : cible, droits, cycle et profondeur (chaînes qui l'utilisent) contrôlés avant toute écriture
         sousChaines.verifierJob(id, new SousChaineService.VueJob(req.type(), req.taskPayload(), applicationVoulue));
         verifierAgent(req);
+        verifierPorte(req);
         String ancienNom = job.getName();
         String ancienneDescription = job.getDescription();
         JobType ancienType = job.getType();
@@ -256,6 +261,13 @@ public class JobController {
     }
 
     /** Job AGENT : agent existant et script absolu ; autre type : pas d'agent (400 sinon, avant toute écriture). */
+    /** Job GATE (porte logique) : payload {"operateur":…} valide (400 sinon). */
+    private void verifierPorte(JobRequest req) {
+        if (req.type() == JobType.GATE) {
+            PorteLogique.lire(req.taskPayload());
+        }
+    }
+
     private void verifierAgent(JobRequest req) {
         String probleme = validationAgent.probleme(req.type(), req.taskPayload(), req.agentId());
         if (probleme != null) {

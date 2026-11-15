@@ -14,5 +14,7 @@ public enum JobType {
     SFTP,
     FILE_WATCH,
     /** Script exécuté sur un agent distant à connexion persistante (voir {@code Agent}) ; remis par le serveur, pas par un exécuteur local. */
-    AGENT
+    AGENT,
+    /** Porte logique (ET, OU, XOR, XAND, NON) : évaluée par le moteur à partir de ses prérequis, sans exécuteur ni exécution (voir {@code PorteLogique}). */
+    GATE
 }
