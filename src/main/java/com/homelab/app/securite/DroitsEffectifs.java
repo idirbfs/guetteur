@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 /**
@@ -20,9 +21,12 @@ public class DroitsEffectifs {
 
     private final UtilisateurRepository utilisateurRepository;
     private final VersionSecuriteRepository versionRepository;
-    private final ConcurrentHashMap<String, Set<CodeDroit>> cache = new ConcurrentHashMap<>();
+    /** Cache d'une seule version de la sécurité : jamais d'entrée mélangée entre deux versions. */
+    private record Instantane(long version, ConcurrentHashMap<String, Set<CodeDroit>> entrees) {
+    }
+
+    private final AtomicReference<Instantane> instantane = new AtomicReference<>(new Instantane(Long.MIN_VALUE, new ConcurrentHashMap<>()));
     private final TransactionTemplate transaction;
-    private volatile long versionCache = Long.MIN_VALUE;
 
     public DroitsEffectifs(UtilisateurRepository utilisateurRepository, VersionSecuriteRepository versionRepository,
                            PlatformTransactionManager transactions) {
@@ -33,27 +37,42 @@ public class DroitsEffectifs {
     }
 
     public Set<CodeDroit> de(String sujet) {
-        long version = versionRepository.lire();
-        if (version != versionCache) {
-            synchronized (this) {
-                if (version != versionCache) {
-                    cache.clear();
-                    versionCache = version;
-                }
-            }
-        }
+        return de(sujet, versionRepository.lire());
+    }
+
+    /**
+     * Droits à la version de sécurité {@code version} (lue avant le calcul). Une entrée n'est servie ou insérée que
+     * dans l'instantané de cette même version ; un lecteur en retard (version plus ancienne que l'instantané) calcule
+     * sans rien mettre en cache et sans faire reculer l'instantané.
+     */
+    Set<CodeDroit> de(String sujet, long version) {
         if (sujet == null) {
             return Set.of();
         }
-        Set<CodeDroit> connus = cache.get(sujet);
+        Instantane courant = instantane.get();
+        while (version > courant.version()) {
+            instantane.compareAndSet(courant, new Instantane(version, new ConcurrentHashMap<>()));
+            courant = instantane.get();
+        }
+        if (version < courant.version()) {
+            return transaction.execute(s -> calculer(sujet));
+        }
+        Set<CodeDroit> connus = courant.entrees().get(sujet);
         if (connus != null) {
             return connus;
         }
         Set<CodeDroit> calcules = transaction.execute(s -> calculer(sujet));
-        if (version == versionCache) { // la sécurité n'a pas changé pendant le calcul : sinon on ne garde rien
-            cache.put(sujet, calcules);
-        }
+        courant.entrees().putIfAbsent(sujet, calcules); // l'instantané est celui de notre version : jamais périmé pour elle
         return calcules;
+    }
+
+    /** Pour les tests : le sujet est-il en cache dans l'instantané courant ? */
+    boolean enCache(String sujet) {
+        return instantane.get().entrees().containsKey(sujet);
+    }
+
+    long versionEnCache() {
+        return instantane.get().version();
     }
 
     public boolean possede(String sujet, CodeDroit droit) {
