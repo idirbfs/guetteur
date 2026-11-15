@@ -88,6 +88,20 @@ public class VariableService {
         return result;
     }
 
+    /**
+     * Variables telles qu'un run de cette chaîne les verrait, pour les vérifier avant une mise en production (aucun run :
+     * date du jour, identifiant de run fictif).
+     */
+    @Transactional(readOnly = true)
+    public Map<String, String> resolvePourVerification(Chain chain) {
+        Map<String, String> result = new LinkedHashMap<>();
+        result.put(DATE_PRODUCTION, java.time.LocalDate.now().toString());
+        result.put(CHAINE, chain.getName());
+        result.put(RUN_ID, "0");
+        effective(chain).values().forEach(v -> result.put(v.getName(), v.getValue()));
+        return result;
+    }
+
     /** Valeurs réelles des variables secrètes effectivement injectées (pour masquer les sorties). */
     @Transactional(readOnly = true)
     public Set<String> secretValues(Run run) {

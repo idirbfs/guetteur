@@ -334,6 +334,26 @@ public class SchedulerProperties {
 
     private final Security security = new Security();
 
+    /** Publication des conceptions : voir {@link Publication}. */
+    public static class Publication {
+        /**
+         * Vrai (défaut) : aucune conception ne se publie directement, même pour un administrateur. Elle se propose
+         * (« prêt pour la production »), ses dépendances externes sont vérifiées, puis un titulaire du droit MEP la met en
+         * production depuis le mode « MEPs ». Faux : publication directe permise (tests, développement).
+         */
+        private boolean propositionObligatoire = true;
+
+        public boolean isPropositionObligatoire() {
+            return propositionObligatoire;
+        }
+
+        public void setPropositionObligatoire(boolean propositionObligatoire) {
+            this.propositionObligatoire = propositionObligatoire;
+        }
+    }
+
+    private final Publication publication = new Publication();
+
     /** Sous-chaînes (étapes SUB_CHAIN). */
     public static class SubChain {
         /** Profondeur d'imbrication maximale : plus long chemin chaîne -> chaîne cible, en arcs. */
@@ -572,5 +592,9 @@ public class SchedulerProperties {
 
     public Security getSecurity() {
         return security;
+    }
+
+    public Publication getPublication() {
+        return publication;
     }
 }

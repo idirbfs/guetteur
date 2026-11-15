@@ -166,6 +166,23 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
         return true;
     }
 
+    /**
+     * Vérification avant mise en production : l'API Kubernetes répond et le compte de l'ordonnanceur peut lister les Jobs du
+     * namespace de lancement (les droits RBAC sont donc en place). Ne crée rien.
+     */
+    public com.homelab.app.scheduler.ConnexionTester.Resultat verifierAcces() {
+        try {
+            String version = client.getKubernetesVersion().getGitVersion();
+            client.batch().v1().jobs().inNamespace(namespace)
+                    .list(new io.fabric8.kubernetes.api.model.ListOptionsBuilder().withLimit(1L).build());
+            return new com.homelab.app.scheduler.ConnexionTester.Resultat(true,
+                    "API Kubernetes " + version + " joignable, Jobs du namespace « " + namespace + " » accessibles");
+        } catch (RuntimeException e) {
+            return new com.homelab.app.scheduler.ConnexionTester.Resultat(false,
+                    "Kubernetes inaccessible : " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+        }
+    }
+
     @Override
     public JobType type() {
         return JobType.K8S_JOB;
