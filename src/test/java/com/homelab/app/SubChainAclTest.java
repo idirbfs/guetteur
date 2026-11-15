@@ -27,7 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * ACL : la cible d'une sous-chaîne peut être dans une autre application, à condition que l'auteur de la
  * conception puisse y opérer. Cible inconnue et cible interdite donnent le même refus (pas de sondage).
  */
-@TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.roles-claim=roles",
+@TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.admins-initiaux=chef-test", "scheduler.security.roles-claim=roles",
         "scheduler.security.apps-claim=apps"})
 class SubChainAclTest extends SubChainTestBase {
 
@@ -107,7 +107,7 @@ class SubChainAclTest extends SubChainTestBase {
         Application a2 = app("SCA-J2");
         Chain secrete = chain(a2, "secrete");
 
-        mvc.perform(post("/api/v1/jobs").with(jwt().jwt(j -> j.claim("roles", List.of("operator"))
+        mvc.perform(post("/api/v1/jobs").with(jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", List.of("operator"))
                                 .claim("apps", List.of("SCA-J1"))))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("applicationId", a1.getId(), "name", "sc",
@@ -128,7 +128,7 @@ class SubChainAclTest extends SubChainTestBase {
         corps.put("steps", List.of(Map.of("ref", "s", "name", "lancer", "job", Map.of("fields", champs))));
         corps.put("dependencies", List.of());
         return mvc.perform(put("/api/v1/chains/" + chain.getId() + "/design")
-                .with(jwt().jwt(j -> j.claim("preferred_username", "bob").claim("roles", List.of(role))
+                .with(jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("preferred_username", "bob").claim("roles", List.of(role))
                         .claim("apps", apps)))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(corps)));

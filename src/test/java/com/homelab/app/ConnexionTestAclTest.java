@@ -23,7 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Le test d'une connexion exige le droit d'écriture sur l'application (un lecteur reçoit 403). */
 @SpringBootTest
 @AutoConfigureMockMvc
-@TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.roles-claim=roles",
+@TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.admins-initiaux=chef-test", "scheduler.security.roles-claim=roles",
         "scheduler.security.apps-claim=apps"})
 class ConnexionTestAclTest {
 
@@ -47,7 +47,7 @@ class ConnexionTestAclTest {
         final String code = a.getCode();
 
         mockMvc.perform(post("/api/v1/connexions/" + c.getId() + "/test")
-                        .with(jwt().jwt(j -> j.claim("roles", List.of("reader")).claim("apps", List.of(code)))))
+                        .with(jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", List.of("reader")).claim("apps", List.of(code)))))
                 .andExpect(status().isForbidden());
     }
 }

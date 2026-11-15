@@ -24,7 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
-        "scheduler.security.enabled=true",
+        "scheduler.security.enabled=true", "scheduler.security.admins-initiaux=chef-test",
         "scheduler.security.roles-claim=roles",
         "scheduler.security.apps-claim=apps",
 })
@@ -43,7 +43,7 @@ class AclSecurityTest {
     void utilisateurNonAutRadieNePeutNiLireNiLancer() throws Exception {
         // créer l'application FIN en tant qu'admin
         MvcResult created = mockMvc.perform(post("/api/v1/applications")
-                        .with(jwt().jwt(j -> j.claim("preferred_username", "admin")
+                        .with(jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("preferred_username", "admin")
                                 .claim("roles", java.util.List.of("admin"))))
                         .contentType("application/json")
                         .content("{\"code\":\"SEG\",\"name\":\"SG\"}"))
@@ -55,7 +55,7 @@ class AclSecurityTest {
         // job sur application étrangère : non-autorisé (jamais de lecture non plus)
         mockMvc.perform(get("/api/v1/jobs?applicationId=" + appId)
                         .with(SecurityMockMvcRequestPostProcessors.jwt()
-                                .jwt(j -> j.claim("preferred_username", "shell")
+                                .jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("preferred_username", "shell")
                                         .claim("roles", java.util.List.of("reader"))
                                         .claim("apps", java.util.List.of("HR")))))
                 .andExpect(status().isForbidden());
@@ -63,7 +63,7 @@ class AclSecurityTest {
         // lancer un job sur application étrangère : 403
         mockMvc.perform(post("/api/v1/jobs")
                         .with(SecurityMockMvcRequestPostProcessors.jwt()
-                                .jwt(j -> j.claim("roles", java.util.List.of("operator"))
+                                .jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", java.util.List.of("operator"))
                                         .claim("apps", java.util.List.of("HR"))))
                         .contentType("application/json")
                         .content(String.format(
@@ -73,7 +73,7 @@ class AclSecurityTest {
         // opérateur légitime de FIN : a le droit de créer
         mockMvc.perform(post("/api/v1/jobs")
                         .with(SecurityMockMvcRequestPostProcessors.jwt()
-                                .jwt(j -> j.claim("roles", java.util.List.of("operator"))
+                                .jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", java.util.List.of("operator"))
                                         .claim("apps", java.util.List.of("SEG"))))
                         .contentType("application/json")
                         .content(String.format(
@@ -83,7 +83,7 @@ class AclSecurityTest {
         // un utilisateur sans claims du tout : lecture refusée
         mockMvc.perform(get("/api/v1/applications")
                         .with(SecurityMockMvcRequestPostProcessors.jwt()
-                                .jwt(j -> j.claim("preferred_username", "shell")
+                                .jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("preferred_username", "shell")
                                         .claim("roles", java.util.List.of("reader")))))
                 .andExpect(status().isOk())
                 .andExpect(result -> {

@@ -28,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Sécurité activée : lecture des versions limitée aux applications autorisées ; le {@code taskPayload} n'est
  * rendu qu'à qui peut écrire sur l'application (operator, admin), masqué ({@code ***}) pour un lecteur.
  */
-@TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.roles-claim=roles",
+@TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.admins-initiaux=chef-test", "scheduler.security.roles-claim=roles",
         "scheduler.security.apps-claim=apps"})
 class ChainVersionAclTest extends AbstractVersionsTest {
 
@@ -63,11 +63,11 @@ class ChainVersionAclTest extends AbstractVersionsTest {
     }
 
     private static RequestPostProcessor lecteur(String codeApp) {
-        return jwt().jwt(j -> j.claim("roles", List.of("reader")).claim("apps", List.of(codeApp)));
+        return jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", List.of("reader")).claim("apps", List.of(codeApp)));
     }
 
     private static RequestPostProcessor operateur(String codeApp) {
-        return jwt().jwt(j -> j.claim("roles", List.of("operator")).claim("apps", List.of(codeApp)));
+        return jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", List.of("operator")).claim("apps", List.of(codeApp)));
     }
 
     private JsonNode obtenir(String url, RequestPostProcessor jeton) throws Exception {
@@ -116,7 +116,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
         assertThat(comparaison.at("/jobs/modified/0/changes/0/from").asText()).isEqualTo(PAYLOAD1);
         assertThat(comparaison.at("/jobs/modified/0/changes/0/to").asText()).isEqualTo(PAYLOAD2);
 
-        RequestPostProcessor admin = jwt().jwt(j -> j.claim("roles", List.of("admin")));
+        RequestPostProcessor admin = jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", List.of("admin")));
         assertThat(obtenir(versions(chain) + "/2", admin).at("/snapshot/jobs/0/taskPayload").asText())
                 .isEqualTo(PAYLOAD2);
     }
@@ -128,7 +128,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
         Application autre = application("VA-AUTRE");
 
         for (RequestPostProcessor jeton : List.of(lecteur(autre.getCode()), operateur(autre.getCode()),
-                jwt().jwt(j -> j.claim("roles", List.of("operator"))))) {
+                jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", List.of("operator"))))) {
             for (String url : List.of(versions(chain), versions(chain) + "/1",
                     versions(chain) + "/compare?from=1&to=2")) {
                 mvc.perform(get(url).with(jeton)).andExpect(status().isForbidden());

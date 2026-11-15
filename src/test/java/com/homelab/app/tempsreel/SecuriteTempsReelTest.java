@@ -31,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @TestPropertySource(properties = {
         "scheduler.security.enabled=true",
+        "scheduler.security.admins-initiaux=chef-test",
         "scheduler.realtime.heartbeat-ms=400",
 })
 class SecuriteTempsReelTest extends AbstractTempsReelTest {
@@ -57,7 +58,7 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
         String valeur = nom + "-" + idUnique();
         Instant maintenant = Instant.now();
         Jwt.Builder builder = Jwt.withTokenValue(valeur).header("alg", "none").subject(nom)
-                .claim("roles", roles).issuedAt(maintenant).expiresAt(maintenant.plusSeconds(validiteSecondes));
+                .claim("groups", List.of("ordonnanceur")).claim("roles", roles).issuedAt(maintenant).expiresAt(maintenant.plusSeconds(validiteSecondes));
         if (apps != null) {
             builder.claim("apps", apps);
         }

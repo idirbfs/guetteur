@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * seule la poignée de main de l'agent le vérifie. Le REST reste protégé. Le décodeur de jetons de test refuse tout.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@TestPropertySource(properties = "scheduler.security.enabled=true")
+@TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.admins-initiaux=chef-test"})
 class AgentConnexionSecuriteTest {
 
     @TestBean
