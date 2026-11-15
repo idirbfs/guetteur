@@ -178,9 +178,34 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
             return new com.homelab.app.scheduler.ConnexionTester.Resultat(true,
                     "API Kubernetes " + version + " joignable, Jobs du namespace « " + namespace + " » accessibles");
         } catch (RuntimeException e) {
-            return new com.homelab.app.scheduler.ConnexionTester.Resultat(false,
-                    "Kubernetes inaccessible : " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+            LOG.warn("Vérification de l'accès Kubernetes en échec", e);
+            return new com.homelab.app.scheduler.ConnexionTester.Resultat(false, "Kubernetes inaccessible : " + diagnostic(e));
         }
+    }
+
+    /**
+     * Cause lisible d'une erreur du client Kubernetes : son message générique (« An error has occurred. ») ne dit rien ; on y
+     * ajoute le code HTTP et le message du statut renvoyé par l'API, puis la chaîne des causes (TLS, DNS, délai…).
+     */
+    public static String diagnostic(Throwable t) {
+        StringBuilder sb = new StringBuilder();
+        if (t instanceof io.fabric8.kubernetes.client.KubernetesClientException k) {
+            if (k.getCode() > 0) {
+                sb.append("HTTP ").append(k.getCode());
+            }
+            if (k.getStatus() != null && k.getStatus().getMessage() != null) {
+                sb.append(sb.length() > 0 ? " : " : "").append(k.getStatus().getMessage());
+            }
+        }
+        java.util.Set<Throwable> vus = new java.util.HashSet<>();
+        for (Throwable c = t; c != null && vus.add(c); c = c.getCause()) {
+            String m = c.getMessage();
+            String element = c.getClass().getSimpleName() + (m == null || m.isBlank() || m.equals("An error has occurred.") ? "" : " (" + m + ")");
+            if (sb.indexOf(element) < 0) {
+                sb.append(sb.length() > 0 ? " ← " : "").append(element);
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "erreur inconnue";
     }
 
     @Override
