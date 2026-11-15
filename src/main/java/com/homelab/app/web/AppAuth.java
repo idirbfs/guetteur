@@ -1,7 +1,6 @@
 package com.homelab.app.web;
 
 import com.homelab.app.domain.Application;
-import com.homelab.app.domain.Job;
 import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.CodeDroit;
@@ -65,17 +64,6 @@ public class AppAuth {
             return false;
         }
         return droits.possede(sujet(current()), new CodeDroit(app.getCode(), type, action));
-    }
-
-    /**
-     * Sans {@code JOB:READ} sur l'application du job, le payload est renvoyé nul (il peut contenir des jetons).
-     * À n'appeler que sur des entités détachées (lecture hors transaction) : jamais sur un job géré.
-     */
-    public Job sansPayloadSiIllisible(Job job) {
-        if (job != null && !possede(job.getApplication(), TypeDroit.JOB, ActionDroit.READ)) {
-            job.setTaskPayload(null);
-        }
-        return job;
     }
 
     public boolean possedeGlobal(TypeDroit type, ActionDroit action) {

@@ -222,10 +222,36 @@ public class ChainDesignService {
             if (job == null) {
                 continue;
             }
+            // une étape SUB_CHAIN inchangée (même job, même cible) ne revérifie pas sa cible : déplacer des boîtes
+            // reste possible ; seules une étape nouvelle ou dont la cible change sont contrôlées
             Application cible = applicationCibleDeSousChaine(chain, job);
-            if (cible != null) {
+            if (cible != null && ciblesChangee(step, job, cible)) {
                 auth.assertDroit(cible, TypeDroit.CHAINE, ActionDroit.READ);
             }
+        }
+    }
+
+    /** Vrai si l'étape est nouvelle, ou si son job est nouveau/dupliqué, ou si la cible diffère de l'actuelle. */
+    private boolean ciblesChangee(StepDesign step, JobDesign job, Application cible) {
+        if (step.id() == null || job.id() == null || Boolean.TRUE.equals(job.duplicate())) {
+            return true;
+        }
+        Job existant = jobRepository.findById(job.id()).orElse(null);
+        if (existant == null || existant.getType() != JobType.SUB_CHAIN) {
+            return true;
+        }
+        try {
+            SousChaineCible actuelle = SousChaineCible.analyser(existant.getTaskPayload());
+            Application actuelleApp;
+            if (actuelle.chainId() != null) {
+                actuelleApp = chainRepository.findById(actuelle.chainId()).map(Chain::getApplication).orElse(null);
+            } else {
+                actuelleApp = actuelle.application() == null ? existant.getApplication()
+                        : applicationRepository.findByCode(actuelle.application()).orElse(null);
+            }
+            return actuelleApp == null || !actuelleApp.getId().equals(cible.getId());
+        } catch (SousChaineInvalide e) {
+            return true;
         }
     }
 
@@ -344,6 +370,7 @@ public class ChainDesignService {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Instantané illisible : chaîne " + chainId + ", version " + numero, e);
         }
+        verifierDroitsDesJobs(chain, voulu); // avant validation : le validateur ne contrôle plus les droits
         Appliquee appliquee = validerEtAppliquer(chain, voulu, Optional.empty());
 
         String auteur = auteur(who);

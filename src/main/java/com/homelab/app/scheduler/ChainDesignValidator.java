@@ -111,7 +111,7 @@ class ChainDesignValidator {
         for (Map.Entry<String, VueJob> v : vues.entrySet()) {
             try {
                 cibleParRef.put(v.getKey(),
-                        sousChaines.controlerJob(v.getValue().application(), v.getValue().payload()).getId());
+                        sousChaines.controlerJobSansDroit(v.getValue().application(), v.getValue().payload()).getId());
             } catch (SousChaineInvalide e) {
                 problemes.add(new Problem(v.getKey(), "job.taskPayload", e.getMessage()));
             }

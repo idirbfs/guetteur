@@ -82,6 +82,14 @@ public class SousChaineService {
         return resoudre(SousChaineCible.analyser(payload), appDuJob, true);
     }
 
+    /**
+     * Comme {@link #controlerJob} sans contrôle de droit : la conception d'une chaîne contrôle les droits en amont
+     * (403, seulement pour une étape nouvelle ou dont la cible change), une étape inchangée n'est pas revérifiée.
+     */
+    public Chain controlerJobSansDroit(Application appDuJob, String payload) {
+        return resoudre(SousChaineCible.analyser(payload), appDuJob, false);
+    }
+
     /** Cible d'un job à l'exécution : le moteur agit en son nom propre, sans contrôle de droit. */
     public Chain resoudreALExecution(SousChaineCible cible, Application appDuJob) {
         return resoudre(cible, appDuJob, false);

@@ -54,7 +54,7 @@ class SubChainAclTest extends SubChainTestBase {
                 .andReturn().getResponse().getContentAsString();
 
         assertThat(interdite).contains("SCA-2:CHAINE:READ").doesNotContain("chaine-secrete");
-        assertThat(inconnue).contains("introuvable ou application non autorisée");
+        assertThat(inconnue).contains("Chaîne cible introuvable");
         assertThat(stepRepository.findByChainIdOrderByOrderHintAscNameAsc(parent.getId())).isEmpty();
     }
 

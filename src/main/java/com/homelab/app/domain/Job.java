@@ -85,6 +85,7 @@ public class Job {
         this.type = type;
     }
 
+    @com.fasterxml.jackson.databind.annotation.JsonSerialize(using = com.homelab.app.web.PayloadJobSerializer.class)
     public String getTaskPayload() {
         return taskPayload;
     }
