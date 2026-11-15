@@ -6,7 +6,7 @@
 #   KC_ADMIN_USER=… KC_ADMIN_PASSWORD=… KC_CA=/chemin/rootCA.pem [KC_RESOLVE=192.168.20.10] scripts/keycloak-ordonnanceur.sh
 #
 # Variables : KC_URL (défaut https://keycloak.homelab.local/auth), KC_REALM (infra), KC_MEMBRE (mbelfares),
-# KC_HOTE_UI (app0000-ui.homelab.local), KC_CA (CA mkcert), KC_RESOLVE (IP pour --resolve si le DNS ne répond pas).
+# KC_HOTES_UI (hôtes de l'interface), KC_CA (CA mkcert), KC_RESOLVE (IP pour --resolve si le DNS ne répond pas).
 set -euo pipefail
 
 : "${KC_ADMIN_USER:?KC_ADMIN_USER requis}"
@@ -14,7 +14,8 @@ set -euo pipefail
 KC_URL="${KC_URL:-https://keycloak.homelab.local/auth}"
 KC_REALM="${KC_REALM:-infra}"
 KC_MEMBRE="${KC_MEMBRE:-mbelfares}"
-KC_HOTE_UI="${KC_HOTE_UI:-app0000-ui.homelab.local}"
+# hôtes sous lesquels l'interface est servie (séparés par des espaces)
+KC_HOTES_UI="${KC_HOTES_UI:-app0000-ui.homelab.local app0000-ui.idir-belfares.fr}"
 CLIENT_ID="app0000-ui"
 GROUPE="ordonnanceur"
 
@@ -58,15 +59,16 @@ PY
 AVANT=$(empreinte_autres)
 
 # --- client public app0000-ui ---
-VOULU=$(python3 - "$CLIENT_ID" "$KC_HOTE_UI" <<'PY'
+VOULU=$(python3 - "$CLIENT_ID" "$KC_HOTES_UI" <<'PY'
 import sys, json
-cid, hote = sys.argv[1:3]
+cid, hotes = sys.argv[1], sys.argv[2].split()
 print(json.dumps({
   "clientId": cid, "name": "Ordonnanceur (interface)", "protocol": "openid-connect", "enabled": True,
   "publicClient": True, "standardFlowEnabled": True, "implicitFlowEnabled": False, "directAccessGrantsEnabled": False,
   "serviceAccountsEnabled": False,
-  "redirectUris": [f"https://{hote}/*", "http://localhost:4200/*"],
-  "webOrigins": [f"https://{hote}", "http://localhost:4200"],
+  # l'interface envoie l'origine seule (sans « / » final) : `https://h` ET `https://h/*`
+  "redirectUris": [u for h in hotes for u in (f"https://{h}", f"https://{h}/*")] + ["http://localhost:4200", "http://localhost:4200/*"],
+  "webOrigins": [f"https://{h}" for h in hotes] + ["http://localhost:4200"],
   "attributes": {"pkce.code.challenge.method": "S256"},
 }))
 PY
