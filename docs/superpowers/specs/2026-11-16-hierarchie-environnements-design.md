@@ -24,12 +24,15 @@ L'ancien niveau « application » (code + droits + regroupement de chaînes) dis
 
 ## 3. Modèle de données cible
 
-Choix de mise en œuvre (à valider) : **noms internes inchangés** (`Chain`, `chain`, `chain_step`…) pour limiter le risque ; seuls l'API publique et l'interface parlent d'« application ». Un renommage interne est possible plus tard, mécaniquement.
+**Renommage interne décidé** (demandeur, 2026-11-16) : le code et la base parlent le même langage que l'interface. Ordre, en deux renommages mécaniques sans changement de comportement (la suite de tests de ~1 200 tests est le filet) :
+1. ancienne `Application` (regroupement) → `Groupe` (table `groupe`, entité `Groupe`) ; elle disparaît à la fin de la migration (§7) ;
+2. `Chain` → `Application` : tables `chain`→`application`, `chain_step`→`application_step` (ou `job_node`), `chain_dependency`→`step_dependency`, `chain_version`→`application_version`, `chain_draft`/`chain_proposal`→`application_draft`/`application_proposal` ; services, contrôleurs, DTO, événements temps réel, audit (`chain <id>` → `application <id>`), et routes (`/api/v1/chains/**` → `/api/v1/applications/**`).
+Les anciennes routes `/chains` restent un alias le temps du déploiement coordonné front/back, puis sont retirées.
 
 - `environment(id, code UNIQUE, description)` : inchangé ; `_OLD_` créé par la migration.
-- `chain.environment_id NOT NULL` ; nom **unique par environnement** ; `chain.groupe` (étiquette, ex. l'ancien code `CHARGELOAD`). `chain.application_id` (ancien regroupement) est conservé en lecture seule jusqu'à la fin de la migration, puis supprimé.
-- `job.chain_id NOT NULL` (propriétaire) remplace `job.application_id` ; nom unique par application. Une étape ne référence plus qu'un job de sa propre application.
-- `application_link(id, from_chain_id, to_chain_id, condition, UNIQUE(from,to))` : même environnement, sans cycle ; `condition` = `ON_SUCCESS | ON_FAILURE | ALWAYS` comme les liens d'étapes.
+- (après renommage) `application.environment_id NOT NULL` ; nom **unique par environnement** ; `chain.groupe` (étiquette, ex. l'ancien code `CHARGELOAD`). `chain.application_id` (ancien regroupement) est conservé en lecture seule jusqu'à la fin de la migration, puis supprimé.
+- `job.application_id NOT NULL` (propriétaire : la nouvelle application) remplace l'ancien `job.application_id` (regroupement) ; nom unique par application. Une étape ne référence plus qu'un job de sa propre application.
+- `application_link(id, from_application_id, to_application_id, condition, UNIQUE(from,to))` : même environnement, sans cycle ; `condition` = `ON_SUCCESS | ON_FAILURE | ALWAYS` comme les liens d'étapes.
 - Variables : portées `ENVIRONNEMENT` et `APPLICATION` (ex-`CHAIN`) ; l'ancienne portée application est copiée dans chaque application issue d'elle.
 - Calendriers et connexions : rattachés à l'**environnement** ; le préfixe de nommage des secrets devient le code de l'environnement (pour `_OLD_`, l'ancien code d'application reste accepté).
 - Agents : inchangés (globaux).
@@ -48,6 +51,13 @@ Choix de mise en œuvre (à valider) : **noms internes inchangés** (`Chain`, `c
 - Barrière : tant que tous les prédécesseurs ne sont pas terminés, la production de B reste `PENDING` (ses runs `WAITING`). Quand ils le sont : conditions satisfaites (production OK pour `ON_SUCCESS`, KO pour `ON_FAILURE`, `ALWAYS`) → B démarre ; sinon la production de B passe en **`SKIPPED`** (nouveau statut) comme un run sauté.
 - Création du lien : refus des cycles et des liens entre environnements. Reprise d'une production : B n'est pas relancée automatiquement (l'opérateur reprend B).
 - Écran : alerte et durée prévue inchangées, par application.
+
+## 5 bis. Un job peut mettre son application en erreur
+
+Aujourd'hui, une production finit en erreur dès qu'un run est `DONE_KO` ou `ABORTED`, même si une branche « si échec » l'a traité. Deux capacités, décidées ensemble :
+1. **Propagation par job** : `job.propager_erreur` (booléen, **vrai par défaut** = comportement actuel). Faux : le job peut échouer (ses branches « si échec » partent, ses reprises s'appliquent) sans que l'application finisse en erreur (« job non critique »). `RunScheduler.reconcile` ne compte que les runs `DONE_KO` dont le job propage, plus tout `ABORTED` (arrêt opérateur).
+2. **Action « mettre l'application en erreur »** : nouveau type de job `ERREUR_APPLICATION` (comme les portes : évalué par le moteur, sans exécuteur). Quand ses prérequis sont satisfaits, son run passe `DONE_OK` (il ne déclenche pas de branche « si échec ») et la production reçoit `en_erreur = true` avec le message du payload (`{"message":"…"}`, variables comprises) ; la production finit alors `DONE_KO` même si tous les runs sont OK. Placé typiquement dans une branche « si échec » ou en fin de graphe pour un incident métier. Alerte « échec de production » inchangée, le message figure dans les détails.
+Interface : case « Son échec met l'application en erreur » dans le tiroir du job (cochée par défaut) ; carte dédiée comme les portes ; la revue de proposition et l'historique montrent le motif.
 
 ## 6. Interface
 
@@ -68,16 +78,18 @@ Choix de mise en œuvre (à valider) : **noms internes inchangés** (`Chain`, `c
 
 | Phase | Contenu | Risque |
 |---|---|---|
+| P0 | Renommages internes (Application→Groupe, Chain→Application, routes avec alias), **aucun changement de comportement** | moyen (grand diff mécanique, filet de tests) |
 | P1 | Modèle + migration + API « applications » (environnement, jobs propres) | élevé (données de production) |
 | P2 | Droits environnement/application + migration des profils | élevé (sécurité) |
 | P3 | Liens entre applications + moteur + `SKIPPED` | élevé (moteur) |
 | P4 | Menu arbre, graphe d'environnement, double-clic | moyen |
 | P5 | Suppression des pages Chaînes et Jobs, nettoyage | faible |
+| P6 | Erreur d'application par job (§5 bis) : propagation + type `ERREUR_APPLICATION` ; **indépendante, livrable dès P0** | faible à moyen |
 
 Chaque phase s'accompagne d'une sauvegarde de la base avant déploiement et d'un essai de la migration sur une copie.
 
 ## 9. Points à valider
-1. Noms internes inchangés (§3).
+1. ~~Noms internes inchangés~~ → **renommage interne décidé** (§3).
 2. Droits migrés au niveau application et non environnement (§4).
 3. Calendriers et connexions au niveau environnement (§3).
 4. Liens : même date de production, conditions comme les étapes, création automatique ou par déclencheur propre (§5).
