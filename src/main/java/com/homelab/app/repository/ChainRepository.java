@@ -11,7 +11,7 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 import java.util.Optional;
 
-public interface ChainRepository extends JpaRepository<Chain, Long> {
+public interface ChainRepository extends JpaRepository<Chain, Long>, ChainRepositoryParDefaut {
 
     List<Chain> findByApplicationIdOrderByName(Long applicationId);
 
@@ -46,4 +46,26 @@ public interface ChainRepository extends JpaRepository<Chain, Long> {
     /** Version courante lue en base (sans passer par une entité éventuellement périmée). */
     @Query("select c.version from Chain c where c.id = :id")
     Long currentVersion(@Param("id") Long id);
+
+    // Redéclarées pour lever l'ambiguïté avec CrudRepository ; implémentées par ChainRepositoryParDefautImpl.
+    @Override
+    <S extends Chain> S save(S chain);
+
+    @Override
+    <S extends Chain> S saveAndFlush(S chain);
+
+    @Override
+    <S extends Chain> List<S> saveAll(Iterable<S> chains);
+
+    /** Chaînes d'un environnement. */
+    @Query("select c from Chain c where c.environment.id = :environmentId order by c.name")
+    List<Chain> findByEnvironmentIdOrderByName(@Param("environmentId") Long environmentId);
+
+    @Query("select count(c) from Chain c where c.environment.id = :environmentId")
+    long countByEnvironmentId(@Param("environmentId") Long environmentId);
+
+    /** Écriture ciblée de la position dans le graphe de l'environnement (jamais par un save d'entité). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Chain c set c.envX = :x, c.envY = :y where c.id = :id")
+    int positionner(@Param("id") Long id, @Param("x") Double x, @Param("y") Double y);
 }

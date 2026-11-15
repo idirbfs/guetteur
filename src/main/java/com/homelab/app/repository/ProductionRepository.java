@@ -88,4 +88,9 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
                     @Param("startedAt") java.time.Instant startedAt,
                     @Param("endedAt") java.time.Instant endedAt,
                     @Param("actifs") java.util.Collection<com.homelab.app.domain.RunStatus> actifs);
+
+    /** Statut de la dernière production (date de production la plus récente) de chacune de ces chaînes : lignes {chaîne, statut}. */
+    @Query("select p.chain.id, p.status from Production p where p.chain.id in :chaines and p.dateProduction = "
+            + "(select max(p2.dateProduction) from Production p2 where p2.chain.id = p.chain.id)")
+    List<Object[]> dernierStatutParChaine(@Param("chaines") java.util.Collection<Long> chaines);
 }

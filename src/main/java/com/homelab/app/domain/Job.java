@@ -46,7 +46,27 @@ public class Job {
     @JoinColumn(name = "agent_id")
     private Agent agent;
 
+    /** Chaîne propriétaire (V21) ; nul pour un job sans propriétaire (jamais utilisé par une étape à la migration, ou créé par l'écran hérité). */
+    @Column(name = "chain_id")
+    private Long chainId;
+
+    /** Job d'origine dont celui-ci est un exemplaire (migration V21), nul sinon. */
+    @Column(name = "copie_de")
+    private Long copieDe;
+
     public Job() {
+    }
+
+    public Long getChainId() {
+        return chainId;
+    }
+
+    public void setChainId(Long chainId) {
+        this.chainId = chainId;
+    }
+
+    public Long getCopieDe() {
+        return copieDe;
     }
 
     public Long getId() {

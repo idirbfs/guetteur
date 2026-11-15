@@ -29,12 +29,15 @@ public class CalendarController {
     private final CalendarRepository calendarRepository;
     private final CalendarDayRepository dayRepository;
     private final ApplicationRepository applicationRepository;
+    private final com.homelab.app.scheduler.EnvironnementAncien environnementAncien;
     private final AppAuth auth;
     private final com.homelab.app.scheduler.material.CalendarMaterializationService materializer;
 
     public CalendarController(CalendarRepository calendarRepository, CalendarDayRepository dayRepository,
                               ApplicationRepository applicationRepository, AppAuth auth,
-                              com.homelab.app.scheduler.material.CalendarMaterializationService materializer) {
+                              com.homelab.app.scheduler.material.CalendarMaterializationService materializer,
+                              com.homelab.app.scheduler.EnvironnementAncien environnementAncien) {
+        this.environnementAncien = environnementAncien;
         this.calendarRepository = calendarRepository;
         this.dayRepository = dayRepository;
         this.applicationRepository = applicationRepository;
@@ -68,6 +71,7 @@ public class CalendarController {
         auth.assertDroit(app, TypeDroit.CALENDRIER, ActionDroit.WRITE);
         Calendar calendar = new Calendar();
         calendar.setApplication(app);
+        calendar.setEnvironment(environnementAncien.get());
         calendar.setName(req.name());
         calendar.setKind(req.kind() != null ? req.kind() : CalendarKind.STANDARD);
         applyBase(calendar, req);

@@ -1,5 +1,6 @@
 package com.homelab.app.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 
 @Entity
@@ -16,6 +17,26 @@ public class Chain {
 
     @Column(nullable = false, length = 128)
     private String name;
+
+    /** Environnement de l'application (V20) ; {@code _OLD_} pour les chaînes migrées, défaut posé par {@code ChainRepository.save}. */
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "environment_id", nullable = false)
+    @JsonIgnore
+    private Environment environment;
+
+    /** Étiquette : ancien code d'application (regroupement disparu comme niveau). */
+    @Column(length = 64)
+    private String groupe;
+
+    /**
+     * Position dans le graphe de l'environnement. Jamais écrite par un {@code save} (updatable = false) :
+     * seule la requête ciblée {@code ChainRepository.positionner} les change (comme {@code version}).
+     */
+    @Column(name = "env_x", updatable = false)
+    private Double envX;
+
+    @Column(name = "env_y", updatable = false)
+    private Double envY;
 
     @Column(columnDefinition = "text")
     private String description;
@@ -53,6 +74,35 @@ public class Chain {
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public Environment getEnvironment() {
+        return environment;
+    }
+
+    public void setEnvironment(Environment environment) {
+        this.environment = environment;
+    }
+
+    /** Identifiant de l'environnement (sans charger la relation paresseuse). */
+    public Long getEnvironmentId() {
+        return environment == null ? null : environment.getId();
+    }
+
+    public String getGroupe() {
+        return groupe;
+    }
+
+    public void setGroupe(String groupe) {
+        this.groupe = groupe;
+    }
+
+    public Double getEnvX() {
+        return envX;
+    }
+
+    public Double getEnvY() {
+        return envY;
     }
 
     public Long getVersion() {
