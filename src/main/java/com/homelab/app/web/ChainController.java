@@ -60,6 +60,7 @@ public class ChainController {
     private final RunRepository runRepository;
     private final AppAuth auth;
     private final EnvironmentRepository environmentRepository;
+    private final com.homelab.app.scheduler.ChainLinkService liensDeLApplication;
     private final EnvironnementAncien environnementAncien;
     private final AuditService audit;
     private final SousChaineService sousChaines;
@@ -74,9 +75,11 @@ public class ChainController {
                            AppAuth auth, AuditService audit, SousChaineService sousChaines,
                            PublicateurTempsReel temps, EnvironmentRepository environmentRepository,
                            EnvironnementAncien environnementAncien,
+                           com.homelab.app.scheduler.ChainLinkService liensDeLApplication,
                            com.homelab.app.securite.CatalogueDroits catalogueDroits) {
         this.catalogueDroits = catalogueDroits;
         this.environmentRepository = environmentRepository;
+        this.liensDeLApplication = liensDeLApplication;
         this.environnementAncien = environnementAncien;
         this.sousChaines = sousChaines;
         this.temps = temps;
@@ -181,6 +184,11 @@ public class ChainController {
             auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.WRITE); // déplacer une application entre environnements
             Environment destination = environmentRepository.findById(req.environmentId())
                     .orElseThrow(() -> new ResourceNotFoundException("Environnement introuvable : " + req.environmentId()));
+            List<String> liens = liensDeLApplication.liensQuiSeraientInterEnvironnements(chain, destination.getId());
+            if (!liens.isEmpty()) {
+                throw new ConflictException("Déplacement refusé : « " + chain.getName() + " » a des liens avec des applications "
+                        + "de son environnement d'origine, supprimez-les d'abord : " + String.join(" ; ", liens));
+            }
             chain.setEnvironment(destination);
         }
         if (req.groupe() != null) {

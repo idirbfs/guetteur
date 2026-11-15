@@ -22,6 +22,27 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
 
     @MockitoBean JwtDecoder jwtDecoder;
     @Autowired ApplicationContext contexte;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
+    @Autowired com.homelab.app.repository.AuditLogRepository auditLogRepository;
+    @Autowired com.homelab.app.repository.ChainLinkRepository linkRepository;
+    @Autowired com.homelab.app.scheduler.SignalementLiensInterEnvironnements signalement;
+
+    private static final java.util.concurrent.atomic.AtomicInteger ENV = new java.util.concurrent.atomic.AtomicInteger();
+
+    private com.homelab.app.domain.Environment environnement() {
+        return environmentRepository.save(new com.homelab.app.domain.Environment("LK-ENV-" + ENV.incrementAndGet()));
+    }
+
+    private Chain dansEnvironnement(Application app, String nom, com.homelab.app.domain.Environment e) {
+        Chain c = chaine(app, nom);
+        c.setEnvironment(e);
+        return chainRepository.save(c);
+    }
+
+    private RequestPostProcessor admin() {
+        new DroitsDeTest(contexte).administrateur("chef-test");
+        return DroitsDeTest.jeton("chef-test");
+    }
 
     private RequestPostProcessor ecrivain(Application... apps) {
         String[] codes = new String[apps.length * 2];
@@ -121,5 +142,54 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
         java.util.List<Long> r = new java.util.ArrayList<>();
         tab.forEach(n -> r.add(n.get("id").asLong()));
         return r;
+    }
+
+    @Test
+    void lienEntreEnvironnementsDifferentsRefuse() throws Exception {
+        Application app = application("LK");
+        Chain a = dansEnvironnement(app, "a", environnement()), b = dansEnvironnement(app, "b", environnement());
+        String msg = mvc.perform(post("/api/v1/links").with(ecrivain(app)).contentType(MediaType.APPLICATION_JSON)
+                        .content(corps(a, b, "ALWAYS")))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+        assertThat(msg).contains("même environnement");
+        // même environnement : accepté
+        com.homelab.app.domain.Environment e = environnement();
+        creer(ecrivain(app), dansEnvironnement(app, "c", e), dansEnvironnement(app, "d", e), "ALWAYS");
+    }
+
+    @Test
+    void deplacementRefuseSiLiensAvecLEnvironnementDOrigine() throws Exception {
+        Application app = application("LK");
+        com.homelab.app.domain.Environment origine = environnement(), destination = environnement();
+        Chain a = dansEnvironnement(app, "a", origine), b = dansEnvironnement(app, "b", origine);
+        JsonNode lien = creer(ecrivain(app), a, b, "ALWAYS");
+        RequestPostProcessor admin = admin();
+        String corpsMaj = "{\"name\":\"a\",\"environmentId\":" + destination.getId() + "}";
+        String msg = mvc.perform(put("/api/v1/chains/" + a.getId()).with(admin).contentType(MediaType.APPLICATION_JSON)
+                        .content(corpsMaj))
+                .andExpect(status().isConflict()).andReturn().getResponse().getContentAsString();
+        assertThat(msg).contains("lien " + lien.get("id").asLong()).contains("« a » → « b »");
+        assertThat(chainRepository.findById(a.getId()).orElseThrow().getEnvironmentId()).isEqualTo(origine.getId());
+        // le lien supprimé, le déplacement passe
+        mvc.perform(delete("/api/v1/links/" + lien.get("id").asLong()).with(ecrivain(app))).andExpect(status().isOk());
+        mvc.perform(put("/api/v1/chains/" + a.getId()).with(admin).contentType(MediaType.APPLICATION_JSON)
+                .content(corpsMaj)).andExpect(status().isOk());
+        assertThat(chainRepository.findById(a.getId()).orElseThrow().getEnvironmentId()).isEqualTo(destination.getId());
+    }
+
+    @Test
+    void liensExistantsInterEnvironnementsSignalesSansEtreSupprimes() {
+        Application app = application("LK");
+        Chain a = dansEnvironnement(app, "a", environnement()), b = dansEnvironnement(app, "b", environnement());
+        com.homelab.app.domain.ChainLink l = linkRepository.save(
+                new com.homelab.app.domain.ChainLink(a.getId(), b.getId(), com.homelab.app.domain.DependencyCondition.ALWAYS));
+        int avant = signalement.signaler();
+        assertThat(avant).isGreaterThanOrEqualTo(1);
+        assertThat(auditLogRepository.detailsParCibleEtActions("link " + l.getId(), java.util.List.of("LIEN_INTER_ENVIRONNEMENT")))
+                .hasSize(1);
+        assertThat(linkRepository.findById(l.getId())).isPresent();
+        signalement.signaler(); // idempotent
+        assertThat(auditLogRepository.detailsParCibleEtActions("link " + l.getId(), java.util.List.of("LIEN_INTER_ENVIRONNEMENT")))
+                .hasSize(1);
     }
 }
