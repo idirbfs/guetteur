@@ -133,6 +133,26 @@ class VerificationExterneTest {
     }
 
     @Test
+    void leTesteurDeConnexionTravailleDansUneSession() throws Exception {
+        Chain c = chaine("VE-SESSION");
+        Connexion x = new Connexion();
+        x.setApplication(c.getApplication());
+        x.setName("lazy");
+        x.setType(ConnexionType.SSH);
+        x.setUsername("u");
+        x.setOptions("{}");
+        connexions.save(x);
+        // le vrai testeur lit l'application de la connexion (relation paresseuse) : sans session, « no session »
+        when(testeur.tester(any())).thenAnswer(i -> {
+            Connexion k = i.getArgument(0);
+            return new ConnexionTester.Resultat(true, "application " + k.getApplication().getCode());
+        });
+        List<Controle> r = verifier(c, etape("a", "SSH", "{\"connexion\":\"lazy\",\"command\":\"ls\"}"));
+        assertThat(r.get(0).ok()).as(r.get(0).message()).isTrue();
+        assertThat(r.get(0).message()).isEqualTo("application VE-SESSION");
+    }
+
+    @Test
     void kubernetesDesactiveEstRouge() throws Exception {
         Chain c = chaine("VE-K8S");
         List<Controle> r = verifier(c, etape("k", "K8S_JOB", "{}"));

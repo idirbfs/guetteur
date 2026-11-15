@@ -15,6 +15,8 @@ import com.homelab.app.scheduler.run.UnknownVariableException;
 import com.homelab.app.scheduler.run.executors.K8sJobExecutor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -59,6 +61,8 @@ public class VerificationExterne {
     private final VariableService variables;
     private final ObjectProvider<K8sJobExecutor> kubernetes;
     private final ObjectMapper json;
+    /** Session en lecture seule autour des contrôles qui lisent des entités (relations paresseuses) dans les threads du pool. */
+    private final TransactionTemplate session;
     private final TemplateRenderer rendu = new TemplateRenderer();
     private final ExecutorService pool = Executors.newFixedThreadPool(8, r -> {
         Thread t = new Thread(r, "verification-externe");
@@ -68,7 +72,10 @@ public class VerificationExterne {
 
     public VerificationExterne(JobRepository jobs, ConnexionRepository connexions, ConnexionTester testeur,
                                AgentRepository agents, AgentService agentService, VariableService variables,
-                               ObjectProvider<K8sJobExecutor> kubernetes, ObjectMapper json) {
+                               ObjectProvider<K8sJobExecutor> kubernetes, ObjectMapper json,
+                               PlatformTransactionManager transactions) {
+        this.session = new TransactionTemplate(transactions);
+        this.session.setReadOnly(true);
         this.jobs = jobs;
         this.connexions = connexions;
         this.testeur = testeur;
@@ -161,8 +168,8 @@ public class VerificationExterne {
         return switch (e.type()) {
             case HTTP -> () -> http(e, vars);
             case K8S_JOB -> () -> k8s(e);
-            case SSH, SQL_SCRIPT, EMAIL, MESSAGE, SFTP, FILE_WATCH -> () -> connexion(e);
-            case AGENT -> () -> agent(e);
+            case SSH, SQL_SCRIPT, EMAIL, MESSAGE, SFTP, FILE_WATCH -> () -> session.execute(st -> connexion(e));
+            case AGENT -> () -> session.execute(st -> agent(e));
             default -> null; // SHELL, SUB_CHAIN, GATE : rien d'externe
         };
     }
