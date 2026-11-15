@@ -5,5 +5,7 @@ public enum ProductionStatus {
     RUNNING,
     DONE_OK,
     DONE_KO,
-    ABORTED
+    ABORTED,
+    /** Sautée : un lien vers une autre application (ChainLink) n'est pas satisfait ; pas un échec. */
+    SKIPPED
 }

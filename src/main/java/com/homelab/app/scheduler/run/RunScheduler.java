@@ -1,6 +1,7 @@
 package com.homelab.app.scheduler.run;
 
 import com.homelab.app.domain.ChainDependency;
+import com.homelab.app.domain.ChainLink;
 import com.homelab.app.domain.DependencyCondition;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -9,6 +10,7 @@ import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.ChainDependencyRepository;
+import com.homelab.app.repository.ChainLinkRepository;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
 import com.homelab.app.scheduler.ErreurApplication;
@@ -64,6 +66,16 @@ public class RunScheduler {
     /** Variables des runs ERREUR_APPLICATION (injection par champ : les constructeurs de test n'en ont pas besoin). */
     @org.springframework.beans.factory.annotation.Autowired
     private com.homelab.app.scheduler.VariableService variableService;
+
+    /**
+     * [LIENS ENTRE APPLICATIONS] Injection par champ (et non par constructeur) pour ne pas changer la signature : absent
+     * (tests qui construisent le moteur à la main) = aucun lien, aucune barrière.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChainLinkRepository linkRepository;
+
+    /** [LIENS] Productions PENDING retenues par la barrière pendant la passe : rejouées à la passe suivante si le reste a bougé. */
+    private Set<Long> bloqueesParLiens = new java.util.HashSet<>();
 
     private final com.homelab.app.scheduler.run.RunStateService runState;
     private final com.homelab.app.scheduler.ClockService clock;
@@ -163,11 +175,15 @@ public class RunScheduler {
             if (aTraiter.isEmpty()) {
                 break;
             }
+            bloqueesParLiens = new java.util.HashSet<>();
             Set<Long> changees = avancerLesProductions(aTraiter);
             if (changees.isEmpty()) {
                 break;
             }
             aSurveiller = changees;
+            // [LIENS] une production qui attend un prédécesseur est réévaluée à la passe suivante : le prédécesseur
+            // vient peut-être de se terminer dans celle-ci (sinon la dépendante attendrait le tick suivant)
+            aSurveiller.addAll(bloqueesParLiens);
         }
         return passes;
     }
@@ -262,6 +278,7 @@ public class RunScheduler {
     private Set<Long> avancerLesProductions(List<Production> productions) {
         Instant now = Instant.now();
         Set<Long> changees = new java.util.HashSet<>();
+        productions = appliquerLaBarriereDesLiens(productions, changees);
         chrono.productions += productions.size();
 
         long t = System.nanoTime();
@@ -341,6 +358,109 @@ public class RunScheduler {
             });
         }
         return changees;
+    }
+
+    // ---- [LIENS ENTRE APPLICATIONS] Barrière entre productions ----
+
+    /**
+     * Une production PENDING dont la chaîne a des liens entrants {@code A → B} n'est pas traitée (aucun run lancé, runs WAITING)
+     * tant que les productions des chaînes A pour la MÊME date de production ne sont pas toutes terminées
+     * (DONE_OK / DONE_KO / ABORTED / SKIPPED). Prédécesseur sans production pour cette date : on attend tant que la date de
+     * production n'est pas passée (elle peut encore être créée) ; une fois passée, la production est SKIPPED (jamais lancée).
+     * Tous terminés : conditions satisfaites (ON_SUCCESS = DONE_OK ; ON_FAILURE = DONE_KO ou ABORTED ; ALWAYS) → la production
+     * démarre normalement ; sinon SKIPPED (runs WAITING → SKIPPED, puis production, par CAS ; pas une alerte d'échec).
+     * Hors barrière : production déjà RUNNING (barrière franchie, ou reprise opérateur), production fille d'une étape
+     * SUB_CHAIN. Chemin chaud : une seule requête de liens, seulement s'il y a des productions PENDING.
+     *
+     * @return les productions à faire avancer dans cette passe (les bloquées et les sautées en sont retirées)
+     */
+    private List<Production> appliquerLaBarriereDesLiens(List<Production> productions, Set<Long> changees) {
+        if (linkRepository == null) {
+            return productions;
+        }
+        Set<Long> chaines = new java.util.HashSet<>();
+        for (Production p : productions) {
+            if (p.getStatus() == ProductionStatus.PENDING && p.getParentRunId() == null) {
+                chaines.add(p.getChain().getId());
+            }
+        }
+        if (chaines.isEmpty()) {
+            return productions;
+        }
+        Map<Long, List<ChainLink>> entrants = new java.util.HashMap<>();
+        for (ChainLink l : linkRepository.findByToChainIdIn(chaines)) {
+            entrants.computeIfAbsent(l.getToChainId(), k -> new java.util.ArrayList<>()).add(l);
+        }
+        if (entrants.isEmpty()) {
+            return productions;
+        }
+        java.time.LocalDate aujourdhui = clock.today();
+        List<Production> retenues = new java.util.ArrayList<>();
+        for (Production p : productions) {
+            List<ChainLink> liens = p.getStatus() == ProductionStatus.PENDING && p.getParentRunId() == null
+                    ? entrants.get(p.getChain().getId()) : null;
+            if (liens == null) {
+                retenues.add(p);
+                continue;
+            }
+            switch (evaluerLesLiens(p, liens, aujourdhui)) {
+                case SATISFAITE -> retenues.add(p);
+                case ATTENTE -> bloqueesParLiens.add(p.getId());
+                case NON_SATISFAITE -> {
+                    if (sauterLaProduction(p)) {
+                        changees.add(p.getId());
+                    }
+                }
+            }
+        }
+        return retenues;
+    }
+
+    private enum IssueDesLiens { SATISFAITE, ATTENTE, NON_SATISFAITE }
+
+    private IssueDesLiens evaluerLesLiens(Production p, List<ChainLink> liens, java.time.LocalDate aujourdhui) {
+        boolean attente = false;
+        boolean nonSatisfaite = false;
+        for (ChainLink lien : liens) {
+            Optional<Production> pred = productionRepository.findByChainIdAndDateProduction(lien.getFromChainId(), p.getDateProduction());
+            if (pred.isEmpty()) {
+                if (aujourdhui.isAfter(p.getDateProduction())) {
+                    nonSatisfaite = true; // la date est passée : le prédécesseur n'aura pas de production
+                } else {
+                    attente = true;
+                }
+                continue;
+            }
+            ProductionStatus st = pred.get().getStatus();
+            if (st == ProductionStatus.PENDING || st == ProductionStatus.RUNNING) {
+                attente = true;
+                continue;
+            }
+            DependencyCondition c = lien.getCondition() != null ? lien.getCondition() : DependencyCondition.ON_SUCCESS;
+            boolean ok = switch (c) {
+                case ON_SUCCESS -> st == ProductionStatus.DONE_OK;
+                case ON_FAILURE -> st == ProductionStatus.DONE_KO || st == ProductionStatus.ABORTED;
+                case ALWAYS -> true;
+            };
+            nonSatisfaite |= !ok;
+        }
+        // on attend TOUS les prédécesseurs avant de décider, même si l'un d'eux est déjà décisif
+        return attente ? IssueDesLiens.ATTENTE : nonSatisfaite ? IssueDesLiens.NON_SATISFAITE : IssueDesLiens.SATISFAITE;
+    }
+
+    /** Runs WAITING → SKIPPED puis production PENDING → SKIPPED (CAS, fin renseignée). Rejouable après un arrêt entre les deux. */
+    private boolean sauterLaProduction(Production p) {
+        for (Run r : runRepository.findByProductionId(p.getId())) {
+            if (r.getStatus() == RunStatus.WAITING) {
+                runState.casRun(r.getId(), RunStatus.WAITING, RunStatus.SKIPPED);
+            }
+        }
+        Instant maintenant = clock.now();
+        int lignes = runState.casProduction(p.getId(), ProductionStatus.PENDING, ProductionStatus.SKIPPED, maintenant, maintenant);
+        if (lignes > 0) {
+            log.info("Production {} sautée : un lien vers une autre application n'est pas satisfait", p.getId());
+        }
+        return lignes > 0;
     }
 
     /**
