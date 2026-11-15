@@ -102,4 +102,9 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Production p set p.enErreur = false, p.messageErreur = null where p.id = :id")
     int effacerErreur(@Param("id") Long id);
+
+    /** Statut de la dernière production (date de production la plus récente) de chacune de ces chaînes : lignes {chaîne, statut}. */
+    @Query("select p.chain.id, p.status from Production p where p.chain.id in :chaines and p.dateProduction = "
+            + "(select max(p2.dateProduction) from Production p2 where p2.chain.id = p.chain.id)")
+    List<Object[]> dernierStatutParChaine(@Param("chaines") java.util.Collection<Long> chaines);
 }

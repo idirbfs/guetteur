@@ -20,6 +20,24 @@ public class Connexion {
     @JoinColumn(name = "application_id", nullable = false)
     private Application application;
 
+    /** Environnement de rattachement (V20) ; {@code _OLD_} pour l'existant. Nul toléré pour les anciens écrans. */
+    @jakarta.persistence.ManyToOne(fetch = jakarta.persistence.FetchType.LAZY)
+    @jakarta.persistence.JoinColumn(name = "environment_id")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Environment environment;
+
+    public Environment getEnvironment() {
+        return environment;
+    }
+
+    public void setEnvironment(Environment environment) {
+        this.environment = environment;
+    }
+
+    public Long getEnvironmentId() {
+        return environment == null ? null : environment.getId();
+    }
+
     @Column(nullable = false, length = 128)
     private String name;
 

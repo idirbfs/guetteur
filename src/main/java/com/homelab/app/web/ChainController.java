@@ -4,7 +4,9 @@ import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.*;
 import com.homelab.app.repository.*;
+import com.homelab.app.repository.ChainRepositoryParDefautImpl;
 import com.homelab.app.scheduler.AuditService;
+import com.homelab.app.scheduler.EnvironnementAncien;
 import com.homelab.app.scheduler.SousChaineService;
 import com.homelab.app.tempsreel.EvenementTempsReel;
 import com.homelab.app.tempsreel.PublicateurTempsReel;
@@ -21,6 +23,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -28,7 +31,15 @@ import java.util.stream.Collectors;
 @RequestMapping({"/api/v1/chains", "/api/chains"})
 public class ChainController {
 
-    public record ChainRequest(@NotNull Long applicationId, @NotBlank String name, String description) {
+    /**
+     * {@code environmentId} : environnement de l'application (défaut {@code _OLD_} à la création, inchangé à la
+     * modification si absent) ; {@code groupe} : étiquette (défaut : code de l'ancien regroupement à la création).
+     */
+    public record ChainRequest(@NotNull Long applicationId, @NotBlank String name, String description,
+                               Long environmentId, String groupe) {
+        public ChainRequest(Long applicationId, String name, String description) {
+            this(applicationId, name, description, null, null);
+        }
     }
 
     public record StepRequest(@NotNull Long jobId, @NotBlank String name, Integer orderHint) {
@@ -48,6 +59,8 @@ public class ChainController {
     private final ChainVersionRepository versionRepository;
     private final RunRepository runRepository;
     private final AppAuth auth;
+    private final EnvironmentRepository environmentRepository;
+    private final EnvironnementAncien environnementAncien;
     private final AuditService audit;
     private final SousChaineService sousChaines;
     private final PublicateurTempsReel temps;
@@ -58,7 +71,10 @@ public class ChainController {
                            VariableRepository variableRepository, AlertRuleRepository alertRuleRepository,
                            ChainVersionRepository versionRepository, RunRepository runRepository,
                            AppAuth auth, AuditService audit, SousChaineService sousChaines,
-                           PublicateurTempsReel temps) {
+                           PublicateurTempsReel temps, EnvironmentRepository environmentRepository,
+                           EnvironnementAncien environnementAncien) {
+        this.environmentRepository = environmentRepository;
+        this.environnementAncien = environnementAncien;
         this.sousChaines = sousChaines;
         this.temps = temps;
         this.runRepository = runRepository;
@@ -106,6 +122,13 @@ public class ChainController {
         auth.assertDroit(app, TypeDroit.CHAINE, ActionDroit.WRITE);
         Chain chain = new Chain();
         chain.setApplication(app);
+        Environment env = req.environmentId() != null
+                ? environmentRepository.findById(req.environmentId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Environnement introuvable : " + req.environmentId()))
+                : environnementAncien.get();
+        chain.setEnvironment(env);
+        chain.setGroupe(groupe(req.groupe(), app.getCode()));
+        verifierNomLibre(env, chain.getGroupe(), req.name(), null);
         chain.setName(req.name());
         chain.setDescription(req.description());
         Chain saved = chainRepository.save(chain);
@@ -123,12 +146,25 @@ public class ChainController {
         Long ancienneApplication = chain.getApplication().getId();
         String ancienNom = chain.getName();
         String ancienneDescription = chain.getDescription();
+        Long environnementAvant = chain.getEnvironmentId();
         if (!chain.getApplication().getId().equals(req.applicationId())) {
             Application destination = applicationRepository.findById(req.applicationId())
                     .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
             // déplacer une chaîne vers une autre application : droit d'écriture aussi sur la destination
             auth.assertDroit(destination, TypeDroit.CHAINE, ActionDroit.WRITE);
             chain.setApplication(destination);
+        }
+        if (req.environmentId() != null && !req.environmentId().equals(chain.getEnvironmentId())) {
+            auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.WRITE); // déplacer une application entre environnements
+            Environment destination = environmentRepository.findById(req.environmentId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Environnement introuvable : " + req.environmentId()));
+            chain.setEnvironment(destination);
+        }
+        if (req.groupe() != null) {
+            chain.setGroupe(groupe(req.groupe(), null));
+        }
+        if (!Objects.equals(ancienNom, req.name()) || !Objects.equals(chain.getEnvironmentId(), environnementAvant)) {
+            verifierNomLibre(chain.getEnvironment(), chain.getGroupe(), req.name(), chain.getId());
         }
         chain.setName(req.name());
         chain.setDescription(req.description());
@@ -137,6 +173,7 @@ public class ChainController {
                 .champ("applicationId", ancienneApplication, saved.getApplication().getId())
                 .champ("name", ancienNom, saved.getName())
                 .champ("description", ancienneDescription, saved.getDescription())
+                .champ("environmentId", environnementAvant, saved.getEnvironmentId())
                 .resume();
         audit.record("UPDATE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
                 "chaîne « " + saved.getName() + " » modifiée : " + details);
@@ -164,6 +201,23 @@ public class ChainController {
                 "chaîne « " + nom + " » supprimée", chain.getApplication().getCode());
         // le code d'application est fourni : la chaîne n'existera plus quand l'événement sera diffusé
         temps.publier(EvenementTempsReel.chaine(id, chain.getApplication().getCode()));
+    }
+
+    /**
+     * Jobs de la chaîne, paginés : jobs de ses étapes non retirées (hors portes logiques), recherche insensible à
+     * la casse sur le nom et la description ({@code q}), tri par nom. Enveloppe {items, page, size, total}.
+     */
+    @GetMapping("/{id}/jobs")
+    @Transactional(readOnly = true)
+    public PageResponse<Job> jobs(@PathVariable Long id, @RequestParam(required = false) Integer page,
+                                  @RequestParam(required = false) Integer size, @RequestParam(required = false) String q) {
+        Chain chain = findChain(id);
+        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
+        auth.assertDroit(chain.getApplication(), TypeDroit.JOB, ActionDroit.READ);
+        String motif = "%" + (q == null ? "" : q.trim().toLowerCase()) + "%";
+        return PageResponse.of(jobRepository.rechercherParChaine(id, motif, PageResponse.pageable(page, size,
+                org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Order.asc("name").ignoreCase(),
+                        org.springframework.data.domain.Sort.Order.asc("id")))));
     }
 
     // ---- Étapes ----
@@ -324,6 +378,28 @@ public class ChainController {
             }
         }
         return false;
+    }
+
+    /**
+     * 409 si une autre chaîne de l'environnement porte déjà ce nom. Dans {@code _OLD_} (écrans hérités, où le
+     * nom n'était attendu unique que dans l'ancienne application) le conflit se limite au même {@code groupe}.
+     */
+    private void verifierNomLibre(Environment env, String groupe, String nom, Long sauf) {
+        boolean ancien = ChainRepositoryParDefautImpl.ENVIRONNEMENT_ANCIEN.equals(env.getCode());
+        boolean pris = chainRepository.findByEnvironmentIdOrderByName(env.getId()).stream()
+                .anyMatch(c -> c.getName().equals(nom) && !c.getId().equals(sauf)
+                        && (!ancien || Objects.equals(c.getGroupe(), groupe)));
+        if (pris) {
+            throw new ConflictException("Une application nommée « " + nom + " » existe déjà dans cet environnement");
+        }
+    }
+
+    private static String groupe(String demande, String parDefaut) {
+        String g = demande != null && !demande.isBlank() ? demande.trim() : parDefaut;
+        if (g != null && g.length() > 64) {
+            throw new IllegalArgumentException("groupe : 64 caractères au plus");
+        }
+        return g;
     }
 
     private static String chainTarget(Long id) {

@@ -47,10 +47,12 @@ public class ConnexionController {
     private final ConnexionTester connexionTester;
     private final AppAuth auth;
     private final AuditService audit;
+    private final com.homelab.app.scheduler.EnvironnementAncien environnementAncien;
 
     public ConnexionController(ConnexionRepository repository, ApplicationRepository applicationRepository,
                                ConnexionService service, ConnexionTester connexionTester, AppAuth auth,
-                               AuditService audit) {
+                               AuditService audit, com.homelab.app.scheduler.EnvironnementAncien environnementAncien) {
+        this.environnementAncien = environnementAncien;
         this.repository = repository;
         this.applicationRepository = applicationRepository;
         this.service = service;
@@ -86,6 +88,7 @@ public class ConnexionController {
         }
         Connexion c = new Connexion();
         c.setApplication(app);
+        c.setEnvironment(environnementAncien.get());
         appliquer(c, req);
         Connexion saved;
         try {
