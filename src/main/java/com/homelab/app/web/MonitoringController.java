@@ -1,5 +1,8 @@
 package com.homelab.app.web;
 
+import java.util.Set;
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
@@ -87,23 +90,34 @@ public class MonitoringController {
         for (ProductionStatus st : ProductionStatus.values()) {
             res.put(st.name(), 0L);
         }
-        for (Object[] row : productionRepository.countByStatusForDate(date)) {
-            res.put(((ProductionStatus) row[0]).name(), (Long) row[1]);
+        if (auth.applicationsLisibles(TypeDroit.PRODUCTION).contains("*")) {
+            for (Object[] row : productionRepository.countByStatusForDate(date)) {
+                res.put(((ProductionStatus) row[0]).name(), (Long) row[1]);
+            }
+        } else {
+            // décompte restreint aux applications lisibles
+            for (Production p : filterAllowed(productionRepository.findByDateProductionOrderByChainAsc(date))) {
+                res.merge(p.getStatus().name(), 1L, Long::sum);
+            }
         }
         return res;
     }
 
     private List<Production> filterAllowed(List<Production> list) {
-        if (auth.allowedAppsCodes().contains("*")) {
+        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.PRODUCTION);
+        if (lisibles.contains("*")) {
             return list;
         }
         return list.stream()
-                .filter(p -> auth.canAccessApplication(p.getChain().getApplication().getCode()))
+                .filter(p -> AppAuth.dans(lisibles, p.getChain().getApplication().getCode()))
                 .toList();
     }
 
     @GetMapping("/productions/{id}/runs")
     public List<Run> runs(@PathVariable Long id) {
+        Production production = productionRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + id));
+        auth.assertDroit(production.getChain().getApplication(), TypeDroit.PRODUCTION, ActionDroit.READ);
         return runRepository.findByProductionId(id);
     }
 }

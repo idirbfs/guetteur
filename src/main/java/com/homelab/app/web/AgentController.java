@@ -1,5 +1,7 @@
 package com.homelab.app.web;
 
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.agent.AgentService.AgentCree;
 import com.homelab.app.agent.EtatAgent;
@@ -50,6 +52,10 @@ public class AgentController {
                             long runsEnAttente) {
     }
 
+    /** Projection de la liste pour qui n'a que {@code JOB:WRITE} : de quoi choisir un agent, rien de plus. */
+    public record AgentChoix(Long id, String nom, EtatAgent etat, boolean suspendu) {
+    }
+
     /** Réponse de création et de régénération : le jeton en clair ne sera plus jamais rendu. */
     public record AgentCreeView(AgentView agent, String jeton) {
         @Override
@@ -88,7 +94,16 @@ public class AgentController {
 
     @GetMapping
     @Transactional(readOnly = true)
-    public List<AgentView> liste() {
+    public List<?> liste() {
+        if (!auth.possedeGlobal(TypeDroit.AGENT, ActionDroit.READ)) {
+            // formulaire de job (JOB:WRITE seul) : nom et état uniquement, ni hôte, ni système, ni compteurs
+            assertChoixAgent();
+            return repository.findAll().stream()
+                    .sorted(java.util.Comparator.comparing(Agent::getNom, String.CASE_INSENSITIVE_ORDER))
+                    .map(a -> new AgentChoix(a.getId(), a.getNom(), service.etat(a, service.plusHauteVersion(),
+                            runRepository.compterRunningDeLAgent(a.getId())), a.isSuspendu()))
+                    .toList();
+        }
         String plusHaute = service.plusHauteVersion();
         Map<Long, Long> enCours = compter(runRepository.compterRunningParAgent());
         Map<Long, Long> enAttente = compter(runRepository.compterPendingParAgent());
@@ -101,6 +116,7 @@ public class AgentController {
     @GetMapping("/{id}")
     @Transactional(readOnly = true)
     public AgentDetail detail(@PathVariable Long id) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.READ);
         Agent a = trouver(id);
         List<RunAgentView> actifs = runRepository.actifsDeLAgent(id).stream().map(RunAgentView::de).toList();
         List<RunAgentView> recents = runRepository.terminesDeLAgent(id, TERMINES, PageRequest.of(0, RUNS_RECENTS))
@@ -111,7 +127,7 @@ public class AgentController {
     @PostMapping
     public ResponseEntity<AgentCreeView> creer(@Valid @RequestBody AgentRequest req,
                                                @RequestHeader(value = "X-Operator", required = false) String who) {
-        auth.assertAdmin();
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
         AgentCree cree = service.creer(req.nom(), req.description(), req.runsMax(), OperatorIdentity.resolve(who));
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
                 .body(new AgentCreeView(vue(cree.agent()), cree.jeton()));
@@ -120,21 +136,21 @@ public class AgentController {
     @PutMapping("/{id}")
     public AgentView modifier(@PathVariable Long id, @Valid @RequestBody ModificationRequest req,
                               @RequestHeader(value = "X-Operator", required = false) String who) {
-        auth.assertAdmin();
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
         return vue(service.modifier(id, req.description(), req.runsMax(), OperatorIdentity.resolve(who)));
     }
 
     @PostMapping("/{id}/suspendre")
     public AgentView suspendre(@PathVariable Long id,
                                @RequestHeader(value = "X-Operator", required = false) String who) {
-        auth.assertOperator();
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
         return vue(service.suspendre(id, OperatorIdentity.resolve(who)));
     }
 
     @PostMapping("/{id}/reprendre")
     public AgentView reprendre(@PathVariable Long id,
                                @RequestHeader(value = "X-Operator", required = false) String who) {
-        auth.assertOperator();
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
         return vue(service.reprendre(id, OperatorIdentity.resolve(who)));
     }
 
@@ -142,7 +158,7 @@ public class AgentController {
     @PostMapping("/{id}/jeton")
     public ResponseEntity<AgentCreeView> regenerer(@PathVariable Long id,
                                                    @RequestHeader(value = "X-Operator", required = false) String who) {
-        auth.assertAdmin();
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
         AgentCree cree = service.regenererJeton(id, OperatorIdentity.resolve(who));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new AgentCreeView(vue(cree.agent()), cree.jeton()));
@@ -151,8 +167,18 @@ public class AgentController {
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void supprimer(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
-        auth.assertAdmin();
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
         service.supprimer(id, OperatorIdentity.resolve(who));
+    }
+
+    /**
+     * La liste (nom, état) sert aussi au formulaire de job : lisible avec {@code GLOBAL:AGENT:READ} ou avec le
+     * droit d'écrire des jobs sur au moins une application.
+     */
+    private void assertChoixAgent() {
+        if (auth.applicationsAvec(TypeDroit.JOB, ActionDroit.WRITE).isEmpty()) {
+            throw new org.springframework.security.access.AccessDeniedException("Droit manquant : GLOBAL:AGENT:READ");
+        }
     }
 
     /** Vue d'un agent isolé : compteurs lus pour lui seul. */

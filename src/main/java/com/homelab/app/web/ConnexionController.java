@@ -1,5 +1,7 @@
 package com.homelab.app.web;
 
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
@@ -60,7 +62,7 @@ public class ConnexionController {
     @GetMapping
     @Transactional(readOnly = true)
     public List<ConnexionView> list(@RequestParam Long applicationId) {
-        auth.assertRead(application(applicationId));
+        auth.assertDroit(application(applicationId), TypeDroit.CONNEXION, ActionDroit.READ);
         return repository.findByApplicationIdOrderByName(applicationId).stream().map(ConnexionView::of).toList();
     }
 
@@ -68,7 +70,7 @@ public class ConnexionController {
     @Transactional(readOnly = true)
     public ConnexionView get(@PathVariable Long id) {
         Connexion c = find(id);
-        auth.assertRead(c.getApplication());
+        auth.assertDroit(c.getApplication(), TypeDroit.CONNEXION, ActionDroit.READ);
         return ConnexionView.of(c);
     }
 
@@ -77,7 +79,7 @@ public class ConnexionController {
     public ConnexionView create(@Valid @RequestBody ConnexionRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
         Application app = application(req.applicationId());
-        auth.assertOperate(app);
+        auth.assertDroit(app, TypeDroit.CONNEXION, ActionDroit.WRITE);
         verifier(req, app);
         if (repository.existsByApplicationIdAndName(app.getId(), req.name())) {
             throw new ConflictException("Connexion déjà définie : " + req.name());
@@ -101,7 +103,7 @@ public class ConnexionController {
     public ConnexionView update(@PathVariable Long id, @Valid @RequestBody ConnexionRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
         Connexion c = find(id);
-        auth.assertOperate(c.getApplication());
+        auth.assertDroit(c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
         if (!c.getApplication().getId().equals(req.applicationId())) {
             throw new IllegalArgumentException("L'application d'une connexion ne peut pas être modifiée");
         }
@@ -133,12 +135,13 @@ public class ConnexionController {
     @Transactional
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         Connexion c = find(id);
-        auth.assertOperate(c.getApplication());
+        auth.assertDroit(c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
         refuserSiReferencee(c, "supprimée");
         String nom = c.getName();
+        String codeApplication = c.getApplication().getCode();
         repository.delete(c);
         audit.record("DELETE_CONNEXION", cible(id), OperatorIdentity.resolve(who),
-                "connexion « " + nom + " » supprimée");
+                "connexion « " + nom + " » supprimée", codeApplication);
     }
 
     /** Diagnostic sans lancer de job : toujours 200, {@code ok=false} + message (sans secret) en cas d'échec. */
@@ -148,7 +151,7 @@ public class ConnexionController {
         if (c == null) {
             throw new ResourceNotFoundException("Connexion introuvable : " + id);
         }
-        auth.assertOperate(c.getApplication());
+        auth.assertDroit(c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
         return connexionTester.tester(c);
     }
 

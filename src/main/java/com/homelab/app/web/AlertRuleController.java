@@ -1,5 +1,7 @@
 package com.homelab.app.web;
 
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.AlertRule;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.repository.AlertRuleRepository;
@@ -54,7 +56,7 @@ public class AlertRuleController {
     @GetMapping("/{id}/alert-rule")
     public AlertRuleView get(@PathVariable Long id) {
         Chain chain = findChain(id);
-        auth.assertRead(chain.getApplication());
+        auth.assertDroit(chain.getApplication(), TypeDroit.ALERTE, ActionDroit.READ);
         return repository.findById(id).map(AlertRuleView::of)
                 .orElseGet(() -> AlertRuleView.sansRegle(id));
     }
@@ -65,7 +67,7 @@ public class AlertRuleController {
         // la règle fait partie de la conception de la chaîne : verrou de la chaîne d'abord, puis version incrémentée
         Chain chain = chainRepository.lockById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + id));
-        auth.assertOperate(chain.getApplication());
+        auth.assertDroit(chain.getApplication(), TypeDroit.ALERTE, ActionDroit.WRITE);
         BigDecimal facteur = ReglesDAlerte.validerFacteur(req.overrunFactor());
         String webhook = ReglesDAlerte.validerWebhook(req.webhookUrl());
         AlertRule r = repository.findById(id).orElseGet(AlertRule::new);

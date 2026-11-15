@@ -13,7 +13,20 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.JwtDecoders;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import com.homelab.app.securite.ProfilRepository;
+import com.homelab.app.securite.SynchroUtilisateurFiltre;
+import com.homelab.app.securite.UtilisateurRepository;
+import com.homelab.app.securite.ValidateurAzp;
+import com.homelab.app.securite.VersionSecuriteRepository;
 
+import java.util.List;
 import java.util.Set;
 
 @Configuration
@@ -22,7 +35,10 @@ public class SecurityConfig {
     private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, SchedulerProperties properties) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, SchedulerProperties properties,
+                                    UtilisateurRepository utilisateurs, ProfilRepository profils,
+                                    VersionSecuriteRepository versions,
+                                    PlatformTransactionManager transactions) throws Exception {
         boolean enabled = properties.getSecurity().isEnabled();
         if (!enabled) {
             log.warn("[SECURITÉ] scheduler.security.enabled=false : API ouverte (mode homelab). Activation : propriétés scheduler.security.enabled=true + issuer-uri OIDC.");
@@ -32,13 +48,18 @@ public class SecurityConfig {
                     .authorizeHttpRequests(auth -> auth.anyRequest().permitAll());
             return http.build();
         }
+        verifierAdminsInitiaux(properties);
         http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .addFilterAfter(new SynchroUtilisateurFiltre(properties.getSecurity(), utilisateurs, profils, versions,
+                        new TransactionTemplate(transactions)), BearerTokenAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health/**", "/actuator/prometheus", "/actuator/info").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/error").permitAll()
+                        // l'interface se configure seule avant toute connexion
+                        .requestMatchers("/api/config/securite", "/api/v1/config/securite").permitAll()
                         // connexion des agents : authentifiée par le jeton de l'agent (AuthentificationAgent), pas OIDC
                         .requestMatchers(AgentWebSocketConfig.CHEMINS).permitAll()
                         .requestMatchers("/api/**").authenticated()
@@ -63,6 +84,16 @@ public class SecurityConfig {
         };
     }
 
+    /** Sécurité activée sans administrateur initial : personne ne pourrait jamais administrer les droits. */
+    public static void verifierAdminsInitiaux(SchedulerProperties properties) {
+        List<String> admins = properties.getSecurity().getAdminsInitiaux();
+        if (admins == null || admins.stream().noneMatch(a -> a != null && !a.isBlank())) {
+            throw new IllegalStateException(
+                    "scheduler.security.enabled=true exige scheduler.security.admins-initiaux (au moins un identifiant) : "
+                            + "sans administrateur, personne ne pourrait attribuer de droits");
+        }
+    }
+
     /**
      * Décodeur de jetons : issuer OIDC obligatoire quand la sécurité est activée.
      * Sans issuer, la signature ne serait pas vérifiée et n'importe qui pourrait forger un jeton
@@ -77,6 +108,11 @@ public class SecurityConfig {
                     "scheduler.security.enabled=true exige scheduler.security.issuer-uri (OIDC) : "
                             + "les jetons ne peuvent pas être acceptés sans vérification de signature");
         }
-        return org.springframework.security.oauth2.jwt.JwtDecoders.fromIssuerLocation(issuer);
+        verifierAdminsInitiaux(properties);
+        NimbusJwtDecoder decodeur = (NimbusJwtDecoder) JwtDecoders.fromIssuerLocation(issuer);
+        decodeur.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                JwtValidators.createDefaultWithIssuer(issuer),
+                new ValidateurAzp(properties.getSecurity().getClientId())));
+        return decodeur;
     }
 }

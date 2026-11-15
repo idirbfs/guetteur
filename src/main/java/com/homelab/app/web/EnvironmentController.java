@@ -1,5 +1,7 @@
 package com.homelab.app.web;
 
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.Environment;
 import com.homelab.app.repository.EnvironmentRepository;
 import jakarta.validation.Valid;
@@ -25,18 +27,20 @@ public class EnvironmentController {
 
     @GetMapping
     public List<Environment> list() {
+        auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.READ);
         return repository.findAll();
     }
 
     @GetMapping("/{id}")
     public Environment get(@PathVariable Long id) {
+        auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.READ);
         return repository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Environnement introuvable : " + id));
     }
 
     @PostMapping
     public Environment create(@Valid @RequestBody EnvironmentRequest req) {
-        auth.assertAdmin();
+        auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.WRITE);
         Environment env = new Environment();
         env.setCode(req.code());
         env.setDescription(req.description());
@@ -45,8 +49,9 @@ public class EnvironmentController {
 
     @PutMapping("/{id}")
     public Environment update(@PathVariable Long id, @Valid @RequestBody EnvironmentRequest req) {
-        auth.assertAdmin();
-        Environment env = get(id);
+        auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.WRITE);
+        Environment env = repository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Environnement introuvable : " + id));
         env.setCode(req.code());
         env.setDescription(req.description());
         return repository.save(env);
@@ -54,7 +59,7 @@ public class EnvironmentController {
 
     @DeleteMapping("/{id}")
     public void delete(@PathVariable Long id) {
-        auth.assertAdmin();
+        auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.WRITE);
         repository.deleteById(id);
     }
 }

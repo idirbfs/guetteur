@@ -1,5 +1,7 @@
 package com.homelab.app.web;
 
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Variable;
@@ -53,14 +55,14 @@ public class VariableController {
 
     @GetMapping
     public List<VariableView> list(@RequestParam VariableScope scope, @RequestParam Long scopeId) {
-        auth.assertRead(owner(scope, scopeId));
+        auth.assertDroit(owner(scope, scopeId), TypeDroit.VARIABLE, ActionDroit.READ);
         return repository.findByScopeAndScopeIdOrderByName(scope, scopeId).stream().map(VariableView::of).toList();
     }
 
     @GetMapping("/{id}")
     public VariableView get(@PathVariable Long id) {
         Variable v = find(id);
-        auth.assertRead(owner(v.getScope(), v.getScopeId()));
+        auth.assertDroit(owner(v.getScope(), v.getScopeId()), TypeDroit.VARIABLE, ActionDroit.READ);
         return VariableView.of(v);
     }
 
@@ -69,7 +71,7 @@ public class VariableController {
     public VariableView create(@Valid @RequestBody VariableRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         VariableService.validateName(req.name());
         verrouillerSiChaine(req.scope(), req.scopeId());
-        auth.assertOperate(owner(req.scope(), req.scopeId()));
+        auth.assertDroit(owner(req.scope(), req.scopeId()), TypeDroit.VARIABLE, ActionDroit.WRITE);
         if (repository.existsByScopeAndScopeIdAndName(req.scope(), req.scopeId(), req.name())) {
             throw new ConflictException("Variable déjà définie : " + req.name());
         }
@@ -105,7 +107,7 @@ public class VariableController {
     public VariableView update(@PathVariable Long id, @Valid @RequestBody VariableRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         verrouillerSiChaine(id);
         Variable v = find(id);
-        auth.assertOperate(owner(v.getScope(), v.getScopeId()));
+        auth.assertDroit(owner(v.getScope(), v.getScopeId()), TypeDroit.VARIABLE, ActionDroit.WRITE);
         if (v.getScope() != req.scope() || !v.getScopeId().equals(req.scopeId())) {
             throw new IllegalArgumentException("La portée d'une variable ne peut pas être modifiée");
         }
@@ -162,10 +164,11 @@ public class VariableController {
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         verrouillerSiChaine(id);
         Variable v = find(id);
-        auth.assertOperate(owner(v.getScope(), v.getScopeId()));
+        auth.assertDroit(owner(v.getScope(), v.getScopeId()), TypeDroit.VARIABLE, ActionDroit.WRITE);
         String nom = v.getName();
         boolean deChaine = deChaine(v);
         Long chaine = v.getScopeId();
+        String codeApplication = owner(v.getScope(), v.getScopeId()).getCode();
         repository.deleteById(id);
         if (deChaine) {
             chainRepository.bumpVersion(chaine);
@@ -173,7 +176,7 @@ public class VariableController {
                     objet(nom) + "supprimée (id " + id + ")");
         } else {
             audit.record("DELETE_VARIABLE", cible(id), OperatorIdentity.resolve(who),
-                    "variable « " + nom + " » supprimée (id " + id + ")");
+                    "variable « " + nom + " » supprimée (id " + id + ")", codeApplication);
         }
     }
 

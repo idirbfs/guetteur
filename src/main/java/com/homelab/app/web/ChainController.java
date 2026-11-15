@@ -1,5 +1,7 @@
 package com.homelab.app.web;
 
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.*;
 import com.homelab.app.repository.*;
 import com.homelab.app.scheduler.AuditService;
@@ -80,18 +82,19 @@ public class ChainController {
         if (applicationId != null) {
             Application app = applicationRepository.findById(applicationId)
                     .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + applicationId));
-            auth.assertRead(app);
+            auth.assertDroit(app, TypeDroit.CHAINE, ActionDroit.READ);
             return chainRepository.findByApplicationIdOrderByName(app.getId());
         }
+        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.CHAINE);
         return chainRepository.findAll().stream()
-                .filter(c -> auth.canAccessApplication(c.getApplication().getCode()))
+                .filter(c -> AppAuth.dans(lisibles, c.getApplication().getCode()))
                 .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
     public Chain get(@PathVariable Long id) {
         Chain chain = findChain(id);
-        auth.assertRead(chain.getApplication());
+        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
         return chain;
     }
 
@@ -100,7 +103,7 @@ public class ChainController {
     public Chain create(@Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Application app = applicationRepository.findById(req.applicationId())
                 .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
-        auth.assertOperate(app);
+        auth.assertDroit(app, TypeDroit.CHAINE, ActionDroit.WRITE);
         Chain chain = new Chain();
         chain.setApplication(app);
         chain.setName(req.name());
@@ -116,13 +119,16 @@ public class ChainController {
     @Transactional
     public Chain update(@PathVariable Long id, @Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Chain chain = findChain(id);
-        auth.assertOperate(chain.getApplication());
+        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
         Long ancienneApplication = chain.getApplication().getId();
         String ancienNom = chain.getName();
         String ancienneDescription = chain.getDescription();
         if (!chain.getApplication().getId().equals(req.applicationId())) {
-            chain.setApplication(applicationRepository.findById(req.applicationId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId())));
+            Application destination = applicationRepository.findById(req.applicationId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
+            // déplacer une chaîne vers une autre application : droit d'écriture aussi sur la destination
+            auth.assertDroit(destination, TypeDroit.CHAINE, ActionDroit.WRITE);
+            chain.setApplication(destination);
         }
         chain.setName(req.name());
         chain.setDescription(req.description());
@@ -142,7 +148,7 @@ public class ChainController {
     @Transactional
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         Chain chain = findChainForUpdate(id);
-        auth.assertOperate(chain.getApplication());
+        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
         String nom = chain.getName();
         // les déclencheurs de la chaîne ne survivent pas (pas de clé étrangère : ils deviendraient orphelins)
         triggerRepository.deleteAll(triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, id));
@@ -155,7 +161,7 @@ public class ChainController {
         versionRepository.deleteByChainId(id);
         chainRepository.deleteById(id);
         audit.record("DELETE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
-                "chaîne « " + nom + " » supprimée");
+                "chaîne « " + nom + " » supprimée", chain.getApplication().getCode());
         // le code d'application est fourni : la chaîne n'existera plus quand l'événement sera diffusé
         temps.publier(EvenementTempsReel.chaine(id, chain.getApplication().getCode()));
     }
@@ -164,7 +170,7 @@ public class ChainController {
 
     @GetMapping("/{id}/steps")
     public List<ChainStep> steps(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean includeRetired) {
-        findChain(id);
+        auth.assertDroit(findChain(id).getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
         return includeRetired
                 ? stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id)
                 : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(id);
@@ -174,6 +180,7 @@ public class ChainController {
     @Transactional
     public ChainStep addStep(@PathVariable Long id, @Valid @RequestBody StepRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Chain chain = findChainForUpdate(id);
+        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
         Job job = jobRepository.findById(req.jobId())
                 .orElseThrow(() -> new ResourceNotFoundException("Job introuvable : " + req.jobId()));
         sousChaines.verifierEtape(chain, job); // job SUB_CHAIN : cible, droits, cycle, profondeur (400 sinon)
@@ -194,6 +201,7 @@ public class ChainController {
     public ChainStep updateStep(@PathVariable Long id, @PathVariable Long stepId, @Valid @RequestBody StepRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
         Chain chain = findChainForUpdate(id);
+        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
         ChainStep step = findStep(id, stepId);
         if (step.isRetired()) {
             throw new IllegalArgumentException("L'étape « " + step.getName()
@@ -219,7 +227,7 @@ public class ChainController {
     @DeleteMapping("/{id}/steps/{stepId}")
     @Transactional
     public void deleteStep(@PathVariable Long id, @PathVariable Long stepId, @RequestHeader(value = "X-Operator", required = false) String who) {
-        findChainForUpdate(id);
+        auth.assertDroit(findChainForUpdate(id).getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
         ChainStep step = findStep(id, stepId);
         String nom = step.getName();
         if (runRepository.existsByChainStepId(stepId)) {
@@ -246,7 +254,7 @@ public class ChainController {
     @GetMapping("/{id}/dependencies")
     public List<ChainDependency> dependencies(@PathVariable Long id,
                                               @RequestParam(defaultValue = "false") boolean includeRetired) {
-        findChain(id);
+        auth.assertDroit(findChain(id).getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
         return includeRetired
                 ? dependencyRepository.findByStepChainId(id)
                 : dependencyRepository.findActiveByChainId(id);
@@ -256,7 +264,7 @@ public class ChainController {
     @Transactional
     public ChainDependency addDependency(@PathVariable Long id, @Valid @RequestBody DependencyRequest req,
                                          @RequestHeader(value = "X-Operator", required = false) String who) {
-        findChainForUpdate(id);
+        auth.assertDroit(findChainForUpdate(id).getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
         ChainStep step = findStep(id, req.stepId());
         ChainStep dependsOn = findStep(id, req.dependsOnStepId());
         if (step.isRetired() || dependsOn.isRetired()) {
@@ -283,7 +291,7 @@ public class ChainController {
     @DeleteMapping("/{id}/dependencies/{depId}")
     @Transactional
     public void deleteDependency(@PathVariable Long id, @PathVariable Long depId, @RequestHeader(value = "X-Operator", required = false) String who) {
-        findChainForUpdate(id);
+        auth.assertDroit(findChainForUpdate(id).getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
         ChainDependency dep = dependencyRepository.findById(depId)
                 .orElseThrow(() -> new ResourceNotFoundException("Dépendance introuvable : " + depId));
         String resume = "dépendance « " + dep.getStep().getName() + " » après « " + dep.getDependsOnStep().getName()

@@ -204,8 +204,11 @@ Trames serveur : `HELLO` (à la connexion : le client relit tout), `RUN_UPDATED`
 `CHAIN_UPDATED` (`chainId`, `productionId`, `runId`, `status`, `ts`), `PONG`. Client : `{"action":"subscribe","chainIds":[1,2]}`
 (remplace l'abonnement ; vide ou absent = toutes les chaînes lisibles), `{"action":"ping"}`. Aucune donnée métier
 dans les trames. Sécurité activée : jeton OIDC en `?access_token=` (un navigateur ne peut pas poser d'en-tête),
-validé comme pour le REST, événements filtrés par ACL d'application, session fermée (code 1008) à l'expiration du
-jeton. Si le WebSocket tombe, le client doit revenir à un polling lent : le canal est une optimisation, jamais la
+validé comme pour le REST, événements de production filtrés par droit `PRODUCTION:READ` par application,
+`AGENT_UPDATED` réservé à `GLOBAL:AGENT:READ`, session fermée (code 1008) à l'expiration du jeton et (code 4401,
+« Droits modifiés ») seulement si les droits de cet utilisateur ont changé (au changement de version de sécurité, le
+serveur recalcule les droits de chaque utilisateur connecté ; les autres sessions restent ouvertes) : le client se
+reconnecte avec ses nouveaux droits. Si le WebSocket tombe, le client doit revenir à un polling lent : le canal est une optimisation, jamais la
 seule source de vérité (un indice peut se perdre : file pleine, base indisponible).
 
 ### Configuration Nginx (front, `proxy_pass` vers l'API)
@@ -323,3 +326,46 @@ le ping serveur (20 s) et les battements agent (10 s) la maintiennent active.
 - Avec `scheduler.agents.enabled=false`, les runs `AGENT` restent `PENDING` indéfiniment : ils ne sont ni remis ni mis en
   échec. Réactiver les agents (ou arrêter les runs) pour les débloquer.
 
+## Sécurité : profils et droits
+
+### Activer la sécurité
+1. Keycloak (realm `infra`) : client public `app0000-ui` (code + PKCE), groupe `ordonnanceur` contenant les utilisateurs
+   autorisés, mapper « Group Membership » vers le claim `groups` (sans chemin complet) sur le scope dédié du client seulement ; le back
+   valide le claim `azp` (= `client-id`), pas d'audience à configurer. Tout cela est fait par `scripts/keycloak-ordonnanceur.sh`
+   (`KC_ADMIN_USER`, `KC_ADMIN_PASSWORD`, `KC_CA`, `KC_RESOLVE` ; idempotent ; vérifie que les autres clients du realm
+   ne changent pas ; affiche l'URL à mettre dans `console-utilisateurs-url`).
+2. Back : `scheduler.security.enabled=true`, `scheduler.security.issuer-uri=https://keycloak.homelab.local/auth/realms/infra`
+   (la JVM doit faire confiance à la CA mkcert), et `scheduler.security.admins-initiaux=<identifiant>[,<identifiant>]`.
+   Autres réglages : `groupe-requis`, `groups-claim`, `client-id` (validation `azp`), `console-utilisateurs-url`.
+3. Se connecter avec un compte listé dans `admins-initiaux` : il reçoit le profil `ADMIN` ; créer ensuite les profils et
+   attribuer les droits dans l'écran Administration (`/api/admin/*`). Sécurité activée avec `admins-initiaux` vide : l'application **refuse de démarrer**.
+4. Retour arrière immédiat : `scheduler.security.enabled=false` (tout redevient ouvert, aucun écran de connexion).
+
+### Prérequis dans le cluster (créés hors dépôt, avant de fusionner)
+```bash
+# CA mkcert : le pod de l'ordonnanceur en fait un magasin de confiance JVM (init-container `truststore`)
+kubectl -n app0000 create configmap mkcert-ca --from-file=ca.crt="$(mkcert -CAROOT)/rootCA.pem"
+# Certificat joker du homelab copié pour l'ingress de l'interface (HTTPS : requis par PKCE)
+kubectl -n ingress-nginx get secret wildcard-homelab-local-tls -o json \
+  | python3 -c 'import sys,json; s=json.load(sys.stdin); s["metadata"]={"name":"app0000-ui-tls","namespace":"app0000-ui"}; print(json.dumps(s))' \
+  | kubectl apply -f -
+# Le Secret `scheduler-db` (DB_USER, DB_PASSWORD) existe déjà dans le cluster : NE PAS le recréer, le mot de passe de
+# PostgreSQL en dépend. Il n'est simplement plus versionné dans le dépôt (k8s/postgres.yaml). Comme Argo CD pourrait
+# l'élaguer (prune) à la prochaine synchronisation, le protéger AVANT de synchroniser :
+kubectl -n app0000 annotate secret scheduler-db argocd.argoproj.io/sync-options=Prune=false --overwrite
+# (le mot de passe actuel est encore « change-me-prod » : à changer ensuite, en même temps dans PostgreSQL et dans le Secret)
+```
+Sans le ConfigMap `mkcert-ca` le pod ne démarre pas (volume manquant) ; sans le secret `app0000-ui-tls` l'ingress sert encore
+en HTTP (`ssl-redirect: "false"`) mais la connexion OIDC échoue (contexte non sécurisé).
+
+### Verrouillé dehors (plus aucun administrateur)
+Ajouter l'identifiant du compte à `scheduler.security.admins-initiaux` et redémarrer : à la connexion suivante il
+retrouve le profil `ADMIN`. Retirer la propriété ensuite si ce n'est plus voulu.
+
+### Points de vigilance
+- `GLOBAL:ADMINISTRATION:WRITE` équivaut à `ADMIN` : qui l'a peut s'attribuer le profil `ADMIN`. À accorder comme tel.
+- L'identifiant d'un utilisateur vient du claim `preferred_username`. Pour que `admins-initiaux` reste sûr, cet
+  attribut ne doit **pas** être modifiable par l'utilisateur dans Keycloak (sinon quiconque choisit le nom d'un
+  administrateur initial devient administrateur).
+- Les droits sont mis en cache par version de sécurité (`securite_version`, relue à chaque contrôle) : un changement est
+  vu par les deux répliques immédiatement, et ferme au battement suivant les sessions temps réel des utilisateurs dont les droits ont changé.

@@ -27,6 +27,10 @@ public class AuditLog {
     @Column(columnDefinition = "text")
     private String details;
 
+    /** Application concernée par la cible, résolue à l'écriture ; null si inconnue ou sans application. */
+    @Column(name = "application_code", length = 64)
+    private String applicationCode;
+
     public AuditLog() {
     }
 
@@ -60,5 +64,13 @@ public class AuditLog {
 
     public String getDetails() {
         return details;
+    }
+
+    public String getApplicationCode() {
+        return applicationCode;
+    }
+
+    public void setApplicationCode(String applicationCode) {
+        this.applicationCode = applicationCode;
     }
 }

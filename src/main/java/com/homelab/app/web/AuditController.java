@@ -1,5 +1,8 @@
 package com.homelab.app.web;
 
+import java.util.Set;
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.repository.AuditLogRepository;
 import jakarta.persistence.criteria.Predicate;
@@ -45,9 +48,9 @@ public class AuditController {
                        @RequestParam(required = false) Instant from,
                        @RequestParam(required = false) Instant to,
                        @RequestParam(required = false) String target) {
-        auth.assertOperator();
+        Specification<AuditLog> visibles = visibles();
         if (page == null) {
-            List<AuditLog> logs = vide(target) ? repository.findAll() : repository.findAll(parCible(target));
+            List<AuditLog> logs = repository.findAll(vide(target) ? visibles : visibles.and(parCible(target)));
             // tri desc par ts, limité
             return logs.stream()
                     .sorted((a, b) -> b.getTs().compareTo(a.getTs()))
@@ -58,6 +61,7 @@ public class AuditController {
                 Sort.by(Sort.Order.desc("ts"), Sort.Order.desc("id")));
         Specification<AuditLog> spec = (root, query, cb) -> {
             List<Predicate> preds = new ArrayList<>();
+            preds.add(visibles.toPredicate(root, query, cb));
             if (action != null && !action.isBlank()) preds.add(cb.equal(root.get("action"), action));
             if (!vide(target)) preds.add(cb.equal(root.get("target"), target));
             if (from != null) preds.add(cb.greaterThanOrEqualTo(root.get("ts"), from));
@@ -73,6 +77,22 @@ public class AuditController {
         };
         Page<AuditLog> result = repository.findAll(spec, pageable);
         return PageResponse.of(result);
+    }
+
+    /**
+     * Entrées visibles : celles des applications où l'utilisateur a {@code AUDIT:READ} ; celles sans application
+     * seulement avec {@code GLOBAL:ADMINISTRATION:READ}. Sécurité désactivée : toutes.
+     */
+    private Specification<AuditLog> visibles() {
+        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.AUDIT);
+        if (lisibles.contains("*")) {
+            return (root, query, cb) -> cb.conjunction();
+        }
+        boolean sansApplication = auth.possedeGlobal(TypeDroit.ADMINISTRATION, ActionDroit.READ);
+        return (root, query, cb) -> {
+            Predicate sien = lisibles.isEmpty() ? cb.disjunction() : root.<String>get("applicationCode").in(lisibles);
+            return sansApplication ? cb.or(sien, cb.isNull(root.get("applicationCode"))) : sien;
+        };
     }
 
     /** Entrées dont la cible est exactement {@code target}. */

@@ -1,5 +1,11 @@
 package com.homelab.app.web;
 
+import com.homelab.app.repository.JobRepository;
+import com.homelab.app.domain.Job;
+import com.homelab.app.domain.Application;
+import java.util.Set;
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.CatchUpPolicy;
 import com.homelab.app.domain.Calendar;
 import com.homelab.app.domain.Chain;
@@ -44,10 +50,12 @@ public class TriggerController {
     private final AppAuth auth;
     private final ChainRepository chainRepository;
     private final AuditService audit;
+    private final JobRepository jobRepository;
 
     public TriggerController(JobTriggerRepository repository, CalendarRepository calendarRepository,
                              Engine engine, AppAuth auth, ChainRepository chainRepository,
-                             AuditService audit) {
+                             AuditService audit, JobRepository jobRepository) {
+        this.jobRepository = jobRepository;
         this.audit = audit;
         this.repository = repository;
         this.calendarRepository = calendarRepository;
@@ -58,15 +66,29 @@ public class TriggerController {
 
     @GetMapping
     public List<JobTrigger> list(@RequestParam(required = false) Long targetId) {
-        if (targetId != null) {
-            return repository.findByTargetId(targetId);
+        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.DECLENCHEUR);
+        List<JobTrigger> tous = targetId != null ? repository.findByTargetId(targetId) : repository.findAll();
+        if (lisibles.contains("*")) {
+            return tous;
         }
-        return repository.findAll();
+        return tous.stream().filter(t -> {
+            Application app = applicationDe(t);
+            return app != null && AppAuth.dans(lisibles, app.getCode());
+        }).toList();
     }
 
     @GetMapping("/{id}")
     public JobTrigger get(@PathVariable Long id) {
-        return find(id);
+        JobTrigger trigger = find(id);
+        auth.assertDroit(applicationDe(trigger), TypeDroit.DECLENCHEUR, ActionDroit.READ);
+        return trigger;
+    }
+
+    /** Application du déclencheur : celle de sa chaîne ou de son job cible ; null si la cible n'existe plus. */
+    private Application applicationDe(JobTrigger t) {
+        return t.getTargetType() == TargetType.CHAIN
+                ? chainRepository.findById(t.getTargetId()).map(Chain::getApplication).orElse(null)
+                : jobRepository.findById(t.getTargetId()).map(Job::getApplication).orElse(null);
     }
 
     /**
@@ -138,8 +160,11 @@ public class TriggerController {
         }
         Long chaine = trigger.getTargetId();
         ScheduleType type = trigger.getScheduleType();
+        String codeApplication = null;
         if (!deChaine) {
             assertOperateTarget(chaine);
+            Application app = applicationDe(trigger);
+            codeApplication = app == null ? null : app.getCode();
         }
         repository.deleteById(id);
         if (deChaine) {
@@ -148,7 +173,7 @@ public class TriggerController {
                     objet(id) + type + " supprimé");
         } else {
             audit.record("DELETE_TRIGGER", cible(id), OperatorIdentity.resolve(who),
-                    "déclencheur " + type + " supprimé (id " + id + ", chaîne " + chaine + ")");
+                    "déclencheur " + type + " supprimé (id " + id + ", chaîne " + chaine + ")", codeApplication);
         }
     }
 
@@ -168,7 +193,7 @@ public class TriggerController {
     private void verrouillerChaine(Long chainId) {
         Chain chain = chainRepository.lockById(chainId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
-        auth.assertOperate(chain.getApplication());
+        auth.assertDroit(chain.getApplication(), TypeDroit.DECLENCHEUR, ActionDroit.WRITE);
     }
 
     private static String cible(Long id) {
@@ -178,6 +203,7 @@ public class TriggerController {
     /** Lancement manuel immédiat (contourne calendrier et créneaux). */
     @PostMapping("/{id}/fire")
     public Production fire(@PathVariable Long id) {
+        auth.assertDroit(applicationDe(find(id)), TypeDroit.PRODUCTION, ActionDroit.EXECUTE);
         return engine.fire(id);
     }
 
@@ -199,10 +225,10 @@ public class TriggerController {
                 .orElseThrow(() -> new ResourceNotFoundException("Déclencheur introuvable : " + id));
     }
 
-    /** L'application d'une cible CHAIN est déduite de la chaîne ; lecture filtrée/faible tolérés. */
+    /** L'application d'une cible CHAIN est déduite de la chaîne ; droit d'écriture sur les déclencheurs de cette application. */
     private void assertOperateTarget(Long chainId) {
         chainRepository.findById(chainId).ifPresentOrElse(
-                chain -> auth.assertOperate(chain.getApplication()),
+                chain -> auth.assertDroit(chain.getApplication(), TypeDroit.DECLENCHEUR, ActionDroit.WRITE),
                 () -> { throw new ResourceNotFoundException("Chaîne introuvable : " + chainId); });
     }
 }
