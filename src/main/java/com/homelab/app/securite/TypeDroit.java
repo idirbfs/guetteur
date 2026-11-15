@@ -43,6 +43,19 @@ public enum TypeDroit {
         return actions;
     }
 
+    /** Applicable à une portée d'environnement ({@code ENV:<code>}) : tous les types non globaux. */
+    public boolean pourEnvironnement() {
+        return !global;
+    }
+
+    /**
+     * Applicable à une application seule ({@code APP:<id>}) : les types non globaux, sauf connexions et calendriers,
+     * rattachés à l'environnement.
+     */
+    public boolean pourApplication() {
+        return !global && this != CONNEXION && this != CALENDRIER;
+    }
+
     /** Complément du nom pour les libellés : « Lecture des connexions ». */
     String complement() {
         return complement;

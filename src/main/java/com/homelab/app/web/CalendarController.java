@@ -49,18 +49,18 @@ public class CalendarController {
 
     @GetMapping
     public List<Calendar> list(@RequestParam(required = false) Long applicationId) {
-        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.CALENDRIER);
+        AppAuth.Acces lisibles = auth.acces(TypeDroit.CALENDRIER, ActionDroit.READ);
         var stream = applicationId != null
                 ? calendarRepository.findByApplicationIdOrderByName(applicationId).stream()
                 : calendarRepository.findAll().stream();
-        return stream.filter(c -> AppAuth.dans(lisibles, c.getApplication().getCode()))
+        return stream.filter(c -> lisibles.permet(c.getEnvironment(), c.getApplication()))
                 .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
     public Calendar get(@PathVariable Long id) {
         Calendar calendar = find(id);
-        auth.assertDroit(calendar.getApplication(), TypeDroit.CALENDRIER, ActionDroit.READ);
+        auth.assertDroit(calendar.getEnvironment(), calendar.getApplication(), TypeDroit.CALENDRIER, ActionDroit.READ);
         return calendar;
     }
 
@@ -68,7 +68,7 @@ public class CalendarController {
     public Calendar create(@Valid @RequestBody CalendarRequest req) {
         Application app = applicationRepository.findById(req.applicationId())
                 .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
-        auth.assertDroit(app, TypeDroit.CALENDRIER, ActionDroit.WRITE);
+        auth.assertDroit(environnementAncien.get(), app, TypeDroit.CALENDRIER, ActionDroit.WRITE);
         Calendar calendar = new Calendar();
         calendar.setApplication(app);
         calendar.setEnvironment(environnementAncien.get());
@@ -82,7 +82,7 @@ public class CalendarController {
     @PutMapping("/{id}")
     public Calendar update(@PathVariable Long id, @Valid @RequestBody CalendarRequest req) {
         Calendar calendar = find(id);
-        auth.assertDroit(calendar.getApplication(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
+        auth.assertDroit(calendar.getEnvironment(), calendar.getApplication(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
         calendar.setName(req.name());
         if (req.kind() != null) {
             calendar.setKind(req.kind());
@@ -95,9 +95,14 @@ public class CalendarController {
     @DeleteMapping("/{id}")
     @Transactional
     public void delete(@PathVariable Long id) {
-        auth.assertDroit(find(id).getApplication(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
+        cal(find(id), ActionDroit.WRITE);
         dayRepository.deleteAll(dayRepository.findByCalendarIdAndDayDateBetweenOrderByDayDateAsc(id, LocalDate.MIN, LocalDate.MAX));
         calendarRepository.deleteById(id);
+    }
+
+    /** Droit sur un calendrier : son environnement, ou son ancien regroupement. */
+    private void cal(Calendar calendar, ActionDroit action) {
+        auth.assertDroit(calendar.getEnvironment(), calendar.getApplication(), TypeDroit.CALENDRIER, action);
     }
 
     private void applyBase(Calendar calendar, CalendarRequest req) {
@@ -112,7 +117,7 @@ public class CalendarController {
 
     @GetMapping("/{id}/days")
     public List<CalendarDay> days(@PathVariable Long id, @RequestParam(required = false) Integer year) {
-        auth.assertDroit(find(id).getApplication(), TypeDroit.CALENDRIER, ActionDroit.READ);
+        cal(find(id), ActionDroit.READ);
         if (year != null) {
             return dayRepository.findByCalendarIdAndDayDateBetweenOrderByDayDateAsc(id,
                     LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31));
@@ -125,7 +130,7 @@ public class CalendarController {
     @Transactional
     public List<CalendarDay> replaceYear(@PathVariable Long id, @RequestParam Integer year,
                                          @Valid @RequestBody List<CalendarDayRequest> days) {
-        auth.assertDroit(find(id).getApplication(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
+        cal(find(id), ActionDroit.WRITE);
         if (year < 1970 || year > 2999) {
             throw new IllegalArgumentException("Année invalide : " + year);
         }

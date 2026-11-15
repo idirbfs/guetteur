@@ -55,7 +55,7 @@ public class ChainDraftController {
 
     private Chain chaine(Long id) {
         Chain c = chains.findById(id).orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + id));
-        auth.assertDroit(c.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(c, TypeDroit.CHAINE, ActionDroit.WRITE);
         return c;
     }
 

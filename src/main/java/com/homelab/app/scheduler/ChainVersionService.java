@@ -73,7 +73,7 @@ public class ChainVersionService {
     @Transactional(readOnly = true)
     public PageDeVersions lister(Long chainId, Integer page, Integer size) {
         Chain chain = chaine(chainId);
-        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
+        auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.READ);
         Pageable pageable = PageResponse.pageable(page, size, Sort.by(Sort.Order.desc("numero")));
         Page<ChainVersionRepository.Resume> resultat = versionRepository.findResumesByChainId(chainId, pageable);
         Map<Long, EntreeAudit> audit = entreesDAudit(chainId);
@@ -91,9 +91,9 @@ public class ChainVersionService {
     @Transactional(readOnly = true)
     public Detail lire(Long chainId, Long numero) {
         Chain chain = chaine(chainId);
-        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
+        auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.READ);
         ChainVersion v = version(chainId, numero);
-        boolean masque = !peutVoirLesPayloads(chain.getApplication());
+        boolean masque = !peutVoirLesPayloads(chain);
         EntreeAudit e = entreesDAudit(chainId).getOrDefault(v.getNumero(), new EntreeAudit(PUBLICATION, null, List.of()));
         JsonNode instantane = instantane(v);
         if (masque) {
@@ -107,11 +107,11 @@ public class ChainVersionService {
     @Transactional(readOnly = true)
     public Comparaison comparer(Long chainId, Long from, Long to) {
         Chain chain = chaine(chainId);
-        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
+        auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.READ);
         ChainVersion a = version(chainId, from);
         ChainVersion b = version(chainId, to);
         return ComparateurDeVersions.comparer(from, to, instantane(a), instantane(b),
-                !peutVoirLesPayloads(chain.getApplication()));
+                !peutVoirLesPayloads(chain));
     }
 
     // ---- Outils (partagés avec la restauration et la comparaison) ----
@@ -128,8 +128,8 @@ public class ChainVersionService {
     }
 
     /** Droit de lire les jobs de l'application (mode sécurité désactivé : toujours vrai). */
-    boolean peutVoirLesPayloads(Application application) {
-        return auth.possede(application, TypeDroit.JOB, ActionDroit.READ);
+    boolean peutVoirLesPayloads(Chain chain) {
+        return auth.possede(chain, TypeDroit.JOB, ActionDroit.READ);
     }
 
     JsonNode instantane(ChainVersion v) {

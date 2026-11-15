@@ -50,7 +50,9 @@ public class PlanningService {
     // ---- DTO ----
     public record DayCell(String date, boolean planned, boolean closed, String label,
                           String productionDate, Long productionId, String productionStatus) {}
-    public record ChainPlan(Long chainId, String chainName, String applicationCode, List<DayCell> days) {}
+    /** {@code environmentCode} (portée {@code ENV:<code>}) sert au filtre par droits. */
+    public record ChainPlan(Long chainId, String chainName, String applicationCode, List<DayCell> days,
+                            String environmentCode) {}
 
     public List<ChainPlan> plan(int days) {
         int horizon = Math.max(1, Math.min(days, 31));
@@ -139,7 +141,8 @@ public class PlanningService {
                 cells.add(new DayCell(day.toString(), planned, closed, label,
                         bestProd != null ? bestProd.toString() : null, productionId, productionStatus));
             }
-            result.add(new ChainPlan(chain.getId(), chain.getName(), chain.getApplication().getCode(), cells));
+            result.add(new ChainPlan(chain.getId(), chain.getName(), chain.getApplication().getCode(), cells,
+                    chain.getEnvironmentCode()));
         }
         return result;
     }

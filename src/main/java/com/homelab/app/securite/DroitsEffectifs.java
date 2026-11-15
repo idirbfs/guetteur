@@ -78,11 +78,14 @@ public class DroitsEffectifs {
         return de(sujet).contains(droit);
     }
 
-    /** Codes des applications sur lesquelles l'utilisateur a ce droit (les droits globaux sont exclus). */
+    /**
+     * Portées non globales sur lesquelles l'utilisateur a ce droit : codes de l'ancien regroupement, {@code ENV:<code>}
+     * (environnement) et {@code APP:<id>} (application). Les droits globaux sont exclus.
+     */
     public Set<String> applicationsAvec(String sujet, TypeDroit type, ActionDroit action) {
         return de(sujet).stream()
-                .filter(c -> c.application() != null && c.type() == type && c.action() == action)
-                .map(CodeDroit::application)
+                .filter(c -> c.portee() != null && c.type() == type && c.action() == action)
+                .map(CodeDroit::portee)
                 .collect(Collectors.toSet());
     }
 
@@ -96,7 +99,7 @@ public class DroitsEffectifs {
         Set<CodeDroit> effectifs = new HashSet<>(directs);
         for (CodeDroit c : directs) {
             if (c.action() == ActionDroit.WRITE || (c.type() == TypeDroit.PRODUCTION && c.action() == ActionDroit.EXECUTE)) {
-                effectifs.add(new CodeDroit(c.application(), c.type(), ActionDroit.READ));
+                effectifs.add(new CodeDroit(c.portee(), c.type(), ActionDroit.READ));
             }
         }
         return Set.copyOf(effectifs);

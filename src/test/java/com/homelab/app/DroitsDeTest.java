@@ -22,12 +22,15 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 
 /**
  * Outil des tests de sécurité : crée un utilisateur (clé : claim {@code sub}) avec un profil portant exactement
- * les droits demandés (codes {@code APP:TYPE:ACTION} ou {@code GLOBAL:TYPE:ACTION}) et rend le jeton correspondant.
- * Le catalogue des droits d'une application créée directement en base est complété à la demande.
+ * les droits demandés (codes {@code <ancien code>:TYPE:ACTION}, {@code ENV:<code>:TYPE:ACTION},
+ * {@code APP:<id de la chaîne>:TYPE:ACTION} ou {@code GLOBAL:TYPE:ACTION}) et rend le jeton correspondant.
+ * Le catalogue des droits d'une application, d'un environnement ou d'une chaîne créés directement en base est complété à la demande.
  */
 public final class DroitsDeTest {
 
     private final ApplicationRepository applications;
+    private final com.homelab.app.repository.EnvironmentRepository environnements;
+    private final com.homelab.app.repository.ChainRepository chaines;
     private final CatalogueDroits catalogue;
     private final DroitRepository droits;
     private final ProfilRepository profils;
@@ -37,6 +40,8 @@ public final class DroitsDeTest {
 
     public DroitsDeTest(ApplicationContext ctx) {
         this.applications = ctx.getBean(ApplicationRepository.class);
+        this.environnements = ctx.getBean(com.homelab.app.repository.EnvironmentRepository.class);
+        this.chaines = ctx.getBean(com.homelab.app.repository.ChainRepository.class);
         this.catalogue = ctx.getBean(CatalogueDroits.class);
         this.droits = ctx.getBean(DroitRepository.class);
         this.profils = ctx.getBean(ProfilRepository.class);
@@ -49,9 +54,17 @@ public final class DroitsDeTest {
     public RequestPostProcessor utilisateur(String sujet, String... codes) {
         for (String code : codes) {
             CodeDroit c = CodeDroit.parse(code);
-            if (c.application() != null && droits.findByPorteeAndTypeAndAction(c.application(), c.type(), c.action()).isEmpty()) {
-                Application app = applications.findByCode(c.application()).orElseThrow();
-                catalogue.applicationCreee(app);
+            if (c.portee() != null && droits.findByPorteeAndTypeAndAction(c.portee(), c.type(), c.action()).isEmpty()) {
+                if (c.deEnvironnement()) {
+                    String codeEnv = c.portee().substring(CodeDroit.PREFIXE_ENVIRONNEMENT.length());
+                    catalogue.environnementCree(environnements.findByCode(codeEnv).orElseThrow());
+                } else if (c.deApplication()) {
+                    Long id = Long.valueOf(c.portee().substring(CodeDroit.PREFIXE_APPLICATION.length()));
+                    catalogue.chaineCreee(chaines.findById(id).orElseThrow());
+                } else {
+                    Application app = applications.findByCode(c.portee()).orElseThrow();
+                    catalogue.applicationCreee(app);
+                }
             }
         }
         tx.executeWithoutResult(s -> {
@@ -65,7 +78,7 @@ public final class DroitsDeTest {
             profil.getDroits().clear();
             for (String code : codes) {
                 CodeDroit c = CodeDroit.parse(code);
-                Droit d = droits.findByPorteeAndTypeAndAction(c.application() == null ? CodeDroit.GLOBAL : c.application(),
+                Droit d = droits.findByPorteeAndTypeAndAction(c.portee() == null ? CodeDroit.GLOBAL : c.portee(),
                         c.type(), c.action()).orElseThrow(() -> new IllegalStateException("Droit hors catalogue : " + code));
                 profil.getDroits().add(d);
             }
