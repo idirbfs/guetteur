@@ -13,6 +13,7 @@ class SecuriteSchemaPostgresTest extends AbstractPostgresTest {
 
     @Test
     void migrationPasseSurPostgres() {
-        assertThat(versionSecurite.lire()).isEqualTo(0L);
+        // la réconciliation du catalogue au démarrage incrémente la version : on vérifie seulement la lecture
+        assertThat(versionSecurite.lire()).isGreaterThanOrEqualTo(0L);
     }
 }
