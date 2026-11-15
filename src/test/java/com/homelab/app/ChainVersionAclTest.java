@@ -10,6 +10,7 @@ import com.homelab.app.domain.Job;
 import com.homelab.app.scheduler.ChainSnapshotService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -25,17 +26,18 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Sécurité activée : lecture des versions limitée aux applications autorisées ; le {@code taskPayload} n'est
- * rendu qu'à qui peut écrire sur l'application (operator, admin), masqué ({@code ***}) pour un lecteur.
+ * Sécurité activée : lecture des versions limitée aux applications où l'on a {@code CHAINE:READ} ; le
+ * {@code taskPayload} n'est rendu qu'à qui a aussi {@code JOB:READ} sur l'application, masqué ({@code ***}) sinon ;
+ * le retour arrière exige {@code CHAINE:WRITE} (et {@code JOB:WRITE} quand il modifie des jobs).
  */
-@TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.admins-initiaux=chef-test", "scheduler.security.roles-claim=roles",
-        "scheduler.security.apps-claim=apps"})
+@TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.admins-initiaux=chef-test"})
 class ChainVersionAclTest extends AbstractVersionsTest {
 
     private static final String PAYLOAD1 = "curl -H 'Authorization: Bearer PAYLOAD-SENSIBLE-1' https://x";
     private static final String PAYLOAD2 = "curl -H 'Authorization: Bearer PAYLOAD-SENSIBLE-2' https://x";
 
     @MockitoBean JwtDecoder jwtDecoder;
+    @Autowired ApplicationContext contexte;
     @Autowired ChainSnapshotService snapshotService;
 
     /** Chaîne à deux versions dont seul le payload du job diffère. */
@@ -62,12 +64,25 @@ class ChainVersionAclTest extends AbstractVersionsTest {
                 "{\"versionAvant\":" + (numero - 1) + ",\"versionApres\":" + numero + ",\"changes\":[\"étape ajoutée : A\"]}"));
     }
 
-    private static RequestPostProcessor lecteur(String codeApp) {
-        return jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", List.of("reader")).claim("apps", List.of(codeApp)));
+    /** Lecture des chaînes seulement : les payloads des jobs restent masqués. */
+    private RequestPostProcessor lecteur(String codeApp) {
+        return new DroitsDeTest(contexte).utilisateur("lecteur-" + codeApp, codeApp + ":CHAINE:READ");
     }
 
-    private static RequestPostProcessor operateur(String codeApp) {
-        return jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", List.of("operator")).claim("apps", List.of(codeApp)));
+    /** Lit aussi les jobs : voit les payloads. */
+    private RequestPostProcessor operateur(String codeApp) {
+        return new DroitsDeTest(contexte).utilisateur("operateur-" + codeApp, codeApp + ":CHAINE:READ",
+                codeApp + ":JOB:READ");
+    }
+
+    /** Peut restaurer une version (modifie chaîne et jobs). */
+    private RequestPostProcessor concepteur(String codeApp) {
+        return new DroitsDeTest(contexte).utilisateur("concepteur-" + codeApp, codeApp + ":CHAINE:WRITE",
+                codeApp + ":JOB:WRITE");
+    }
+
+    private RequestPostProcessor sansDroit(String sujet) {
+        return DroitsDeTest.jeton(sujet);
     }
 
     private JsonNode obtenir(String url, RequestPostProcessor jeton) throws Exception {
@@ -116,7 +131,10 @@ class ChainVersionAclTest extends AbstractVersionsTest {
         assertThat(comparaison.at("/jobs/modified/0/changes/0/from").asText()).isEqualTo(PAYLOAD1);
         assertThat(comparaison.at("/jobs/modified/0/changes/0/to").asText()).isEqualTo(PAYLOAD2);
 
-        RequestPostProcessor admin = jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", List.of("admin")));
+        // administrateur initial : profil ADMIN attribué à sa première requête
+        new DroitsDeTest(contexte).cataloguer(app); // le profil ADMIN couvre les applications du catalogue
+        RequestPostProcessor admin = jwt().jwt(j -> j.subject("chef-sub").claim("preferred_username", "chef-test")
+                .claim("groups", List.of("ordonnanceur")));
         assertThat(obtenir(versions(chain) + "/2", admin).at("/snapshot/jobs/0/taskPayload").asText())
                 .isEqualTo(PAYLOAD2);
     }
@@ -128,7 +146,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
         Application autre = application("VA-AUTRE");
 
         for (RequestPostProcessor jeton : List.of(lecteur(autre.getCode()), operateur(autre.getCode()),
-                jwt().jwt(j -> j.claim("groups", java.util.List.of("ordonnanceur")).claim("roles", List.of("operator"))))) {
+                sansDroit("sans-profil-" + app.getCode()))) {
             for (String url : List.of(versions(chain), versions(chain) + "/1",
                     versions(chain) + "/compare?from=1&to=2")) {
                 mvc.perform(get(url).with(jeton)).andExpect(status().isForbidden());
@@ -152,7 +170,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
         String url = versions(chain) + "/1/restore";
         String corps = "{\"version\":2}";
 
-        for (RequestPostProcessor jeton : List.of(lecteur(app.getCode()), operateur(autre.getCode()),
+        for (RequestPostProcessor jeton : List.of(lecteur(app.getCode()), operateur(app.getCode()), concepteur(autre.getCode()),
                 lecteur(autre.getCode()))) {
             mvc.perform(post(url).with(jeton).contentType("application/json").content(corps))
                     .andExpect(status().isForbidden());
@@ -161,7 +179,14 @@ class ChainVersionAclTest extends AbstractVersionsTest {
         assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(2);
         assertThat(audits(chain, "RESTORE_CHAIN_VERSION")).isEmpty();
 
-        mvc.perform(post(url).with(operateur(app.getCode())).contentType("application/json").content(corps))
+        // CHAINE:WRITE sans JOB:WRITE : la restauration modifie un job, le refus annule tout
+        RequestPostProcessor chaineSeule = new DroitsDeTest(contexte).utilisateur("chaine-seule-" + app.getCode(),
+                app.getCode() + ":CHAINE:WRITE");
+        mvc.perform(post(url).with(chaineSeule).contentType("application/json").content(corps))
+                .andExpect(status().isForbidden());
+        assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(2);
+
+        mvc.perform(post(url).with(concepteur(app.getCode())).contentType("application/json").content(corps))
                 .andExpect(status().isOk());
         assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(3);
         assertThat(jobRepository.findByApplicationIdOrderByName(app.getId()).get(0).getTaskPayload())

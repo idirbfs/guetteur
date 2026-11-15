@@ -290,28 +290,13 @@ public class SchedulerProperties {
 
     private final Notifications notifications = new Notifications();
 
-    /** Jalon 1 : sécurité (OIDC + rôles + ACL par application). */
+    /** Sécurité : OIDC, groupe requis, profils et droits (type d'objet × application). */
     public static class Security {
         /** Désactivé par défaut (homelab mono-opérateur) : à activer avec un issuer OIDC. */
         private boolean enabled = false;
 
         /** Issuer OIDC (Keycloak/autre) — obligatoire si enabled. */
         private String issuerUri = "";
-
-        /** Claim des rôles (realm_access.roles par défaut Keycloak). */
-        private String rolesClaim = "roles";
-
-        /** Claim des applications autorisées (codes d'application ; "*" = toutes). */
-        private String appsClaim = "apps";
-
-        /** Rôle d'administration (tout voir/agir). */
-        private String adminRole = "admin";
-
-        /** Rôle d'opération (agir sur ses applications). */
-        private String operatorRole = "operator";
-
-        /** Rôle de lecture. */
-        private String readerRole = "reader";
 
         /** Groupe Keycloak dont les membres seuls accèdent à l'API. */
         private String groupeRequis = "ordonnanceur";
@@ -345,16 +330,6 @@ public class SchedulerProperties {
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
         public String getIssuerUri() { return issuerUri; }
         public void setIssuerUri(String issuerUri) { this.issuerUri = issuerUri; }
-        public String getRolesClaim() { return rolesClaim; }
-        public void setRolesClaim(String rolesClaim) { this.rolesClaim = rolesClaim; }
-        public String getAppsClaim() { return appsClaim; }
-        public void setAppsClaim(String appsClaim) { this.appsClaim = appsClaim; }
-        public String getAdminRole() { return adminRole; }
-        public void setAdminRole(String adminRole) { this.adminRole = adminRole; }
-        public String getOperatorRole() { return operatorRole; }
-        public void setOperatorRole(String operatorRole) { this.operatorRole = operatorRole; }
-        public String getReaderRole() { return readerRole; }
-        public void setReaderRole(String readerRole) { this.readerRole = readerRole; }
     }
 
     private final Security security = new Security();

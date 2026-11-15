@@ -1,5 +1,8 @@
 package com.homelab.app.web;
 
+import java.util.Set;
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.agent.ValidationJobAgent;
 import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.Application;
@@ -110,10 +113,11 @@ public class JobController {
                        @RequestParam(required = false) Integer size,
                        @RequestParam(required = false) String q,
                        @RequestParam(required = false) List<Long> ids) {
+        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.JOB);
         if (ids != null) {
             // jobs désignés par leur id (ceux des étapes d'une chaîne) : pas de lecture du catalogue entier
             return jobRepository.findAllById(ids).stream()
-                    .filter(j -> auth.canAccessApplication(j.getApplication().getCode()))
+                    .filter(j -> AppAuth.dans(lisibles, j.getApplication().getCode()))
                     .sorted(java.util.Comparator.comparing(Job::getName, String.CASE_INSENSITIVE_ORDER))
                     .collect(Collectors.toList());
         }
@@ -123,7 +127,7 @@ public class JobController {
             Page<Job> result = jobRepository.rechercher(appId, motif,
                     PageResponse.pageable(page, size, Sort.by(Sort.Order.asc("name").ignoreCase(), Sort.Order.asc("id"))));
             List<Job> visibles = result.getContent().stream()
-                    .filter(j -> auth.canAccessApplication(j.getApplication().getCode()))
+                    .filter(j -> AppAuth.dans(lisibles, j.getApplication().getCode()))
                     .collect(Collectors.toList());
             return new PageResponse<>(visibles, result.getNumber(), result.getSize(), result.getTotalElements());
         }
@@ -135,14 +139,17 @@ public class JobController {
             Application app = lookupApplicationForRead(applicationId);
             return jobRepository.findByApplicationIdOrderByName(app.getId());
         }
+        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.JOB);
         return jobRepository.findAll().stream()
-                .filter(j -> auth.canAccessApplication(j.getApplication().getCode()))
+                .filter(j -> AppAuth.dans(lisibles, j.getApplication().getCode()))
                 .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
     public Job get(@PathVariable Long id) {
-        return find(id);
+        Job job = find(id);
+        auth.assertDroit(job.getApplication(), TypeDroit.JOB, ActionDroit.READ);
+        return job;
     }
 
     /** Durée prévue (moyenne des 10 derniers DONE_OK, null sous 3 échantillons) et nombre d'échantillons utilisés. */
@@ -152,7 +159,7 @@ public class JobController {
     @GetMapping("/{id}/stats")
     public JobStats stats(@PathVariable Long id) {
         Job job = find(id);
-        auth.assertRead(job.getApplication());
+        auth.assertDroit(job.getApplication(), TypeDroit.JOB, ActionDroit.READ);
         ExpectedDurationService.Stats s = expectedDuration.stats(id);
         return new JobStats(s.expectedSeconds().orElse(null), s.samples());
     }
@@ -164,7 +171,7 @@ public class JobController {
     @GetMapping("/{id}/usage")
     public JobUsage usage(@PathVariable Long id) {
         Job job = find(id);
-        auth.assertRead(job.getApplication());
+        auth.assertDroit(job.getApplication(), TypeDroit.JOB, ActionDroit.READ);
         return new JobUsage(stepRepository.findChainIdsUsingJob(id).size());
     }
 
@@ -172,7 +179,7 @@ public class JobController {
     @Transactional
     public Job create(@Valid @RequestBody JobRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Application app = lookupApplication(req.applicationId());
-        auth.assertOperate(app);
+        auth.assertDroit(app, TypeDroit.JOB, ActionDroit.WRITE);
         // job SUB_CHAIN : payload, cible et droits contrôlés avant toute écriture (400 sinon)
         sousChaines.verifierJob(null, new SousChaineService.VueJob(req.type(), req.taskPayload(), app));
         verifierAgent(req);
@@ -189,10 +196,12 @@ public class JobController {
     @Transactional
     public Job update(@PathVariable Long id, @Valid @RequestBody JobRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Job job = find(id);
-        auth.assertOperate(job.getApplication());
+        auth.assertDroit(job.getApplication(), TypeDroit.JOB, ActionDroit.WRITE);
         Long ancienneApplication = job.getApplication().getId();
         Application applicationVoulue = ancienneApplication.equals(req.applicationId())
                 ? job.getApplication() : lookupApplication(req.applicationId());
+        // déplacer un job vers une autre application : droit d'écriture aussi sur la destination
+        auth.assertDroit(applicationVoulue, TypeDroit.JOB, ActionDroit.WRITE);
         // job SUB_CHAIN : cible, droits, cycle et profondeur (chaînes qui l'utilisent) contrôlés avant toute écriture
         sousChaines.verifierJob(id, new SousChaineService.VueJob(req.type(), req.taskPayload(), applicationVoulue));
         verifierAgent(req);
@@ -230,11 +239,12 @@ public class JobController {
     @Transactional
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         Job job = find(id);
-        auth.assertOperate(job.getApplication());
+        auth.assertDroit(job.getApplication(), TypeDroit.JOB, ActionDroit.WRITE);
         String nom = job.getName();
+        String codeApplication = job.getApplication().getCode();
         jobRepository.deleteById(id);
         audit.record("DELETE_JOB", cible(id), OperatorIdentity.resolve(who),
-                "job « " + nom + " » supprimé (id " + id + ")");
+                "job « " + nom + " » supprimé (id " + id + ")", codeApplication);
     }
 
     private static String cible(Long id) {
@@ -270,7 +280,7 @@ public class JobController {
 
     private Application lookupApplicationForRead(Long applicationId) {
         Application app = lookupApplication(applicationId);
-        auth.assertRead(app);
+        auth.assertDroit(app, TypeDroit.JOB, ActionDroit.READ);
         return app;
     }
 }

@@ -53,15 +53,30 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
 
     @Autowired ApplicationRepository applicationRepository;
     @Autowired ChainRepository chainRepository;
+    @Autowired org.springframework.context.ApplicationContext contexte;
 
-    private static String jeton(String nom, List<String> roles, List<String> apps, long validiteSecondes) {
-        String valeur = nom + "-" + idUnique();
-        Instant maintenant = Instant.now();
-        Jwt.Builder builder = Jwt.withTokenValue(valeur).header("alg", "none").subject(nom)
-                .claim("groups", List.of("ordonnanceur")).claim("roles", roles).issuedAt(maintenant).expiresAt(maintenant.plusSeconds(validiteSecondes));
+    /** Jeton d'un utilisateur qui peut lire les productions des applications {@code apps} (null : aucun droit). */
+    private String jeton(String nom, List<String> apps, long validiteSecondes) {
+        String sujet = nom + "-" + idUnique();
         if (apps != null) {
-            builder.claim("apps", apps);
+            new com.homelab.app.DroitsDeTest(contexte).utilisateur(sujet,
+                    apps.stream().map(a -> a + ":PRODUCTION:READ").toArray(String[]::new));
         }
+        return jetonDe(sujet, validiteSecondes);
+    }
+
+    /** Jeton d'un administrateur (profil ADMIN). */
+    private String jetonAdmin(String nom, long validiteSecondes) {
+        String sujet = nom + "-" + idUnique();
+        new com.homelab.app.DroitsDeTest(contexte).administrateur(sujet);
+        return jetonDe(sujet, validiteSecondes);
+    }
+
+    private static String jetonDe(String sujet, long validiteSecondes) {
+        String valeur = sujet + "-" + idUnique();
+        Instant maintenant = Instant.now();
+        Jwt.Builder builder = Jwt.withTokenValue(valeur).header("alg", "none").subject(sujet)
+                .claim("groups", List.of("ordonnanceur")).issuedAt(maintenant).expiresAt(maintenant.plusSeconds(validiteSecondes));
         JETONS.put(valeur, builder.build());
         return valeur;
     }
@@ -71,6 +86,7 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
         a.setCode(code);
         a.setName(code);
         a = applicationRepository.save(a);
+        new com.homelab.app.DroitsDeTest(contexte).cataloguer(a); // le profil ADMIN couvre les applications du catalogue
         Chain c = new Chain();
         c.setApplication(a);
         c.setName("chaine-" + code);
@@ -93,7 +109,7 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
 
     @Test
     void unJetonValideEnParametreOuvreLaSession() throws Exception {
-        ClientWs client = ClientWs.connecter(urlAvec(jeton("alice", List.of("reader"), List.of("X"), 3600)));
+        ClientWs client = ClientWs.connecter(urlAvec(jeton("alice", null, 3600)));
         try {
             assertThat(client.suivante(5000).get("type").asText()).isEqualTo("HELLO");
         } finally {
@@ -103,7 +119,7 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
 
     @Test
     void leParametreAccessTokenNEstJamaisAccepteSurLeRest() {
-        String jeton = jeton("alice", List.of("admin"), null, 3600);
+        String jeton = jetonAdmin("alice", 3600);
         RestClient rest = RestClient.builder().requestFactory(new SimpleClientHttpRequestFactory())
                 .baseUrl("http://localhost:" + port).build();
         assertThatThrownBy(() -> rest.get().uri("/api/v1/chains?access_token=" + jeton).retrieve().toBodilessEntity())
@@ -121,12 +137,13 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
         String commun = "COM" + idUnique(); // application dont tous les clients restreints voient la sentinelle
         long chaineFin = chaineDeLApplication(fin);
         long chaineRh = chaineDeLApplication(rh);
+        chaineDeLApplication(commun); // l'application doit exister pour porter des droits
 
-        ClientWs admin = ClientWs.connecter(urlAvec(jeton("root", List.of("admin"), null, 3600)));
-        ClientWs delaFin = ClientWs.connecter(urlAvec(jeton("fin", List.of("reader"), List.of(fin, commun), 3600)));
-        ClientWs delaRh = ClientWs.connecter(urlAvec(jeton("rh", List.of("reader"), List.of(rh, commun), 3600)));
-        ClientWs sansDroit = ClientWs.connecter(urlAvec(jeton("nul", List.of("reader"), null, 3600)));
-        ClientWs tous = ClientWs.connecter(urlAvec(jeton("multi", List.of("reader"), List.of(fin, rh, commun), 3600)));
+        ClientWs admin = ClientWs.connecter(urlAvec(jetonAdmin("root", 3600)));
+        ClientWs delaFin = ClientWs.connecter(urlAvec(jeton("fin", List.of(fin, commun), 3600)));
+        ClientWs delaRh = ClientWs.connecter(urlAvec(jeton("rh", List.of(rh, commun), 3600)));
+        ClientWs sansDroit = ClientWs.connecter(urlAvec(jeton("nul", null, 3600)));
+        ClientWs tous = ClientWs.connecter(urlAvec(jeton("multi", List.of(fin, rh, commun), 3600)));
         try {
             for (ClientWs c : List.of(admin, delaFin, delaRh, sansDroit, tous)) {
                 c.suivante(5000); // HELLO
@@ -179,7 +196,7 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
         ch.qos.logback.classic.Level niveauNous = nous.getLevel();
         spring.setLevel(ch.qos.logback.classic.Level.DEBUG);
         nous.setLevel(ch.qos.logback.classic.Level.DEBUG);
-        String jeton = jeton("secret", List.of("admin"), null, 3600);
+        String jeton = jetonAdmin("secret", 3600);
         try {
             ClientWs client = ClientWs.connecter(urlAvec(jeton));
             client.suivante(5000);
@@ -200,7 +217,7 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
 
     @Test
     void leServeurEnvoieDesPingsEtLaSessionTientGraceAuxPong() throws Exception {
-        ClientWs client = ClientWs.connecter(urlAvec(jeton("alice", List.of("admin"), null, 3600)));
+        ClientWs client = ClientWs.connecter(urlAvec(jetonAdmin("alice", 3600)));
         try {
             client.suivante(5000); // HELLO
             long fin = System.currentTimeMillis() + 10_000;
@@ -219,7 +236,7 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
 
     @Test
     void laSessionSeFermeALEcheanceDuJeton() throws Exception {
-        ClientWs client = ClientWs.connecter(urlAvec(jeton("alice", List.of("admin"), null, 2)));
+        ClientWs client = ClientWs.connecter(urlAvec(jetonAdmin("alice", 2)));
         client.suivante(5000); // HELLO
         long debut = System.currentTimeMillis();
         assertThat(client.attendreFermeture(10_000)).as("fermée par le serveur").isTrue();

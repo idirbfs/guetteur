@@ -1,5 +1,7 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -19,7 +21,6 @@ import com.homelab.app.web.VersionDto.Resume;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,8 +35,8 @@ import static com.homelab.app.web.VersionDto.RETOUR_ARRIERE;
 
 /**
  * Lecture des versions de conception d'une chaîne ({@code chain_version}) : liste, détail, comparaison.
- * Droits : lecture sur l'application de la chaîne ({@link AppAuth#assertRead}). Le {@code taskPayload} des jobs
- * (qui peut contenir des jetons) n'est rendu qu'à qui peut écrire sur l'application ({@link AppAuth#assertOperate}) ;
+ * Droits : {@code CHAINE:READ} sur l'application de la chaîne ({@link AppAuth#assertDroit}). Le {@code taskPayload}
+ * des jobs (qui peut contenir des jetons) n'est rendu qu'à qui a {@code JOB:READ} sur l'application ({@link AppAuth#possede}) ;
  * sinon il est remplacé par {@code "***"}. L'instantané ne contient de toute façon ni valeur de secret ni URL de
  * webhook. Les libellés de changements viennent de l'audit ({@code PUBLISH_CHAIN_DESIGN},
  * {@code RESTORE_CHAIN_VERSION}, cible {@code chain <id>}, détail {@code versionApres}).
@@ -72,7 +73,7 @@ public class ChainVersionService {
     @Transactional(readOnly = true)
     public PageDeVersions lister(Long chainId, Integer page, Integer size) {
         Chain chain = chaine(chainId);
-        auth.assertRead(chain.getApplication());
+        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
         Pageable pageable = PageResponse.pageable(page, size, Sort.by(Sort.Order.desc("numero")));
         Page<ChainVersionRepository.Resume> resultat = versionRepository.findResumesByChainId(chainId, pageable);
         Map<Long, EntreeAudit> audit = entreesDAudit(chainId);
@@ -90,7 +91,7 @@ public class ChainVersionService {
     @Transactional(readOnly = true)
     public Detail lire(Long chainId, Long numero) {
         Chain chain = chaine(chainId);
-        auth.assertRead(chain.getApplication());
+        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
         ChainVersion v = version(chainId, numero);
         boolean masque = !peutVoirLesPayloads(chain.getApplication());
         EntreeAudit e = entreesDAudit(chainId).getOrDefault(v.getNumero(), new EntreeAudit(PUBLICATION, null, List.of()));
@@ -106,7 +107,7 @@ public class ChainVersionService {
     @Transactional(readOnly = true)
     public Comparaison comparer(Long chainId, Long from, Long to) {
         Chain chain = chaine(chainId);
-        auth.assertRead(chain.getApplication());
+        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
         ChainVersion a = version(chainId, from);
         ChainVersion b = version(chainId, to);
         return ComparateurDeVersions.comparer(from, to, instantane(a), instantane(b),
@@ -126,14 +127,9 @@ public class ChainVersionService {
                         + " introuvable pour la chaîne " + chainId));
     }
 
-    /** Droit d'écriture sur l'application (mode sécurité désactivé : toujours vrai). */
+    /** Droit de lire les jobs de l'application (mode sécurité désactivé : toujours vrai). */
     boolean peutVoirLesPayloads(Application application) {
-        try {
-            auth.assertOperate(application);
-            return true;
-        } catch (AccessDeniedException e) {
-            return false;
-        }
+        return auth.possede(application, TypeDroit.JOB, ActionDroit.READ);
     }
 
     JsonNode instantane(ChainVersion v) {

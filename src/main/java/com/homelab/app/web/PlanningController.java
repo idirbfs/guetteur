@@ -1,5 +1,7 @@
 package com.homelab.app.web;
 
+import java.util.Set;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.scheduler.PlanningService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -22,9 +24,9 @@ public class PlanningController {
 
     @GetMapping
     public List<PlanningService.ChainPlan> planning(@RequestParam(defaultValue = "14") int days) {
-        boolean openAll = auth.allowedAppsCodes().contains("*");
+        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.PLANNING);
         return planningService.plan(days).stream()
-                .filter(p -> openAll || auth.canAccessApplication(p.applicationCode()))
+                .filter(p -> AppAuth.dans(lisibles, p.applicationCode()))
                 .toList();
     }
 }

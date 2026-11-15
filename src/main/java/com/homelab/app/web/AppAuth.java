@@ -2,132 +2,114 @@ package com.homelab.app.web;
 
 import com.homelab.app.domain.Application;
 import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.CodeDroit;
+import com.homelab.app.securite.DroitsEffectifs;
+import com.homelab.app.securite.TypeDroit;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
 
-import java.util.List;
+import java.util.HashSet;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
- * Jalon 1 — autorisation par application (claims uniquement).
+ * Autorisation par droits : un droit est un triplet (application ou GLOBAL, type d'objet, action), porté par les
+ * profils de l'utilisateur (clé : claim {@code sub} du jeton). Voir {@link DroitsEffectifs} pour les implications.
  *
- *   - scheduler.security.roles-claim (défaut "roles")   : admin / operator / reader
- *   - scheduler.security.apps-claim   (défaut "apps")   : codes d'applications autorisés, "*" = toutes
- *
- * La table application_acl a été supprimée (V14) : droits et profils remplacent l'ACL.
+ * Sécurité désactivée : tout est permis. Sécurité activée : pas d'authentification, ou une authentification qui
+ * n'est pas un jeton JWT, vaut « aucun droit » (jamais le mode ouvert).
  */
 @Component
 public class AppAuth {
 
-    private final SchedulerProperties properties;
+    private static final Set<String> TOUT = Set.of("*");
 
-    public AppAuth(SchedulerProperties properties) {
+    private final SchedulerProperties properties;
+    private final DroitsEffectifs droits;
+
+    public AppAuth(SchedulerProperties properties, DroitsEffectifs droits) {
         this.properties = properties;
+        this.droits = droits;
     }
 
     public boolean isEnabled() {
         return properties.getSecurity().isEnabled();
     }
 
-    public boolean isAdmin() {
-        Authentication auth = current();
-        if (auth == null) {
-            return true; // homelab : mode ouvert
+    /** Lève un 403 « Droit manquant : <code> » si l'utilisateur n'a pas ce droit sur cette application. */
+    public void assertDroit(Application app, TypeDroit type, ActionDroit action) {
+        if (!possede(app, type, action)) {
+            throw new AccessDeniedException("Droit manquant : " + new CodeDroit(app == null ? null : app.getCode(), type, action).code());
         }
-        return roles(auth).contains(properties.getSecurity().getAdminRole());
     }
 
-    /** Codes d'applications accessibles en lecture (ou "*" si admin / mode ouvert). */
-    public Set<String> allowedAppsCodes() {
-        if (!properties.getSecurity().isEnabled()) {
-            return Set.of("*");
+    public void assertDroitGlobal(TypeDroit type, ActionDroit action) {
+        if (!isEnabled()) {
+            return;
         }
-        if (isAdmin()) {
-            return Set.of("*");
+        if (!droits.possede(sujet(current()), new CodeDroit(null, type, action))) {
+            throw new AccessDeniedException("Droit manquant : " + new CodeDroit(null, type, action).code());
         }
-        return appsDuJeton(current());
+    }
+
+    public boolean possede(Application app, TypeDroit type, ActionDroit action) {
+        if (!isEnabled()) {
+            return true;
+        }
+        if (app == null || app.getCode() == null) {
+            return false;
+        }
+        return droits.possede(sujet(current()), new CodeDroit(app.getCode(), type, action));
+    }
+
+    public boolean possedeGlobal(TypeDroit type, ActionDroit action) {
+        return !isEnabled() || droits.possede(sujet(current()), new CodeDroit(null, type, action));
+    }
+
+    /** Codes des applications dont l'utilisateur peut lire ce type d'objet ; {@code {"*"}} sécurité désactivée. */
+    public Set<String> applicationsLisibles(TypeDroit type) {
+        return applicationsAvec(type, ActionDroit.READ);
+    }
+
+    /** Codes des applications sur lesquelles l'utilisateur a ce droit ; {@code {"*"}} sécurité désactivée. */
+    public Set<String> applicationsAvec(TypeDroit type, ActionDroit action) {
+        return isEnabled() ? droits.applicationsAvec(sujet(current()), type, action) : TOUT;
+    }
+
+    /** Même chose pour une authentification fournie (canal temps réel, hors du thread de la requête). */
+    public Set<String> applicationsLisibles(Authentication auth, TypeDroit type) {
+        return isEnabled() ? droits.applicationsAvec(sujet(auth), type, ActionDroit.READ) : TOUT;
     }
 
     /**
-     * Même règle que {@link #allowedAppsCodes()} pour une authentification fournie : le canal temps réel la
-     * calcule une fois à la connexion, hors du thread de la requête (le contexte de sécurité n'y est plus lié).
-     * Sécurité activée et aucune authentification : aucun accès (jamais le mode ouvert).
+     * Applications visibles dans la liste : au moins un droit READ sur l'application, toutes avec
+     * {@code GLOBAL:APPLICATION:READ} ({@code {"*"}}).
      */
-    public Set<String> allowedAppsCodes(Authentication auth) {
-        if (!properties.getSecurity().isEnabled()) {
-            return Set.of("*");
+    public Set<String> applicationsVisibles() {
+        if (!isEnabled()) {
+            return TOUT;
         }
-        if (auth == null) {
-            return Set.of();
+        String sujet = sujet(current());
+        Set<CodeDroit> effectifs = droits.de(sujet);
+        if (effectifs.contains(new CodeDroit(null, TypeDroit.APPLICATION, ActionDroit.READ))) {
+            return TOUT;
         }
-        if (roles(auth).contains(properties.getSecurity().getAdminRole())) {
-            return Set.of("*");
-        }
-        return appsDuJeton(auth);
-    }
-
-    private Set<String> appsDuJeton(Authentication auth) {
-        if (auth instanceof JwtAuthenticationToken jwt) {
-            Object claim = jwt.getToken().getClaims().get(properties.getSecurity().getAppsClaim());
-            if (claim instanceof List<?> list) {
-                return list.stream().map(String::valueOf).collect(Collectors.toSet());
-            }
-            if (claim instanceof String s && !s.isBlank()) {
-                return java.util.Arrays.stream(s.split(",")).map(String::trim)
-                        .collect(Collectors.toSet());
+        Set<String> codes = new HashSet<>();
+        for (CodeDroit c : effectifs) {
+            if (c.application() != null && c.action() == ActionDroit.READ) {
+                codes.add(c.application());
             }
         }
-        return Set.of();
+        return codes;
     }
 
-    public boolean canAccessApplication(String applicationCode) {
-        if (applicationCode == null) return false;
-        Set<String> allowed = allowedAppsCodes();
-        return allowed.contains("*") || allowed.contains(applicationCode);
-    }
-
-    /** Mentions d'effet : peut lire/l'afficher. */
-    public void assertRead(Application app) {
-        if (!canAccessApplication(app.getCode())) {
-            throw new AccessDeniedException("Application non autorisée : " + app.getCode());
-        }
-    }
-
-    /** Mentions d'effet : peut créer/modifier/relancer. */
-    public void assertOperate(Application app) {
-        Authentication auth = current();
-        boolean roleOk;
-        if (auth == null) {
-            roleOk = true; // homelab
-        } else {
-            Set<String> roles = roles(auth);
-            roleOk = roles.contains(properties.getSecurity().getAdminRole())
-                    || roles.contains(properties.getSecurity().getOperatorRole());
-        }
-        if (!roleOk || !canAccessApplication(app.getCode())) {
-            throw new AccessDeniedException("Application non autorisée en écriture : " + app.getCode());
-        }
-    }
-
-    public void assertAdmin() {
-        if (!isAdmin()) {
-            throw new AccessDeniedException("Rôle admin requis");
-        }
-    }
-
-    public void assertOperator() {
-        Authentication auth = current();
-        if (auth == null) return;
-        Set<String> roles = roles(auth);
-        if (!roles.contains(properties.getSecurity().getAdminRole())
-                && !roles.contains(properties.getSecurity().getOperatorRole())) {
-            throw new AccessDeniedException("Rôle operator requis");
-        }
+    /** Vrai si {@code code} figure dans l'ensemble de codes d'applications ({@code "*"} = toutes). */
+    public static boolean dans(Set<String> codes, String code) {
+        return codes.contains("*") || codes.contains(code);
     }
 
     public String operatorName() {
@@ -140,20 +122,14 @@ public class AppAuth {
         return auth.getName();
     }
 
-    public Set<String> roles(Authentication auth) {
-        if (auth instanceof JwtAuthenticationToken jwt) {
-            Object claim = jwt.getToken().getClaims().get(properties.getSecurity().getRolesClaim());
-            if (claim instanceof List<?> list) {
-                return list.stream().map(String::valueOf).collect(Collectors.toSet());
-            }
-        }
-        return auth == null ? Set.of()
-                : auth.getAuthorities().stream().map(GrantedAuthority::getAuthority).collect(Collectors.toSet());
+    /** Sujet du jeton ; null (donc aucun droit) pour toute authentification qui n'est pas un JWT. */
+    private static String sujet(Authentication auth) {
+        return auth instanceof JwtAuthenticationToken jwt ? jwt.getToken().getSubject() : null;
     }
 
     protected Authentication current() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth instanceof org.springframework.security.authentication.AnonymousAuthenticationToken) {
+        if (auth instanceof AnonymousAuthenticationToken) {
             return null; // pas d'utilisateur réel
         }
         return auth;

@@ -1,5 +1,8 @@
 package com.homelab.app.web;
 
+import java.util.Set;
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.*;
 import com.homelab.app.repository.*;
 import jakarta.validation.Valid;
@@ -43,17 +46,18 @@ public class CalendarController {
 
     @GetMapping
     public List<Calendar> list(@RequestParam(required = false) Long applicationId) {
+        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.CALENDRIER);
         var stream = applicationId != null
                 ? calendarRepository.findByApplicationIdOrderByName(applicationId).stream()
                 : calendarRepository.findAll().stream();
-        return stream.filter(c -> auth.canAccessApplication(c.getApplication().getCode()))
+        return stream.filter(c -> AppAuth.dans(lisibles, c.getApplication().getCode()))
                 .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
     public Calendar get(@PathVariable Long id) {
         Calendar calendar = find(id);
-        auth.assertRead(calendar.getApplication());
+        auth.assertDroit(calendar.getApplication(), TypeDroit.CALENDRIER, ActionDroit.READ);
         return calendar;
     }
 
@@ -61,7 +65,7 @@ public class CalendarController {
     public Calendar create(@Valid @RequestBody CalendarRequest req) {
         Application app = applicationRepository.findById(req.applicationId())
                 .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
-        auth.assertOperate(app);
+        auth.assertDroit(app, TypeDroit.CALENDRIER, ActionDroit.WRITE);
         Calendar calendar = new Calendar();
         calendar.setApplication(app);
         calendar.setName(req.name());
@@ -74,7 +78,7 @@ public class CalendarController {
     @PutMapping("/{id}")
     public Calendar update(@PathVariable Long id, @Valid @RequestBody CalendarRequest req) {
         Calendar calendar = find(id);
-        auth.assertOperate(calendar.getApplication());
+        auth.assertDroit(calendar.getApplication(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
         calendar.setName(req.name());
         if (req.kind() != null) {
             calendar.setKind(req.kind());
@@ -87,7 +91,7 @@ public class CalendarController {
     @DeleteMapping("/{id}")
     @Transactional
     public void delete(@PathVariable Long id) {
-        auth.assertOperate(find(id).getApplication());
+        auth.assertDroit(find(id).getApplication(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
         dayRepository.deleteAll(dayRepository.findByCalendarIdAndDayDateBetweenOrderByDayDateAsc(id, LocalDate.MIN, LocalDate.MAX));
         calendarRepository.deleteById(id);
     }

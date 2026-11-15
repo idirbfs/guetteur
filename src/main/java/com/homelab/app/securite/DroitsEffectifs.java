@@ -5,7 +5,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.HashSet;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -88,15 +87,11 @@ public class DroitsEffectifs {
     }
 
     private Set<CodeDroit> calculer(String sujet) {
-        Optional<Utilisateur> utilisateur = utilisateurRepository.findBySujet(sujet);
-        if (utilisateur.isEmpty()) {
-            return Set.of();
-        }
         Set<CodeDroit> directs = new HashSet<>();
-        for (Profil profil : utilisateur.get().getProfils()) {
-            for (Droit droit : profil.getDroits()) {
-                directs.add(droit.codeDroit());
-            }
+        for (Object[] ligne : utilisateurRepository.droitsDirects(sujet)) {
+            String portee = (String) ligne[0];
+            directs.add(new CodeDroit(CodeDroit.GLOBAL.equals(portee) ? null : portee, (TypeDroit) ligne[1],
+                    (ActionDroit) ligne[2]));
         }
         Set<CodeDroit> effectifs = new HashSet<>(directs);
         for (CodeDroit c : directs) {

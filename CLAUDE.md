@@ -41,7 +41,7 @@ Pas de linter configuré. Swagger UI via springdoc ; métriques sur `/actuator/p
 - Parallélisme observable : `MetriquesParallelisme` publie `scheduler_runs_en_cours{type,statut}` et `scheduler_productions_en_cours{statut}` (relus en base toutes les 5 s, `scheduler.metriques-ms`, toutes les combinaisons y compris à 0) ; `scheduler_runs_termines_total{type,statut}` compte les fins. Panneaux « Parallélisme » dans `k8s/grafana-dashboard-app0000.yaml`.
 - Transverses : `AuditService` (table `audit_log`), `NotificationService`, `SchedulerMetrics` (Micrometer), `ClockService` (horloge injectable, `scheduler.timezone=Europe/Paris`).
 
-**Sécurité** : désactivée par défaut (`scheduler.security.enabled=false`, homelab ouvert). Activée → OIDC resource server (claims `roles` / `apps`), ACL par application (`ApplicationAcl`, `web/AppAuth`). Voir `config/SecurityConfig.java`.
+**Sécurité** : désactivée par défaut (`scheduler.security.enabled=false`, homelab ouvert). Activée → OIDC resource server (groupe `ordonnanceur`), droits « type d'objet × application » portés par des profils en base (`securite/`, `DroitsEffectifs` ; clé : claim `sub`), contrôlés par `web/AppAuth` (`assertDroit`, `assertDroitGlobal`, `applicationsLisibles`). Voir `config/SecurityConfig.java` et `docs/superpowers/specs/2026-11-15-securite-profils-design.md`.
 
 **Exploitation** (livré, spec/plan dans `docs/superpowers/`) :
 - `OperatorController` / `OperatorService` : reprise d'une production (`POST /productions/{id}/resume` : remet en `WAITING` les runs `DONE_KO`/`ABORTED` et les `SKIPPED` en aval, conserve les `DONE_OK`) et « forcer OK » d'un run (`POST /runs/{id}/force-ok`). Les deux tracent l'audit et relancent l'avancement après commit.

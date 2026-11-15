@@ -1,0 +1,378 @@
+package com.homelab.app;
+
+import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Calendar;
+import com.homelab.app.domain.CalendarKind;
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.ChainStep;
+import com.homelab.app.domain.Connexion;
+import com.homelab.app.domain.ConnexionType;
+import com.homelab.app.domain.Job;
+import com.homelab.app.domain.JobTrigger;
+import com.homelab.app.domain.Production;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.Run;
+import com.homelab.app.domain.RunStatus;
+import com.homelab.app.domain.ScheduleType;
+import com.homelab.app.domain.TargetType;
+import com.homelab.app.repository.AuditLogRepository;
+import com.homelab.app.repository.CalendarRepository;
+import com.homelab.app.repository.ConnexionRepository;
+import com.homelab.app.repository.JobTriggerRepository;
+import com.homelab.app.scheduler.AuditService;
+import com.homelab.app.securite.ProfilRepository;
+import com.homelab.app.securite.Utilisateur;
+import com.homelab.app.securite.UtilisateurRepository;
+import com.homelab.app.securite.VersionSecuriteRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Matrice de droits (type d'objet x application) sur les routes : un utilisateur qui n'a de droits que sur A ne
+ * voit ni ne modifie rien de B, et chaque écriture nomme le droit manquant.
+ */
+@TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.admins-initiaux=chef-test"})
+class DroitsMatriceTest extends AbstractVersionsTest {
+
+    private static final AtomicInteger N = new AtomicInteger();
+    private static final String JSON = "application/json";
+
+    @MockitoBean JwtDecoder jwtDecoder;
+    @Autowired ApplicationContext contexte;
+    @Autowired ConnexionRepository connexionRepository;
+    @Autowired CalendarRepository calendarRepository;
+    @Autowired JobTriggerRepository declencheurRepository;
+    @Autowired com.homelab.app.web.AppAuth appAuth;
+    @Autowired AuditService audit;
+    @Autowired AuditLogRepository auditRepository;
+    @Autowired ProfilRepository profilRepository;
+    @Autowired UtilisateurRepository utilisateurRepository;
+    @Autowired VersionSecuriteRepository versionSecurite;
+
+    DroitsDeTest droits;
+    String suffixe;
+    Application a;
+    Application b;
+    Donnees da;
+    Donnees db;
+
+    /** Un jeu d'objets d'une application. */
+    record Donnees(Chain chaine, Job job, Connexion connexion, Calendar calendrier, JobTrigger declencheur,
+                   Production production) {
+    }
+
+    @BeforeEach
+    void preparer() {
+        droits = new DroitsDeTest(contexte);
+        suffixe = "M" + N.incrementAndGet() + (System.nanoTime() % 100000);
+        a = application("MA" + suffixe);
+        b = application("MB" + suffixe);
+        droits.cataloguer(a, b);
+        da = donnees(a, "a" + suffixe);
+        db = donnees(b, "b" + suffixe);
+    }
+
+    private Donnees donnees(Application app, String marque) {
+        Chain chaine = chaine(app, "chaine-" + marque);
+        Job job = job(app, "job-" + marque);
+        ChainStep etape = new ChainStep();
+        etape.setChain(chaine);
+        etape.setJob(job);
+        etape.setName("E");
+        stepRepository.save(etape);
+        Connexion c = new Connexion();
+        c.setApplication(app);
+        c.setName("connexion-" + marque);
+        c.setType(ConnexionType.JDBC);
+        c.setOptions("{\"url\":\"jdbc:h2:mem:x\"}");
+        c = connexionRepository.save(c);
+        Calendar cal = new Calendar();
+        cal.setApplication(app);
+        cal.setName("calendrier-" + marque);
+        cal.setKind(CalendarKind.STANDARD);
+        cal = calendarRepository.save(cal);
+        JobTrigger t = new JobTrigger();
+        t.setTargetType(TargetType.CHAIN);
+        t.setTargetId(chaine.getId());
+        t.setScheduleType(ScheduleType.CRON);
+        t.setCronExpression("0 0 3 * * *");
+        t.setEnabled(false);
+        t = declencheurRepository.save(t);
+        Production p = historique(chaine, ProductionStatus.DONE_KO, etape);
+        Run r = runRepository.findByProductionId(p.getId()).get(0);
+        r.setStatus(RunStatus.DONE_KO);
+        runRepository.save(r);
+        audit.record("UPDATE_CHAIN", "chain " + chaine.getId(), "alice", "marqueur-" + marque);
+        return new Donnees(chaine, job, c, cal, t, p);
+    }
+
+    private RequestPostProcessor lecteurA() {
+        return droits.utilisateur("lecteurA-" + suffixe,
+                a.getCode() + ":CHAINE:READ", a.getCode() + ":JOB:READ", a.getCode() + ":CONNEXION:READ",
+                a.getCode() + ":CALENDRIER:READ", a.getCode() + ":DECLENCHEUR:READ", a.getCode() + ":PRODUCTION:READ",
+                a.getCode() + ":PLANNING:READ", a.getCode() + ":AUDIT:READ", a.getCode() + ":VARIABLE:READ",
+                a.getCode() + ":ALERTE:READ");
+    }
+
+    private String corps(String url, RequestPostProcessor jeton) throws Exception {
+        return mvc.perform(get(url).with(jeton)).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString();
+    }
+
+    @Test
+    void listesNeMontrentQueA() throws Exception {
+        RequestPostProcessor jeton = lecteurA();
+        String marqueA = "a" + suffixe;
+        String marqueB = "b" + suffixe;
+
+        String chaines = corps("/api/chains", jeton);
+        assertThat(chaines).contains("chaine-" + marqueA).doesNotContain("chaine-" + marqueB);
+        String jobs = corps("/api/jobs", jeton);
+        assertThat(jobs).contains("job-" + marqueA).doesNotContain("job-" + marqueB);
+        assertThat(corps("/api/jobs?page=0&size=200&q=" + marqueB, jeton)).doesNotContain("job-" + marqueB);
+        assertThat(corps("/api/connexions?applicationId=" + a.getId(), jeton)).contains("connexion-" + marqueA);
+        mvc.perform(get("/api/connexions?applicationId=" + b.getId()).with(jeton)).andExpect(status().isForbidden());
+        String calendriers = corps("/api/calendars", jeton);
+        assertThat(calendriers).contains("calendrier-" + marqueA).doesNotContain("calendrier-" + marqueB);
+        String declencheurs = corps("/api/triggers", jeton);
+        assertThat(declencheurs).contains("\"targetId\":" + da.chaine().getId() + ",")
+                .doesNotContain("\"targetId\":" + db.chaine().getId() + ",");
+        String productions = corps("/api/productions", jeton);
+        assertThat(productions).contains("chaine-" + marqueA).doesNotContain("chaine-" + marqueB);
+        assertThat(corps("/api/planning", jeton)).doesNotContain(b.getCode());
+        String audits = corps("/api/audit?page=0&size=200&q=marqueur-", jeton);
+        assertThat(audits).contains("marqueur-" + marqueA).doesNotContain("marqueur-" + marqueB);
+        String applications = corps("/api/applications", jeton);
+        assertThat(applications).contains(a.getCode()).doesNotContain(b.getCode());
+    }
+
+    @Test
+    void accesDirectABRefuse() throws Exception {
+        RequestPostProcessor jeton = lecteurA();
+        for (String url : List.of("/api/chains/" + db.chaine().getId(), "/api/jobs/" + db.job().getId(),
+                "/api/jobs/" + db.job().getId() + "/stats", "/api/productions/" + db.production().getId() + "/runs",
+                "/api/chains/" + db.chaine().getId() + "/versions", "/api/chains/" + db.chaine().getId() + "/steps",
+                "/api/chains/" + db.chaine().getId() + "/dependencies", "/api/connexions/" + db.connexion().getId(),
+                "/api/calendars/" + db.calendrier().getId(), "/api/triggers/" + db.declencheur().getId(),
+                "/api/chains/" + db.chaine().getId() + "/alert-rule", "/api/applications/" + b.getId())) {
+            mvc.perform(get(url).with(jeton)).andExpect(status().isForbidden());
+        }
+        // et A reste lisible
+        mvc.perform(get("/api/chains/" + da.chaine().getId()).with(jeton)).andExpect(status().isOk());
+        mvc.perform(get("/api/productions/" + da.production().getId() + "/runs").with(jeton)).andExpect(status().isOk());
+    }
+
+    @Test
+    void lectureSeuleNePeutRienEcrire() throws Exception {
+        RequestPostProcessor jeton = lecteurA();
+        mvc.perform(post("/api/jobs").with(jeton).contentType(JSON)
+                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"x\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : " + a.getCode() + ":JOB:WRITE"));
+        mvc.perform(post("/api/chains").with(jeton).contentType(JSON)
+                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"x\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : " + a.getCode() + ":CHAINE:WRITE"));
+        mvc.perform(post("/api/chains/" + da.chaine().getId() + "/steps").with(jeton).contentType(JSON)
+                        .content("{\"jobId\":" + da.job().getId() + ",\"name\":\"y\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/api/connexions/" + da.connexion().getId()).with(jeton)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/connexions/" + da.connexion().getId() + "/test").with(jeton))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : " + a.getCode() + ":CONNEXION:WRITE"));
+        mvc.perform(post("/api/triggers/" + da.declencheur().getId() + "/fire").with(jeton))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : " + a.getCode() + ":PRODUCTION:EXECUTE"));
+        mvc.perform(post("/api/productions/" + da.production().getId() + "/resume").with(jeton))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/api/chains/" + da.chaine().getId() + "/alert-rule").with(jeton).contentType(JSON).content("{}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/applications").with(jeton).contentType(JSON)
+                        .content("{\"code\":\"ZZ" + suffixe + "\",\"name\":\"z\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : GLOBAL:APPLICATION:WRITE"));
+        mvc.perform(post("/api/agents").with(jeton).contentType(JSON).content("{\"nom\":\"ag" + suffixe + "\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : GLOBAL:AGENT:WRITE"));
+        mvc.perform(post("/api/environments").with(jeton).contentType(JSON).content("{\"code\":\"E" + suffixe + "\"}"))
+                .andExpect(status().isForbidden());
+        // rien n'a été écrit
+        assertThat(connexionRepository.findById(da.connexion().getId())).isPresent();
+    }
+
+    @Test
+    void executeSansWrite() throws Exception {
+        RequestPostProcessor jeton = droits.utilisateur("operateurA-" + suffixe, a.getCode() + ":PRODUCTION:EXECUTE");
+        mvc.perform(post("/api/productions/" + da.production().getId() + "/resume").with(jeton))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/productions/" + db.production().getId() + "/resume").with(jeton))
+                .andExpect(status().isForbidden());
+        // EXECUTE implique READ sur les productions
+        mvc.perform(get("/api/productions/" + da.production().getId() + "/runs").with(jeton)).andExpect(status().isOk());
+        mvc.perform(put("/api/jobs/" + da.job().getId()).with(jeton).contentType(JSON)
+                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"renomme\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : " + a.getCode() + ":JOB:WRITE"));
+        // pas de lecture des jobs : EXECUTE ne couvre que les productions
+        mvc.perform(get("/api/jobs/" + da.job().getId()).with(jeton)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void lectureGlobaleVoitToutNeModifieRien() throws Exception {
+        String sujet = "lecteurGlobal-" + suffixe;
+        transactions.executeWithoutResult(t -> {
+            Utilisateur u = new Utilisateur();
+            u.setSujet(sujet);
+            u.setIdentifiant(sujet);
+            u.setPremiereConnexion(Instant.now());
+            u.setDerniereConnexion(Instant.now());
+            u.getProfils().add(profilRepository.findByCode("LECTURE_GLOBALE").orElseThrow());
+            utilisateurRepository.save(u);
+            versionSecurite.verrouiller();
+            versionSecurite.incrementer();
+        });
+        RequestPostProcessor jeton = DroitsDeTest.jeton(sujet);
+
+        assertThat(corps("/api/chains", jeton)).contains("chaine-a" + suffixe).contains("chaine-b" + suffixe);
+        assertThat(corps("/api/jobs", jeton)).contains("job-a" + suffixe).contains("job-b" + suffixe);
+        assertThat(corps("/api/applications", jeton)).contains(a.getCode()).contains(b.getCode());
+        assertThat(corps("/api/audit?page=0&size=200&q=marqueur-", jeton)).contains("marqueur-a" + suffixe)
+                .contains("marqueur-b" + suffixe);
+        mvc.perform(get("/api/chains/" + db.chaine().getId()).with(jeton)).andExpect(status().isOk());
+        mvc.perform(get("/api/agents").with(jeton)).andExpect(status().isOk());
+        mvc.perform(get("/api/environments").with(jeton)).andExpect(status().isOk());
+
+        mvc.perform(post("/api/jobs").with(jeton).contentType(JSON)
+                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"x\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/api/chains/" + db.chaine().getId()).with(jeton)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/productions/" + db.production().getId() + "/resume").with(jeton))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/agents").with(jeton).contentType(JSON).content("{\"nom\":\"ag" + suffixe + "\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/api/chains/" + db.chaine().getId() + "/design").with(jeton).contentType(JSON)
+                        .content("{\"version\":0,\"steps\":[],\"dependencies\":[]}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void ecritureDonneLaLecture() throws Exception {
+        RequestPostProcessor jeton = droits.utilisateur("redacteurA-" + suffixe, a.getCode() + ":JOB:WRITE");
+        mvc.perform(get("/api/jobs/" + da.job().getId()).with(jeton)).andExpect(status().isOk());
+        mvc.perform(post("/api/jobs").with(jeton).contentType(JSON)
+                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"ecrit" + suffixe + "\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
+                .andExpect(status().isOk());
+        // déplacer un job vers B exige aussi le droit sur B
+        mvc.perform(put("/api/jobs/" + da.job().getId()).with(jeton).contentType(JSON)
+                        .content("{\"applicationId\":" + b.getId() + ",\"name\":\"deplace\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : " + b.getCode() + ":JOB:WRITE"));
+    }
+
+    @Test
+    void publicationExigeLeDroitDeChaqueSection() throws Exception {
+        RequestPostProcessor chaineSeule = droits.utilisateur("concepteur-" + suffixe, a.getCode() + ":CHAINE:WRITE");
+        String url = "/api/chains/" + da.chaine().getId() + "/design";
+        long version = chainRepository.currentVersion(da.chaine().getId());
+        mvc.perform(put(url).with(chaineSeule).contentType(JSON)
+                        .content("{\"version\":" + version + ",\"steps\":[],\"dependencies\":[],\"triggers\":[]}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : " + a.getCode() + ":DECLENCHEUR:WRITE"));
+        mvc.perform(put(url).with(chaineSeule).contentType(JSON)
+                        .content("{\"version\":" + version + ",\"steps\":[],\"dependencies\":[],\"variables\":[]}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : " + a.getCode() + ":VARIABLE:WRITE"));
+        mvc.perform(put(url).with(chaineSeule).contentType(JSON)
+                        .content("{\"version\":" + version + ",\"steps\":[],\"dependencies\":[],\"alertRule\":{\"onFailure\":false,\"onOverrun\":false}}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : " + a.getCode() + ":ALERTE:WRITE"));
+        // un nouveau job exige JOB:WRITE ; le refus annule toute la publication
+        String avecJob = "{\"version\":" + version + ",\"steps\":[{\"ref\":\"s\",\"name\":\"nouveau\",\"job\":{\"fields\":"
+                + "{\"applicationId\":" + a.getId() + ",\"name\":\"job-neuf\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}}}],"
+                + "\"dependencies\":[]}";
+        mvc.perform(put(url).with(chaineSeule).contentType(JSON).content(avecJob))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : " + a.getCode() + ":JOB:WRITE"));
+        assertThat(chainRepository.currentVersion(da.chaine().getId())).isEqualTo(version);
+        assertThat(jobRepository.findByApplicationIdOrderByName(a.getId())).extracting(Job::getName)
+                .doesNotContain("job-neuf");
+
+        RequestPostProcessor complet = droits.utilisateur("concepteur2-" + suffixe, a.getCode() + ":CHAINE:WRITE",
+                a.getCode() + ":JOB:WRITE");
+        mvc.perform(put(url).with(complet).contentType(JSON).content(avecJob)).andExpect(status().isOk());
+    }
+
+    @Test
+    void auditSansApplicationReserveALAdministration() throws Exception {
+        audit.record("DELETE_AGENT", "agent x" + suffixe, "alice", "marqueur-global" + suffixe);
+        RequestPostProcessor jeton = lecteurA();
+        assertThat(corps("/api/audit?page=0&size=200&q=marqueur-global" + suffixe, jeton))
+                .doesNotContain("marqueur-global" + suffixe);
+        RequestPostProcessor admin = droits.utilisateur("admin-audit-" + suffixe, "GLOBAL:ADMINISTRATION:READ");
+        assertThat(corps("/api/audit?page=0&size=200&q=marqueur-global" + suffixe, admin))
+                .contains("marqueur-global" + suffixe);
+        // application résolue à l'écriture
+        assertThat(auditRepository.findAll().stream()
+                .filter(e -> ("marqueur-a" + suffixe).equals(e.getDetails()))
+                .findFirst().orElseThrow().getApplicationCode()).isEqualTo(a.getCode());
+    }
+
+    @Test
+    void uneAuthentificationQuiNEstPasUnJwtNOuvreRien() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.TestingAuthenticationToken("x", "y", "ROLE_ADMIN"));
+        try {
+            assertThat(appAuth.possede(a, com.homelab.app.securite.TypeDroit.JOB, com.homelab.app.securite.ActionDroit.READ)).isFalse();
+            assertThat(appAuth.applicationsLisibles(com.homelab.app.securite.TypeDroit.JOB)).isEmpty();
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> appAuth.assertDroitGlobal(
+                            com.homelab.app.securite.TypeDroit.AGENT, com.homelab.app.securite.ActionDroit.READ))
+                    .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void creerEtSupprimerUneApplicationExigeLeDroitGlobalEtInvalideLaSecurite() throws Exception {
+        RequestPostProcessor gestionnaire = droits.utilisateur("gestionnaire-" + suffixe, "GLOBAL:APPLICATION:WRITE");
+        long avant = versionSecurite.lire();
+        String reponse = mvc.perform(post("/api/applications").with(gestionnaire).contentType(JSON)
+                        .content("{\"code\":\"ZA" + suffixe + "\",\"name\":\"z\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        long id = json.readTree(reponse).get("id").asLong();
+        // la création complète le catalogue : le compteur de version de la sécurité avance
+        assertThat(versionSecurite.lire()).isGreaterThan(avant);
+        long apresCreation = versionSecurite.lire();
+        mvc.perform(delete("/api/applications/" + id).with(lecteurA())).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/applications/" + id).with(gestionnaire)).andExpect(status().isOk());
+        assertThat(versionSecurite.lire()).isGreaterThan(apresCreation);
+        // WRITE implique READ : la liste complète des applications est visible
+        assertThat(corps("/api/applications", gestionnaire)).contains(a.getCode()).contains(b.getCode());
+    }
+
+    @Test
+    void sansProfilToutEstRefuse() throws Exception {
+        RequestPostProcessor sansDroit = DroitsDeTest.jeton("sans-profil-" + suffixe);
+        mvc.perform(get("/api/chains/" + da.chaine().getId()).with(sansDroit)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/chains").with(sansDroit)).andExpect(status().isOk()).andExpect(content().json("[]"));
+    }
+}

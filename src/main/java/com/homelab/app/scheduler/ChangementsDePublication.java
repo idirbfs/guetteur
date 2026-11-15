@@ -74,11 +74,35 @@ final class ChangementsDePublication {
         libelles.add("condition modifiée : " + prerequis + " → " + etape + " (" + avant + " → " + apres + ")");
     }
 
+    private boolean jobsEcrits;
+    private boolean declencheursEcrits;
+    private boolean variablesEcrites;
+    private boolean alerteEcrite;
+
+    boolean aEcritDesDeclencheurs() {
+        return declencheursEcrits;
+    }
+
+    boolean aEcritDesVariables() {
+        return variablesEcrites;
+    }
+
+    boolean aEcritLAlerte() {
+        return alerteEcrite;
+    }
+
+    /** Vrai si la publication a créé, dupliqué ou modifié un job (droit {@code JOB:WRITE} requis). */
+    boolean aEcritDesJobs() {
+        return jobsEcrits;
+    }
+
     void jobCree(String nom) {
+        jobsEcrits = true;
         libelles.add("job créé : " + nom);
     }
 
     void jobDuplique(String origine, String copie) {
+        jobsEcrits = true;
         libelles.add("job dupliqué : " + origine + " → " + copie);
     }
 
@@ -87,6 +111,7 @@ final class ChangementsDePublication {
      * {@code autresChaines} non vide = job partagé modifié pour toutes les chaînes (avec confirmation).
      */
     void jobModifie(EtatJob avant, Job apres, List<String> autresChaines) {
+        jobsEcrits = true;
         String champs = new AuditDiff()
                 .champ("name", avant.name(), apres.getName())
                 .champ("description", avant.description(), apres.getDescription())
@@ -108,6 +133,7 @@ final class ChangementsDePublication {
 
     /** Nouveau déclencheur : son type, et son expression ou son intervalle (jamais secrets). */
     void declencheurAjoute(JobTrigger t) {
+        declencheursEcrits = true;
         String detail = t.getScheduleType() == ScheduleType.CRON ? " « " + t.getCronExpression() + " »"
                 : t.getScheduleType() == ScheduleType.CYCLIC ? " toutes les " + t.getCycleSeconds() + " s" : "";
         libelles.add("déclencheur ajouté : " + t.getScheduleType() + detail);
@@ -115,33 +141,40 @@ final class ChangementsDePublication {
 
     /** {@code champs} : résumé « champ ancien → nouveau » de {@code ReglesDeDeclencheur.Etat}. */
     void declencheurModifie(Long id, String champs) {
+        declencheursEcrits = true;
         libelles.add("déclencheur modifié : #" + id + " (" + champs + ")");
     }
 
     void declencheurSupprime(Long id) {
+        declencheursEcrits = true;
         libelles.add("déclencheur supprimé : #" + id);
     }
 
     void variableAjoutee(String nom) {
+        variablesEcrites = true;
         libelles.add("variable ajoutée : " + nom);
     }
 
     /** {@code champs} déjà masqués pour une variable secrète (« valeur modifiée »). */
     void variableModifiee(String nom, String champs) {
+        variablesEcrites = true;
         libelles.add("variable modifiée : " + nom + " (" + champs + ")");
     }
 
     void variableSupprimee(String nom) {
+        variablesEcrites = true;
         libelles.add("variable supprimée : " + nom);
     }
 
     /** {@code champs} : résumé de {@code ReglesDAlerte.Etat} (comparé aux valeurs par défaut si créée), webhook masqué. */
     void regleDAlerte(String champs) {
+        alerteEcrite = true;
         libelles.add("règle d'alerte : " + champs);
     }
 
     /** Règle créée avec exactement les valeurs par défaut (aucun champ ne diffère, mais elle existe désormais). */
     void regleDAlerteCreeeParDefaut() {
+        alerteEcrite = true;
         libelles.add("règle d'alerte : créée (valeurs par défaut)");
     }
 

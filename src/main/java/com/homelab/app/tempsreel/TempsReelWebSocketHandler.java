@@ -1,5 +1,6 @@
 package com.homelab.app.tempsreel;
 
+import com.homelab.app.securite.TypeDroit;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.scheduler.ClockService;
@@ -66,7 +67,7 @@ public class TempsReelWebSocketHandler extends TextWebSocketHandler {
         ws.setTextMessageSizeLimit(TAILLE_MAX_MESSAGE);
         bornerLeDelaiDEnvoi(ws);
 
-        SessionTempsReel session = new SessionTempsReel(ws.getId(), canal(ws), auth.allowedAppsCodes(authentification),
+        SessionTempsReel session = new SessionTempsReel(ws.getId(), canal(ws), auth.applicationsLisibles(authentification, TypeDroit.PRODUCTION),
                 echeanceDuJeton(authentification), proprietes.getSessionQueueSize(),
                 concentrateur.executeurEnvoi(), concentrateur::echecSession);
         // HELLO d'abord : la file est ordonnée, aucun événement ne peut le précéder

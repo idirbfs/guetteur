@@ -1,5 +1,7 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
@@ -117,7 +119,7 @@ public class SousChaineService {
             return;
         }
         try {
-            auth.assertOperate(application);
+            auth.assertDroit(application, TypeDroit.CHAINE, ActionDroit.READ);
         } catch (AccessDeniedException e) {
             throw new SousChaineInvalide(message);
         }

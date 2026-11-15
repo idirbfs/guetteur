@@ -1,5 +1,7 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Chain;
@@ -117,7 +119,8 @@ public class ChainDesignService {
     public DesignResult publish(Long chainId, DesignRequest req, String who) {
         Chain chain = chainRepository.findById(chainId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
-        auth.assertOperate(chain.getApplication());
+        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        verifierDroitsDesSections(chain, req);
         if (req.version() == null) {
             throw new DesignValidationException(List.of(
                     new Problem(null, "version", "La version attendue de la chaîne est obligatoire")));
@@ -167,6 +170,22 @@ public class ChainDesignService {
                 appliquee.ids().variables());
     }
 
+    /**
+     * Publication : une section présente exige le droit d'écriture de son type, même sans changement (les jobs, et
+     * toute section modifiée par un retour arrière, sont contrôlés après application sur ce qui a changé).
+     */
+    private void verifierDroitsDesSections(Chain chain, DesignRequest req) {
+        if (req.triggers() != null) {
+            auth.assertDroit(chain.getApplication(), TypeDroit.DECLENCHEUR, ActionDroit.WRITE);
+        }
+        if (req.variables() != null) {
+            auth.assertDroit(chain.getApplication(), TypeDroit.VARIABLE, ActionDroit.WRITE);
+        }
+        if (req.alertRule() != null) {
+            auth.assertDroit(chain.getApplication(), TypeDroit.ALERTE, ActionDroit.WRITE);
+        }
+    }
+
     private static boolean sectionsPresentes(DesignRequest req) {
         return req.triggers() != null || req.variables() != null || req.alertRule() != null;
     }
@@ -184,7 +203,7 @@ public class ChainDesignService {
     public RestoreResult restaurer(Long chainId, Long numero, RestoreRequest req, String who) {
         Chain chain = chainRepository.findById(chainId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
-        auth.assertOperate(chain.getApplication());
+        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
         ChainVersion source = versionRepository.findByChainIdAndNumero(chainId, numero)
                 .orElseThrow(() -> new ResourceNotFoundException("Version " + numero + " introuvable pour la chaîne "
                         + chainId));
@@ -273,6 +292,20 @@ public class ChainDesignService {
         ChangementsDePublication changements = new ChangementsDePublication();
         List<StepRef> etapes = etapesInchangees ? List.of() : applier.appliquer(chain, plan, changements);
         ApplicateurDesSections.Identifiants ids = applicateurDesSections.appliquer(chain, sections, changements);
+        // droits sur ce qui a réellement changé (le retour arrière reconstruit toutes les sections) ; tout est
+        // écrit dans une seule transaction : le refus l'annule en entier
+        if (changements.aEcritDesJobs()) {
+            auth.assertDroit(chain.getApplication(), TypeDroit.JOB, ActionDroit.WRITE);
+        }
+        if (changements.aEcritDesDeclencheurs()) {
+            auth.assertDroit(chain.getApplication(), TypeDroit.DECLENCHEUR, ActionDroit.WRITE);
+        }
+        if (changements.aEcritDesVariables()) {
+            auth.assertDroit(chain.getApplication(), TypeDroit.VARIABLE, ActionDroit.WRITE);
+        }
+        if (changements.aEcritLAlerte()) {
+            auth.assertDroit(chain.getApplication(), TypeDroit.ALERTE, ActionDroit.WRITE);
+        }
         return new Appliquee(etapes, ids, changements, deplacementsSeuls);
     }
 

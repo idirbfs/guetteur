@@ -56,6 +56,15 @@ public class CatalogueDroits {
         finaliser(!nouveaux.isEmpty());
     }
 
+    /**
+     * À appeler en tête de la transaction de suppression d'une application, avant toute écriture : le verrou de la
+     * version de sécurité se prend toujours en premier (même ordre que {@link #reconcilier()}).
+     */
+    @Transactional
+    public void verrouillerAvantSuppression() {
+        versionRepository.verrouiller();
+    }
+
     /** Appelée dans la transaction de suppression (les droits partent par cascade) : invalide les caches. */
     @Transactional
     public void applicationSupprimee(Application application) {

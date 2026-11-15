@@ -22,7 +22,7 @@ public class ChainDesignController {
     /**
      * Publie l'état voulu de la chaîne en une transaction : 409 si la version envoyée est périmée ou si
      * une production concernée est en cours, 400 (avec la liste des problèmes) si la conception est invalide.
-     * Les droits ({@code AppAuth.assertOperate}) sont vérifiés par le service, sur l'application de la chaîne.
+     * Les droits ({@code AppAuth.assertDroit}) sont vérifiés par le service, sur l'application de la chaîne.
      */
     @PutMapping("/{id}/design")
     public DesignDto.DesignResult publish(@PathVariable Long id, @RequestBody DesignDto.DesignRequest req,
