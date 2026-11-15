@@ -21,8 +21,9 @@ jobs:
             mv /usr/local/bin/kubectl.tmp /usr/local/bin/kubectl
           fi
 
-      # Les tests (unitaires + Postgres embarqué) tournent dans le stage « test » du Dockerfile :
-      # un test en échec arrête le build, donc aucune image n'est publiée ni déployée.
+      # Les tests ne sont PAS rejoués ici (--build-arg=TESTS=non) : ils ont déjà tourné sur la branche (ci.yaml), le
+      # déploiement ne fait que compiler et empaqueter (≈ 2 min au lieu de ≈ 10). Pour rejouer la suite au déploiement,
+      # retirer cette option. Une PR ne devrait être fusionnée que si son statut CI est vert.
       # Pod Kaniko à ressources réservées et plafonnées, sans « --rm -i » : voir ci.yaml (nœud NotReady sous la charge,
       # flux d'attache coupé qui supprimait le pod en plein build).
       - name: Tests, build et push de l'image
@@ -51,6 +52,7 @@ jobs:
                   \"args\": [
                     \"--context=git://homelab-bot:${{ secrets.DEPLOY_TOKEN }}@gitea.homelab.local/${REPO}.git#refs/heads/main#${{ gitea.sha }}\",
                     \"--dockerfile=Dockerfile\",
+                    \"--build-arg=TESTS=non\",
                     \"--destination=${IMAGE}\",
                     \"--skip-tls-verify\",
                     \"--cache=true\",
