@@ -190,7 +190,9 @@ class ReconstructeurDeConception {
         // description et enabled ne sont pas dans l'instantané : valeurs actuelles gardées (job recréé : défauts)
         JobRequest champs = new JobRequest(application, j.path("name").asText(), courant == null ? null
                 : courant.getDescription(), type, j.hasNonNull("taskPayload") ? j.get("taskPayload").asText() : null,
-                entier(j, "timeoutSeconds"), entier(j, "retryCount"), entier(j, "retryDelaySeconds"), null, agentId);
+                entier(j, "timeoutSeconds"), entier(j, "retryCount"), entier(j, "retryDelaySeconds"), null, agentId,
+                // instantanés antérieurs à V18 : pas de champ, donc comportement historique (vrai)
+                j.hasNonNull("propagerErreur") ? j.get("propagerErreur").asBoolean() : Boolean.TRUE);
         signalerConnexionAbsente(application, jobId, champs, jobsSignales, avertissements);
         if (courant == null) {
             return new JobDesign(null, champs, null, null);

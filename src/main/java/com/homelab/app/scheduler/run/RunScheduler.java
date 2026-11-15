@@ -11,6 +11,7 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.ErreurApplication;
 import com.homelab.app.scheduler.PorteLogique;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,6 +60,10 @@ public class RunScheduler {
         this.executors = executorList.stream()
                 .collect(Collectors.toMap(RunExecutor::type, Function.identity()));
     }
+
+    /** Variables des runs ERREUR_APPLICATION (injection par champ : les constructeurs de test n'en ont pas besoin). */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.scheduler.VariableService variableService;
 
     private final com.homelab.app.scheduler.run.RunStateService runState;
     private final com.homelab.app.scheduler.ClockService clock;
@@ -362,6 +367,9 @@ public class RunScheduler {
                 if (run.getJob().getType() == JobType.GATE) {
                     return traiterPorte(run, contexte);
                 }
+                if (run.getJob().getType() == JobType.ERREUR_APPLICATION) {
+                    return traiterErreurApplication(run, contexte);
+                }
                 DependencyOutcome outcome = evaluateDependencies(run, contexte);
                 if (outcome == DependencyOutcome.NOT_YET) {
                     return false;
@@ -510,6 +518,43 @@ public class RunScheduler {
     }
 
     /**
+     * Job ERREUR_APPLICATION : évalué par le moteur sans exécuteur, avec les mêmes dépendances que les autres étapes.
+     * Prérequis non satisfaits : SKIPPED (comme une étape ordinaire). Satisfaits : le message du payload est rendu (variables,
+     * valeurs secrètes masquées), la production est marquée en erreur, puis le run passe DONE_OK (pas de branche « si échec »).
+     * Payload illisible ou variable inconnue : DONE_KO.
+     */
+    private boolean traiterErreurApplication(Run run, ContextePasse contexte) {
+        DependencyOutcome outcome = evaluateDependencies(run, contexte);
+        if (outcome == DependencyOutcome.NOT_YET) {
+            return false;
+        }
+        if (outcome == DependencyOutcome.FAIL_PROPAGATE) {
+            return runState.casRun(run.getId(), RunStatus.WAITING, RunStatus.SKIPPED);
+        }
+        String message;
+        try {
+            String brut = ErreurApplication.lireMessage(run.getJob().getTaskPayload());
+            message = rendreMessage(run, brut);
+        } catch (IllegalArgumentException | UnknownVariableException e) {
+            runState.markTerminal(run, RunStatus.DONE_KO, null, null, e.getMessage());
+            return true;
+        }
+        // production marquée d'abord (idempotent, premier message conservé) : un crash entre les deux laisse le run WAITING, rejoué
+        runState.marquerProductionEnErreur(run.getProduction().getId(), message);
+        runState.markTerminal(run, RunStatus.DONE_OK, null, null, "Application mise en erreur : " + message);
+        return true;
+    }
+
+    /** Message rendu avec les variables du run ; les valeurs des variables secrètes sont masquées, puis le texte est borné. */
+    private String rendreMessage(Run run, String brut) {
+        String rendu = new TemplateRenderer().renderTexte(brut, variableService.resolve(run));
+        for (String secret : variableService.secretValues(run)) {
+            rendu = rendu.replace(secret, "***");
+        }
+        return ErreurApplication.borner(rendu);
+    }
+
+    /**
      * Réévalue le statut global de la production (CAS : PENDING→RUNNING, RUNNING→terminal). Le CAS
      * terminal ne passe que si aucun run n'est redevenu actif depuis la lecture des statuts.
      */
@@ -519,8 +564,10 @@ public class RunScheduler {
                         || st == RunStatus.ABORTED || st == RunStatus.SKIPPED);
         Instant nowC = clock.now();
         if (allTerminal && !statuts.isEmpty()) {
-            boolean ko = statuts.stream()
-                    .anyMatch(st -> st == RunStatus.DONE_KO || st == RunStatus.ABORTED);
+            // en erreur : un run ABORTED, un DONE_KO dont le job propage son échec, ou une mise en erreur explicite
+            // (job ERREUR_APPLICATION) ; les deux sont relus en base
+            boolean ko = runRepository.compterErreursPropagees(production.getId()) > 0
+                    || productionRepository.findEnErreurById(production.getId()).orElse(false);
             ProductionStatus target = ko ? ProductionStatus.DONE_KO : ProductionStatus.DONE_OK;
             int rows = runState.casProduction(production.getId(), ProductionStatus.RUNNING, target, null, nowC);
             if (rows == 0) {

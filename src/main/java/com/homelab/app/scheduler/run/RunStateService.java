@@ -377,6 +377,12 @@ public class RunStateService {
         return productionRepository.cas(prodId, expected, target, startedAt, endedAt);
     }
 
+    /** Met la production en erreur (job ERREUR_APPLICATION), en transaction propre ; le premier message est conservé. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean marquerProductionEnErreur(Long prodId, String message) {
+        return productionRepository.marquerEnErreur(prodId, message) == 1;
+    }
+
     private static String truncate(String s, int max) {
         if (s == null || s.length() <= max) {
             return s;

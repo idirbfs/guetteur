@@ -19,6 +19,7 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     /** Page de jobs filtrée par application (facultative) et par fragment de nom ou de description (motif LIKE en minuscules). */
     @Query("select j from Job j where (:appId is null or j.application.id = :appId) "
             + "and j.type <> com.homelab.app.domain.JobType.GATE "
+            + "and j.type <> com.homelab.app.domain.JobType.ERREUR_APPLICATION "
             + "and (lower(j.name) like :motif or lower(coalesce(j.description, '')) like :motif)")
     Page<Job> rechercher(@Param("appId") Long appId, @Param("motif") String motif, Pageable pageable);
 

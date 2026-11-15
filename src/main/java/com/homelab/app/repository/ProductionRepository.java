@@ -88,4 +88,18 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
                     @Param("startedAt") java.time.Instant startedAt,
                     @Param("endedAt") java.time.Instant endedAt,
                     @Param("actifs") java.util.Collection<com.homelab.app.domain.RunStatus> actifs);
+
+    /** Production en erreur par un job ERREUR_APPLICATION, lu en base (projection scalaire). */
+    @Query("select p.enErreur from Production p where p.id = :id")
+    Optional<Boolean> findEnErreurById(@Param("id") Long id);
+
+    /** Marque la production en erreur (le premier message est conservé). 1 si elle vient d'être marquée. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Production p set p.enErreur = true, p.messageErreur = :message where p.id = :id and p.enErreur = false")
+    int marquerEnErreur(@Param("id") Long id, @Param("message") String message);
+
+    /** Efface la mise en erreur (reprise de la production). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Production p set p.enErreur = false, p.messageErreur = null where p.id = :id")
+    int effacerErreur(@Param("id") Long id);
 }

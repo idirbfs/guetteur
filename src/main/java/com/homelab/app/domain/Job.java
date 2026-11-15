@@ -22,7 +22,7 @@ public class Job {
     private String description;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 16)
+    @Column(nullable = false, length = 32)
     private JobType type;
 
     /** Script inline, spec Kubernetes ou définition HTTP selon le type. */
@@ -40,6 +40,10 @@ public class Job {
 
     @Column(nullable = false)
     private Boolean enabled = Boolean.TRUE;
+
+    /** Faux : l'échec (DONE_KO) de ce job ne met pas la production en erreur (job non critique). */
+    @Column(name = "propager_erreur", nullable = false)
+    private Boolean propagerErreur = Boolean.TRUE;
 
     /** Agent d'exécution distant d'un job de type {@code AGENT} (nul pour les autres types). */
     @ManyToOne(fetch = FetchType.LAZY)
@@ -124,6 +128,14 @@ public class Job {
 
     public void setEnabled(Boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public Boolean getPropagerErreur() {
+        return propagerErreur;
+    }
+
+    public void setPropagerErreur(Boolean propagerErreur) {
+        this.propagerErreur = propagerErreur;
     }
 
     /** Jamais sérialisé : l'entité Agent porte l'empreinte du jeton ; l'API n'expose que {@link #getAgentId()}. */

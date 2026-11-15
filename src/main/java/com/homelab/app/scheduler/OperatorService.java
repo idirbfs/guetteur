@@ -224,7 +224,7 @@ public class OperatorService {
         long enEchec = runs.stream()
                 .filter(r -> r.getStatus() == RunStatus.DONE_KO || r.getStatus() == RunStatus.ABORTED)
                 .count();
-        if (enEchec == 0) {
+        if (enEchec == 0 && !production.isEnErreur()) {
             throw new ConflictException("Reprise impossible : aucun run en échec dans la production "
                     + productionId + " (statut " + production.getStatus() + ")");
         }
@@ -236,6 +236,11 @@ public class OperatorService {
         // la requête ciblée flushe d'abord la production modifiée
         int repris = runRepository.resetForResume(productionId,
                 List.of(RunStatus.DONE_KO, RunStatus.ABORTED, RunStatus.SKIPPED), RunStatus.WAITING);
+        if (production.isEnErreur()) {
+            // mise en erreur par un job ERREUR_APPLICATION : drapeau effacé, ses runs réévalués (ils la remettront si besoin)
+            runRepository.resetErreursApplicationForResume(productionId, RunStatus.WAITING);
+            productionRepository.effacerErreur(productionId);
+        }
         audit.record("RESUME_PRODUCTION", "production " + productionId, who,
                 repris + " run(s) repris dont " + enEchec + " en échec");
         annoncerProduction(production);

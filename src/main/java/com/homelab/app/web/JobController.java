@@ -12,6 +12,7 @@ import com.homelab.app.repository.AgentRepository;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
+import com.homelab.app.scheduler.ErreurApplication;
 import com.homelab.app.scheduler.PorteLogique;
 import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.ExpectedDurationService;
@@ -36,7 +37,15 @@ public class JobController {
     public record JobRequest(@NotNull Long applicationId, @NotBlank String name, String description,
                              @NotNull JobType type, String taskPayload,
                              @Min(1) Integer timeoutSeconds, @Min(0) Integer retryCount,
-                             @Min(0) Integer retryDelaySeconds, Boolean enabled, Long agentId) {
+                             @Min(0) Integer retryDelaySeconds, Boolean enabled, Long agentId,
+                             Boolean propagerErreur) {
+
+        /** Constructeur sans {@code propagerErreur} (absent : inchangé, vrai à la création). */
+        public JobRequest(Long applicationId, String name, String description, JobType type, String taskPayload,
+                          Integer timeoutSeconds, Integer retryCount, Integer retryDelaySeconds, Boolean enabled, Long agentId) {
+            this(applicationId, name, description, type, taskPayload, timeoutSeconds, retryCount, retryDelaySeconds,
+                    enabled, agentId, null);
+        }
 
         /**
          * Recopie les champs sur le job (l'application n'est pas touchée). Les compteurs et {@code enabled}
@@ -62,6 +71,9 @@ public class JobController {
             if (enabled != null) {
                 job.setEnabled(enabled);
             }
+            if (propagerErreur != null) {
+                job.setPropagerErreur(propagerErreur);
+            }
         }
 
         /** Vrai si {@link #appliquerA} changerait réellement le job (hors application). */
@@ -74,6 +86,7 @@ public class JobController {
                     || (retryCount != null && !retryCount.equals(job.getRetryCount()))
                     || (retryDelaySeconds != null && !retryDelaySeconds.equals(job.getRetryDelaySeconds()))
                     || (enabled != null && !enabled.equals(job.getEnabled()))
+                    || (propagerErreur != null && !propagerErreur.equals(job.getPropagerErreur()))
                     || !Objects.equals(agentId, job.getAgentId());
         }
     }
@@ -139,11 +152,12 @@ public class JobController {
         if (applicationId != null) {
             Application app = lookupApplicationForRead(applicationId);
             return jobRepository.findByApplicationIdOrderByName(app.getId()).stream()
-                    .filter(j -> j.getType() != JobType.GATE).collect(Collectors.toList());
+                    .filter(j -> j.getType() != JobType.GATE && j.getType() != JobType.ERREUR_APPLICATION).collect(Collectors.toList());
         }
         Set<String> lisibles = auth.applicationsLisibles(TypeDroit.JOB);
         return jobRepository.findAll().stream()
-                .filter(j -> j.getType() != JobType.GATE) // les portes logiques font partie des chaînes, pas du catalogue de jobs
+                // les portes logiques et les jobs « erreur d'application » font partie des chaînes, pas du catalogue de jobs
+                .filter(j -> j.getType() != JobType.GATE && j.getType() != JobType.ERREUR_APPLICATION)
                 .filter(j -> AppAuth.dans(lisibles, j.getApplication().getCode()))
                 .collect(Collectors.toList());
     }
@@ -187,6 +201,7 @@ public class JobController {
         sousChaines.verifierJob(null, new SousChaineService.VueJob(req.type(), req.taskPayload(), app));
         verifierAgent(req);
         verifierPorte(req);
+        verifierErreurApplication(req);
         Job job = new Job();
         job.setApplication(app);
         apply(job, req);
@@ -210,6 +225,7 @@ public class JobController {
         sousChaines.verifierJob(id, new SousChaineService.VueJob(req.type(), req.taskPayload(), applicationVoulue));
         verifierAgent(req);
         verifierPorte(req);
+        verifierErreurApplication(req);
         String ancienNom = job.getName();
         String ancienneDescription = job.getDescription();
         JobType ancienType = job.getType();
@@ -218,6 +234,7 @@ public class JobController {
         Integer ancienRetry = job.getRetryCount();
         Integer ancienDelai = job.getRetryDelaySeconds();
         Boolean ancienActif = job.getEnabled();
+        Boolean anciennePropagation = job.getPropagerErreur();
         String ancienAgent = nomDeLAgent(job);
         if (!job.getApplication().getId().equals(req.applicationId())) {
             job.setApplication(lookupApplication(req.applicationId()));
@@ -234,6 +251,7 @@ public class JobController {
                 .champ("retryCount", ancienRetry, saved.getRetryCount())
                 .champ("retryDelaySeconds", ancienDelai, saved.getRetryDelaySeconds())
                 .champ("enabled", ancienActif, saved.getEnabled())
+                .champ("propagerErreur", anciennePropagation, saved.getPropagerErreur())
                 .champ("agent", ancienAgent, nomDeLAgent(saved))
                 .resume();
         audit.record("UPDATE_JOB", cible(id), OperatorIdentity.resolve(who), details);
@@ -265,6 +283,13 @@ public class JobController {
     private void verifierPorte(JobRequest req) {
         if (req.type() == JobType.GATE) {
             PorteLogique.lire(req.taskPayload());
+        }
+    }
+
+    /** Job ERREUR_APPLICATION : payload {"message":…} valide, 500 caractères au plus (400 sinon). */
+    private void verifierErreurApplication(JobRequest req) {
+        if (req.type() == JobType.ERREUR_APPLICATION) {
+            ErreurApplication.lireMessage(req.taskPayload());
         }
     }
 
