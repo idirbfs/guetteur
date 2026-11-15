@@ -80,17 +80,25 @@ spec:
             - name: trust
               mountPath: /trust
               readOnly: true
+          # Démarrage (migrations Flyway longues comprises) : tant qu'il n'a pas réussi, liveness et readiness
+          # sont suspendues. 60 x 10 s = 10 minutes avant que le pod soit tué.
+          startupProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /actuator/health
               port: 8080
-            initialDelaySeconds: 30
+            initialDelaySeconds: 0
             periodSeconds: 10
           livenessProbe:
             httpGet:
               path: /actuator/health
               port: 8080
-            initialDelaySeconds: 60
+            initialDelaySeconds: 0
             periodSeconds: 30
           resources:
             requests:

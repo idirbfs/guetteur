@@ -369,3 +369,16 @@ retrouve le profil `ADMIN`. Retirer la propriété ensuite si ce n'est plus voul
   administrateur initial devient administrateur).
 - Les droits sont mis en cache par version de sécurité (`securite_version`, relue à chaque contrôle) : un changement est
   vu par les deux répliques immédiatement, et ferme au battement suivant les sessions temps réel des utilisateurs dont les droits ont changé.
+
+## Déploiement : migrations longues et sondes de démarrage
+
+**Incident V21** : la migration Flyway V21 a pris 2 min 15 en production. Avec l'ancienne sonde de vivacité (`initialDelaySeconds: 60`, 3 échecs × 30 s = 150 s), Kubernetes tuait le pod avant la fin de la migration, qui repartait de zéro : boucle de redémarrage.
+
+**Correction** (`k8s/deployment.yaml`) : un `startupProbe` (`/actuator/health`, toutes les 10 s, 60 échecs tolérés = **10 minutes**) suspend liveness et readiness tant que l'application n'a pas démarré. Une fois le démarrage réussi, `livenessProbe` (30 s) et `readinessProbe` (10 s) prennent le relais sans délai initial. Si une migration doit dépasser 10 minutes, augmenter `failureThreshold` avant de déployer.
+
+**Avant un déploiement qui contient une migration** :
+1. Sauvegarde : `kubectl -n app0000 exec postgres-0 -- pg_dump -U scheduler -Fc scheduler > scheduler-$(date +%F).dump` (à conserver hors du pod) ; test de restauration périodique.
+2. Essai à volume réaliste : jouer la migration sur une copie de la base de production (restaurer le dump dans un Postgres jetable) et chronométrer. Un test sur H2 ou sur une base vide ne dit rien du temps réel (index, réécriture de table, volumétrie des tables `run` et `audit_log`).
+3. Prévoir le temps mesuré avec marge dans le `failureThreshold` du `startupProbe`.
+4. Pendant le déploiement : `kubectl -n app0000 logs -f deploy/app` (progression Flyway) ; une seule réplique doit migrer (le `RollingUpdate` ne démarre pas la seconde avant que la première soit prête).
+5. Retour arrière : une migration Flyway appliquée ne se défait pas en revenant à l'ancienne image ; restaurer le dump si le schéma doit revenir en arrière.
