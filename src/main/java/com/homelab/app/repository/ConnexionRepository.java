@@ -10,6 +10,8 @@ public interface ConnexionRepository extends JpaRepository<Connexion, Long> {
 
     List<Connexion> findByApplicationIdOrderByName(Long applicationId);
 
+    List<Connexion> findByEnvironment_IdOrderByName(Long environmentId);
+
     Optional<Connexion> findByApplicationIdAndName(Long applicationId, String name);
 
     boolean existsByApplicationIdAndName(Long applicationId, String name);

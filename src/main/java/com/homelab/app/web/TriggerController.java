@@ -65,15 +65,21 @@ public class TriggerController {
     }
 
     @GetMapping
-    public List<JobTrigger> list(@RequestParam(required = false) Long targetId) {
+    public Object list(@RequestParam(required = false) Long targetId,
+                       @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
         AppAuth.Acces lisibles = auth.acces(TypeDroit.DECLENCHEUR, ActionDroit.READ);
         List<JobTrigger> tous = targetId != null ? repository.findByTargetId(targetId) : repository.findAll();
-        if (lisibles.tout()) {
-            return tous;
-        }
-        return tous.stream().filter(t -> t.getTargetType() == TargetType.CHAIN
+        List<JobTrigger> visibles = lisibles.tout() ? tous : tous.stream().filter(t -> t.getTargetType() == TargetType.CHAIN
                 ? chainRepository.findById(t.getTargetId()).map(lisibles::permet).orElse(false)
                 : jobRepository.findById(t.getTargetId()).map(lisibles::permet).orElse(false)).toList();
+        if (page == null && size == null) { // ancien format : tableau
+            return visibles;
+        }
+        org.springframework.data.domain.Pageable pageable = PageResponse.pageable(page, size);
+        List<JobTrigger> tries = visibles.stream().sorted(java.util.Comparator.comparing(JobTrigger::getId)).toList();
+        int debut = (int) Math.min(pageable.getOffset(), tries.size());
+        int fin = Math.min(debut + pageable.getPageSize(), tries.size());
+        return new PageResponse<>(tries.subList(debut, fin), pageable.getPageNumber(), pageable.getPageSize(), tries.size());
     }
 
     @GetMapping("/{id}")

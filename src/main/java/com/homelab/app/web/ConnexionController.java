@@ -63,10 +63,24 @@ public class ConnexionController {
 
     @GetMapping
     @Transactional(readOnly = true)
-    public List<ConnexionView> list(@RequestParam Long applicationId) {
+    public List<ConnexionView> list(@RequestParam(required = false) Long applicationId,
+                                    @RequestParam(required = false) Long environmentId) {
+        if (applicationId == null && environmentId == null) {
+            throw new IllegalArgumentException("applicationId ou environmentId est obligatoire");
+        }
+        AppAuth.Acces lisibles = auth.acces(TypeDroit.CONNEXION, ActionDroit.READ);
+        if (applicationId == null) {
+            // Par environnement : seules les connexions lisibles (par leur environnement ou leur application).
+            return repository.findByEnvironment_IdOrderByName(environmentId).stream()
+                    .filter(c -> lisibles.permet(c.getEnvironment(), c.getApplication()))
+                    .map(ConnexionView::of).toList();
+        }
         Application app = application(applicationId);
         List<Connexion> toutes = repository.findByApplicationIdOrderByName(applicationId);
-        AppAuth.Acces lisibles = auth.acces(TypeDroit.CONNEXION, ActionDroit.READ);
+        if (environmentId != null) {
+            toutes = toutes.stream()
+                    .filter(c -> c.getEnvironment() != null && environmentId.equals(c.getEnvironment().getId())).toList();
+        }
         if (!lisibles.permetAncien(app.getCode())) {
             // pas de droit sur l'ancien regroupement : seules comptent les connexions lisibles par leur environnement
             toutes = toutes.stream().filter(c -> lisibles.permet(c.getEnvironment(), c.getApplication())).toList();
