@@ -33,6 +33,14 @@ class CatalogueDroitsTest {
     @Autowired VersionSecuriteRepository versionRepository;
     @Autowired TransactionTemplate tx;
 
+    @org.junit.jupiter.api.AfterEach
+    void nettoyer() {
+        // base H2 partagée entre contextes : ne pas laisser d'applications qui gêneraient d'autres tests
+        applicationRepository.findAll().stream()
+                .filter(a -> Set.of("FIN", "NEW", "VERS").contains(a.getCode()))
+                .forEach(applicationRepository::delete);
+    }
+
     private Set<String> codesDuProfil(String profil, String portee) {
         return tx.execute(s -> profilRepository.findByCode(profil).orElseThrow().getDroits().stream()
                 .filter(d -> d.getPortee().equals(portee))
@@ -107,9 +115,11 @@ class CatalogueDroitsTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").exists())
                 .andReturn().getResponse().getContentAsString().replaceAll(".*\"id\":(\\d+).*", "$1");
         assertThat(droitsDe("TMPDEL")).hasSize(18);
+        long avant = versionRepository.lire();
 
         mockMvc.perform(delete("/api/applications/" + id)).andExpect(status().isOk());
 
+        assertThat(versionRepository.lire()).isGreaterThan(avant);
         assertThat(droitsDe("TMPDEL")).isEmpty();
         assertThat(codesDuProfil("ADMIN", "TMPDEL")).isEmpty();
     }

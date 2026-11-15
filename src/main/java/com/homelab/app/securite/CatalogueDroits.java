@@ -33,6 +33,7 @@ public class CatalogueDroits {
     @EventListener(ApplicationReadyEvent.class)
     @Transactional
     public void reconcilier() {
+        versionRepository.verrouiller(); // sérialise les répliques ; le catalogue est lu après le verrou
         // une seule lecture du catalogue : pas de requête (ni d'auto-flush) par droit
         Set<String> existants = new HashSet<>();
         droitRepository.findAll().forEach(d -> existants.add(d.codeDroit().code()));
@@ -47,11 +48,19 @@ public class CatalogueDroits {
     /** Appelée dans la transaction de création d'une application. */
     @Transactional
     public void applicationCreee(Application application) {
+        versionRepository.verrouiller();
         Set<String> existants = new HashSet<>();
         droitRepository.findAll().forEach(d -> existants.add(d.codeDroit().code()));
         List<Droit> nouveaux = manquants(application, existants);
         droitRepository.saveAll(nouveaux);
         finaliser(!nouveaux.isEmpty());
+    }
+
+    /** Appelée dans la transaction de suppression (les droits partent par cascade) : invalide les caches. */
+    @Transactional
+    public void applicationSupprimee(Application application) {
+        versionRepository.verrouiller();
+        versionRepository.incrementer();
     }
 
     @Transactional(readOnly = true)

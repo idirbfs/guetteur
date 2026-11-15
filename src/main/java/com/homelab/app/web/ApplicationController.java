@@ -81,6 +81,8 @@ public class ApplicationController {
         chainRepository.findByApplicationIdOrderByName(id)
                 .forEach(c -> variableRepository.deleteByScopeAndScopeId(VariableScope.CHAIN, c.getId()));
         variableRepository.deleteByScopeAndScopeId(VariableScope.APPLICATION, id);
+        Application app = get(id);
         repository.deleteById(id);
+        catalogueDroits.applicationSupprimee(app);
     }
 }
