@@ -27,7 +27,7 @@ public class SecuriteController {
     }
 
     public record Moi(String identifiant, String nom, List<String> profils, List<String> droits,
-                      String consoleUtilisateursUrl) {
+                      String consoleUtilisateursUrl, boolean propositionObligatoire) {
     }
 
     private final SchedulerProperties properties;
@@ -57,7 +57,7 @@ public class SecuriteController {
                 ? null : s.getConsoleUtilisateursUrl();
         if (!s.isEnabled()) {
             List<String> tous = catalogue.catalogue().stream().map(Droit::codeDroit).map(CodeDroit::code).sorted().toList();
-            return new Moi("homelab", "homelab", List.of("ADMIN"), tous, console);
+            return new Moi("homelab", "homelab", List.of("ADMIN"), tous, console, properties.getPublication().isPropositionObligatoire());
         }
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (!(auth instanceof JwtAuthenticationToken jwt)) {
@@ -69,6 +69,7 @@ public class SecuriteController {
         List<String> profils = utilisateurs.findBySujet(sujet)
                 .map(u -> u.getProfils().stream().map(p -> p.getCode()).sorted().toList()).orElse(List.of());
         List<String> codes = droits.de(sujet).stream().map(CodeDroit::code).sorted(Comparator.naturalOrder()).toList();
-        return new Moi(identifiant != null ? identifiant : sujet, nom, profils, codes, console);
+        return new Moi(identifiant != null ? identifiant : sujet, nom, profils, codes, console,
+                properties.getPublication().isPropositionObligatoire());
     }
 }

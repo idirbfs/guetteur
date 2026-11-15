@@ -36,7 +36,10 @@ public class ChainDesignController {
                                           @RequestParam(value = "proposalId", required = false) Long proposalId) {
         // avec proposalId : la proposition est marquée publiée dans la même transaction (droit MEP exigé dans les deux cas)
         if (proposalId != null) {
-            return propositions.publierDepuis(id, proposalId, req, auth.isEnabled() ? auth.operatorName() : OperatorIdentity.resolve(who));
+            String qui = auth.isEnabled() ? auth.operatorName() : OperatorIdentity.resolve(who);
+            // vérifications externes refaites juste avant (aucun contrôle rouge ne passe), hors transaction
+            propositions.verifierAvantPublication(id, proposalId, qui);
+            return propositions.publierDepuis(id, proposalId, req, qui);
         }
         return designService.publish(id, req, OperatorIdentity.resolve(who));
     }

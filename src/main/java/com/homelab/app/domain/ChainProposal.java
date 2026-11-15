@@ -56,6 +56,13 @@ public class ChainProposal {
     @Column(name = "published_version")
     private Long publishedVersion;
 
+    /** Dernière vérification externe : liste JSON de contrôles et date (null : jamais vérifiée). */
+    @Column(columnDefinition = "text")
+    private String checks;
+
+    @Column(name = "checked_at")
+    private Instant checkedAt;
+
     public ChainProposal() {
     }
 
@@ -81,6 +88,13 @@ public class ChainProposal {
     public Instant getDecidedAt() { return decidedAt; }
     public String getDecisionComment() { return decisionComment; }
     public Long getPublishedVersion() { return publishedVersion; }
+    public String getChecks() { return checks; }
+    public Instant getCheckedAt() { return checkedAt; }
+
+    public void enregistrerVerification(String controlesJson, Instant quand) {
+        this.checks = controlesJson;
+        this.checkedAt = quand;
+    }
 
     /** Décision (retrait, refus, publication) : qui, quand, motif et version produite. */
     public void decider(Statut statut, String qui, Instant quand, String motif, Long version) {

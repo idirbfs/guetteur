@@ -94,6 +94,7 @@ public class ChainDesignService {
     private final ClockService clock;
     private final ObjectMapper json;
     private final ReconstructeurDeConception reconstructeur;
+    private final SchedulerProperties properties;
 
     public ChainDesignService(ChainRepository chainRepository, ChainStepRepository stepRepository,
                               JobRepository jobRepository, ProductionRepository productionRepository,
@@ -103,7 +104,8 @@ public class ChainDesignService {
                               DetecteurDeDeplacements deplacements, ChainVersionRepository versionRepository,
                               AuditService audit, ClockService clock, ObjectMapper json,
                               ReconstructeurDeConception reconstructeur,
-                              ApplicationRepository applicationRepository) {
+                              ApplicationRepository applicationRepository, SchedulerProperties properties) {
+        this.properties = properties;
         this.applicationRepository = applicationRepository;
         this.reconstructeur = reconstructeur;
         this.snapshots = snapshots;
@@ -123,8 +125,24 @@ public class ChainDesignService {
         this.applicateurDesSections = applicateurDesSections;
     }
 
+    /**
+     * Publication directe. Refusée (403) quand la proposition est obligatoire
+     * ({@code scheduler.publication.proposition-obligatoire}, défaut vrai), même pour un administrateur : la conception se
+     * propose puis se met en production depuis les MEPs ({@link #publierViaProposition}).
+     */
     @Transactional
     public DesignResult publish(Long chainId, DesignRequest req, String who) {
+        if (properties.getPublication().isPropositionObligatoire()) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "La publication directe est désactivée : proposez la conception (« Proposer pour la production »), "
+                            + "elle sera vérifiée puis mise en production depuis les MEPs");
+        }
+        return publierViaProposition(chainId, req, who);
+    }
+
+    /** Publication issue d'une proposition vérifiée (droits, version attendue, validation et écriture inchangés). */
+    @Transactional
+    public DesignResult publierViaProposition(Long chainId, DesignRequest req, String who) {
         Chain chain = chainRepository.findById(chainId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
         auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);

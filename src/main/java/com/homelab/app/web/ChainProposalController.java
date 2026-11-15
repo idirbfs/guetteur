@@ -65,6 +65,12 @@ public class ChainProposalController {
         return service.lire(id, qui(who));
     }
 
+    /** Lance les vérifications externes de la proposition (titulaire de MEP) et renvoie la proposition avec leur résultat. */
+    @PostMapping("/proposals/{id}/checks")
+    public ChainProposalService.Vue verifier(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
+        return service.verifier(id, qui(who));
+    }
+
     @PostMapping("/proposals/{id}/withdraw")
     public ChainProposalService.Vue retirer(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         return service.retirer(id, qui(who));

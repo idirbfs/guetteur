@@ -35,7 +35,8 @@ public class ChainProposalService {
     /** Proposition vue de l'extérieur ; {@code state} n'est renseigné que pour la lecture d'une seule proposition. */
     public record Vue(long id, long chainId, String chainName, String applicationCode, String author, long baseVersion,
                       String comment, Statut status, Instant createdAt, String decidedBy, Instant decidedAt,
-                      String decisionComment, Long publishedVersion, boolean stale, JsonNode state) {
+                      String decisionComment, Long publishedVersion, boolean stale, JsonNode state,
+                      JsonNode controles, Instant verifieLe, boolean verificationsVertes) {
     }
 
     private final ChainProposalRepository propositions;
@@ -44,9 +45,12 @@ public class ChainProposalService {
     private final AppAuth auth;
     private final AuditService audit;
     private final com.fasterxml.jackson.databind.ObjectMapper json;
+    private final VerificationExterne verification;
 
     public ChainProposalService(ChainProposalRepository propositions, ChainRepository chains, ChainDesignService design,
-                                AppAuth auth, AuditService audit, com.fasterxml.jackson.databind.ObjectMapper json) {
+                                AppAuth auth, AuditService audit, com.fasterxml.jackson.databind.ObjectMapper json,
+                                VerificationExterne verification) {
+        this.verification = verification;
         this.propositions = propositions;
         this.chains = chains;
         this.design = design;
@@ -84,9 +88,25 @@ public class ChainProposalService {
                 state = null;
             }
         }
+        JsonNode controles = null;
+        if (p.getChecks() != null) {
+            try {
+                controles = json.readTree(p.getChecks());
+            } catch (Exception e) {
+                controles = null;
+            }
+        }
+        // vert : une vérification a eu lieu et aucun contrôle n'est rouge (aucune dépendance externe = vert)
+        boolean vertes = controles != null && controles.isArray();
+        if (vertes) {
+            for (JsonNode ctl : controles) {
+                if (!ctl.path("ok").asBoolean(false)) { vertes = false; }
+            }
+        }
         return new Vue(p.getId(), c.getId(), c.getName(), c.getApplication().getCode(), p.getAuthor(), p.getBaseVersion(),
                 p.getComment(), p.getStatus(), p.getCreatedAt(), p.getDecidedBy(), p.getDecidedAt(), p.getDecisionComment(),
-                p.getPublishedVersion(), p.getStatus() == Statut.PROPOSED && p.getBaseVersion() != courante, state);
+                p.getPublishedVersion(), p.getStatus() == Statut.PROPOSED && p.getBaseVersion() != courante, state,
+                controles, p.getCheckedAt(), vertes);
     }
 
     @Transactional
@@ -189,6 +209,64 @@ public class ChainProposalService {
     }
 
     /**
+     * Vérifie les dépendances externes de la proposition (adresses HTTP, connexions SSH/SQL/SFTP/courriel/Kafka, API Kubernetes,
+     * agents) et enregistre le résultat. Réservé aux titulaires du droit MEP sur l'application. Les appels réseau se font hors de
+     * toute transaction (aucune connexion à la base n'est tenue pendant les tests).
+     */
+    public Vue verifier(Long id, String qui) {
+        ChainProposal p = proposition(id);
+        Chain c = chaine(p.getChainId());
+        verifierVisible(p, c, qui);
+        auth.assertDroit(c.getApplication(), TypeDroit.MEP, ActionDroit.EXECUTE);
+        java.util.List<VerificationExterne.Controle> r = executerVerification(p, c);
+        audit.record("VERIFY_CHAIN_PROPOSAL", "chain " + c.getId(), qui,
+                "proposition " + id + " : " + r.stream().filter(VerificationExterne.Controle::ok).count() + "/" + r.size()
+                        + " contrôles externes verts", c.getApplication().getCode());
+        return vue(proposition(id), c, false);
+    }
+
+    /**
+     * À appeler avant {@link #publierDepuis} : refait la vérification (le résultat affiché peut être ancien) et refuse (409) la
+     * mise en production si un seul contrôle externe est rouge. Le message nomme chaque contrôle en échec.
+     */
+    public void verifierAvantPublication(Long chainId, Long id, String qui) {
+        ChainProposal p = proposition(id);
+        if (!p.getChainId().equals(chainId)) {
+            throw new IllegalArgumentException("La proposition " + id + " ne concerne pas cette chaîne");
+        }
+        Chain c = chaine(chainId);
+        auth.assertDroit(c.getApplication(), TypeDroit.MEP, ActionDroit.EXECUTE);
+        enAttente(p);
+        java.util.List<VerificationExterne.Controle> r = executerVerification(p, c);
+        java.util.List<String> rouges = r.stream().filter(x -> !x.ok())
+                .map(x -> x.etape() + " (" + x.type() + (x.cible().isBlank() ? "" : " " + x.cible()) + ") : " + x.message()).toList();
+        if (!rouges.isEmpty()) {
+            audit.record("VERIFY_CHAIN_PROPOSAL", "chain " + chainId, qui,
+                    "proposition " + id + " : mise en production refusée, " + rouges.size() + " contrôle(s) externe(s) rouge(s)",
+                    c.getApplication().getCode());
+            throw new ConflictException("Mise en production refusée : " + rouges.size() + " vérification(s) externe(s) en échec — "
+                    + String.join(" ; ", rouges));
+        }
+    }
+
+    private java.util.List<VerificationExterne.Controle> executerVerification(ChainProposal p, Chain c) {
+        JsonNode etat;
+        try {
+            etat = json.readTree(p.getContent());
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Le contenu de la proposition est illisible");
+        }
+        java.util.List<VerificationExterne.Controle> r = verification.verifier(c, etat);
+        try {
+            p.enregistrerVerification(json.writeValueAsString(r), Instant.now());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        propositions.save(p);
+        return r;
+    }
+
+    /**
      * Publie une conception issue de la proposition {@code id} : contrôles et écriture de {@link ChainDesignService#publish}
      * (droit MEP, version attendue, validation) puis, dans la même transaction, proposition marquée publiée.
      */
@@ -199,7 +277,7 @@ public class ChainProposalService {
             throw new IllegalArgumentException("La proposition " + id + " ne concerne pas cette chaîne");
         }
         enAttente(p);
-        DesignResult r = design.publish(chainId, req, qui);
+        DesignResult r = design.publierViaProposition(chainId, req, qui);
         Chain c = chaine(chainId);
         p.decider(Statut.PUBLISHED, qui, Instant.now(), null, r.version());
         audit.record("PUBLISH_CHAIN_PROPOSAL", "chain " + chainId, qui,
