@@ -59,9 +59,8 @@ spec:
               value: https://keycloak.homelab.local/auth/realms/infra
             - name: SCHEDULER_SECURITY_ADMINS_INITIAUX
               value: mbelfares
-            # URL affichée par scripts/keycloak-ordonnanceur.sh (…/#/infra/groups/<id>/members) : à ajouter après son exécution
-            # - name: SCHEDULER_SECURITY_CONSOLE_UTILISATEURS_URL
-            #   value: https://keycloak.homelab.local/auth/admin/master/console/#/infra/groups/<id>/members
+            - name: SCHEDULER_SECURITY_CONSOLE_UTILISATEURS_URL
+              value: "https://keycloak.homelab.local/auth/admin/master/console/#/infra/groups/729dd4b8-193c-4a0a-86cc-ecd082bb92a7/members"
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=65 -Djavax.net.ssl.trustStore=/trust/cacerts -Djavax.net.ssl.trustStorePassword=changeit"
           volumeMounts:

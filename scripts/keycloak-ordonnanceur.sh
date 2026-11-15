@@ -80,7 +80,7 @@ else
   DIFF=$(api GET "/clients/$UUID" | python3 -c "
 import sys,json
 a=json.load(sys.stdin); v=json.loads('''$VOULU''')
-d=[k for k in v if k!='attributes' and a.get(k)!=v[k]] + [k for k,x in v['attributes'].items() if a.get('attributes',{}).get(k)!=x]
+d=[k for k in v if k!='attributes' and (sorted(a.get(k) or []) if isinstance(v[k],list) else a.get(k))!=(sorted(v[k]) if isinstance(v[k],list) else v[k])] + [k for k,x in v['attributes'].items() if a.get('attributes',{}).get(k)!=x]
 print(' '.join(d))")
   if [[ -n "$DIFF" ]]; then
     api PUT "/clients/$UUID" -d "$(api GET "/clients/$UUID" | python3 -c "
