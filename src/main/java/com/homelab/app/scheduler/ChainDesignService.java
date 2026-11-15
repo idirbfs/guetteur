@@ -9,6 +9,7 @@ import com.homelab.app.domain.ChainVersion;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.ChainVersionRepository;
@@ -19,7 +20,11 @@ import com.homelab.app.web.ConflictException;
 import com.homelab.app.web.DesignDto.DesignRequest;
 import com.homelab.app.web.DesignDto.DesignResult;
 import com.homelab.app.web.DesignDto.StepDesign;
+import com.homelab.app.web.DesignDto.JobDesign;
 import com.homelab.app.web.DesignDto.StepRef;
+import com.homelab.app.web.JobController.JobRequest;
+import com.homelab.app.domain.Application;
+import com.homelab.app.domain.JobType;
 import com.homelab.app.web.VersionDto.RestoreRequest;
 import com.homelab.app.web.VersionDto.RestoreResult;
 import com.homelab.app.web.DesignValidationException;
@@ -73,6 +78,7 @@ public class ChainDesignService {
     static final int AUTEUR_MAX = 64;
 
     private final ChainRepository chainRepository;
+    private final ApplicationRepository applicationRepository;
     private final ChainStepRepository stepRepository;
     private final JobRepository jobRepository;
     private final ProductionRepository productionRepository;
@@ -96,7 +102,9 @@ public class ChainDesignService {
                               ApplicateurDesSections applicateurDesSections, ChainSnapshotService snapshots,
                               DetecteurDeDeplacements deplacements, ChainVersionRepository versionRepository,
                               AuditService audit, ClockService clock, ObjectMapper json,
-                              ReconstructeurDeConception reconstructeur) {
+                              ReconstructeurDeConception reconstructeur,
+                              ApplicationRepository applicationRepository) {
+        this.applicationRepository = applicationRepository;
         this.reconstructeur = reconstructeur;
         this.snapshots = snapshots;
         this.deplacements = deplacements;
@@ -120,6 +128,8 @@ public class ChainDesignService {
         Chain chain = chainRepository.findById(chainId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
         auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        // sans JOB:READ le front ne reçoit pas les payloads : un payload absent veut dire « inchangé »
+        req = reinjecterPayloadsMasques(chain, req);
         verifierDroitsDesSections(chain, req);
         if (req.version() == null) {
             throw new DesignValidationException(List.of(
@@ -184,6 +194,105 @@ public class ChainDesignService {
         if (req.alertRule() != null) {
             auth.assertDroit(chain.getApplication(), TypeDroit.ALERTE, ActionDroit.WRITE);
         }
+        verifierDroitsDesJobs(chain, req);
+    }
+
+    /**
+     * Droits exigés avant toute validation ou écriture : {@code JOB:WRITE} si un job est créé, dupliqué ou
+     * réellement modifié (un job renvoyé tel quel n'en exige pas), {@code CHAINE:READ} sur l'application cible
+     * de chaque étape SUB_CHAIN (403 et non 400 : le droit manquant est nommé).
+     */
+    private void verifierDroitsDesJobs(Chain chain, DesignRequest req) {
+        boolean jobEcrit = false;
+        for (StepDesign step : req.steps()) {
+            JobDesign job = step == null ? null : step.job();
+            if (job == null) {
+                continue;
+            }
+            if (job.fields() != null && (job.id() == null || Boolean.TRUE.equals(job.duplicate())
+                    || validator.modifieReellementUnJob(job))) {
+                jobEcrit = true;
+            }
+        }
+        if (jobEcrit) {
+            auth.assertDroit(chain.getApplication(), TypeDroit.JOB, ActionDroit.WRITE);
+        }
+        for (StepDesign step : req.steps()) {
+            JobDesign job = step == null ? null : step.job();
+            if (job == null) {
+                continue;
+            }
+            Application cible = applicationCibleDeSousChaine(chain, job);
+            if (cible != null) {
+                auth.assertDroit(cible, TypeDroit.CHAINE, ActionDroit.READ);
+            }
+        }
+    }
+
+    /** Application de la chaîne visée par le job SUB_CHAIN voulu de l'étape ; null si autre type ou irrésoluble. */
+    private Application applicationCibleDeSousChaine(Chain chain, JobDesign job) {
+        JobType type;
+        String payload;
+        Application appDuJob;
+        Job existant = job.id() == null ? null : jobRepository.findById(job.id()).orElse(null);
+        if (job.fields() != null) {
+            type = job.fields().type();
+            payload = job.fields().taskPayload();
+            appDuJob = existant != null && !Boolean.TRUE.equals(job.duplicate())
+                    ? existant.getApplication() : chain.getApplication();
+        } else if (existant != null) {
+            type = existant.getType();
+            payload = existant.getTaskPayload();
+            appDuJob = existant.getApplication();
+        } else {
+            return null;
+        }
+        if (type != JobType.SUB_CHAIN) {
+            return null;
+        }
+        try {
+            SousChaineCible cible = SousChaineCible.analyser(payload);
+            if (cible.chainId() != null) {
+                return chainRepository.findById(cible.chainId()).map(Chain::getApplication).orElse(null);
+            }
+            return cible.application() == null ? appDuJob
+                    : applicationRepository.findByCode(cible.application()).orElse(null);
+        } catch (SousChaineInvalide e) {
+            return null; // payload invalide : la validation répondra 400
+        }
+    }
+
+    /**
+     * Sans {@code JOB:READ}, un job existant renvoyé avec un payload nul garde son payload (la lecture le masque :
+     * ce que le front renvoie n'est pas une demande d'effacement).
+     */
+    private DesignRequest reinjecterPayloadsMasques(Chain chain, DesignRequest req) {
+        if (req.etapesInchangees() || auth.possede(chain.getApplication(), TypeDroit.JOB, ActionDroit.READ)) {
+            return req;
+        }
+        boolean change = false;
+        List<StepDesign> steps = new ArrayList<>();
+        for (StepDesign s : req.steps()) {
+            JobDesign j = s == null ? null : s.job();
+            if (j != null && j.id() != null && j.fields() != null && j.fields().taskPayload() == null) {
+                Job existant = jobRepository.findById(j.id()).orElse(null);
+                if (existant != null && existant.getTaskPayload() != null) {
+                    JobRequest f = j.fields();
+                    JobRequest garde = new JobRequest(f.applicationId(), f.name(), f.description(), f.type(),
+                            existant.getTaskPayload(), f.timeoutSeconds(), f.retryCount(), f.retryDelaySeconds(),
+                            f.enabled(), f.agentId());
+                    s = new StepDesign(s.ref(), s.id(), s.name(),
+                            new JobDesign(j.id(), garde, j.confirmShared(), j.duplicate()), s.x(), s.y());
+                    change = true;
+                }
+            }
+            steps.add(s);
+        }
+        if (!change) {
+            return req;
+        }
+        return new DesignRequest(req.version(), req.comment(), steps, req.dependencies(),
+                req.triggers(), req.variables(), req.alertRule());
     }
 
     private static boolean sectionsPresentes(DesignRequest req) {

@@ -171,9 +171,11 @@ public class ChainController {
     @GetMapping("/{id}/steps")
     public List<ChainStep> steps(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean includeRetired) {
         auth.assertDroit(findChain(id).getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
-        return includeRetired
+        List<ChainStep> etapes = includeRetired
                 ? stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id)
                 : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(id);
+        etapes.forEach(e -> auth.sansPayloadSiIllisible(e.getJob()));
+        return etapes;
     }
 
     @PostMapping("/{id}/steps")

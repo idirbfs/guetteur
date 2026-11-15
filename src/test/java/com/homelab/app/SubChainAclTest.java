@@ -45,16 +45,15 @@ class SubChainAclTest extends SubChainTestBase {
         Chain secrete = chain(a2, "chaine-secrete");
         Chain parent = chain(a1, "parent");
 
+        // droit manquant nommé en 403 avant toute validation (spec §5.1) ; l'inconnue reste un 400
         String interdite = publier(parent, 0, a1, payload(secrete), concepteur("SCA-1"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.problems[0].ref").value("s"))
-                .andExpect(jsonPath("$.problems[0].field").value("job.taskPayload"))
+                .andExpect(status().isForbidden())
                 .andReturn().getResponse().getContentAsString();
         String inconnue = publier(parent, 0, a1, "{\"chainId\": 987654321}", concepteur("SCA-1"))
                 .andExpect(status().isBadRequest())
                 .andReturn().getResponse().getContentAsString();
 
-        assertThat(interdite).contains("introuvable ou application non autorisée").doesNotContain("chaine-secrete");
+        assertThat(interdite).contains("SCA-2:CHAINE:READ").doesNotContain("chaine-secrete");
         assertThat(inconnue).contains("introuvable ou application non autorisée");
         assertThat(stepRepository.findByChainIdOrderByOrderHintAscNameAsc(parent.getId())).isEmpty();
     }
@@ -67,9 +66,9 @@ class SubChainAclTest extends SubChainTestBase {
         Chain parent = chain(a1, "parent");
 
         publier(parent, 0, a1, "{\"chain\": \"dwh-nuit\", \"application\": \"SCA-N2\"}", concepteur("SCA-N1"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.problems[0].message")
-                        .value(org.hamcrest.Matchers.containsString("introuvable ou application non autorisée")));
+                .andExpect(status().isForbidden())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .string(org.hamcrest.Matchers.containsString("SCA-N2:CHAINE:READ")));
     }
 
     @Test
