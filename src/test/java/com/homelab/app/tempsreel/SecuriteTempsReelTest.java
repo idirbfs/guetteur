@@ -220,6 +220,31 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
     }
 
     @Test
+    void seuleLaSessionDeLUtilisateurModifieEstFermee() throws Exception {
+        String modifie = "modifie-" + idUnique();
+        String intact = "intact-" + idUnique();
+        com.homelab.app.DroitsDeTest droits = new com.homelab.app.DroitsDeTest(contexte);
+        droits.utilisateur(modifie, "GLOBAL:AGENT:READ");
+        droits.utilisateur(intact, "GLOBAL:AGENT:READ");
+        ClientWs a = ClientWs.connecter(urlAvec(jetonDe(modifie, 3600)));
+        ClientWs b = ClientWs.connecter(urlAvec(jetonDe(intact, 3600)));
+        try {
+            a.suivante(5000);
+            b.suivante(5000);
+            droits.utilisateur(modifie, "GLOBAL:APPLICATION:READ"); // la version change, les droits de b non
+            assertThat(a.attendreFermeture(10_000)).isTrue();
+            assertThat(a.codeFermeture()).isEqualTo(4401);
+            Thread.sleep(1500); // plusieurs battements (400 ms) après la fermeture de a
+            assertThat(b.attendreFermeture(0)).as("l'autre utilisateur reste connecté").isFalse();
+            dansUneTransaction(() -> publicateur.publier(EvenementTempsReel.agent(7L)));
+            assertThat(b.attendre(t -> "AGENT_UPDATED".equals(t.get("type").asText()), 5000)).isNotNull();
+        } finally {
+            a.fermer();
+            b.fermer();
+        }
+    }
+
+    @Test
     void leJetonNApparaitDansAucunJournalEnDebug() throws Exception {
         ch.qos.logback.classic.Logger racine =
                 (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);

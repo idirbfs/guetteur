@@ -1,5 +1,6 @@
 package com.homelab.app.tempsreel;
 
+import org.springframework.security.core.Authentication;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketMessage;
 
@@ -22,6 +23,10 @@ import java.util.function.BiConsumer;
  */
 final class SessionTempsReel {
 
+    /** Droits utiles au canal : applications lisibles ({@code PRODUCTION:READ}) et lecture des agents. */
+    record DroitsSession(Set<String> applications, boolean lectureAgents) {
+    }
+
     /** Canal réel d'une session (un WebSocket) ; remplaçable dans les tests. */
     interface Canal {
         void envoyer(WebSocketMessage<?> message) throws IOException;
@@ -36,7 +41,8 @@ final class SessionTempsReel {
     private final Canal canal;
     private final Set<String> acces;
     private final boolean lectureAgents;
-    private final long versionSecurite;
+    private final Authentication authentification;
+    private volatile long versionSecurite;
     private final Instant echeance;
     private final ArrayBlockingQueue<WebSocketMessage<?>> file;
     private final Executor executeur;
@@ -49,7 +55,7 @@ final class SessionTempsReel {
     /** Session sans suivi des droits : agents visibles si l'accès est sans restriction, jamais fermée au changement de droits. */
     SessionTempsReel(String id, Canal canal, Set<String> acces, Instant echeance, int tailleFile,
                      Executor executeur, BiConsumer<SessionTempsReel, String> surEchec) {
-        this(id, canal, acces, acces.contains("*"), SANS_SUIVI, echeance, tailleFile, executeur, surEchec);
+        this(id, canal, acces, acces.contains("*"), null, SANS_SUIVI, echeance, tailleFile, executeur, surEchec);
     }
 
     /**
@@ -57,12 +63,13 @@ final class SessionTempsReel {
      * @param lectureAgents   droit {@code GLOBAL:AGENT:READ} : reçoit {@code AGENT_UPDATED}
      * @param versionSecurite version de sécurité vue à l'ouverture ({@link #SANS_SUIVI} : jamais fermée pour ce motif)
      */
-    SessionTempsReel(String id, Canal canal, Set<String> acces, boolean lectureAgents, long versionSecurite,
-                     Instant echeance, int tailleFile, Executor executeur, BiConsumer<SessionTempsReel, String> surEchec) {
+    SessionTempsReel(String id, Canal canal, Set<String> acces, boolean lectureAgents, Authentication authentification,
+                     long versionSecurite, Instant echeance, int tailleFile, Executor executeur, BiConsumer<SessionTempsReel, String> surEchec) {
         this.id = id;
         this.canal = canal;
         this.acces = Set.copyOf(acces);
         this.lectureAgents = lectureAgents;
+        this.authentification = authentification;
         this.versionSecurite = versionSecurite;
         this.echeance = echeance;
         this.file = new ArrayBlockingQueue<>(tailleFile);
@@ -166,6 +173,21 @@ final class SessionTempsReel {
     /** Vrai si les droits ont changé depuis l'ouverture (version de sécurité différente de {@code courante}). */
     boolean droitsPerimes(long courante) {
         return versionSecurite != SANS_SUIVI && versionSecurite != courante;
+    }
+
+    /** Authentification vue à la poignée de main (recalcul des droits) ; {@code null} sans jeton. */
+    Authentication authentification() {
+        return authentification;
+    }
+
+    /** Droits actuellement portés par la session. */
+    DroitsSession droits() {
+        return new DroitsSession(acces, lectureAgents);
+    }
+
+    /** Les droits sont inchangés : la session passe à la version courante sans être fermée. */
+    void versionSecuriteVue(long version) {
+        this.versionSecurite = version;
     }
 
     boolean estFermee() {

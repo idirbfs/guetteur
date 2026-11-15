@@ -22,12 +22,23 @@ class TempsReelDroitsTest {
 
     private final AtomicLong version = new AtomicLong(5);
     private final AtomicInteger lectures = new AtomicInteger();
+    private final AtomicInteger recalculs = new AtomicInteger();
+    private final java.util.Map<String, SessionTempsReel.DroitsSession> droitsActuels = new java.util.concurrent.ConcurrentHashMap<>();
+
     private final ConcentrateurSessions concentrateur = new ConcentrateurSessions(
             new TempsReelMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()),
             () -> {
                 lectures.incrementAndGet();
                 return version.get();
+            },
+            a -> {
+                recalculs.incrementAndGet();
+                return droitsActuels.get(a.getName());
             });
+
+    private static org.springframework.security.core.Authentication auth(String nom) {
+        return new org.springframework.security.authentication.TestingAuthenticationToken(nom, "x");
+    }
 
     private static class Canal implements SessionTempsReel.Canal {
         final List<CloseStatus> fermetures = new CopyOnWriteArrayList<>();
@@ -43,7 +54,7 @@ class TempsReelDroitsTest {
     }
 
     private SessionTempsReel session(String id, Canal canal, Set<String> apps, boolean agents, long versionOuverture) {
-        SessionTempsReel s = new SessionTempsReel(id, canal, apps, agents, versionOuverture, null, 10, DIRECT,
+        SessionTempsReel s = new SessionTempsReel(id, canal, apps, agents, auth(id.replaceAll("[0-9]+$", "")), versionOuverture, null, 10, DIRECT,
                 concentrateur::echecSession);
         concentrateur.enregistrer(s);
         return s;
@@ -72,11 +83,13 @@ class TempsReelDroitsTest {
     @Test
     void sessionFermeeQuandDroitsChangent() {
         Canal change = new Canal();
-        Canal stable = new Canal();
+        Canal inchange = new Canal();
         Canal sansSuivi = new Canal();
         session("change", change, Set.of("FIN"), false, 5);
-        session("stable", stable, Set.of("FIN"), false, 6);
+        session("inchange", inchange, Set.of("FIN"), false, 5);
         session("ouvert", sansSuivi, Set.of("*"), true, SessionTempsReel.SANS_SUIVI);
+        droitsActuels.put("change", new SessionTempsReel.DroitsSession(Set.of("FIN", "RH"), false));
+        droitsActuels.put("inchange", new SessionTempsReel.DroitsSession(Set.of("FIN"), false));
         version.set(6);
 
         concentrateur.battement();
@@ -85,8 +98,25 @@ class TempsReelDroitsTest {
         assertThat(change.fermetures.get(0).getCode()).isEqualTo(4401);
         assertThat(change.fermetures.get(0).getReason()).isEqualTo("Droits modifiés");
         assertThat(concentrateur.session("change")).isNull();
-        assertThat(stable.fermetures).isEmpty();
+        assertThat(inchange.fermetures).as("droits identiques : reste ouverte").isEmpty();
+        assertThat(concentrateur.session("inchange")).isNotNull();
         assertThat(sansSuivi.fermetures).as("sécurité désactivée : jamais fermée").isEmpty();
         assertThat(lectures.get()).as("une seule lecture de la version par battement").isEqualTo(1);
+
+        recalculs.set(0);
+        concentrateur.battement(); // la version vue est à jour : plus aucun recalcul
+        assertThat(recalculs.get()).isZero();
+    }
+
+    @Test
+    void recalculUneSeuleFoisParUtilisateurEtParPassage() {
+        session("alice1", new Canal(), Set.of("FIN"), false, 5);
+        session("alice2", new Canal(), Set.of("FIN"), false, 5);
+        droitsActuels.put("alice", new SessionTempsReel.DroitsSession(Set.of("FIN"), false));
+        version.set(6);
+        concentrateur.battement();
+        assertThat(recalculs.get()).isEqualTo(1);
+        assertThat(concentrateur.session("alice1")).isNotNull();
+        assertThat(concentrateur.session("alice2")).isNotNull();
     }
 }

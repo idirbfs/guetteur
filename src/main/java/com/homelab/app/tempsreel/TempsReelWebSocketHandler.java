@@ -72,7 +72,7 @@ public class TempsReelWebSocketHandler extends TextWebSocketHandler {
         long version = concentrateur.versionSecurite();
         SessionTempsReel session = new SessionTempsReel(ws.getId(), canal(ws),
                 auth.applicationsLisibles(authentification, TypeDroit.PRODUCTION),
-                auth.possedeGlobal(authentification, TypeDroit.AGENT, ActionDroit.READ), version,
+                auth.possedeGlobal(authentification, TypeDroit.AGENT, ActionDroit.READ), authentification, version,
                 echeanceDuJeton(authentification), proprietes.getSessionQueueSize(),
                 concentrateur.executeurEnvoi(), concentrateur::echecSession);
         // HELLO d'abord : la file est ordonnée, aucun événement ne peut le précéder

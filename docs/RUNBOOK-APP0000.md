@@ -206,8 +206,9 @@ Trames serveur : `HELLO` (à la connexion : le client relit tout), `RUN_UPDATED`
 dans les trames. Sécurité activée : jeton OIDC en `?access_token=` (un navigateur ne peut pas poser d'en-tête),
 validé comme pour le REST, événements de production filtrés par droit `PRODUCTION:READ` par application,
 `AGENT_UPDATED` réservé à `GLOBAL:AGENT:READ`, session fermée (code 1008) à l'expiration du jeton et (code 4401,
-« Droits modifiés ») dès que les droits changent, y compris ceux d'un autre utilisateur (la version de sécurité est
-globale) : le client se reconnecte avec ses nouveaux droits. Si le WebSocket tombe, le client doit revenir à un polling lent : le canal est une optimisation, jamais la
+« Droits modifiés ») seulement si les droits de cet utilisateur ont changé (au changement de version de sécurité, le
+serveur recalcule les droits de chaque utilisateur connecté ; les autres sessions restent ouvertes) : le client se
+reconnecte avec ses nouveaux droits. Si le WebSocket tombe, le client doit revenir à un polling lent : le canal est une optimisation, jamais la
 seule source de vérité (un indice peut se perdre : file pleine, base indisponible).
 
 ### Configuration Nginx (front, `proxy_pass` vers l'API)
@@ -335,7 +336,7 @@ le ping serveur (20 s) et les battements agent (10 s) la maintiennent active.
    (la JVM doit faire confiance à la CA mkcert), et `scheduler.security.admins-initiaux=<identifiant>[,<identifiant>]`.
    Autres réglages : `groupe-requis`, `groups-claim`, `client-id` (validation `azp`), `console-utilisateurs-url`.
 3. Se connecter avec un compte listé dans `admins-initiaux` : il reçoit le profil `ADMIN` ; créer ensuite les profils et
-   attribuer les droits dans l'écran Administration (`/api/admin/*`). Sans la propriété, personne n'est administrateur.
+   attribuer les droits dans l'écran Administration (`/api/admin/*`). Sécurité activée avec `admins-initiaux` vide : l'application **refuse de démarrer**.
 4. Retour arrière immédiat : `scheduler.security.enabled=false` (tout redevient ouvert, aucun écran de connexion).
 
 ### Verrouillé dehors (plus aucun administrateur)
@@ -348,4 +349,4 @@ retrouve le profil `ADMIN`. Retirer la propriété ensuite si ce n'est plus voul
   attribut ne doit **pas** être modifiable par l'utilisateur dans Keycloak (sinon quiconque choisit le nom d'un
   administrateur initial devient administrateur).
 - Les droits sont mis en cache par version de sécurité (`securite_version`, relue à chaque contrôle) : un changement est
-  vu par les deux répliques immédiatement, et ferme les sessions temps réel au battement suivant.
+  vu par les deux répliques immédiatement, et ferme au battement suivant les sessions temps réel des utilisateurs dont les droits ont changé.

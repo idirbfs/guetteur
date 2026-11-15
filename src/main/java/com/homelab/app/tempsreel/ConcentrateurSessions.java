@@ -12,11 +12,16 @@ import org.springframework.web.socket.PingMessage;
 import org.springframework.web.socket.TextMessage;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
+import org.springframework.security.core.Authentication;
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
 
 /**
  * Registre des sessions WebSocket de cette réplique et diffusion locale. Aucun appel réseau n'est fait ici :
@@ -34,19 +39,25 @@ public class ConcentrateurSessions {
 
     /** Lecture de la version de sécurité ; {@code SANS_SUIVI} quand la sécurité est désactivée. */
     private final LongSupplier versionSecurite;
+    /** Recalcule les droits d'une authentification (une fois par utilisateur et par battement). */
+    private final Function<Authentication, SessionTempsReel.DroitsSession> calculateur;
 
     @Autowired
     public ConcentrateurSessions(TempsReelMetrics metrics, AppAuth auth, VersionSecuriteRepository versions) {
-        this(metrics, () -> auth.isEnabled() ? versions.lire() : SessionTempsReel.SANS_SUIVI);
+        this(metrics, () -> auth.isEnabled() ? versions.lire() : SessionTempsReel.SANS_SUIVI,
+                a -> new SessionTempsReel.DroitsSession(auth.applicationsLisibles(a, TypeDroit.PRODUCTION),
+                        auth.possedeGlobal(a, TypeDroit.AGENT, ActionDroit.READ)));
     }
 
     ConcentrateurSessions(TempsReelMetrics metrics) {
-        this(metrics, () -> SessionTempsReel.SANS_SUIVI);
+        this(metrics, () -> SessionTempsReel.SANS_SUIVI, null);
     }
 
-    ConcentrateurSessions(TempsReelMetrics metrics, LongSupplier versionSecurite) {
+    ConcentrateurSessions(TempsReelMetrics metrics, LongSupplier versionSecurite,
+                          Function<Authentication, SessionTempsReel.DroitsSession> calculateur) {
         this.metrics = metrics;
         this.versionSecurite = versionSecurite;
+        this.calculateur = calculateur;
     }
 
     /** Version de sécurité courante (à lire AVANT de calculer les droits d'une session qui s'ouvre). */
@@ -131,17 +142,38 @@ public class ConcentrateurSessions {
             return;
         }
         long version = versionSecurite.getAsLong(); // une seule lecture par passage, comparée à toutes les sessions
+        Map<String, SessionTempsReel.DroitsSession> parUtilisateur = new HashMap<>();
         for (SessionTempsReel session : sessions.values()) {
             if (session.droitsPerimes(version)) {
-                retirer(session);
-                session.fermer(new CloseStatus(4401, "Droits modifiés"));
-                log.debug("Client temps réel {} fermé : droits modifiés", session.id());
-                continue;
+                if (droitsChanges(session, version, parUtilisateur)) {
+                    retirer(session);
+                    session.fermer(new CloseStatus(4401, "Droits modifiés"));
+                    log.debug("Client temps réel {} fermé : droits modifiés", session.id());
+                    continue;
+                }
             }
             if (!session.offrir(new PingMessage())) {
                 deconnecterClientLent(session);
             }
         }
+    }
+
+    /**
+     * La version a changé : recalcule les droits de l'utilisateur de la session (une fois par utilisateur et par
+     * passage). Vrai si ils diffèrent (la session doit être fermée) ; sinon la session passe à la version courante.
+     */
+    private boolean droitsChanges(SessionTempsReel session, long version,
+                                  Map<String, SessionTempsReel.DroitsSession> parUtilisateur) {
+        Authentication auth = session.authentification();
+        if (auth == null || calculateur == null) {
+            return true; // droits invérifiables : fermeture prudente, le client se reconnecte
+        }
+        SessionTempsReel.DroitsSession actuels = parUtilisateur.computeIfAbsent(auth.getName(), k -> calculateur.apply(auth));
+        if (actuels.equals(session.droits())) {
+            session.versionSecuriteVue(version);
+            return false;
+        }
+        return true;
     }
 
     /**
