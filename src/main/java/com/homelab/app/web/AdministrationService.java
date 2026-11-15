@@ -74,20 +74,29 @@ public class AdministrationService {
 
     // ---- lectures ----
 
-    /** Catalogue : droits par application (portée {@code FIN}) puis droits globaux (portée {@code GLOBAL}). */
+    /** Catalogue : un groupe GLOBAL en premier, puis un groupe par code d'application (triés par code). */
     @Transactional(readOnly = true)
     public List<GroupeDroits> catalogueDesDroits() {
-        List<DroitVue> fins = new ArrayList<>();
+        Comparator<DroitVue> ordre = Comparator.comparing(DroitVue::code);
+        Map<String, List<DroitVue>> parPortee = new java.util.TreeMap<>();
         List<DroitVue> globaux = new ArrayList<>();
         for (Droit d : catalogue.catalogue()) {
             CodeDroit c = d.codeDroit();
             DroitVue vue = new DroitVue(c.code(), c.type().name(), c.action().name(), c.libelle(), c.application());
-            (c.application() == null ? globaux : fins).add(vue);
+            if (c.application() == null) {
+                globaux.add(vue);
+            } else {
+                parPortee.computeIfAbsent(c.application(), k -> new ArrayList<>()).add(vue);
+            }
         }
-        Comparator<DroitVue> ordre = Comparator.comparing(DroitVue::code);
-        fins.sort(ordre);
         globaux.sort(ordre);
-        return List.of(new GroupeDroits("FIN", fins), new GroupeDroits("GLOBAL", globaux));
+        List<GroupeDroits> groupes = new ArrayList<>();
+        groupes.add(new GroupeDroits("GLOBAL", globaux));
+        parPortee.forEach((portee, liste) -> {
+            liste.sort(ordre);
+            groupes.add(new GroupeDroits(portee, liste));
+        });
+        return groupes;
     }
 
     @Transactional(readOnly = true)
@@ -239,7 +248,11 @@ public class AdministrationService {
         return vue(u);
     }
 
-    /** ADMIN d'un administrateur initial : jamais retirable ; sinon il doit en rester au moins un autre. */
+    /**
+     * ADMIN d'un administrateur initial : jamais retirable ; sinon il doit en rester au moins un autre. Le décompte
+     * est sauté quand des {@code admins-initiaux} sont configurés : ils restent toujours ADMIN (rétablis à chaque
+     * connexion), il reste donc forcément un administrateur.
+     */
     private void garantirAdminRetirable(Utilisateur u) {
         if (estAdminInitial(u)) {
             throw new ConflictException("Le profil ADMIN d'un administrateur initial n'est pas retirable");

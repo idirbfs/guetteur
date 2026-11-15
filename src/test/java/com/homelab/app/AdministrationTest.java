@@ -42,6 +42,7 @@ class AdministrationTest {
     @Autowired ObjectMapper json;
     @Autowired ApplicationContext contexte;
     @Autowired AuditLogRepository audit;
+    @Autowired com.homelab.app.repository.ApplicationRepository applications;
 
     private DroitsDeTest droits;
     private RequestPostProcessor admin;
@@ -102,16 +103,28 @@ class AdministrationTest {
 
     @Test
     void catalogueDesDroits() throws Exception {
+        for (String code : List.of("CAT-B", "CAT-A")) {
+            if (applications.findByCode(code).isEmpty()) {
+                com.homelab.app.domain.Application app = new com.homelab.app.domain.Application();
+                app.setCode(code);
+                app.setName(code);
+                droits.cataloguer(applications.save(app));
+            }
+        }
         JsonNode groupes = lire(mvc.perform(get("/api/admin/droits").with(admin)).andExpect(status().isOk()));
         List<String> portees = new ArrayList<>();
         groupes.forEach(g -> portees.add(g.get("portee").asText()));
-        assertThat(portees).contains("GLOBAL");
-        JsonNode global = null;
+        assertThat(portees.get(0)).isEqualTo("GLOBAL");
+        assertThat(portees).contains("CAT-A", "CAT-B").doesNotHaveDuplicates().doesNotContain("FIN");
+        assertThat(portees.subList(1, portees.size())).isSorted();
         for (JsonNode g : groupes) {
-            if ("GLOBAL".equals(g.get("portee").asText())) global = g;
+            String portee = g.get("portee").asText();
+            assertThat(g.get("droits")).isNotEmpty();
+            for (JsonNode d : g.get("droits")) {
+                assertThat(d.get("code").asText()).startsWith(portee + ":");
+                assertThat(d.has("type") && d.has("action") && d.has("libelle")).isTrue();
+            }
         }
-        JsonNode premier = global.get("droits").get(0);
-        assertThat(premier.has("code") && premier.has("type") && premier.has("action") && premier.has("libelle")).isTrue();
     }
 
     @Test
