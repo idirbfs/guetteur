@@ -48,11 +48,17 @@ public class CalendarController {
     // ---- Calendriers ----
 
     @GetMapping
-    public List<Calendar> list(@RequestParam(required = false) Long applicationId) {
+    public List<Calendar> list(@RequestParam(required = false) Long applicationId,
+                               @RequestParam(required = false) Long environmentId) {
         Set<String> lisibles = auth.applicationsLisibles(TypeDroit.CALENDRIER);
         var stream = applicationId != null
                 ? calendarRepository.findByApplicationIdOrderByName(applicationId).stream()
+                : environmentId != null
+                ? calendarRepository.findByEnvironment_IdOrderByName(environmentId).stream()
                 : calendarRepository.findAll().stream();
+        if (applicationId != null && environmentId != null) {
+            stream = stream.filter(c -> c.getEnvironment() != null && environmentId.equals(c.getEnvironment().getId()));
+        }
         return stream.filter(c -> AppAuth.dans(lisibles, c.getApplication().getCode()))
                 .collect(Collectors.toList());
     }

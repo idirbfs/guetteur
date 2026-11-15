@@ -63,9 +63,23 @@ public class ConnexionController {
 
     @GetMapping
     @Transactional(readOnly = true)
-    public List<ConnexionView> list(@RequestParam Long applicationId) {
-        auth.assertDroit(application(applicationId), TypeDroit.CONNEXION, ActionDroit.READ);
-        return repository.findByApplicationIdOrderByName(applicationId).stream().map(ConnexionView::of).toList();
+    public List<ConnexionView> list(@RequestParam(required = false) Long applicationId,
+                                    @RequestParam(required = false) Long environmentId) {
+        if (applicationId == null && environmentId == null) {
+            throw new IllegalArgumentException("applicationId ou environmentId est obligatoire");
+        }
+        if (applicationId != null) {
+            auth.assertDroit(application(applicationId), TypeDroit.CONNEXION, ActionDroit.READ);
+            return repository.findByApplicationIdOrderByName(applicationId).stream()
+                    .filter(c -> environmentId == null
+                            || (c.getEnvironment() != null && environmentId.equals(c.getEnvironment().getId())))
+                    .map(ConnexionView::of).toList();
+        }
+        // Par environnement : seules les connexions des applications que l'utilisateur peut lire (comme les calendriers).
+        java.util.Set<String> lisibles = auth.applicationsLisibles(TypeDroit.CONNEXION);
+        return repository.findByEnvironment_IdOrderByName(environmentId).stream()
+                .filter(c -> AppAuth.dans(lisibles, c.getApplication().getCode()))
+                .map(ConnexionView::of).toList();
     }
 
     @GetMapping("/{id}")

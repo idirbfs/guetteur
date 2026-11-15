@@ -54,9 +54,14 @@ public class VariableController {
     }
 
     @GetMapping
-    public List<VariableView> list(@RequestParam VariableScope scope, @RequestParam Long scopeId) {
+    public Object list(@RequestParam VariableScope scope, @RequestParam Long scopeId,
+                       @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
         auth.assertDroit(owner(scope, scopeId), TypeDroit.VARIABLE, ActionDroit.READ);
-        return repository.findByScopeAndScopeIdOrderByName(scope, scopeId).stream().map(VariableView::of).toList();
+        if (page == null && size == null) { // ancien format : tableau
+            return repository.findByScopeAndScopeIdOrderByName(scope, scopeId).stream().map(VariableView::of).toList();
+        }
+        return PageResponse.of(repository.findByScopeAndScopeId(scope, scopeId, PageResponse.pageable(page, size,
+                org.springframework.data.domain.Sort.by("name", "id"))).map(VariableView::of));
     }
 
     @GetMapping("/{id}")

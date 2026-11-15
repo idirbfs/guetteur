@@ -8,4 +8,6 @@ import java.util.List;
 public interface CalendarRepository extends JpaRepository<Calendar, Long> {
 
     List<Calendar> findByApplicationIdOrderByName(Long applicationId);
+
+    List<Calendar> findByEnvironment_IdOrderByName(Long environmentId);
 }

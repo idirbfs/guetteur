@@ -65,16 +65,22 @@ public class TriggerController {
     }
 
     @GetMapping
-    public List<JobTrigger> list(@RequestParam(required = false) Long targetId) {
+    public Object list(@RequestParam(required = false) Long targetId,
+                       @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
         Set<String> lisibles = auth.applicationsLisibles(TypeDroit.DECLENCHEUR);
         List<JobTrigger> tous = targetId != null ? repository.findByTargetId(targetId) : repository.findAll();
-        if (lisibles.contains("*")) {
-            return tous;
-        }
-        return tous.stream().filter(t -> {
+        List<JobTrigger> visibles = lisibles.contains("*") ? tous : tous.stream().filter(t -> {
             Application app = applicationDe(t);
             return app != null && AppAuth.dans(lisibles, app.getCode());
         }).toList();
+        if (page == null && size == null) { // ancien format : tableau
+            return visibles;
+        }
+        org.springframework.data.domain.Pageable pageable = PageResponse.pageable(page, size);
+        List<JobTrigger> tries = visibles.stream().sorted(java.util.Comparator.comparing(JobTrigger::getId)).toList();
+        int debut = (int) Math.min(pageable.getOffset(), tries.size());
+        int fin = Math.min(debut + pageable.getPageSize(), tries.size());
+        return new PageResponse<>(tries.subList(debut, fin), pageable.getPageNumber(), pageable.getPageSize(), tries.size());
     }
 
     @GetMapping("/{id}")

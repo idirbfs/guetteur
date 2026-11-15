@@ -13,6 +13,9 @@ public interface VariableRepository extends JpaRepository<Variable, Long> {
 
     List<Variable> findByScopeAndScopeIdOrderByName(VariableScope scope, Long scopeId);
 
+    org.springframework.data.domain.Page<Variable> findByScopeAndScopeId(VariableScope scope, Long scopeId,
+                                                                          org.springframework.data.domain.Pageable pageable);
+
     void deleteByScopeAndScopeId(VariableScope scope, Long scopeId);
 
     boolean existsByScopeAndScopeIdAndName(VariableScope scope, Long scopeId, String name);
