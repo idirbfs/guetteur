@@ -108,7 +108,7 @@ public class CalendarController {
 
     @GetMapping("/{id}/days")
     public List<CalendarDay> days(@PathVariable Long id, @RequestParam(required = false) Integer year) {
-        find(id);
+        auth.assertDroit(find(id).getApplication(), TypeDroit.CALENDRIER, ActionDroit.READ);
         if (year != null) {
             return dayRepository.findByCalendarIdAndDayDateBetweenOrderByDayDateAsc(id,
                     LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31));
@@ -121,7 +121,7 @@ public class CalendarController {
     @Transactional
     public List<CalendarDay> replaceYear(@PathVariable Long id, @RequestParam Integer year,
                                          @Valid @RequestBody List<CalendarDayRequest> days) {
-        find(id);
+        auth.assertDroit(find(id).getApplication(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
         if (year < 1970 || year > 2999) {
             throw new IllegalArgumentException("Année invalide : " + year);
         }

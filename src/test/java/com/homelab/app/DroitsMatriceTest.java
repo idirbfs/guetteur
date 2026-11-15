@@ -172,7 +172,8 @@ class DroitsMatriceTest extends AbstractVersionsTest {
                 "/api/jobs/" + db.job().getId() + "/stats", "/api/productions/" + db.production().getId() + "/runs",
                 "/api/chains/" + db.chaine().getId() + "/versions", "/api/chains/" + db.chaine().getId() + "/steps",
                 "/api/chains/" + db.chaine().getId() + "/dependencies", "/api/connexions/" + db.connexion().getId(),
-                "/api/calendars/" + db.calendrier().getId(), "/api/triggers/" + db.declencheur().getId(),
+                "/api/calendars/" + db.calendrier().getId(), "/api/calendars/" + db.calendrier().getId() + "/days",
+                "/api/triggers/" + db.declencheur().getId(),
                 "/api/chains/" + db.chaine().getId() + "/alert-rule", "/api/applications/" + b.getId())) {
             mvc.perform(get(url).with(jeton)).andExpect(status().isForbidden());
         }
@@ -195,6 +196,11 @@ class DroitsMatriceTest extends AbstractVersionsTest {
         mvc.perform(post("/api/chains/" + da.chaine().getId() + "/steps").with(jeton).contentType(JSON)
                         .content("{\"jobId\":" + da.job().getId() + ",\"name\":\"y\"}"))
                 .andExpect(status().isForbidden());
+        mvc.perform(put("/api/calendars/" + da.calendrier().getId() + "/days?year=2030").with(jeton).contentType(JSON)
+                        .content("[]"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Droit manquant : " + a.getCode() + ":CALENDRIER:WRITE"));
+        mvc.perform(get("/api/calendars/" + da.calendrier().getId() + "/days").with(jeton)).andExpect(status().isOk());
         mvc.perform(delete("/api/connexions/" + da.connexion().getId()).with(jeton)).andExpect(status().isForbidden());
         mvc.perform(post("/api/connexions/" + da.connexion().getId() + "/test").with(jeton))
                 .andExpect(status().isForbidden())
@@ -367,6 +373,20 @@ class DroitsMatriceTest extends AbstractVersionsTest {
         assertThat(versionSecurite.lire()).isGreaterThan(apresCreation);
         // WRITE implique READ : la liste complète des applications est visible
         assertThat(corps("/api/applications", gestionnaire)).contains(a.getCode()).contains(b.getCode());
+    }
+
+    @Test
+    void ecrivainDeJobsVoitLesAgentsEnProjectionReduite() throws Exception {
+        RequestPostProcessor jeton = droits.utilisateur("redacteur-agents-" + suffixe, a.getCode() + ":JOB:WRITE");
+        RequestPostProcessor gestionnaire = droits.utilisateur("gest-agents-" + suffixe, "GLOBAL:AGENT:WRITE");
+        mvc.perform(post("/api/agents").with(gestionnaire).contentType(JSON).content("{\"nom\":\"ag" + suffixe + "\"}"))
+                .andExpect(status().isCreated());
+        assertThat(corps("/api/agents", gestionnaire)).contains("\"hote\"");
+        String corps = corps("/api/agents", jeton);
+        assertThat(corps).contains("ag" + suffixe).doesNotContain("\"hote\"").doesNotContain("\"os\"").doesNotContain("\"java\"")
+                .doesNotContain("runsMax");
+        RequestPostProcessor sans = droits.utilisateur("sans-agents-" + suffixe, a.getCode() + ":CHAINE:READ");
+        mvc.perform(get("/api/agents").with(sans)).andExpect(status().isForbidden());
     }
 
     @Test

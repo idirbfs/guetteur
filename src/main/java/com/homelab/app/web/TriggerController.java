@@ -225,7 +225,7 @@ public class TriggerController {
                 .orElseThrow(() -> new ResourceNotFoundException("Déclencheur introuvable : " + id));
     }
 
-    /** L'application d'une cible CHAIN est déduite de la chaîne ; lecture filtrée/faible tolérés. */
+    /** L'application d'une cible CHAIN est déduite de la chaîne ; droit d'écriture sur les déclencheurs de cette application. */
     private void assertOperateTarget(Long chainId) {
         chainRepository.findById(chainId).ifPresentOrElse(
                 chain -> auth.assertDroit(chain.getApplication(), TypeDroit.DECLENCHEUR, ActionDroit.WRITE),

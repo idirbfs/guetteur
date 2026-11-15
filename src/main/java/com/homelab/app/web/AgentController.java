@@ -52,6 +52,10 @@ public class AgentController {
                             long runsEnAttente) {
     }
 
+    /** Projection de la liste pour qui n'a que {@code JOB:WRITE} : de quoi choisir un agent, rien de plus. */
+    public record AgentChoix(Long id, String nom, EtatAgent etat, boolean suspendu) {
+    }
+
     /** Réponse de création et de régénération : le jeton en clair ne sera plus jamais rendu. */
     public record AgentCreeView(AgentView agent, String jeton) {
         @Override
@@ -90,8 +94,16 @@ public class AgentController {
 
     @GetMapping
     @Transactional(readOnly = true)
-    public List<AgentView> liste() {
-        assertLectureOuChoixAgent();
+    public List<?> liste() {
+        if (!auth.possedeGlobal(TypeDroit.AGENT, ActionDroit.READ)) {
+            // formulaire de job (JOB:WRITE seul) : nom et état uniquement, ni hôte, ni système, ni compteurs
+            assertChoixAgent();
+            return repository.findAll().stream()
+                    .sorted(java.util.Comparator.comparing(Agent::getNom, String.CASE_INSENSITIVE_ORDER))
+                    .map(a -> new AgentChoix(a.getId(), a.getNom(), service.etat(a, service.plusHauteVersion(),
+                            runRepository.compterRunningDeLAgent(a.getId())), a.isSuspendu()))
+                    .toList();
+        }
         String plusHaute = service.plusHauteVersion();
         Map<Long, Long> enCours = compter(runRepository.compterRunningParAgent());
         Map<Long, Long> enAttente = compter(runRepository.compterPendingParAgent());
@@ -163,9 +175,8 @@ public class AgentController {
      * La liste (nom, état) sert aussi au formulaire de job : lisible avec {@code GLOBAL:AGENT:READ} ou avec le
      * droit d'écrire des jobs sur au moins une application.
      */
-    private void assertLectureOuChoixAgent() {
-        if (!auth.possedeGlobal(TypeDroit.AGENT, ActionDroit.READ)
-                && auth.applicationsAvec(TypeDroit.JOB, ActionDroit.WRITE).isEmpty()) {
+    private void assertChoixAgent() {
+        if (auth.applicationsAvec(TypeDroit.JOB, ActionDroit.WRITE).isEmpty()) {
             throw new org.springframework.security.access.AccessDeniedException("Droit manquant : GLOBAL:AGENT:READ");
         }
     }
