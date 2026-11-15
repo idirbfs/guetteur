@@ -19,8 +19,7 @@ import java.util.stream.Collectors;
  *   - scheduler.security.roles-claim (défaut "roles")   : admin / operator / reader
  *   - scheduler.security.apps-claim   (défaut "apps")   : codes d'applications autorisés, "*" = toutes
  *
- * La table application_acl existe pour une évolution (mapping IdP à venir) ;
- * elle n'entre pas dans l'application de la règle en jalon 1.
+ * La table application_acl a été supprimée (V14) : droits et profils remplacent l'ACL.
  */
 @Component
 public class AppAuth {

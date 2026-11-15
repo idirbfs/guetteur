@@ -1,0 +1,48 @@
+package com.homelab.app.securite;
+
+import java.util.Set;
+
+import static com.homelab.app.securite.ActionDroit.EXECUTE;
+import static com.homelab.app.securite.ActionDroit.READ;
+import static com.homelab.app.securite.ActionDroit.WRITE;
+
+/** Catalogue des types de droits : par application, ou globaux. */
+public enum TypeDroit {
+    CHAINE("des chaînes", false, Set.of(READ, WRITE)),
+    JOB("des jobs", false, Set.of(READ, WRITE)),
+    VARIABLE("des variables", false, Set.of(READ, WRITE)),
+    CONNEXION("des connexions", false, Set.of(READ, WRITE)),
+    CALENDRIER("des calendriers", false, Set.of(READ, WRITE)),
+    DECLENCHEUR("des déclencheurs", false, Set.of(READ, WRITE)),
+    ALERTE("des alertes", false, Set.of(READ, WRITE)),
+    PLANNING("du planning", false, Set.of(READ)),
+    PRODUCTION("des productions", false, Set.of(READ, EXECUTE)),
+    AUDIT("de l'audit", false, Set.of(READ)),
+    AGENT("des agents", true, Set.of(READ, WRITE)),
+    ENVIRONNEMENT("des environnements", true, Set.of(READ, WRITE)),
+    APPLICATION("des applications", true, Set.of(READ, WRITE)),
+    ADMINISTRATION("de l'administration", true, Set.of(READ, WRITE));
+
+    private final String complement;
+    private final boolean global;
+    private final Set<ActionDroit> actions;
+
+    TypeDroit(String complement, boolean global, Set<ActionDroit> actions) {
+        this.complement = complement;
+        this.global = global;
+        this.actions = actions;
+    }
+
+    public boolean global() {
+        return global;
+    }
+
+    public Set<ActionDroit> actions() {
+        return actions;
+    }
+
+    /** Complément du nom pour les libellés : « Lecture des connexions ». */
+    String complement() {
+        return complement;
+    }
+}
