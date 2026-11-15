@@ -187,6 +187,7 @@ class ChainDesignApplier {
         copie.setRetryCount(origine.getRetryCount());
         copie.setRetryDelaySeconds(origine.getRetryDelaySeconds());
         copie.setEnabled(origine.getEnabled());
+        copie.setPropagerErreur(origine.getPropagerErreur());
         copie.setAgent(origine.getAgent());
         return copie;
     }

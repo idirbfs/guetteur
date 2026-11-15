@@ -331,4 +331,23 @@ public interface RunRepository extends JpaRepository<Run, Long> {
                 .map(b -> java.time.Duration.between(b.startedAt(), b.endedAt()).toMillis() / 1000.0)
                 .toList();
     }
+
+    /**
+     * Runs qui mettent la production en erreur : tout ABORTED (arrêt opérateur), et les DONE_KO dont le job propage son
+     * échec ({@code job.propagerErreur}). Lu en base (comptage scalaire).
+     */
+    @Query("select count(r) from Run r where r.production.id = :productionId and (r.status = com.homelab.app.domain.RunStatus.ABORTED"
+            + " or (r.status = com.homelab.app.domain.RunStatus.DONE_KO and r.job.propagerErreur = true))")
+    long compterErreursPropagees(@Param("productionId") Long productionId);
+
+    /**
+     * Reprise d'une production mise en erreur par un job ERREUR_APPLICATION : ses runs DONE_OK repassent en WAITING
+     * (réévalués ; le drapeau de la production est effacé par l'appelant).
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null, r.startedAt = null, r.endedAt = null,"
+            + " r.nextAttemptAt = null, r.outputRef = null where r.production.id = :productionId"
+            + " and r.status = com.homelab.app.domain.RunStatus.DONE_OK"
+            + " and r.job.type = com.homelab.app.domain.JobType.ERREUR_APPLICATION")
+    int resetErreursApplicationForResume(@Param("productionId") Long productionId, @Param("waiting") RunStatus waiting);
 }

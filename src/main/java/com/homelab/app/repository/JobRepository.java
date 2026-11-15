@@ -19,6 +19,7 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     /** Page de jobs filtrée par application (facultative) et par fragment de nom ou de description (motif LIKE en minuscules). */
     @Query("select j from Job j where (:appId is null or j.application.id = :appId) "
             + "and j.type <> com.homelab.app.domain.JobType.GATE "
+            + "and j.type <> com.homelab.app.domain.JobType.ERREUR_APPLICATION "
             + "and (lower(j.name) like :motif or lower(coalesce(j.description, '')) like :motif)")
     Page<Job> rechercher(@Param("appId") Long appId, @Param("motif") String motif, Pageable pageable);
 
@@ -32,4 +33,13 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     /** Noms des jobs rattachés à un agent (garde de suppression de l'agent). */
     @Query("select j.name from Job j where j.agent.id = :agentId order by j.name")
     List<String> nomsDesJobsDeLAgent(@Param("agentId") Long agentId);
+
+    /**
+     * Page des jobs d'une chaîne : jobs de ses étapes non retirées (hors portes logiques), filtrés par fragment
+     * de nom ou de description (motif LIKE en minuscules). Un job n'est compté qu'une fois même s'il porte plusieurs étapes.
+     */
+    @Query("select j from Job j where j.type <> com.homelab.app.domain.JobType.GATE "
+            + "and j.id in (select s.job.id from ChainStep s where s.chain.id = :chainId and s.retired = false) "
+            + "and (lower(j.name) like :motif or lower(coalesce(j.description, '')) like :motif)")
+    Page<Job> rechercherParChaine(@Param("chainId") Long chainId, @Param("motif") String motif, Pageable pageable);
 }

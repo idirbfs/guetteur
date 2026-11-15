@@ -39,7 +39,31 @@ public class Production {
     @Column(name = "parent_run_id", updatable = false)
     private Long parentRunId;
 
+    /** Mise en erreur par un job ERREUR_APPLICATION : la production finit DONE_KO même si tous ses runs sont OK. */
+    @Column(name = "en_erreur", nullable = false)
+    private boolean enErreur = false;
+
+    /** Message du premier job ERREUR_APPLICATION déclenché (variables rendues, secrets masqués). */
+    @Column(name = "message_erreur", length = 500)
+    private String messageErreur;
+
     public Production() {
+    }
+
+    public boolean isEnErreur() {
+        return enErreur;
+    }
+
+    public void setEnErreur(boolean enErreur) {
+        this.enErreur = enErreur;
+    }
+
+    public String getMessageErreur() {
+        return messageErreur;
+    }
+
+    public void setMessageErreur(String messageErreur) {
+        this.messageErreur = messageErreur;
     }
 
     public Long getParentRunId() {

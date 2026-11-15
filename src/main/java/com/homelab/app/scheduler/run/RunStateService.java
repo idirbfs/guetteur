@@ -368,13 +368,19 @@ public class RunStateService {
     public int casProduction(Long prodId, ProductionStatus expected, ProductionStatus target,
                              Instant startedAt, Instant endedAt) {
         if (target == ProductionStatus.DONE_OK || target == ProductionStatus.DONE_KO
-                || target == ProductionStatus.ABORTED) {
+                || target == ProductionStatus.ABORTED || target == ProductionStatus.SKIPPED) {
             if (productionRepository.findByIdForUpdate(prodId).isEmpty()) {
                 return 0;
             }
             return productionRepository.casTerminal(prodId, expected, target, startedAt, endedAt, RUNS_ACTIFS);
         }
         return productionRepository.cas(prodId, expected, target, startedAt, endedAt);
+    }
+
+    /** Met la production en erreur (job ERREUR_APPLICATION), en transaction propre ; le premier message est conservé. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean marquerProductionEnErreur(Long prodId, String message) {
+        return productionRepository.marquerEnErreur(prodId, message) == 1;
     }
 
     private static String truncate(String s, int max) {

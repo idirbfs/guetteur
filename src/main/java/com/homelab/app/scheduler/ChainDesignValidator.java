@@ -85,6 +85,7 @@ class ChainDesignValidator {
         detecterCycles(etapes, liens, problemes);
         validerSousChaines(chain, etapes, problemes);
         validerPortes(chain, etapes, liens, problemes);
+        validerErreursApplication(chain, etapes, problemes);
         return new PlanDePublication(etapes, liens);
     }
 
@@ -106,6 +107,23 @@ class ChainDesignValidator {
                 if (probleme != null) {
                     problemes.add(new Problem(e.ref(), "job.taskPayload", probleme));
                 }
+            } catch (IllegalArgumentException ex) {
+                problemes.add(new Problem(e.ref(), "job.taskPayload", ex.getMessage()));
+            }
+        }
+    }
+
+    // ---- Erreur d'application ----
+
+    /** Étapes dont le job est ERREUR_APPLICATION : payload {"message":…} obligatoire, 500 caractères au plus. */
+    private void validerErreursApplication(Chain chain, List<EtapeVoulue> etapes, List<Problem> problemes) {
+        for (EtapeVoulue e : etapes) {
+            VueJob vue = e.job() == null ? null : vueVoulue(chain, e.job());
+            if (vue == null || vue.type() != JobType.ERREUR_APPLICATION) {
+                continue;
+            }
+            try {
+                ErreurApplication.lireMessage(vue.payload());
             } catch (IllegalArgumentException ex) {
                 problemes.add(new Problem(e.ref(), "job.taskPayload", ex.getMessage()));
             }

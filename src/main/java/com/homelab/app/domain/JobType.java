@@ -16,5 +16,7 @@ public enum JobType {
     /** Script exécuté sur un agent distant à connexion persistante (voir {@code Agent}) ; remis par le serveur, pas par un exécuteur local. */
     AGENT,
     /** Porte logique (ET, OU, XOR, XAND, NON) : évaluée par le moteur à partir de ses prérequis, sans exécuteur ni exécution (voir {@code PorteLogique}). */
-    GATE
+    GATE,
+    /** Met la production en erreur avec un message (payload {"message":"…"}) : évalué par le moteur sans exécuteur (voir {@code ErreurApplication}). */
+    ERREUR_APPLICATION
 }

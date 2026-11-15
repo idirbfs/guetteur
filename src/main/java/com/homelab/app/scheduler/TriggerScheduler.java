@@ -1,6 +1,7 @@
 package com.homelab.app.scheduler;
 
 import com.homelab.app.domain.*;
+import com.homelab.app.repository.ChainLinkRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobTriggerRepository;
@@ -41,6 +42,7 @@ public class TriggerScheduler {
     private final ProductionDateResolver dateResolver;
     private final SchedulerProperties properties;
     private final PublicateurTempsReel temps;
+    private final ChainLinkRepository linkRepository;
     /** Une transaction indépendante par déclencheur : l'échec de l'un n'annule pas les autres. */
     private final TransactionTemplate perTriggerTx;
 
@@ -49,7 +51,8 @@ public class TriggerScheduler {
                             ChainRepository chainRepository,
                             CalendarService calendarService, ProductionDateResolver dateResolver,
                             SchedulerProperties properties, PlatformTransactionManager txManager,
-                            PublicateurTempsReel temps) {
+                            PublicateurTempsReel temps, ChainLinkRepository linkRepository) {
+        this.linkRepository = linkRepository;
         this.triggerRepository = triggerRepository;
         this.productionRepository = productionRepository;
         this.runRepository = runRepository;
@@ -234,6 +237,13 @@ public class TriggerScheduler {
             return existing.get(); // idempotent : une production par (chaîne, date de production)
         }
 
+        Production production = creerProduction(chain, productionDate, slot);
+        creerProductionsDesSuccesseurs(chain.getId(), productionDate, slot, new java.util.HashSet<>(java.util.Set.of(chain.getId())));
+        return production;
+    }
+
+    /** Crée la production (une par chaîne et date, l'appelant a vérifié l'absence) et ses runs WAITING, un par étape active. */
+    private Production creerProduction(Chain chain, LocalDate productionDate, Instant slot) {
         Production production = new Production();
         production.setChain(chain);
         production.setDateProduction(productionDate);
@@ -242,7 +252,7 @@ public class TriggerScheduler {
         production = productionRepository.save(production);
 
         // Une run par étape active (les étapes retirées ne sont pas copiées), à l'état WAITING
-        for (ChainStep step : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(trigger.getTargetId())) {
+        for (ChainStep step : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(chain.getId())) {
             Run run = new Run();
             run.setProduction(production);
             run.setChainStep(step);
@@ -253,10 +263,39 @@ public class TriggerScheduler {
             runRepository.save(run);
         }
         log.info("Production {} créée pour la chaîne {} (date de production {})",
-                production.getId(), trigger.getTargetId(), productionDate);
+                production.getId(), chain.getId(), productionDate);
         // un seul événement pour la production et ses runs WAITING (le client relit les runs), après le commit
-        temps.publier(EvenementTempsReel.production(trigger.getTargetId(), production.getId(),
+        temps.publier(EvenementTempsReel.production(chain.getId(), production.getId(),
                 ProductionStatus.PENDING.name(), null));
         return production;
+    }
+
+    /**
+     * Liens entre applications : la production de {@code chaineId} vient d'être créée pour {@code date}. Chaque chaîne
+     * d'arrivée B d'un lien {@code chaineId → B} qui n'a AUCUN déclencheur propre actif (un déclencheur MANUAL ne
+     * déclenche jamais seul, il ne compte pas) reçoit sa production pour la MÊME date (sans décalage de date de
+     * production), si elle n'existe pas déjà (idempotent) ; B ayant ses déclencheurs, ils créent la production comme avant.
+     * La barrière d'exécution est dans {@code RunScheduler}. Verrou : la chaîne de départ est déjà verrouillée, les
+     * suivantes le sont l'une après l'autre en parcourant le graphe (acyclique) du départ vers l'arrivée.
+     */
+    private void creerProductionsDesSuccesseurs(Long chaineId, LocalDate date, Instant slot, java.util.Set<Long> visitees) {
+        for (ChainLink lien : linkRepository.findByFromChainId(chaineId)) {
+            Long cibleId = lien.getToChainId();
+            if (!visitees.add(cibleId)) {
+                continue;
+            }
+            boolean aSesDeclencheurs = triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, cibleId).stream()
+                    .anyMatch(t -> Boolean.TRUE.equals(t.getEnabled()) && t.getScheduleType() != ScheduleType.MANUAL);
+            if (aSesDeclencheurs) {
+                continue;
+            }
+            Optional<Chain> cible = chainRepository.lockById(cibleId);
+            if (cible.isEmpty() || productionRepository.findByChainIdAndDateProduction(cibleId, date).isPresent()) {
+                continue;
+            }
+            creerProduction(cible.get(), date, slot);
+            log.info("Production de la chaîne {} créée par le lien depuis la chaîne {} (date {})", cibleId, chaineId, date);
+            creerProductionsDesSuccesseurs(cibleId, date, slot, visitees);
+        }
     }
 }

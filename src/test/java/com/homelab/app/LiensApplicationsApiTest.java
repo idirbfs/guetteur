@@ -1,0 +1,125 @@
+package com.homelab.app;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Chain;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
+import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/** API /links : validations (cycle, doublon, auto-lien), droits CHAINE sur les deux extrémités, audit. */
+@TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.admins-initiaux=chef-test"})
+class LiensApplicationsApiTest extends AbstractVersionsTest {
+
+    @MockitoBean JwtDecoder jwtDecoder;
+    @Autowired ApplicationContext contexte;
+
+    private RequestPostProcessor ecrivain(Application... apps) {
+        String[] codes = new String[apps.length * 2];
+        for (int i = 0; i < apps.length; i++) {
+            codes[2 * i] = apps[i].getCode() + ":CHAINE:WRITE";
+            codes[2 * i + 1] = apps[i].getCode() + ":CHAINE:READ";
+        }
+        return new DroitsDeTest(contexte).utilisateur("ecrivain-" + apps[0].getCode(), codes);
+    }
+
+    private String corps(Chain a, Chain b, String cond) {
+        return "{\"fromId\":" + a.getId() + ",\"toId\":" + b.getId() + ",\"condition\":\"" + cond + "\"}";
+    }
+
+    private JsonNode creer(RequestPostProcessor u, Chain a, Chain b, String cond) throws Exception {
+        return arbre(mvc.perform(post("/api/v1/links").with(u).contentType(MediaType.APPLICATION_JSON)
+                .content(corps(a, b, cond))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+
+    @Test
+    void cycleDoublonEtAutoLienRefuses() throws Exception {
+        Application app = application("LK");
+        Chain a = chaine(app, "a"), b = chaine(app, "b"), c = chaine(app, "c");
+        RequestPostProcessor u = ecrivain(app);
+        JsonNode lien = creer(u, a, b, "ON_SUCCESS");
+        assertThat(lien.get("fromId").asLong()).isEqualTo(a.getId());
+        assertThat(lien.get("condition").asText()).isEqualTo("ON_SUCCESS");
+        creer(u, b, c, "ALWAYS");
+        // doublon
+        mvc.perform(post("/api/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
+                .andExpect(status().isBadRequest());
+        // cycle direct et indirect
+        mvc.perform(post("/api/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(b, a, "ALWAYS")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(c, a, "ALWAYS")))
+                .andExpect(status().isBadRequest());
+        // auto-lien
+        mvc.perform(post("/api/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(a, a, "ALWAYS")))
+                .andExpect(status().isBadRequest());
+        // condition inconnue
+        mvc.perform(post("/api/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(a, c, "PEUT_ETRE")))
+                .andExpect(status().isBadRequest());
+        // un lien acyclique reste possible (a -> c)
+        creer(u, a, c, "ON_FAILURE");
+    }
+
+    @Test
+    void ecritureExigeLesDeuxExtremites() throws Exception {
+        Application a1 = application("LK"), a2 = application("LK");
+        Chain a = chaine(a1, "a"), b = chaine(a2, "b");
+        mvc.perform(post("/api/links").with(ecrivain(a1)).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/links").with(ecrivain(a2)).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
+                .andExpect(status().isForbidden());
+        creer(ecrivain(a1, a2), a, b, "ALWAYS");
+    }
+
+    @Test
+    void listeFiltreeParChaineIdsEtParDroitDeLecture() throws Exception {
+        Application a1 = application("LK"), a2 = application("LK");
+        Chain a = chaine(a1, "a"), b = chaine(a2, "b"), c = chaine(a1, "c");
+        RequestPostProcessor admin = ecrivain(a1, a2);
+        JsonNode ab = creer(admin, a, b, "ALWAYS");
+        JsonNode ac = creer(admin, a, c, "ON_SUCCESS");
+        JsonNode tous = arbre(mvc.perform(get("/api/v1/links").with(admin)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        assertThat(ids(tous)).contains(ab.get("id").asLong(), ac.get("id").asLong());
+        JsonNode filtre = arbre(mvc.perform(get("/api/v1/links").param("chainIds", a.getId() + "," + c.getId()).with(admin))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(ids(filtre)).containsExactly(ac.get("id").asLong());
+        // un lecteur de a1 seulement ne voit pas le lien a -> b (b est dans a2)
+        RequestPostProcessor lecteur = new DroitsDeTest(contexte).utilisateur("lecteur-" + a1.getCode(), a1.getCode() + ":CHAINE:READ");
+        JsonNode vus = arbre(mvc.perform(get("/api/v1/links").with(lecteur)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        assertThat(ids(vus)).contains(ac.get("id").asLong()).doesNotContain(ab.get("id").asLong());
+    }
+
+    @Test
+    void modificationSuppressionEtAudit() throws Exception {
+        Application app = application("LK");
+        Chain a = chaine(app, "a"), b = chaine(app, "b");
+        RequestPostProcessor u = ecrivain(app);
+        long id = creer(u, a, b, "ON_SUCCESS").get("id").asLong();
+        JsonNode maj = arbre(mvc.perform(put("/api/v1/links/" + id).with(u).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"condition\":\"ALWAYS\"}")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(maj.get("condition").asText()).isEqualTo("ALWAYS");
+        mvc.perform(delete("/api/v1/links/" + id).with(u)).andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/links/" + id).with(u)).andExpect(status().isNotFound());
+        assertThat(audits(b, "CREATE_CHAIN_LINK")).hasSize(1);
+        assertThat(audits(b, "UPDATE_CHAIN_LINK")).hasSize(1);
+        assertThat(audits(b, "DELETE_CHAIN_LINK")).hasSize(1);
+        // lien supprimé : le cycle inverse redevient possible
+        creer(u, b, a, "ALWAYS");
+    }
+
+    private static java.util.List<Long> ids(JsonNode tab) {
+        java.util.List<Long> r = new java.util.ArrayList<>();
+        tab.forEach(n -> r.add(n.get("id").asLong()));
+        return r;
+    }
+}
