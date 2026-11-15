@@ -11,6 +11,7 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.PorteLogique;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -358,6 +359,9 @@ public class RunScheduler {
     private boolean processRun(Run run, Instant now, ContextePasse contexte) {
         switch (run.getStatus()) {
             case WAITING: {
+                if (run.getJob().getType() == JobType.GATE) {
+                    return traiterPorte(run, contexte);
+                }
                 DependencyOutcome outcome = evaluateDependencies(run, contexte);
                 if (outcome == DependencyOutcome.NOT_YET) {
                     return false;
@@ -425,14 +429,24 @@ public class RunScheduler {
     }
 
     private DependencyOutcome evaluateDependencies(Run run, ContextePasse contexte) {
+        List<Boolean> satisfactions = satisfactions(run, contexte);
+        if (satisfactions == null) {
+            return DependencyOutcome.NOT_YET;
+        }
+        // jointure : l'étape n'est lancée que si chaque dépendance est satisfaite
+        return satisfactions.stream().allMatch(Boolean::booleanValue) ? DependencyOutcome.SATISFIED : DependencyOutcome.FAIL_PROPAGATE;
+    }
+
+    /**
+     * Satisfaction de chaque dépendance du run selon sa condition (succès, échec, toujours), dans l'ordre des liens ; null si
+     * un prérequis n'est pas terminé (le run attend). Un prérequis retiré sans run est ignoré. Sans étape : aucune dépendance.
+     */
+    private List<Boolean> satisfactions(Run run, ContextePasse contexte) {
         if (run.getChainStep() == null) {
-            return DependencyOutcome.SATISFIED;
+            return List.of();
         }
         List<DependanceLegere> deps = contexte.dependances().getOrDefault(run.getChainStep().getId(), List.of());
-
-        // jointure : toutes les dépendances sont évaluées (un prérequis non terminal fait attendre,
-        // sinon l'étape n'est lancée que si chaque dépendance est satisfaite)
-        boolean toutesSatisfaites = true;
+        List<Boolean> resultat = new java.util.ArrayList<>();
         for (DependanceLegere dep : deps) {
             Run prerequis = contexte.runParEtape().get(dep.prerequisId());
             if (prerequis == null) {
@@ -441,11 +455,11 @@ public class RunScheduler {
                 if (dep.prerequisRetire()) {
                     continue;
                 }
-                return DependencyOutcome.NOT_YET;
+                return null;
             }
             RunStatus st = prerequis.getStatus();
             if (st == RunStatus.WAITING || st == RunStatus.PENDING || st == RunStatus.RUNNING || st == RunStatus.HELD) {
-                return DependencyOutcome.NOT_YET;
+                return null;
             }
             boolean ok = st == RunStatus.DONE_OK;
             boolean failed = st == RunStatus.DONE_KO || st == RunStatus.ABORTED || st == RunStatus.SKIPPED;
@@ -463,9 +477,36 @@ public class RunScheduler {
                 default:
                     satisfaite = true;
             }
-            toutesSatisfaites &= satisfaite;
+            resultat.add(satisfaite);
         }
-        return toutesSatisfaites ? DependencyOutcome.SATISFIED : DependencyOutcome.FAIL_PROPAGATE;
+        return resultat;
+    }
+
+    /**
+     * Porte logique : évaluée par le moteur dès que tous ses prérequis sont terminés, sans exécuteur. Vraie = DONE_OK, fausse =
+     * SKIPPED (la production n'est pas en échec) ; un payload illisible ou un nombre d'entrées invalide = DONE_KO.
+     */
+    private boolean traiterPorte(Run run, ContextePasse contexte) {
+        List<Boolean> entrees = satisfactions(run, contexte);
+        if (entrees == null) {
+            return false;
+        }
+        PorteLogique.Operateur op;
+        try {
+            op = PorteLogique.lire(run.getJob().getTaskPayload());
+        } catch (IllegalArgumentException e) {
+            runState.markTerminal(run, RunStatus.DONE_KO, null, null, e.getMessage());
+            return true;
+        }
+        String probleme = PorteLogique.problemeArite(op, entrees.size());
+        if (probleme != null) {
+            runState.markTerminal(run, RunStatus.DONE_KO, null, null, probleme);
+            return true;
+        }
+        boolean vraie = PorteLogique.evaluer(op, entrees);
+        runState.markTerminal(run, vraie ? RunStatus.DONE_OK : RunStatus.SKIPPED, null, null,
+                "Porte " + op + " : " + (vraie ? "vraie" : "fausse") + " (entrées : " + entrees + ")");
+        return true;
     }
 
     /**

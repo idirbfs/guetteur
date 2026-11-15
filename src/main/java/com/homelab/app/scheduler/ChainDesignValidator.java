@@ -84,7 +84,32 @@ class ChainDesignValidator {
         List<LienVoulu> liens = validerLiens(etapes, req.dependencies(), problemes);
         detecterCycles(etapes, liens, problemes);
         validerSousChaines(chain, etapes, problemes);
+        validerPortes(chain, etapes, liens, problemes);
         return new PlanDePublication(etapes, liens);
+    }
+
+    // ---- Portes logiques ----
+
+    /**
+     * Étapes dont le job est une porte (GATE) : opérateur lisible et nombre de liens entrants adapté (NON : un seul ; les
+     * autres : au moins deux). Les problèmes portent sur la {@code ref} de l'étape, champ {@code job.taskPayload}.
+     */
+    private void validerPortes(Chain chain, List<EtapeVoulue> etapes, List<LienVoulu> liens, List<Problem> problemes) {
+        Map<String, Long> entrants = liens.stream().collect(Collectors.groupingBy(LienVoulu::toRef, Collectors.counting()));
+        for (EtapeVoulue e : etapes) {
+            VueJob vue = e.job() == null ? null : vueVoulue(chain, e.job());
+            if (vue == null || vue.type() != JobType.GATE) {
+                continue;
+            }
+            try {
+                String probleme = PorteLogique.problemeArite(PorteLogique.lire(vue.payload()), entrants.getOrDefault(e.ref(), 0L).intValue());
+                if (probleme != null) {
+                    problemes.add(new Problem(e.ref(), "job.taskPayload", probleme));
+                }
+            } catch (IllegalArgumentException ex) {
+                problemes.add(new Problem(e.ref(), "job.taskPayload", ex.getMessage()));
+            }
+        }
     }
 
     // ---- Sous-chaînes ----
