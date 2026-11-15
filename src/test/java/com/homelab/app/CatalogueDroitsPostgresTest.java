@@ -45,6 +45,6 @@ class CatalogueDroitsPostgresTest extends AbstractPostgresTest {
             pool.shutdownNow();
         }
 
-        assertThat(droitRepository.findAll().stream().filter(d -> d.getPortee().equals("CONC"))).hasSize(18);
+        assertThat(droitRepository.findAll().stream().filter(d -> d.getPortee().equals("CONC"))).hasSize(19);
     }
 }

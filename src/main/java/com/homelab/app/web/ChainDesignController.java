@@ -1,6 +1,8 @@
 package com.homelab.app.web;
 
 import com.homelab.app.scheduler.ChainDesignService;
+import com.homelab.app.scheduler.ChainProposalService;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -14,9 +16,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class ChainDesignController {
 
     private final ChainDesignService designService;
+    private final ChainProposalService propositions;
+    private final AppAuth auth;
 
-    public ChainDesignController(ChainDesignService designService) {
+    public ChainDesignController(ChainDesignService designService, ChainProposalService propositions, AppAuth auth) {
         this.designService = designService;
+        this.propositions = propositions;
+        this.auth = auth;
     }
 
     /**
@@ -26,7 +32,12 @@ public class ChainDesignController {
      */
     @PutMapping("/{id}/design")
     public DesignDto.DesignResult publish(@PathVariable Long id, @RequestBody DesignDto.DesignRequest req,
-                                          @RequestHeader(value = "X-Operator", required = false) String who) {
+                                          @RequestHeader(value = "X-Operator", required = false) String who,
+                                          @RequestParam(value = "proposalId", required = false) Long proposalId) {
+        // avec proposalId : la proposition est marquée publiée dans la même transaction (droit MEP exigé dans les deux cas)
+        if (proposalId != null) {
+            return propositions.publierDepuis(id, proposalId, req, auth.isEnabled() ? auth.operatorName() : OperatorIdentity.resolve(who));
+        }
         return designService.publish(id, req, OperatorIdentity.resolve(who));
     }
 }

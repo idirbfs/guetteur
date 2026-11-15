@@ -60,12 +60,12 @@ class CatalogueDroitsTest {
 
         catalogue.reconcilier();
 
-        assertThat(droitsDe("FIN")).hasSize(18);
+        assertThat(droitsDe("FIN")).hasSize(19);
         assertThat(droitsDe("FIN").stream().map(d -> d.codeDroit().code()))
                 .contains("FIN:CHAINE:READ", "FIN:CHAINE:WRITE", "FIN:PRODUCTION:EXECUTE", "FIN:PLANNING:READ", "FIN:AUDIT:READ")
                 .doesNotContain("FIN:PLANNING:WRITE", "FIN:AUDIT:WRITE", "FIN:PRODUCTION:WRITE");
         assertThat(droitsDe("GLOBAL")).hasSize(8);
-        assertThat(codesDuProfil("ADMIN", "FIN")).hasSize(18);
+        assertThat(codesDuProfil("ADMIN", "FIN")).hasSize(19);
         assertThat(codesDuProfil("LECTURE_GLOBALE", "FIN")).hasSize(10).allMatch(c -> c.endsWith(":READ"));
         assertThat(codesDuProfil("ADMIN", "GLOBAL")).hasSize(8);
         assertThat(codesDuProfil("LECTURE_GLOBALE", "GLOBAL")).hasSize(4);
@@ -104,7 +104,7 @@ class CatalogueDroitsTest {
                         .content("{\"code\":\"NEW\",\"name\":\"Nouvelle\"}"))
                 .andExpect(status().isOk());
 
-        assertThat(codesDuProfil("ADMIN", "NEW")).contains("NEW:JOB:WRITE", "NEW:PRODUCTION:EXECUTE").hasSize(18);
+        assertThat(codesDuProfil("ADMIN", "NEW")).contains("NEW:JOB:WRITE", "NEW:PRODUCTION:EXECUTE").hasSize(19);
         assertThat(codesDuProfil("LECTURE_GLOBALE", "NEW")).contains("NEW:JOB:READ").doesNotContain("NEW:JOB:WRITE");
     }
 
@@ -114,7 +114,7 @@ class CatalogueDroitsTest {
                         .content("{\"code\":\"TMPDEL\",\"name\":\"A supprimer\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").exists())
                 .andReturn().getResponse().getContentAsString().replaceAll(".*\"id\":(\\d+).*", "$1");
-        assertThat(droitsDe("TMPDEL")).hasSize(18);
+        assertThat(droitsDe("TMPDEL")).hasSize(19);
         long avant = versionRepository.lire();
 
         mockMvc.perform(delete("/api/applications/" + id)).andExpect(status().isOk());

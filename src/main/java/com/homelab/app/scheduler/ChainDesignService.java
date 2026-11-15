@@ -128,6 +128,8 @@ public class ChainDesignService {
         Chain chain = chainRepository.findById(chainId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
         auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        // publier = mettre en production : droit MEP (sans lui, on propose seulement)
+        auth.assertDroit(chain.getApplication(), TypeDroit.MEP, ActionDroit.EXECUTE);
         // sans JOB:READ le front ne reçoit pas les payloads : un payload absent veut dire « inchangé »
         req = reinjecterPayloadsMasques(chain, req);
         verifierDroitsDesSections(chain, req);
@@ -339,6 +341,7 @@ public class ChainDesignService {
         Chain chain = chainRepository.findById(chainId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
         auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(chain.getApplication(), TypeDroit.MEP, ActionDroit.EXECUTE);
         ChainVersion source = versionRepository.findByChainIdAndNumero(chainId, numero)
                 .orElseThrow(() -> new ResourceNotFoundException("Version " + numero + " introuvable pour la chaîne "
                         + chainId));

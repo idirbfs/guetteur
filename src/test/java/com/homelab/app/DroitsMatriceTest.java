@@ -296,7 +296,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
 
     @Test
     void publicationExigeLeDroitDeChaqueSection() throws Exception {
-        RequestPostProcessor chaineSeule = droits.utilisateur("concepteur-" + suffixe, a.getCode() + ":CHAINE:WRITE");
+        RequestPostProcessor chaineSeule = droits.utilisateur("concepteur-" + suffixe, a.getCode() + ":CHAINE:WRITE", a.getCode() + ":MEP:EXECUTE");
         String url = "/api/chains/" + da.chaine().getId() + "/design";
         long version = chainRepository.currentVersion(da.chaine().getId());
         mvc.perform(put(url).with(chaineSeule).contentType(JSON)
@@ -322,7 +322,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
         assertThat(jobRepository.findByApplicationIdOrderByName(a.getId())).extracting(Job::getName)
                 .doesNotContain("job-neuf");
 
-        RequestPostProcessor complet = droits.utilisateur("concepteur2-" + suffixe, a.getCode() + ":CHAINE:WRITE",
+        RequestPostProcessor complet = droits.utilisateur("concepteur2-" + suffixe, a.getCode() + ":CHAINE:WRITE", a.getCode() + ":MEP:EXECUTE",
                 a.getCode() + ":JOB:WRITE");
         mvc.perform(put(url).with(complet).contentType(JSON).content(avecJob)).andExpect(status().isOk());
     }
