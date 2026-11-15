@@ -35,7 +35,7 @@ public class ChainController {
      * {@code environmentId} : environnement de l'application (défaut {@code _OLD_} à la création, inchangé à la
      * modification si absent) ; {@code groupe} : étiquette (défaut : code de l'ancien regroupement à la création).
      */
-    public record ChainRequest(@NotNull Long applicationId, @NotBlank String name, String description,
+    public record ChainRequest(Long applicationId, @NotBlank String name, String description,
                                Long environmentId, String groupe) {
         public ChainRequest(Long applicationId, String name, String description) {
             this(applicationId, name, description, null, null);
@@ -64,6 +64,7 @@ public class ChainController {
     private final AuditService audit;
     private final SousChaineService sousChaines;
     private final PublicateurTempsReel temps;
+    private final com.homelab.app.securite.CatalogueDroits catalogueDroits;
 
     public ChainController(ChainRepository chainRepository, ChainStepRepository stepRepository,
                            ChainDependencyRepository dependencyRepository, JobRepository jobRepository,
@@ -72,7 +73,9 @@ public class ChainController {
                            ChainVersionRepository versionRepository, RunRepository runRepository,
                            AppAuth auth, AuditService audit, SousChaineService sousChaines,
                            PublicateurTempsReel temps, EnvironmentRepository environmentRepository,
-                           EnvironnementAncien environnementAncien) {
+                           EnvironnementAncien environnementAncien,
+                           com.homelab.app.securite.CatalogueDroits catalogueDroits) {
+        this.catalogueDroits = catalogueDroits;
         this.environmentRepository = environmentRepository;
         this.environnementAncien = environnementAncien;
         this.sousChaines = sousChaines;
@@ -114,18 +117,38 @@ public class ChainController {
         return chain;
     }
 
+    /**
+     * Regroupement hérité (table `application`) de même code que l'environnement, créé s'il n'existe pas : tant que les droits
+     * se calculent par ancien code d'application, il porte les droits « de l'environnement » pour les applications créées
+     * sans regroupement explicite (voir spec hiérarchie, phase des droits).
+     */
+    private Application regroupementDe(Environment env) {
+        return applicationRepository.findByCode(env.getCode()).orElseGet(() -> {
+            Application app = new Application();
+            app.setCode(env.getCode());
+            app.setName(env.getCode());
+            app.setDescription(env.getDescription());
+            Application creee = applicationRepository.save(app);
+            catalogueDroits.applicationCreee(creee);
+            return creee;
+        });
+    }
+
     @PostMapping
     @Transactional
     public Chain create(@Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
-        Application app = applicationRepository.findById(req.applicationId())
-                .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
-        auth.assertDroit(app, TypeDroit.CHAINE, ActionDroit.WRITE);
-        Chain chain = new Chain();
-        chain.setApplication(app);
         Environment env = req.environmentId() != null
                 ? environmentRepository.findById(req.environmentId())
                         .orElseThrow(() -> new ResourceNotFoundException("Environnement introuvable : " + req.environmentId()))
                 : environnementAncien.get();
+        // application (ancien regroupement) non désignée : celle de même code que l'environnement, créée à la demande
+        Application app = req.applicationId() != null
+                ? applicationRepository.findById(req.applicationId())
+                        .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()))
+                : regroupementDe(env);
+        auth.assertDroit(app, TypeDroit.CHAINE, ActionDroit.WRITE);
+        Chain chain = new Chain();
+        chain.setApplication(app);
         chain.setEnvironment(env);
         chain.setGroupe(groupe(req.groupe(), app.getCode()));
         verifierNomLibre(env, chain.getGroupe(), req.name(), null);
@@ -147,7 +170,7 @@ public class ChainController {
         String ancienNom = chain.getName();
         String ancienneDescription = chain.getDescription();
         Long environnementAvant = chain.getEnvironmentId();
-        if (!chain.getApplication().getId().equals(req.applicationId())) {
+        if (req.applicationId() != null && !chain.getApplication().getId().equals(req.applicationId())) {
             Application destination = applicationRepository.findById(req.applicationId())
                     .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
             // déplacer une chaîne vers une autre application : droit d'écriture aussi sur la destination
