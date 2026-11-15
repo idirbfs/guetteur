@@ -83,7 +83,7 @@ public class MonitoringController {
                 result.getTotalElements());
     }
 
-    /** Nombre de productions par statut pour une date de production ; les 5 statuts sont toujours présents. */
+    /** Nombre de productions par statut pour une date de production ; tous les statuts (dont SKIPPED) sont toujours présents. */
     @GetMapping("/productions/summary")
     public Map<String, Long> summary(@RequestParam LocalDate date) {
         Map<String, Long> res = new LinkedHashMap<>();

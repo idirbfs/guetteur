@@ -368,7 +368,7 @@ public class RunStateService {
     public int casProduction(Long prodId, ProductionStatus expected, ProductionStatus target,
                              Instant startedAt, Instant endedAt) {
         if (target == ProductionStatus.DONE_OK || target == ProductionStatus.DONE_KO
-                || target == ProductionStatus.ABORTED) {
+                || target == ProductionStatus.ABORTED || target == ProductionStatus.SKIPPED) {
             if (productionRepository.findByIdForUpdate(prodId).isEmpty()) {
                 return 0;
             }
