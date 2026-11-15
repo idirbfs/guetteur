@@ -172,11 +172,12 @@ public class K8sJobExecutor extends ExecutorSupport implements RunExecutor {
      */
     public com.homelab.app.scheduler.ConnexionTester.Resultat verifierAcces() {
         try {
-            String version = client.getKubernetesVersion().getGitVersion();
+            // pas de lecture de /version : la bibliothèque cliente ne connaît pas les champs récents (emulationMajor…) des
+            // grappes récentes et échoue à la désérialiser ; lister les Jobs prouve l'accès réseau, TLS, authentification et RBAC
             client.batch().v1().jobs().inNamespace(namespace)
                     .list(new io.fabric8.kubernetes.api.model.ListOptionsBuilder().withLimit(1L).build());
             return new com.homelab.app.scheduler.ConnexionTester.Resultat(true,
-                    "API Kubernetes " + version + " joignable, Jobs du namespace « " + namespace + " » accessibles");
+                    "API Kubernetes joignable, Jobs du namespace « " + namespace + " » accessibles");
         } catch (RuntimeException e) {
             LOG.warn("Vérification de l'accès Kubernetes en échec", e);
             return new com.homelab.app.scheduler.ConnexionTester.Resultat(false, "Kubernetes inaccessible : " + diagnostic(e));
