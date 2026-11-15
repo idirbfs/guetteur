@@ -102,7 +102,7 @@ public class SousChaineService {
                 : "Chaîne cible introuvable : " + designation;
         if (cible.chainId() != null) {
             Chain chain = chainRepository.findById(cible.chainId()).orElseThrow(() -> new SousChaineInvalide(introuvable));
-            exigerDroit(chain.getApplication(), avecDroits, introuvable);
+            exigerDroit(chain, avecDroits, introuvable);
             return chain;
         }
         Application application = appDuJob;
@@ -110,8 +110,15 @@ public class SousChaineService {
             application = applicationRepository.findByCode(cible.application())
                     .orElseThrow(() -> new SousChaineInvalide(introuvable + " (application « " + cible.application() + " »)"));
         }
-        exigerDroit(application, avecDroits, introuvable);
         List<Chain> trouvees = chainRepository.findByApplicationIdAndName(application.getId(), cible.chain());
+        if (avecDroits && !auth.possede(application, TypeDroit.CHAINE, ActionDroit.READ)) {
+            // pas de droit sur l'ancien regroupement : seules comptent les chaînes lisibles par environnement ou application ;
+            // même message qu'une chaîne inconnue (aucun indice sur l'existence)
+            trouvees = trouvees.stream().filter(c -> auth.possede(c, TypeDroit.CHAINE, ActionDroit.READ)).toList();
+            if (trouvees.isEmpty()) {
+                throw new SousChaineInvalide(introuvable);
+            }
+        }
         if (trouvees.isEmpty()) {
             throw new SousChaineInvalide(introuvable + " (application « " + application.getCode() + " »)");
         }
@@ -122,12 +129,12 @@ public class SousChaineService {
         return trouvees.get(0);
     }
 
-    private void exigerDroit(Application application, boolean avecDroits, String message) {
+    private void exigerDroit(Chain chain, boolean avecDroits, String message) {
         if (!avecDroits) {
             return;
         }
         try {
-            auth.assertDroit(application, TypeDroit.CHAINE, ActionDroit.READ);
+            auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.READ);
         } catch (AccessDeniedException e) {
             throw new SousChaineInvalide(message);
         }

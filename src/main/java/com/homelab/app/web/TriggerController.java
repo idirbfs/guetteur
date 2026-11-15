@@ -65,23 +65,47 @@ public class TriggerController {
     }
 
     @GetMapping
-    public List<JobTrigger> list(@RequestParam(required = false) Long targetId) {
-        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.DECLENCHEUR);
+    public Object list(@RequestParam(required = false) Long targetId,
+                       @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        AppAuth.Acces lisibles = auth.acces(TypeDroit.DECLENCHEUR, ActionDroit.READ);
         List<JobTrigger> tous = targetId != null ? repository.findByTargetId(targetId) : repository.findAll();
-        if (lisibles.contains("*")) {
-            return tous;
+        List<JobTrigger> visibles = lisibles.tout() ? tous : tous.stream().filter(t -> t.getTargetType() == TargetType.CHAIN
+                ? chainRepository.findById(t.getTargetId()).map(lisibles::permet).orElse(false)
+                : jobRepository.findById(t.getTargetId()).map(lisibles::permet).orElse(false)).toList();
+        if (page == null && size == null) { // ancien format : tableau
+            return visibles;
         }
-        return tous.stream().filter(t -> {
-            Application app = applicationDe(t);
-            return app != null && AppAuth.dans(lisibles, app.getCode());
-        }).toList();
+        org.springframework.data.domain.Pageable pageable = PageResponse.pageable(page, size);
+        List<JobTrigger> tries = visibles.stream().sorted(java.util.Comparator.comparing(JobTrigger::getId)).toList();
+        int debut = (int) Math.min(pageable.getOffset(), tries.size());
+        int fin = Math.min(debut + pageable.getPageSize(), tries.size());
+        return new PageResponse<>(tries.subList(debut, fin), pageable.getPageNumber(), pageable.getPageSize(), tries.size());
     }
 
     @GetMapping("/{id}")
     public JobTrigger get(@PathVariable Long id) {
         JobTrigger trigger = find(id);
-        auth.assertDroit(applicationDe(trigger), TypeDroit.DECLENCHEUR, ActionDroit.READ);
+        assertSur(trigger, TypeDroit.DECLENCHEUR, ActionDroit.READ);
         return trigger;
+    }
+
+    /** Droit sur la cible du déclencheur (chaîne : règle a, b, c ; job : regroupement ou chaîne propriétaire). Cible disparue : refus. */
+    private void assertSur(JobTrigger t, TypeDroit type, ActionDroit action) {
+        if (t.getTargetType() == TargetType.CHAIN) {
+            Chain chain = chainRepository.findById(t.getTargetId()).orElse(null);
+            if (chain == null) {
+                auth.assertDroit((Application) null, type, action);
+            } else {
+                auth.assertDroit(chain, type, action);
+            }
+        } else {
+            Job job = jobRepository.findById(t.getTargetId()).orElse(null);
+            if (job == null) {
+                auth.assertDroit((Application) null, type, action);
+            } else {
+                auth.assertDroit(job, type, action);
+            }
+        }
     }
 
     /** Application du déclencheur : celle de sa chaîne ou de son job cible ; null si la cible n'existe plus. */
@@ -193,7 +217,7 @@ public class TriggerController {
     private void verrouillerChaine(Long chainId) {
         Chain chain = chainRepository.lockById(chainId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
-        auth.assertDroit(chain.getApplication(), TypeDroit.DECLENCHEUR, ActionDroit.WRITE);
+        auth.assertDroit(chain, TypeDroit.DECLENCHEUR, ActionDroit.WRITE);
     }
 
     private static String cible(Long id) {
@@ -203,7 +227,7 @@ public class TriggerController {
     /** Lancement manuel immédiat (contourne calendrier et créneaux). */
     @PostMapping("/{id}/fire")
     public Production fire(@PathVariable Long id) {
-        auth.assertDroit(applicationDe(find(id)), TypeDroit.PRODUCTION, ActionDroit.EXECUTE);
+        assertSur(find(id), TypeDroit.PRODUCTION, ActionDroit.EXECUTE);
         return engine.fire(id);
     }
 
@@ -228,7 +252,7 @@ public class TriggerController {
     /** L'application d'une cible CHAIN est déduite de la chaîne ; droit d'écriture sur les déclencheurs de cette application. */
     private void assertOperateTarget(Long chainId) {
         chainRepository.findById(chainId).ifPresentOrElse(
-                chain -> auth.assertDroit(chain.getApplication(), TypeDroit.DECLENCHEUR, ActionDroit.WRITE),
+                chain -> auth.assertDroit(chain, TypeDroit.DECLENCHEUR, ActionDroit.WRITE),
                 () -> { throw new ResourceNotFoundException("Chaîne introuvable : " + chainId); });
     }
 }

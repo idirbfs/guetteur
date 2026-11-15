@@ -63,16 +63,39 @@ public class ConnexionController {
 
     @GetMapping
     @Transactional(readOnly = true)
-    public List<ConnexionView> list(@RequestParam Long applicationId) {
-        auth.assertDroit(application(applicationId), TypeDroit.CONNEXION, ActionDroit.READ);
-        return repository.findByApplicationIdOrderByName(applicationId).stream().map(ConnexionView::of).toList();
+    public List<ConnexionView> list(@RequestParam(required = false) Long applicationId,
+                                    @RequestParam(required = false) Long environmentId) {
+        if (applicationId == null && environmentId == null) {
+            throw new IllegalArgumentException("applicationId ou environmentId est obligatoire");
+        }
+        AppAuth.Acces lisibles = auth.acces(TypeDroit.CONNEXION, ActionDroit.READ);
+        if (applicationId == null) {
+            // Par environnement : seules les connexions lisibles (par leur environnement ou leur application).
+            return repository.findByEnvironment_IdOrderByName(environmentId).stream()
+                    .filter(c -> lisibles.permet(c.getEnvironment(), c.getApplication()))
+                    .map(ConnexionView::of).toList();
+        }
+        Application app = application(applicationId);
+        List<Connexion> toutes = repository.findByApplicationIdOrderByName(applicationId);
+        if (environmentId != null) {
+            toutes = toutes.stream()
+                    .filter(c -> c.getEnvironment() != null && environmentId.equals(c.getEnvironment().getId())).toList();
+        }
+        if (!lisibles.permetAncien(app.getCode())) {
+            // pas de droit sur l'ancien regroupement : seules comptent les connexions lisibles par leur environnement
+            toutes = toutes.stream().filter(c -> lisibles.permet(c.getEnvironment(), c.getApplication())).toList();
+            if (toutes.isEmpty()) {
+                auth.assertDroit(environnementAncien.get(), app, TypeDroit.CONNEXION, ActionDroit.READ);
+            }
+        }
+        return toutes.stream().map(ConnexionView::of).toList();
     }
 
     @GetMapping("/{id}")
     @Transactional(readOnly = true)
     public ConnexionView get(@PathVariable Long id) {
         Connexion c = find(id);
-        auth.assertDroit(c.getApplication(), TypeDroit.CONNEXION, ActionDroit.READ);
+        auth.assertDroit(c.getEnvironment(), c.getApplication(), TypeDroit.CONNEXION, ActionDroit.READ);
         return ConnexionView.of(c);
     }
 
@@ -81,7 +104,7 @@ public class ConnexionController {
     public ConnexionView create(@Valid @RequestBody ConnexionRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
         Application app = application(req.applicationId());
-        auth.assertDroit(app, TypeDroit.CONNEXION, ActionDroit.WRITE);
+        auth.assertDroit(environnementAncien.get(), app, TypeDroit.CONNEXION, ActionDroit.WRITE);
         verifier(req, app);
         if (repository.existsByApplicationIdAndName(app.getId(), req.name())) {
             throw new ConflictException("Connexion déjà définie : " + req.name());
@@ -106,7 +129,7 @@ public class ConnexionController {
     public ConnexionView update(@PathVariable Long id, @Valid @RequestBody ConnexionRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
         Connexion c = find(id);
-        auth.assertDroit(c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
+        auth.assertDroit(c.getEnvironment(), c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
         if (!c.getApplication().getId().equals(req.applicationId())) {
             throw new IllegalArgumentException("L'application d'une connexion ne peut pas être modifiée");
         }
@@ -138,7 +161,7 @@ public class ConnexionController {
     @Transactional
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         Connexion c = find(id);
-        auth.assertDroit(c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
+        auth.assertDroit(c.getEnvironment(), c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
         refuserSiReferencee(c, "supprimée");
         String nom = c.getName();
         String codeApplication = c.getApplication().getCode();
@@ -154,7 +177,7 @@ public class ConnexionController {
         if (c == null) {
             throw new ResourceNotFoundException("Connexion introuvable : " + id);
         }
-        auth.assertDroit(c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
+        auth.assertDroit(c.getEnvironment(), c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
         return connexionTester.tester(c);
     }
 

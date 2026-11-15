@@ -97,8 +97,11 @@ final class SessionTempsReel {
         if (chaines != null && !chaines.contains(evenement.chainId())) {
             return false;
         }
+        // portées lisibles : « * », ancien regroupement, ENV:<code d'environnement> ou APP:<id de la chaîne>
         return acces.contains("*")
-                || (evenement.codeApplication() != null && acces.contains(evenement.codeApplication()));
+                || (evenement.codeApplication() != null && acces.contains(evenement.codeApplication()))
+                || (evenement.codeEnvironnement() != null && acces.contains("ENV:" + evenement.codeEnvironnement()))
+                || (evenement.chainId() != null && acces.contains("APP:" + evenement.chainId()));
     }
 
     /**

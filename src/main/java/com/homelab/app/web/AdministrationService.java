@@ -45,7 +45,16 @@ public class AdministrationService {
     public record DroitVue(String code, String type, String action, String libelle, String application) {
     }
 
-    public record GroupeDroits(String portee, List<DroitVue> droits) {
+    /**
+     * Droits d'une portée. Champs facultatifs pour construire la hiérarchie sans deviner : {@code genre}
+     * ({@code GLOBAL}, {@code ENVIRONNEMENT}, {@code APPLICATION} ou {@code ANCIEN} = regroupement hérité), {@code libelle}
+     * (nom lisible : description de l'environnement, nom de l'application, nom de l'ancien regroupement) et
+     * {@code environnement} (code de l'environnement : lui-même, ou celui de l'application ; nul pour les autres).
+     */
+    public record GroupeDroits(String portee, List<DroitVue> droits, String genre, String libelle, String environnement) {
+        public GroupeDroits(String portee, List<DroitVue> droits) {
+            this(portee, droits, null, null, null);
+        }
     }
 
     public record UtilisateurVue(Long id, String identifiant, String nom, String email, Instant derniereConnexion,
@@ -59,10 +68,19 @@ public class AdministrationService {
     private final AuditService audit;
     private final SchedulerProperties properties;
     private final AppAuth auth;
+    private final com.homelab.app.repository.ChainRepository chaines;
+    private final com.homelab.app.repository.EnvironmentRepository environnements;
+    private final com.homelab.app.repository.ApplicationRepository anciens;
 
     public AdministrationService(ProfilRepository profils, UtilisateurRepository utilisateurs,
                                  CatalogueDroits catalogue, VersionSecuriteRepository versions, AuditService audit,
-                                 SchedulerProperties properties, AppAuth auth) {
+                                 SchedulerProperties properties, AppAuth auth,
+                                 com.homelab.app.repository.ChainRepository chaines,
+                                 com.homelab.app.repository.EnvironmentRepository environnements,
+                                 com.homelab.app.repository.ApplicationRepository anciens) {
+        this.chaines = chaines;
+        this.environnements = environnements;
+        this.anciens = anciens;
         this.profils = profils;
         this.utilisateurs = utilisateurs;
         this.catalogue = catalogue;
@@ -74,7 +92,11 @@ public class AdministrationService {
 
     // ---- lectures ----
 
-    /** Catalogue : un groupe GLOBAL en premier, puis un groupe par code d'application (triés par code). */
+    /**
+     * Catalogue : un groupe GLOBAL en premier, puis les environnements (par code), les applications (par environnement
+     * puis nom) et enfin les anciens regroupements heritees (par code). Chaque groupe porte {@code genre}, {@code libelle}
+     * et {@code environnement}.
+     */
     @Transactional(readOnly = true)
     public List<GroupeDroits> catalogueDesDroits() {
         Comparator<DroitVue> ordre = Comparator.comparing(DroitVue::code);
@@ -82,19 +104,36 @@ public class AdministrationService {
         List<DroitVue> globaux = new ArrayList<>();
         for (Droit d : catalogue.catalogue()) {
             CodeDroit c = d.codeDroit();
-            DroitVue vue = new DroitVue(c.code(), c.type().name(), c.action().name(), c.libelle(), c.application());
-            if (c.application() == null) {
+            DroitVue vue = new DroitVue(c.code(), c.type().name(), c.action().name(), c.libelle(), c.portee());
+            if (c.global()) {
                 globaux.add(vue);
             } else {
-                parPortee.computeIfAbsent(c.application(), k -> new ArrayList<>()).add(vue);
+                parPortee.computeIfAbsent(c.portee(), k -> new ArrayList<>()).add(vue);
             }
         }
         globaux.sort(ordre);
         List<GroupeDroits> groupes = new ArrayList<>();
-        groupes.add(new GroupeDroits("GLOBAL", globaux));
+        groupes.add(new GroupeDroits("GLOBAL", globaux, "GLOBAL", "Global", null));
+        Map<String, String> descriptionEnv = new HashMap<>();
+        environnements.findAll().forEach(e -> descriptionEnv.put(e.getCode(), e.getDescription()));
+        Map<Long, com.homelab.app.domain.Chain> parId = new HashMap<>();
+        chaines.findAll().forEach(c -> parId.put(c.getId(), c));
+        Map<String, String> nomAncien = new HashMap<>();
+        anciens.findAll().forEach(a -> nomAncien.put(a.getCode(), a.getName()));
         parPortee.forEach((portee, liste) -> {
             liste.sort(ordre);
-            groupes.add(new GroupeDroits(portee, liste));
+            if (portee.startsWith(CodeDroit.PREFIXE_ENVIRONNEMENT)) {
+                String code = portee.substring(CodeDroit.PREFIXE_ENVIRONNEMENT.length());
+                String description = descriptionEnv.get(code);
+                groupes.add(new GroupeDroits(portee, liste, "ENVIRONNEMENT",
+                        description == null || description.isBlank() ? code : description, code));
+            } else if (portee.startsWith(CodeDroit.PREFIXE_APPLICATION)) {
+                com.homelab.app.domain.Chain chaine = parId.get(Long.valueOf(portee.substring(CodeDroit.PREFIXE_APPLICATION.length())));
+                groupes.add(new GroupeDroits(portee, liste, "APPLICATION", chaine == null ? portee : chaine.getName(),
+                        chaine == null ? null : chaine.getEnvironmentCode()));
+            } else {
+                groupes.add(new GroupeDroits(portee, liste, "ANCIEN", nomAncien.getOrDefault(portee, portee), null));
+            }
         });
         return groupes;
     }
@@ -179,7 +218,7 @@ public class AdministrationService {
                 voulus.add(c.code());
                 if (c.action() == ActionDroit.WRITE
                         || (c.type() == TypeDroit.PRODUCTION && c.action() == ActionDroit.EXECUTE)) {
-                    voulus.add(new CodeDroit(c.application(), c.type(), ActionDroit.READ).code());
+                    voulus.add(new CodeDroit(c.portee(), c.type(), ActionDroit.READ).code());
                 }
             } catch (IllegalArgumentException e) {
                 problemes.add(new DesignValidationException.Problem(String.valueOf(code), "droits",

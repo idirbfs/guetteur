@@ -18,7 +18,7 @@ class ResolveurContexte {
 
     private static final int TAILLE_MAX_CACHE = 10_000;
 
-    private record Entree(String code, long expireNanos) {
+    private record Entree(String code, String environnement, long expireNanos) {
     }
 
     private final JdbcTemplate jdbc;
@@ -65,29 +65,46 @@ class ResolveurContexte {
                 }
             }
             case AGENT_UPDATED -> throw new IllegalStateException("traité plus haut");
-            case CHAIN_UPDATED -> {
-                if (evenement.codeApplication() == null) {
-                    codes.remove(chaine); // la chaîne a peut-être changé d'application
-                }
+            case CHAIN_UPDATED -> { }
+        }
+        // un CHAIN_UPDATED (conception, déplacement d'environnement ou d'application) invalide l'entrée du cache
+        if (evenement.type() == EvenementTempsReel.Type.CHAIN_UPDATED) {
+            codes.remove(chaine);
+        }
+        String code = evenement.codeApplication();
+        String environnement = evenement.codeEnvironnement();
+        if (code == null || environnement == null) {
+            Entree entree = contexteDeLaChaine(chaine);
+            if (code == null) {
+                code = entree == null ? null : entree.code();
+            }
+            if (environnement == null) {
+                environnement = entree == null ? null : entree.environnement();
             }
         }
-        String code = evenement.codeApplication() != null ? evenement.codeApplication() : codeDeLaChaine(chaine);
         if (evenement.type() == EvenementTempsReel.Type.CHAIN_UPDATED && code == null) {
             // chaîne supprimée et code non fourni : annoncé tout de même aux sessions sans restriction
-            return evenement.avecContexte(chaine, production, null);
+            return evenement.avecContexte(chaine, production, null, null);
         }
-        return evenement.avecContexte(chaine, production, code);
+        return evenement.avecContexte(chaine, production, code, environnement);
     }
 
     /** Code d'application de la chaîne ({@code null} si elle n'existe plus). */
     String codeDeLaChaine(Long chainId) {
+        Entree entree = contexteDeLaChaine(chainId);
+        return entree == null ? null : entree.code();
+    }
+
+    /** Codes d'application et d'environnement de la chaîne, en cache quelques secondes ({@code null} si elle n'existe plus). */
+    private Entree contexteDeLaChaine(Long chainId) {
         long maintenant = System.nanoTime();
         Entree entree = codes.get(chainId);
         if (entree != null && maintenant < entree.expireNanos()) {
-            return entree.code();
+            return entree;
         }
-        List<String> lignes = jdbc.query("SELECT a.code FROM chain c JOIN application a ON a.id = c.application_id"
-                + " WHERE c.id = ?", (rs, i) -> rs.getString(1), chainId);
+        List<String[]> lignes = jdbc.query("SELECT a.code, e.code FROM chain c JOIN application a ON a.id = c.application_id"
+                + " JOIN environment e ON e.id = c.environment_id WHERE c.id = ?",
+                (rs, i) -> new String[]{rs.getString(1), rs.getString(2)}, chainId);
         if (lignes.isEmpty()) {
             codes.remove(chainId);
             return null;
@@ -95,8 +112,9 @@ class ResolveurContexte {
         if (codes.size() >= TAILLE_MAX_CACHE) {
             codes.clear();
         }
-        codes.put(chainId, new Entree(lignes.get(0),
-                maintenant + proprietes.getChainCacheTtlMs() * 1_000_000L));
-        return lignes.get(0);
+        Entree nouvelle = new Entree(lignes.get(0)[0], lignes.get(0)[1],
+                maintenant + proprietes.getChainCacheTtlMs() * 1_000_000L);
+        codes.put(chainId, nouvelle);
+        return nouvelle;
     }
 }

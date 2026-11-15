@@ -8,6 +8,8 @@ import com.homelab.app.repository.EnvironmentRepository;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.CatalogueDroits;
+import com.homelab.app.securite.CodeDroit;
 import com.homelab.app.securite.TypeDroit;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -37,8 +39,9 @@ public class EnvironmentController {
     public record EnvironmentView(Long id, String code, String description, long applicationCount) {
     }
 
-    /** Application d'un environnement : {@code id} = identifiant de la chaîne ; {@code etat} = statut de sa dernière production (nul si aucune). */
-    public record ApplicationView(Long id, String name, String groupe, ProductionStatus etat, Double x, Double y) {
+    /** Application d'un environnement : {@code id} = identifiant de la chaîne ; {@code etat} = statut de sa dernière production (nul si aucune) ; {@code environmentCode} = portée {@code ENV:<code>} de ses droits. */
+    public record ApplicationView(Long id, String name, String groupe, ProductionStatus etat, Double x, Double y,
+                                  String environmentCode) {
     }
 
     public record PositionRequest(@NotNull Long id, Double x, Double y) {
@@ -49,9 +52,12 @@ public class EnvironmentController {
     private final ProductionRepository productionRepository;
     private final AppAuth auth;
     private final AuditService audit;
+    private final CatalogueDroits catalogueDroits;
 
     public EnvironmentController(EnvironmentRepository repository, ChainRepository chainRepository,
-                                 ProductionRepository productionRepository, AppAuth auth, AuditService audit) {
+                                 ProductionRepository productionRepository, AppAuth auth, AuditService audit,
+                                 CatalogueDroits catalogueDroits) {
+        this.catalogueDroits = catalogueDroits;
         this.repository = repository;
         this.chainRepository = chainRepository;
         this.productionRepository = productionRepository;
@@ -59,26 +65,39 @@ public class EnvironmentController {
         this.audit = audit;
     }
 
+    /**
+     * Environnements : tous avec {@code GLOBAL:ENVIRONNEMENT:READ} ; sinon ceux où la personne lit au moins une application
+     * (droit d'environnement, d'application ou de l'ancien regroupement). Les comptes ne comptent que les applications lisibles.
+     */
     @GetMapping
     @Transactional(readOnly = true)
     public List<EnvironmentView> list() {
-        auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.READ);
-        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.CHAINE);
+        boolean tous = auth.possedeGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.READ);
+        AppAuth.Acces lisibles = auth.acces(TypeDroit.CHAINE, ActionDroit.READ);
         Map<Long, Long> comptes = new HashMap<>();
         for (Chain c : chainRepository.findAll()) {
-            if (AppAuth.dans(lisibles, c.getApplication().getCode())) {
+            if (lisibles.permet(c)) {
                 comptes.merge(c.getEnvironmentId(), 1L, Long::sum);
             }
         }
         return repository.findAll().stream()
+                .filter(e -> tous || comptes.containsKey(e.getId()) || lisibles.permetEnvironnement(e.getCode()))
                 .map(e -> new EnvironmentView(e.getId(), e.getCode(), e.getDescription(), comptes.getOrDefault(e.getId(), 0L)))
                 .toList();
     }
 
     @GetMapping("/{id}")
+    @Transactional(readOnly = true)
     public Environment get(@PathVariable Long id) {
-        auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.READ);
-        return find(id);
+        Environment env = find(id);
+        if (!auth.possedeGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.READ)) {
+            AppAuth.Acces lisibles = auth.acces(TypeDroit.CHAINE, ActionDroit.READ);
+            boolean uneApplication = chainRepository.findByEnvironmentIdOrderByName(id).stream().anyMatch(lisibles::permet);
+            if (!uneApplication && !lisibles.permetEnvironnement(env.getCode())) {
+                auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.READ); // 403 nommant le droit global
+            }
+        }
+        return env;
     }
 
     /**
@@ -88,10 +107,10 @@ public class EnvironmentController {
     @GetMapping("/{id}/applications")
     @Transactional(readOnly = true)
     public List<ApplicationView> applications(@PathVariable Long id) {
-        find(id);
-        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.CHAINE);
+        String codeEnvironnement = find(id).getCode();
+        AppAuth.Acces lisibles = auth.acces(TypeDroit.CHAINE, ActionDroit.READ);
         List<Chain> chaines = chainRepository.findByEnvironmentIdOrderByName(id).stream()
-                .filter(c -> AppAuth.dans(lisibles, c.getApplication().getCode()))
+                .filter(lisibles::permet)
                 .sorted(Comparator.comparing(Chain::getName, String.CASE_INSENSITIVE_ORDER))
                 .toList();
         Map<Long, ProductionStatus> etats = new HashMap<>();
@@ -101,7 +120,7 @@ public class EnvironmentController {
             }
         }
         return chaines.stream()
-                .map(c -> new ApplicationView(c.getId(), c.getName(), c.getGroupe(), etats.get(c.getId()), c.getEnvX(), c.getEnvY()))
+                .map(c -> new ApplicationView(c.getId(), c.getName(), c.getGroupe(), etats.get(c.getId()), c.getEnvX(), c.getEnvY(), codeEnvironnement))
                 .toList();
     }
 
@@ -133,7 +152,7 @@ public class EnvironmentController {
                 throw new IllegalArgumentException("L'application " + p.id() + " n'appartient pas à l'environnement " + id);
             }
             if (!toutEcrire) {
-                auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+                auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.WRITE);
             }
         }
         for (PositionRequest p : triees) {
@@ -155,30 +174,53 @@ public class EnvironmentController {
     }
 
     @PostMapping
+    @Transactional
     public Environment create(@Valid @RequestBody EnvironmentRequest req) {
         auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.WRITE);
+        verifierCode(req.code());
         Environment env = new Environment();
         env.setCode(req.code());
         env.setDescription(req.description());
-        return repository.save(env);
+        Environment saved = repository.save(env);
+        catalogueDroits.environnementCree(saved); // droits ENV:<code>, donnés aux profils système
+        return saved;
     }
 
     @PutMapping("/{id}")
+    @Transactional
     public Environment update(@PathVariable Long id, @Valid @RequestBody EnvironmentRequest req) {
         auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.WRITE);
         Environment env = find(id);
+        boolean renomme = !req.code().equals(env.getCode());
+        if (renomme) {
+            verifierCode(req.code());
+        }
         env.setCode(req.code());
         env.setDescription(req.description());
-        return repository.save(env);
+        Environment saved = repository.save(env);
+        if (renomme) {
+            catalogueDroits.environnementRenomme(saved); // la portée ENV:<ancien> devient ENV:<nouveau>, profils inchangés
+        }
+        return saved;
     }
 
     @DeleteMapping("/{id}")
+    @Transactional
     public void delete(@PathVariable Long id) {
         auth.assertDroitGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.WRITE);
         if (chainRepository.countByEnvironmentId(id) > 0) {
             throw new ConflictException("Environnement non vide : supprimez ou déplacez ses applications d'abord");
         }
         repository.deleteById(id);
+        catalogueDroits.porteeSupprimee(); // les droits ENV:<code> partent par cascade ; invalide les caches
+    }
+
+    /** Le code sert de portée de droit ({@code ENV:<code>}) : lettres majuscules, chiffres, « _ » et « - », 32 au plus. */
+    private static void verifierCode(String code) {
+        if (!CodeDroit.codeEnvironnementValide(code)) {
+            throw new IllegalArgumentException(
+                    "Code d'environnement invalide : majuscules, chiffres, « _ » et « - » seulement (32 caractères au plus)");
+        }
     }
 
     private Environment find(Long id) {

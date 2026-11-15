@@ -22,14 +22,22 @@ import java.util.Map;
  * @param ts              instant d'émission
  * @param codeApplication code de l'application de la chaîne (filtre ACL), interne
  * @param agentId         agent concerné (AGENT_UPDATED uniquement), sinon {@code null}
+ * @param codeEnvironnement code de l'environnement de la chaîne (filtre ACL des droits d'environnement), interne,
+ *                        jamais dans la trame ; {@code null} = pas encore résolu (ou ancienne réplique)
  */
 public record EvenementTempsReel(Type type, Long chainId, Long productionId, Long runId, String statut, Instant ts,
-                                 String codeApplication, Long agentId) {
+                                 String codeApplication, Long agentId, String codeEnvironnement) {
 
     public enum Type {
         RUN_UPDATED, PRODUCTION_UPDATED, CHAIN_UPDATED,
         /** État d'un agent d'exécution modifié (connexion, suspension, version…) ; sans chaîne ni application. */
         AGENT_UPDATED
+    }
+
+    /** Sans code d'environnement (complété par le publicateur). */
+    public EvenementTempsReel(Type type, Long chainId, Long productionId, Long runId, String statut, Instant ts,
+                              String codeApplication, Long agentId) {
+        this(type, chainId, productionId, runId, statut, ts, codeApplication, agentId, null);
     }
 
     /** Événement d'une chaîne, d'une production ou d'un run : sans agent. */
@@ -71,6 +79,12 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
         return new EvenementTempsReel(Type.CHAIN_UPDATED, chainId, null, null, null, null, codeApplication);
     }
 
+    /** Chaîne dont on connaît déjà les deux codes (suppression : la chaîne n'existera plus à la diffusion). */
+    public static EvenementTempsReel chaine(Long chainId, String codeApplication, String codeEnvironnement) {
+        return new EvenementTempsReel(Type.CHAIN_UPDATED, chainId, null, null, null, null, codeApplication, null,
+                codeEnvironnement);
+    }
+
     /**
      * État d'un agent modifié. Aucune chaîne ni application : l'événement n'est visible que des sessions sans
      * restriction d'application (administrateurs, opérateurs, ou sécurité désactivée).
@@ -80,11 +94,11 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
     }
 
     public EvenementTempsReel avecTs(Instant instant) {
-        return new EvenementTempsReel(type, chainId, productionId, runId, statut, instant, codeApplication, agentId);
+        return new EvenementTempsReel(type, chainId, productionId, runId, statut, instant, codeApplication, agentId, codeEnvironnement);
     }
 
-    public EvenementTempsReel avecContexte(Long chaine, Long production, String code) {
-        return new EvenementTempsReel(type, chaine, production, runId, statut, ts, code, agentId);
+    public EvenementTempsReel avecContexte(Long chaine, Long production, String code, String environnement) {
+        return new EvenementTempsReel(type, chaine, production, runId, statut, ts, code, agentId, environnement);
     }
 
     /** Trame JSON du contrat : {@code {"type","chainId","productionId","runId","status","ts"}}, champs nuls inclus. */

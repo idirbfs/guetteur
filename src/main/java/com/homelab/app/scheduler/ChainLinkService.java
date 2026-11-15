@@ -53,7 +53,7 @@ public class ChainLinkService {
 
     private boolean lisible(Long chainId, Map<Long, Chain> cache) {
         Chain c = cache.computeIfAbsent(chainId, id -> chains.findById(id).orElse(null));
-        return c != null && auth.possede(c.getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
+        return c != null && auth.possede(c, TypeDroit.CHAINE, ActionDroit.READ);
     }
 
     @Transactional
@@ -69,9 +69,13 @@ public class ChainLinkService {
         }
         Chain from = chain(fromId);
         Chain to = chain(toId);
-        auth.assertDroit(from.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
-        auth.assertDroit(to.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
-        // TODO(P1) : refuser un lien entre deux environnements différents quand chain.environment_id existera
+        auth.assertDroit(from, TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(to, TypeDroit.CHAINE, ActionDroit.WRITE);
+        if (!Objects.equals(from.getEnvironmentId(), to.getEnvironmentId())) {
+            throw new IllegalArgumentException("Un lien relie deux applications d'un même environnement : « " + from.getName()
+                    + " » est dans « " + from.getEnvironment().getCode() + " » et « " + to.getName() + " » dans « "
+                    + to.getEnvironment().getCode() + " »");
+        }
         if (links.existsByFromChainIdAndToChainId(fromId, toId)) {
             throw new IllegalArgumentException("Ce lien existe déjà entre « " + from.getName() + " » et « " + to.getName() + " »");
         }
@@ -93,8 +97,8 @@ public class ChainLinkService {
         ChainLink l = lien(id);
         Chain from = chain(l.getFromChainId());
         Chain to = chain(l.getToChainId());
-        auth.assertDroit(from.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
-        auth.assertDroit(to.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(from, TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(to, TypeDroit.CHAINE, ActionDroit.WRITE);
         DependencyCondition ancienne = l.getCondition();
         l.setCondition(condition);
         ChainLink saved = links.save(l);
@@ -108,11 +112,33 @@ public class ChainLinkService {
         ChainLink l = lien(id);
         Chain from = chain(l.getFromChainId());
         Chain to = chain(l.getToChainId());
-        auth.assertDroit(from.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
-        auth.assertDroit(to.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(from, TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(to, TypeDroit.CHAINE, ActionDroit.WRITE);
         links.delete(l);
         audit.record("DELETE_CHAIN_LINK", "chain " + to.getId(), who,
                 "lien « " + from.getName() + " » → « " + to.getName() + " » supprimé");
+    }
+
+    /**
+     * Liens d'une application vers/depuis des applications d'un AUTRE environnement que {@code environnementCible}
+     * (utilisé avant de déplacer l'application : ces liens deviendraient inter-environnements).
+     */
+    @Transactional(readOnly = true)
+    public List<String> liensQuiSeraientInterEnvironnements(Chain chain, Long environnementCible) {
+        List<String> res = new ArrayList<>();
+        for (ChainLink l : links.findByFromChainId(chain.getId())) {
+            Chain autre = chain(l.getToChainId());
+            if (!Objects.equals(autre.getEnvironmentId(), environnementCible)) {
+                res.add("« " + chain.getName() + " » → « " + autre.getName() + " » (lien " + l.getId() + ")");
+            }
+        }
+        for (ChainLink l : links.findByToChainIdIn(List.of(chain.getId()))) {
+            Chain autre = chain(l.getFromChainId());
+            if (!Objects.equals(autre.getEnvironmentId(), environnementCible)) {
+                res.add("« " + autre.getName() + " » → « " + chain.getName() + " » (lien " + l.getId() + ")");
+            }
+        }
+        return res;
     }
 
     private ChainLink lien(Long id) {

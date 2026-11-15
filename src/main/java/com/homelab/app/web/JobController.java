@@ -127,11 +127,11 @@ public class JobController {
                        @RequestParam(required = false) Integer size,
                        @RequestParam(required = false) String q,
                        @RequestParam(required = false) List<Long> ids) {
-        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.JOB);
+        AppAuth.Acces lisibles = auth.acces(TypeDroit.JOB, ActionDroit.READ);
         if (ids != null) {
             // jobs désignés par leur id (ceux des étapes d'une chaîne) : pas de lecture du catalogue entier
             return jobRepository.findAllById(ids).stream()
-                    .filter(j -> AppAuth.dans(lisibles, j.getApplication().getCode()))
+                    .filter(j -> lisibles.permet(j))
                     .sorted(java.util.Comparator.comparing(Job::getName, String.CASE_INSENSITIVE_ORDER))
                     .collect(Collectors.toList());
         }
@@ -141,7 +141,7 @@ public class JobController {
             Page<Job> result = jobRepository.rechercher(appId, motif,
                     PageResponse.pageable(page, size, Sort.by(Sort.Order.asc("name").ignoreCase(), Sort.Order.asc("id"))));
             List<Job> visibles = result.getContent().stream()
-                    .filter(j -> AppAuth.dans(lisibles, j.getApplication().getCode()))
+                    .filter(j -> lisibles.permet(j))
                     .collect(Collectors.toList());
             return new PageResponse<>(visibles, result.getNumber(), result.getSize(), result.getTotalElements());
         }
@@ -154,18 +154,18 @@ public class JobController {
             return jobRepository.findByApplicationIdOrderByName(app.getId()).stream()
                     .filter(j -> j.getType() != JobType.GATE && j.getType() != JobType.ERREUR_APPLICATION).collect(Collectors.toList());
         }
-        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.JOB);
+        AppAuth.Acces lisibles = auth.acces(TypeDroit.JOB, ActionDroit.READ);
         return jobRepository.findAll().stream()
                 // les portes logiques et les jobs « erreur d'application » font partie des chaînes, pas du catalogue de jobs
                 .filter(j -> j.getType() != JobType.GATE && j.getType() != JobType.ERREUR_APPLICATION)
-                .filter(j -> AppAuth.dans(lisibles, j.getApplication().getCode()))
+                .filter(j -> lisibles.permet(j))
                 .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
     public Job get(@PathVariable Long id) {
         Job job = find(id);
-        auth.assertDroit(job.getApplication(), TypeDroit.JOB, ActionDroit.READ);
+        auth.assertDroit(job, TypeDroit.JOB, ActionDroit.READ);
         return job;
     }
 
@@ -176,7 +176,7 @@ public class JobController {
     @GetMapping("/{id}/stats")
     public JobStats stats(@PathVariable Long id) {
         Job job = find(id);
-        auth.assertDroit(job.getApplication(), TypeDroit.JOB, ActionDroit.READ);
+        auth.assertDroit(job, TypeDroit.JOB, ActionDroit.READ);
         ExpectedDurationService.Stats s = expectedDuration.stats(id);
         return new JobStats(s.expectedSeconds().orElse(null), s.samples());
     }
@@ -188,7 +188,7 @@ public class JobController {
     @GetMapping("/{id}/usage")
     public JobUsage usage(@PathVariable Long id) {
         Job job = find(id);
-        auth.assertDroit(job.getApplication(), TypeDroit.JOB, ActionDroit.READ);
+        auth.assertDroit(job, TypeDroit.JOB, ActionDroit.READ);
         return new JobUsage(stepRepository.findChainIdsUsingJob(id).size());
     }
 
@@ -215,12 +215,14 @@ public class JobController {
     @Transactional
     public Job update(@PathVariable Long id, @Valid @RequestBody JobRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Job job = find(id);
-        auth.assertDroit(job.getApplication(), TypeDroit.JOB, ActionDroit.WRITE);
+        auth.assertDroit(job, TypeDroit.JOB, ActionDroit.WRITE);
         Long ancienneApplication = job.getApplication().getId();
         Application applicationVoulue = ancienneApplication.equals(req.applicationId())
                 ? job.getApplication() : lookupApplication(req.applicationId());
         // déplacer un job vers une autre application : droit d'écriture aussi sur la destination
-        auth.assertDroit(applicationVoulue, TypeDroit.JOB, ActionDroit.WRITE);
+        if (!applicationVoulue.getId().equals(ancienneApplication)) {
+            auth.assertDroit(applicationVoulue, TypeDroit.JOB, ActionDroit.WRITE);
+        }
         // job SUB_CHAIN : cible, droits, cycle et profondeur (chaînes qui l'utilisent) contrôlés avant toute écriture
         sousChaines.verifierJob(id, new SousChaineService.VueJob(req.type(), req.taskPayload(), applicationVoulue));
         verifierAgent(req);
@@ -262,7 +264,7 @@ public class JobController {
     @Transactional
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         Job job = find(id);
-        auth.assertDroit(job.getApplication(), TypeDroit.JOB, ActionDroit.WRITE);
+        auth.assertDroit(job, TypeDroit.JOB, ActionDroit.WRITE);
         String nom = job.getName();
         String codeApplication = job.getApplication().getCode();
         jobRepository.deleteById(id);

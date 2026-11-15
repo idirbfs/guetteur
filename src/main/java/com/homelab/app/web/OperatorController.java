@@ -34,13 +34,13 @@ public class OperatorController {
     /** L'application visée est résolue depuis la production du run. */
     private void assertOperateRun(Long runId) {
         runRepository.findById(runId).ifPresentOrElse(
-                run -> auth.assertDroit(run.getProduction().getChain().getApplication(), TypeDroit.PRODUCTION, ActionDroit.EXECUTE),
+                run -> auth.assertDroit(run.getProduction().getChain(), TypeDroit.PRODUCTION, ActionDroit.EXECUTE),
                 () -> { throw new ResourceNotFoundException("Run introuvable : " + runId); });
     }
 
     private void assertOperateProduction(Long productionId) {
         productionRepository.findById(productionId).ifPresentOrElse(
-                p -> auth.assertDroit(p.getChain().getApplication(), TypeDroit.PRODUCTION, ActionDroit.EXECUTE),
+                p -> auth.assertDroit(p.getChain(), TypeDroit.PRODUCTION, ActionDroit.EXECUTE),
                 () -> { throw new ResourceNotFoundException("Production introuvable : " + productionId); });
     }
 
