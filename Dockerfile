@@ -24,10 +24,13 @@ RUN mvn -q dependency:go-offline \
  && mvn -q test \
  && rm -rf src target
 
-# Un test en échec fait échouer le build (CI) et empêche toute publication d'image (deploy).
+# Un test en échec fait échouer le build (CI) et empêche toute publication d'image.
 # Un test instable est relancé une fois : il passe, mais surefire le signale « Flakes » dans le rapport.
+# TESTS=non (deploy.yaml) : la suite n'est pas rejouée au déploiement, elle a déjà tourné sur la branche (ci.yaml) ; le
+# déploiement ne fait que compiler et empaqueter (mvn package, plus bas). Par défaut (et en CI) les tests tournent.
+ARG TESTS=oui
 COPY --chown=builder:builder src ./src
-RUN mvn test -Dsurefire.rerunFailingTestsCount=1
+RUN if [ "$TESTS" = "oui" ]; then mvn test -Dsurefire.rerunFailingTestsCount=1; else echo "Tests non rejoués (TESTS=$TESTS) : déjà passés en CI sur la branche"; fi
 
 # Le dépôt Maven local est déjà rempli (pas de second téléchargement) et le jar ne peut pas exister
 # si les tests échouent.

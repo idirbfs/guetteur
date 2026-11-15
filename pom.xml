@@ -15,6 +15,8 @@
     <java.version>21</java.version>
     <!-- Version des binaires Postgres embarqués : alignée sur postgres:16-alpine (k8s/postgres.yaml) -->
     <embedded-postgres-binaries.version>16.15.0</embedded-postgres-binaries.version>
+    <!-- Tests : nombre de JVM en parallèle (chacune a sa base H2 en mémoire : aucun partage entre elles) ; -Dsurefire.forkCount=1 pour revenir au séquentiel -->
+    <surefire.forkCount>2</surefire.forkCount>
   </properties>
   <dependencyManagement>
     <dependencies>
@@ -155,6 +157,14 @@
   </dependencies>
   <build>
     <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <forkCount>${surefire.forkCount}</forkCount>
+          <reuseForks>true</reuseForks>
+        </configuration>
+      </plugin>
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
