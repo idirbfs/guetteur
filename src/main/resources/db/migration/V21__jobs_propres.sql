@@ -10,6 +10,13 @@
 ALTER TABLE job ADD COLUMN chain_id BIGINT REFERENCES chain (id);
 ALTER TABLE job ADD COLUMN copie_de BIGINT REFERENCES job (id);
 
+-- Index d'abord : sans eux, chaque sous-requête corrélée ci-dessous parcourait toute la table (des dizaines de milliers de jobs
+-- × des centaines de milliers d'étapes) et la migration dépassait la sonde de vivacité du pod au démarrage (boucle de
+-- redémarrage). Mesuré par MigrationHierarchieVolumePostgresTest.
+CREATE INDEX idx_chain_step_job ON chain_step (job_id);
+CREATE INDEX idx_job_chain ON job (chain_id);
+CREATE INDEX idx_job_copie_de ON job (copie_de, chain_id);
+
 UPDATE job SET chain_id = (SELECT MIN(s.chain_id) FROM chain_step s WHERE s.job_id = job.id);
 
 INSERT INTO job (application_id, name, description, type, task_payload, timeout_seconds, retry_count,
@@ -34,8 +41,6 @@ WHERE chain_id IS NOT NULL
   AND EXISTS (SELECT 1 FROM job j2 WHERE j2.chain_id = job.chain_id AND LOWER(j2.name) = LOWER(job.name) AND j2.id < job.id);
 
 CREATE UNIQUE INDEX uq_job_chain_name ON job (chain_id, name);
-CREATE INDEX idx_job_chain ON job (chain_id);
-CREATE INDEX idx_job_copie_de ON job (copie_de);
 
 -- Variables de l'ancienne application : copiées en portée CHAIN dans chaque chaîne issue de cette application,
 -- sauf si la chaîne définit déjà ce nom (la chaîne l'emportait déjà). Les variables APPLICATION restent en place
