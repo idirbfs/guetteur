@@ -113,4 +113,19 @@ class BrouillonServeurTest {
         chainRepository.flush();
         assertThat(drafts.findAll().stream().filter(d -> d.getChainId().equals(c.getId()))).isEmpty();
     }
+
+    @Test
+    void listeMesBrouillonsDeToutesLesChaines() throws Exception {
+        Chain a = chaine("BR-L1");
+        Chain b = chaine("BR-L2");
+        envoyer(a, "liste-alice", "{\"baseVersion\":0,\"state\":{}}").andExpect(status().isOk());
+        envoyer(b, "liste-alice", "{\"baseVersion\":0,\"state\":{}}").andExpect(status().isOk());
+        envoyer(a, "liste-bob", "{\"baseVersion\":0,\"state\":{}}").andExpect(status().isOk());
+        mvc.perform(get("/api/v1/drafts").header("X-Operator", "liste-alice"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[?(@.chainName=='c-BR-L1')].applicationCode").value("BR-L1"))
+                .andExpect(jsonPath("$[0].savedAt").exists()).andExpect(jsonPath("$[0].state").doesNotExist());
+        mvc.perform(get("/api/v1/drafts").header("X-Operator", "liste-bob")).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/api/v1/drafts").header("X-Operator", "liste-personne")).andExpect(jsonPath("$.length()").value(0));
+    }
 }
