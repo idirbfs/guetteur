@@ -41,8 +41,30 @@ public class CatalogueDroits {
         for (Application app : applicationRepository.findAll()) {
             nouveaux.addAll(manquants(app, existants));
         }
-        droitRepository.saveAll(nouveaux);
+        retroattribuerMep(droitRepository.saveAll(nouveaux));
         finaliser(!nouveaux.isEmpty());
+    }
+
+    /**
+     * Droit de mise en production (MEP) tout juste créé : il est donné aux profils qui peuvent déjà modifier les chaînes de
+     * l'application (CHAINE:WRITE), pour que la mise en place du droit ne retire à personne la publication qu'il avait.
+     * Une seule fois : seuls les droits MEP nouvellement créés sont attribués (ensuite, Administration décide).
+     */
+    private void retroattribuerMep(List<Droit> crees) {
+        List<Droit> mep = crees.stream().filter(d -> d.getType() == TypeDroit.MEP).toList();
+        if (mep.isEmpty()) {
+            return;
+        }
+        for (Profil profil : profilRepository.findAll()) {
+            for (Droit m : mep) {
+                boolean ecrit = profil.getDroits().stream().anyMatch(d -> d.getType() == TypeDroit.CHAINE
+                        && d.getAction() == ActionDroit.WRITE && d.getApplication() != null && m.getApplication() != null
+                        && d.getApplication().getId().equals(m.getApplication().getId()));
+                if (ecrit) {
+                    profil.getDroits().add(m);
+                }
+            }
+        }
     }
 
     /** Appelée dans la transaction de création d'une application. */

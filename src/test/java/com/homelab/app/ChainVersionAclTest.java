@@ -77,7 +77,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
 
     /** Peut restaurer une version (modifie chaîne et jobs). */
     private RequestPostProcessor concepteur(String codeApp) {
-        return new DroitsDeTest(contexte).utilisateur("concepteur-" + codeApp, codeApp + ":CHAINE:WRITE",
+        return new DroitsDeTest(contexte).utilisateur("concepteur-" + codeApp, codeApp + ":CHAINE:WRITE", codeApp + ":MEP:EXECUTE",
                 codeApp + ":JOB:WRITE");
     }
 
@@ -181,7 +181,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
 
         // CHAINE:WRITE sans JOB:WRITE : la restauration modifie un job, le refus annule tout
         RequestPostProcessor chaineSeule = new DroitsDeTest(contexte).utilisateur("chaine-seule-" + app.getCode(),
-                app.getCode() + ":CHAINE:WRITE");
+                app.getCode() + ":CHAINE:WRITE", app.getCode() + ":MEP:EXECUTE");
         mvc.perform(post(url).with(chaineSeule).contentType("application/json").content(corps))
                 .andExpect(status().isForbidden());
         assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(2);

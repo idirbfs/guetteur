@@ -70,7 +70,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         Application app = app("CD-A");
         Chain chain = chain(app, "c");
         long avant = version(chain);
-        RequestPostProcessor jeton = utilisateur("cd-trig", "CD-A:CHAINE:WRITE");
+        RequestPostProcessor jeton = utilisateur("cd-trig", "CD-A:CHAINE:WRITE", "CD-A:MEP:EXECUTE");
 
         publier(jeton, chain, avant, null, null, Map.of("triggers", List.of()))
                 .andExpect(status().isForbidden())
@@ -85,7 +85,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         Chain chain = chain(app, "c");
         ChainStep s = etape(chain, "e1", com.homelab.app.domain.JobType.SHELL, SECRET, 0, 60);
         Job j = s.getJob();
-        RequestPostProcessor jeton = utilisateur("cd-move", "CD-B:CHAINE:WRITE", "CD-B:CHAINE:READ");
+        RequestPostProcessor jeton = utilisateur("cd-move", "CD-B:CHAINE:WRITE", "CD-B:MEP:EXECUTE", "CD-B:CHAINE:READ");
 
         // le front renvoie ce qu'il a lu : payload masqué (nul), donc job « inchangé »
         Map<String, Object> champs = new LinkedHashMap<>();
@@ -113,7 +113,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         Chain cible = chain(b, "cible");
         Chain chain = chain(a, "parent");
         long avant = version(chain);
-        RequestPostProcessor jeton = utilisateur("cd-sub", "CD-C:CHAINE:WRITE", "CD-C:JOB:WRITE");
+        RequestPostProcessor jeton = utilisateur("cd-sub", "CD-C:CHAINE:WRITE", "CD-C:MEP:EXECUTE", "CD-C:JOB:WRITE");
 
         Map<String, Object> champs = new LinkedHashMap<>();
         champs.put("applicationId", a.getId());
@@ -158,7 +158,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         Chain chain = chain(app, "c");
         ChainStep s = etape(chain, "e1", com.homelab.app.domain.JobType.SHELL, SECRET, 0, 60);
         Job j = s.getJob();
-        RequestPostProcessor jeton = utilisateur("cd-mod", "CD-F:CHAINE:WRITE");
+        RequestPostProcessor jeton = utilisateur("cd-mod", "CD-F:CHAINE:WRITE", "CD-F:MEP:EXECUTE");
 
         Map<String, Object> champs = new LinkedHashMap<>();
         champs.put("applicationId", app.getId());
@@ -186,7 +186,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         Application app = app("CD-G");
         Chain chain = chain(app, "c");
         long avant = version(chain);
-        RequestPostProcessor jeton = utilisateur("cd-cre", "CD-G:CHAINE:WRITE");
+        RequestPostProcessor jeton = utilisateur("cd-cre", "CD-G:CHAINE:WRITE", "CD-G:MEP:EXECUTE");
         Map<String, Object> champs = new LinkedHashMap<>();
         champs.put("applicationId", app.getId());
         champs.put("name", "neuf");
@@ -230,7 +230,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         Application app = app("CD-H");
         Chain chain = chain(app, "c");
         ChainStep s = etape(chain, "e1", com.homelab.app.domain.JobType.SHELL, SECRET, 0, 60);
-        RequestPostProcessor jeton = utilisateur("cd-same", "CD-H:CHAINE:WRITE");
+        RequestPostProcessor jeton = utilisateur("cd-same", "CD-H:CHAINE:WRITE", "CD-H:MEP:EXECUTE");
 
         publier(jeton, chain, version(chain), null, List.of(etapeInchangee(s, true, SECRET)), null)
                 .andExpect(status().isOk());
@@ -241,7 +241,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         Application app = app("CD-I");
         Chain chain = chain(app, "c");
         ChainStep s = etape(chain, "e1", com.homelab.app.domain.JobType.SHELL, SECRET, 0, 60);
-        RequestPostProcessor jeton = utilisateur("cd-null", "CD-I:CHAINE:WRITE");
+        RequestPostProcessor jeton = utilisateur("cd-null", "CD-I:CHAINE:WRITE", "CD-I:MEP:EXECUTE");
 
         publier(jeton, chain, version(chain), null, List.of(etapeInchangee(s, true, null)), null)
                 .andExpect(status().isOk());
@@ -256,7 +256,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         Chain cible = chain(b, "cible");
         Chain chain = chain(a, "parent");
         ChainStep s = sub(chain, "s", cible);
-        RequestPostProcessor jeton = utilisateur("cd-move-sub", "CD-J:CHAINE:WRITE");
+        RequestPostProcessor jeton = utilisateur("cd-move-sub", "CD-J:CHAINE:WRITE", "CD-J:MEP:EXECUTE");
 
         // positions seules, étape SUB_CHAIN telle que publiée, cible dans une application illisible
         publier(jeton, chain, version(chain), null, List.of(etapeInchangee(s, false, null)), null)

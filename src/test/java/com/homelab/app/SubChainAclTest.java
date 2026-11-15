@@ -79,7 +79,7 @@ class SubChainAclTest extends SubChainTestBase {
         Chain parent = chain(a1, "parent");
 
         publier(parent, 0, a1, payload(cible), new DroitsDeTest(contexte).utilisateur("concepteur-SCA-OK",
-                "SCA-OK1:CHAINE:WRITE", "SCA-OK1:JOB:WRITE", "SCA-OK2:CHAINE:READ")).andExpect(status().isOk());
+                "SCA-OK1:CHAINE:WRITE", "SCA-OK1:MEP:EXECUTE", "SCA-OK1:JOB:WRITE", "SCA-OK2:CHAINE:READ")).andExpect(status().isOk());
     }
 
     @Test
@@ -123,7 +123,7 @@ class SubChainAclTest extends SubChainTestBase {
 
     /** Peut publier la chaîne et écrire ses jobs dans l'application, sans aucun droit ailleurs. */
     private RequestPostProcessor concepteur(String codeApp) {
-        return new DroitsDeTest(contexte).utilisateur("concepteur-" + codeApp, codeApp + ":CHAINE:WRITE",
+        return new DroitsDeTest(contexte).utilisateur("concepteur-" + codeApp, codeApp + ":CHAINE:WRITE", codeApp + ":MEP:EXECUTE",
                 codeApp + ":JOB:WRITE");
     }
 

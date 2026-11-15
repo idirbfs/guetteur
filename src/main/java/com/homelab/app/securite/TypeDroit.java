@@ -18,6 +18,8 @@ public enum TypeDroit {
     PLANNING("du planning", false, Set.of(READ)),
     PRODUCTION("des productions", false, Set.of(READ, EXECUTE)),
     AUDIT("de l'audit", false, Set.of(READ)),
+    /** Mise en production : publier une conception (et restaurer une version) ; sans lui on ne peut que proposer. */
+    MEP("des mises en production", false, Set.of(EXECUTE)),
     AGENT("des agents", true, Set.of(READ, WRITE)),
     ENVIRONNEMENT("des environnements", true, Set.of(READ, WRITE)),
     APPLICATION("des applications", true, Set.of(READ, WRITE)),
