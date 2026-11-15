@@ -18,4 +18,11 @@ public interface UtilisateurRepository extends JpaRepository<Utilisateur, Long> 
      */
     @Query("select d.portee, d.type, d.action from Utilisateur u join u.profils p join p.droits d where u.sujet = :sujet")
     List<Object[]> droitsDirects(@Param("sujet") String sujet);
+
+    /** Nombre d'utilisateurs qui détiennent le profil de ce code. */
+    @Query("select count(u) from Utilisateur u join u.profils p where p.code = :code")
+    long compterParProfil(@Param("code") String code);
+
+    @Query("select count(u) from Utilisateur u join u.profils p where p.id = :profilId")
+    long compterParProfilId(@Param("profilId") Long profilId);
 }

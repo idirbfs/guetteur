@@ -1,0 +1,321 @@
+package com.homelab.app.web;
+
+import com.homelab.app.scheduler.AuditService;
+import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.CatalogueDroits;
+import com.homelab.app.securite.CodeDroit;
+import com.homelab.app.securite.Droit;
+import com.homelab.app.securite.InclusionAuto;
+import com.homelab.app.securite.Profil;
+import com.homelab.app.securite.ProfilRepository;
+import com.homelab.app.securite.TypeDroit;
+import com.homelab.app.securite.Utilisateur;
+import com.homelab.app.securite.UtilisateurRepository;
+import com.homelab.app.securite.VersionSecuriteRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
+
+/**
+ * Administration des profils et des attributions. Toute écriture prend d'abord le verrou de la version de sécurité,
+ * écrit, puis incrémente la version (invalide les droits en cache de toutes les répliques) et audite les codes de
+ * droits ou de profils ajoutés et retirés.
+ */
+@Service
+public class AdministrationService {
+
+    private static final Pattern CODE_PROFIL = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+    private static final String ADMIN = "ADMIN";
+
+    public record ProfilVue(Long id, String code, String libelle, String description, boolean systeme,
+                            List<String> droits) {
+    }
+
+    public record DroitVue(String code, String type, String action, String libelle, String application) {
+    }
+
+    public record GroupeDroits(String portee, List<DroitVue> droits) {
+    }
+
+    public record UtilisateurVue(Long id, String identifiant, String nom, String email, Instant derniereConnexion,
+                                 List<String> profils, boolean adminInitial) {
+    }
+
+    private final ProfilRepository profils;
+    private final UtilisateurRepository utilisateurs;
+    private final CatalogueDroits catalogue;
+    private final VersionSecuriteRepository versions;
+    private final AuditService audit;
+    private final SchedulerProperties properties;
+    private final AppAuth auth;
+
+    public AdministrationService(ProfilRepository profils, UtilisateurRepository utilisateurs,
+                                 CatalogueDroits catalogue, VersionSecuriteRepository versions, AuditService audit,
+                                 SchedulerProperties properties, AppAuth auth) {
+        this.profils = profils;
+        this.utilisateurs = utilisateurs;
+        this.catalogue = catalogue;
+        this.versions = versions;
+        this.audit = audit;
+        this.properties = properties;
+        this.auth = auth;
+    }
+
+    // ---- lectures ----
+
+    /** Catalogue : droits par application (portée {@code FIN}) puis droits globaux (portée {@code GLOBAL}). */
+    @Transactional(readOnly = true)
+    public List<GroupeDroits> catalogueDesDroits() {
+        List<DroitVue> fins = new ArrayList<>();
+        List<DroitVue> globaux = new ArrayList<>();
+        for (Droit d : catalogue.catalogue()) {
+            CodeDroit c = d.codeDroit();
+            DroitVue vue = new DroitVue(c.code(), c.type().name(), c.action().name(), c.libelle(), c.application());
+            (c.application() == null ? globaux : fins).add(vue);
+        }
+        Comparator<DroitVue> ordre = Comparator.comparing(DroitVue::code);
+        fins.sort(ordre);
+        globaux.sort(ordre);
+        return List.of(new GroupeDroits("FIN", fins), new GroupeDroits("GLOBAL", globaux));
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProfilVue> profils() {
+        return profils.findAll().stream().sorted(Comparator.comparing(Profil::getCode)).map(AdministrationService::vue)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ProfilVue profil(Long id) {
+        return vue(chargerProfil(id));
+    }
+
+    @Transactional(readOnly = true)
+    public List<UtilisateurVue> utilisateurs() {
+        return utilisateurs.findAll().stream()
+                .sorted(Comparator.comparing(u -> String.valueOf(u.getIdentifiant())))
+                .map(this::vue).toList();
+    }
+
+    // ---- écritures sur les profils ----
+
+    @Transactional
+    public ProfilVue creer(String code, String libelle, String description) {
+        versions.verrouiller();
+        Profil p = nouveau(code, libelle, description);
+        profils.save(p);
+        versions.incrementer();
+        audit.record("PROFIL_CREATE", "profil " + p.getId(), who(), "profil " + p.getCode() + " créé");
+        return vue(p);
+    }
+
+    @Transactional
+    public ProfilVue modifier(Long id, String libelle, String description) {
+        versions.verrouiller();
+        Profil p = chargerProfil(id);
+        refuserSysteme(p, "modifié");
+        if (libelle == null || libelle.isBlank()) {
+            throw new IllegalArgumentException("Le libellé est obligatoire");
+        }
+        p.setLibelle(libelle.trim());
+        p.setDescription(description);
+        versions.incrementer();
+        audit.record("PROFIL_UPDATE", "profil " + id, who(), "libellé et description de " + p.getCode() + " modifiés");
+        return vue(p);
+    }
+
+    @Transactional
+    public void supprimer(Long id) {
+        versions.verrouiller();
+        Profil p = chargerProfil(id);
+        refuserSysteme(p, "supprimé");
+        long attributions = utilisateurs.compterParProfilId(id);
+        profils.delete(p);
+        profils.flush();
+        versions.incrementer();
+        audit.record("PROFIL_DELETE", "profil " + id, who(),
+                "profil " + p.getCode() + " supprimé, " + attributions + " attribution(s) retirée(s)");
+    }
+
+    /** État complet voulu des droits d'un profil ; les implications sont enregistrées explicitement. */
+    @Transactional
+    public ProfilVue definirDroits(Long id, List<String> codes) {
+        versions.verrouiller();
+        Profil p = chargerProfil(id);
+        refuserSysteme(p, "modifié");
+        Map<String, Droit> parCode = new HashMap<>();
+        catalogue.catalogue().forEach(d -> parCode.put(d.codeDroit().code(), d));
+
+        List<DesignValidationException.Problem> problemes = new ArrayList<>();
+        Set<String> voulus = new TreeSet<>();
+        for (String code : codes == null ? List.<String>of() : codes) {
+            try {
+                CodeDroit c = CodeDroit.parse(code);
+                if (!parCode.containsKey(c.code())) {
+                    problemes.add(new DesignValidationException.Problem(code, "droits",
+                            "Droit inconnu du catalogue : " + code));
+                    continue;
+                }
+                voulus.add(c.code());
+                if (c.action() == ActionDroit.WRITE
+                        || (c.type() == TypeDroit.PRODUCTION && c.action() == ActionDroit.EXECUTE)) {
+                    voulus.add(new CodeDroit(c.application(), c.type(), ActionDroit.READ).code());
+                }
+            } catch (IllegalArgumentException e) {
+                problemes.add(new DesignValidationException.Problem(String.valueOf(code), "droits",
+                        "Code de droit invalide : " + code));
+            }
+        }
+        if (!problemes.isEmpty()) {
+            throw new DesignValidationException(problemes);
+        }
+        Set<String> avant = codesDe(p);
+        Set<Droit> cible = new HashSet<>();
+        voulus.forEach(c -> {
+            Droit d = parCode.get(c);
+            if (d != null) {
+                cible.add(d);
+            }
+        });
+        p.getDroits().clear();
+        p.getDroits().addAll(cible);
+        versions.incrementer();
+        audit.record("PROFIL_DROITS", "profil " + id, who(), differences(avant, voulus));
+        return vue(p);
+    }
+
+    @Transactional
+    public ProfilVue dupliquer(Long id, String code, String libelle) {
+        versions.verrouiller();
+        Profil source = chargerProfil(id);
+        Profil copie = nouveau(code, libelle, source.getDescription());
+        copie.getDroits().addAll(source.getDroits());
+        profils.save(copie);
+        versions.incrementer();
+        audit.record("PROFIL_DUPLICATE", "profil " + copie.getId(), who(),
+                "dupliqué depuis " + source.getCode() + " : droits ajoutés " + new TreeSet<>(codesDe(copie)));
+        return vue(copie);
+    }
+
+    // ---- attributions ----
+
+    @Transactional
+    public UtilisateurVue definirProfils(Long id, List<String> codes) {
+        versions.verrouiller();
+        Utilisateur u = utilisateurs.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Utilisateur introuvable : " + id));
+        Set<Profil> cible = new HashSet<>();
+        List<DesignValidationException.Problem> problemes = new ArrayList<>();
+        for (String code : codes == null ? List.<String>of() : codes) {
+            profils.findByCode(code).ifPresentOrElse(cible::add, () -> problemes
+                    .add(new DesignValidationException.Problem(code, "profils", "Profil inconnu : " + code)));
+        }
+        if (!problemes.isEmpty()) {
+            throw new DesignValidationException(problemes);
+        }
+        Set<String> avant = new TreeSet<>();
+        u.getProfils().forEach(p -> avant.add(p.getCode()));
+        Set<String> apres = new TreeSet<>();
+        cible.forEach(p -> apres.add(p.getCode()));
+
+        if (avant.contains(ADMIN) && !apres.contains(ADMIN)) {
+            garantirAdminRetirable(u);
+        }
+        u.getProfils().clear();
+        u.getProfils().addAll(cible);
+        versions.incrementer();
+        audit.record("UTILISATEUR_PROFILS", "utilisateur " + id, who(), differences(avant, apres));
+        return vue(u);
+    }
+
+    /** ADMIN d'un administrateur initial : jamais retirable ; sinon il doit en rester au moins un autre. */
+    private void garantirAdminRetirable(Utilisateur u) {
+        if (estAdminInitial(u)) {
+            throw new ConflictException("Le profil ADMIN d'un administrateur initial n'est pas retirable");
+        }
+        List<String> initiaux = properties.getSecurity().getAdminsInitiaux();
+        boolean initialConfigure = initiaux != null && initiaux.stream().anyMatch(a -> a != null && !a.isBlank());
+        long detenteurs = utilisateurs.compterParProfil(ADMIN); // dont u
+        if (!initialConfigure && detenteurs <= 1) {
+            throw new ConflictException("Impossible de retirer ADMIN au dernier administrateur");
+        }
+    }
+
+    // ---- outils ----
+
+    private Profil nouveau(String code, String libelle, String description) {
+        if (code == null || !CODE_PROFIL.matcher(code).matches()) {
+            throw new IllegalArgumentException(
+                    "Code de profil invalide (lettres, chiffres, _ et -, 64 caractères maximum) : " + code);
+        }
+        if (libelle == null || libelle.isBlank()) {
+            throw new IllegalArgumentException("Le libellé est obligatoire");
+        }
+        if (profils.findByCode(code).isPresent()) {
+            throw new ConflictException("Un profil de code " + code + " existe déjà");
+        }
+        Profil p = new Profil();
+        p.setCode(code);
+        p.setLibelle(libelle.trim());
+        p.setDescription(description);
+        p.setSysteme(false);
+        p.setInclusionAuto(InclusionAuto.AUCUNE);
+        return p;
+    }
+
+    private Profil chargerProfil(Long id) {
+        return profils.findById(id).orElseThrow(() -> new ResourceNotFoundException("Profil introuvable : " + id));
+    }
+
+    private static void refuserSysteme(Profil p, String verbe) {
+        if (p.isSysteme()) {
+            throw new ConflictException("Le profil système " + p.getCode() + " ne peut pas être " + verbe);
+        }
+    }
+
+    private boolean estAdminInitial(Utilisateur u) {
+        List<String> initiaux = properties.getSecurity().getAdminsInitiaux();
+        return u.getIdentifiant() != null && initiaux != null && initiaux.contains(u.getIdentifiant());
+    }
+
+    private static Set<String> codesDe(Profil p) {
+        Set<String> codes = new TreeSet<>();
+        p.getDroits().forEach(d -> codes.add(d.codeDroit().code()));
+        return codes;
+    }
+
+    private static String differences(Set<String> avant, Set<String> apres) {
+        Set<String> ajoutes = new TreeSet<>(apres);
+        ajoutes.removeAll(avant);
+        Set<String> retires = new TreeSet<>(avant);
+        retires.removeAll(apres);
+        return "ajoutés " + ajoutes + ", retirés " + retires;
+    }
+
+    private static ProfilVue vue(Profil p) {
+        return new ProfilVue(p.getId(), p.getCode(), p.getLibelle(), p.getDescription(), p.isSysteme(),
+                new ArrayList<>(codesDe(p)));
+    }
+
+    private UtilisateurVue vue(Utilisateur u) {
+        Set<String> codes = new TreeSet<>();
+        u.getProfils().forEach(p -> codes.add(p.getCode()));
+        return new UtilisateurVue(u.getId(), u.getIdentifiant(), u.getNom(), u.getEmail(), u.getDerniereConnexion(),
+                new ArrayList<>(codes), estAdminInitial(u));
+    }
+
+    private String who() {
+        return auth.operatorName();
+    }
+}
