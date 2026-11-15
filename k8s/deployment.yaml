@@ -67,6 +67,15 @@ spec:
               value: "https://keycloak.homelab.local/auth/admin/master/console/#/infra/groups/729dd4b8-193c-4a0a-86cc-ecd082bb92a7/members"
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=65 -Djavax.net.ssl.trustStore=/trust/cacerts -Djavax.net.ssl.trustStorePassword=changeit"
+            # mot de passe du serveur SSH de test de charge (sshd-charge) : Secret « chargeload-ssh » créé à la main, hors dépôt ;
+            # c'est le secretRef de la connexion « sshd-charge » (provider de secrets « env ») : retiré par erreur avec les réglages
+            # du test de charge, ce qui rendait la connexion rouge (« Secret introuvable : CHARGELOAD_SSH_PASSWORD »)
+            - name: CHARGELOAD_SSH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: chargeload-ssh
+                  key: password
+                  optional: true
           volumeMounts:
             - name: trust
               mountPath: /trust
