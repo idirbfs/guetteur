@@ -115,7 +115,7 @@ class AdministrationTest {
         List<String> portees = new ArrayList<>();
         groupes.forEach(g -> portees.add(g.get("portee").asText()));
         assertThat(portees.get(0)).isEqualTo("GLOBAL");
-        assertThat(portees).contains("CAT-A", "CAT-B").doesNotHaveDuplicates().doesNotContain("FIN");
+        assertThat(portees).contains("CAT-A", "CAT-B").doesNotHaveDuplicates().doesNotContain("CDFIN");
         assertThat(portees.subList(1, portees.size())).isSorted();
         for (JsonNode g : groupes) {
             String portee = g.get("portee").asText();

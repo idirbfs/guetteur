@@ -37,7 +37,7 @@ class CatalogueDroitsTest {
     void nettoyer() {
         // base H2 partagée entre contextes : ne pas laisser d'applications qui gêneraient d'autres tests
         applicationRepository.findAll().stream()
-                .filter(a -> Set.of("FIN", "NEW", "VERS").contains(a.getCode()))
+                .filter(a -> Set.of("CDFIN", "NEW", "VERS").contains(a.getCode()))
                 .forEach(applicationRepository::delete);
     }
 
@@ -54,19 +54,19 @@ class CatalogueDroitsTest {
     @Test
     void reconcilierCreeLesDroitsDesApplicationsExistantes() {
         Application app = new Application();
-        app.setCode("FIN");
+        app.setCode("CDFIN");
         app.setName("Finance");
         applicationRepository.save(app);
 
         catalogue.reconcilier();
 
-        assertThat(droitsDe("FIN")).hasSize(19);
-        assertThat(droitsDe("FIN").stream().map(d -> d.codeDroit().code()))
-                .contains("FIN:CHAINE:READ", "FIN:CHAINE:WRITE", "FIN:PRODUCTION:EXECUTE", "FIN:PLANNING:READ", "FIN:AUDIT:READ")
-                .doesNotContain("FIN:PLANNING:WRITE", "FIN:AUDIT:WRITE", "FIN:PRODUCTION:WRITE");
+        assertThat(droitsDe("CDFIN")).hasSize(19);
+        assertThat(droitsDe("CDFIN").stream().map(d -> d.codeDroit().code()))
+                .contains("CDFIN:CHAINE:READ", "CDFIN:CHAINE:WRITE", "CDFIN:PRODUCTION:EXECUTE", "CDFIN:PLANNING:READ", "CDFIN:AUDIT:READ")
+                .doesNotContain("CDFIN:PLANNING:WRITE", "CDFIN:AUDIT:WRITE", "CDFIN:PRODUCTION:WRITE");
         assertThat(droitsDe("GLOBAL")).hasSize(8);
-        assertThat(codesDuProfil("ADMIN", "FIN")).hasSize(19);
-        assertThat(codesDuProfil("LECTURE_GLOBALE", "FIN")).hasSize(10).allMatch(c -> c.endsWith(":READ"));
+        assertThat(codesDuProfil("ADMIN", "CDFIN")).hasSize(19);
+        assertThat(codesDuProfil("LECTURE_GLOBALE", "CDFIN")).hasSize(10).allMatch(c -> c.endsWith(":READ"));
         assertThat(codesDuProfil("ADMIN", "GLOBAL")).hasSize(8);
         assertThat(codesDuProfil("LECTURE_GLOBALE", "GLOBAL")).hasSize(4);
     }
