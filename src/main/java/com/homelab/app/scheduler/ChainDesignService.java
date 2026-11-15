@@ -145,9 +145,9 @@ public class ChainDesignService {
     public DesignResult publierViaProposition(Long chainId, DesignRequest req, String who) {
         Chain chain = chainRepository.findById(chainId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
-        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.WRITE);
         // publier = mettre en production : droit MEP (sans lui, on propose seulement)
-        auth.assertDroit(chain.getApplication(), TypeDroit.MEP, ActionDroit.EXECUTE);
+        auth.assertDroit(chain, TypeDroit.MEP, ActionDroit.EXECUTE);
         // sans JOB:READ le front ne reçoit pas les payloads : un payload absent veut dire « inchangé »
         req = reinjecterPayloadsMasques(chain, req);
         verifierDroitsDesSections(chain, req);
@@ -206,13 +206,13 @@ public class ChainDesignService {
      */
     private void verifierDroitsDesSections(Chain chain, DesignRequest req) {
         if (req.triggers() != null) {
-            auth.assertDroit(chain.getApplication(), TypeDroit.DECLENCHEUR, ActionDroit.WRITE);
+            auth.assertDroit(chain, TypeDroit.DECLENCHEUR, ActionDroit.WRITE);
         }
         if (req.variables() != null) {
-            auth.assertDroit(chain.getApplication(), TypeDroit.VARIABLE, ActionDroit.WRITE);
+            auth.assertDroit(chain, TypeDroit.VARIABLE, ActionDroit.WRITE);
         }
         if (req.alertRule() != null) {
-            auth.assertDroit(chain.getApplication(), TypeDroit.ALERTE, ActionDroit.WRITE);
+            auth.assertDroit(chain, TypeDroit.ALERTE, ActionDroit.WRITE);
         }
         verifierDroitsDesJobs(chain, req);
     }
@@ -235,7 +235,7 @@ public class ChainDesignService {
             }
         }
         if (jobEcrit) {
-            auth.assertDroit(chain.getApplication(), TypeDroit.JOB, ActionDroit.WRITE);
+            auth.assertDroit(chain, TypeDroit.JOB, ActionDroit.WRITE);
         }
         for (StepDesign step : req.steps()) {
             JobDesign job = step == null ? null : step.job();
@@ -246,7 +246,12 @@ public class ChainDesignService {
             // reste possible ; seules une étape nouvelle ou dont la cible change sont contrôlées
             Application cible = applicationCibleDeSousChaine(chain, job);
             if (cible != null && ciblesChangee(step, job, cible)) {
-                auth.assertDroit(cible, TypeDroit.CHAINE, ActionDroit.READ);
+                Chain chaineCible = chaineCibleDeSousChaine(job);
+                if (chaineCible != null) {
+                    auth.assertDroit(chaineCible, TypeDroit.CHAINE, ActionDroit.READ); // règle (a, b, c) de la chaîne désignée
+                } else {
+                    auth.assertDroit(cible, TypeDroit.CHAINE, ActionDroit.READ);
+                }
             }
         }
     }
@@ -276,6 +281,21 @@ public class ChainDesignService {
     }
 
     /** Application de la chaîne visée par le job SUB_CHAIN voulu de l'étape ; null si autre type ou irrésoluble. */
+    /** Chaîne désignée par {@code chainId} dans le payload d'une étape SUB_CHAIN (nul si désignée par son nom ou introuvable). */
+    private Chain chaineCibleDeSousChaine(JobDesign job) {
+        String payload = job.fields() != null ? job.fields().taskPayload()
+                : job.id() == null ? null : jobRepository.findById(job.id()).map(Job::getTaskPayload).orElse(null);
+        if (payload == null) {
+            return null;
+        }
+        try {
+            SousChaineCible cible = SousChaineCible.analyser(payload);
+            return cible.chainId() == null ? null : chainRepository.findById(cible.chainId()).orElse(null);
+        } catch (SousChaineInvalide e) {
+            return null;
+        }
+    }
+
     private Application applicationCibleDeSousChaine(Chain chain, JobDesign job) {
         JobType type;
         String payload;
@@ -313,7 +333,7 @@ public class ChainDesignService {
      * ce que le front renvoie n'est pas une demande d'effacement).
      */
     private DesignRequest reinjecterPayloadsMasques(Chain chain, DesignRequest req) {
-        if (req.etapesInchangees() || auth.possede(chain.getApplication(), TypeDroit.JOB, ActionDroit.READ)) {
+        if (req.etapesInchangees() || auth.possede(chain, TypeDroit.JOB, ActionDroit.READ)) {
             return req;
         }
         boolean change = false;
@@ -358,8 +378,8 @@ public class ChainDesignService {
     public RestoreResult restaurer(Long chainId, Long numero, RestoreRequest req, String who) {
         Chain chain = chainRepository.findById(chainId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
-        auth.assertDroit(chain.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
-        auth.assertDroit(chain.getApplication(), TypeDroit.MEP, ActionDroit.EXECUTE);
+        auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(chain, TypeDroit.MEP, ActionDroit.EXECUTE);
         ChainVersion source = versionRepository.findByChainIdAndNumero(chainId, numero)
                 .orElseThrow(() -> new ResourceNotFoundException("Version " + numero + " introuvable pour la chaîne "
                         + chainId));
@@ -452,16 +472,16 @@ public class ChainDesignService {
         // droits sur ce qui a réellement changé (le retour arrière reconstruit toutes les sections) ; tout est
         // écrit dans une seule transaction : le refus l'annule en entier
         if (changements.aEcritDesJobs()) {
-            auth.assertDroit(chain.getApplication(), TypeDroit.JOB, ActionDroit.WRITE);
+            auth.assertDroit(chain, TypeDroit.JOB, ActionDroit.WRITE);
         }
         if (changements.aEcritDesDeclencheurs()) {
-            auth.assertDroit(chain.getApplication(), TypeDroit.DECLENCHEUR, ActionDroit.WRITE);
+            auth.assertDroit(chain, TypeDroit.DECLENCHEUR, ActionDroit.WRITE);
         }
         if (changements.aEcritDesVariables()) {
-            auth.assertDroit(chain.getApplication(), TypeDroit.VARIABLE, ActionDroit.WRITE);
+            auth.assertDroit(chain, TypeDroit.VARIABLE, ActionDroit.WRITE);
         }
         if (changements.aEcritLAlerte()) {
-            auth.assertDroit(chain.getApplication(), TypeDroit.ALERTE, ActionDroit.WRITE);
+            auth.assertDroit(chain, TypeDroit.ALERTE, ActionDroit.WRITE);
         }
         return new Appliquee(etapes, ids, changements, deplacementsSeuls);
     }

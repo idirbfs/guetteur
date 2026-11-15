@@ -56,7 +56,7 @@ public class AlertRuleController {
     @GetMapping("/{id}/alert-rule")
     public AlertRuleView get(@PathVariable Long id) {
         Chain chain = findChain(id);
-        auth.assertDroit(chain.getApplication(), TypeDroit.ALERTE, ActionDroit.READ);
+        auth.assertDroit(chain, TypeDroit.ALERTE, ActionDroit.READ);
         return repository.findById(id).map(AlertRuleView::of)
                 .orElseGet(() -> AlertRuleView.sansRegle(id));
     }
@@ -67,7 +67,7 @@ public class AlertRuleController {
         // la règle fait partie de la conception de la chaîne : verrou de la chaîne d'abord, puis version incrémentée
         Chain chain = chainRepository.lockById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + id));
-        auth.assertDroit(chain.getApplication(), TypeDroit.ALERTE, ActionDroit.WRITE);
+        auth.assertDroit(chain, TypeDroit.ALERTE, ActionDroit.WRITE);
         BigDecimal facteur = ReglesDAlerte.validerFacteur(req.overrunFactor());
         String webhook = ReglesDAlerte.validerWebhook(req.webhookUrl());
         AlertRule r = repository.findById(id).orElseGet(AlertRule::new);

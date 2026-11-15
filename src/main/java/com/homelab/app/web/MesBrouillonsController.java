@@ -44,11 +44,11 @@ public class MesBrouillonsController {
     @Transactional(readOnly = true)
     public List<BrouillonResume> mesBrouillons(@RequestHeader(value = "X-Operator", required = false) String who) {
         String auteur = auth.isEnabled() ? auth.operatorName() : OperatorIdentity.resolve(who);
-        Set<String> ecriture = auth.applicationsAvec(TypeDroit.CHAINE, ActionDroit.WRITE);
+        AppAuth.Acces ecriture = auth.acces(TypeDroit.CHAINE, ActionDroit.WRITE);
         List<BrouillonResume> out = new ArrayList<>();
         for (ChainDraft d : drafts.deLAuteur(auteur)) {
             Chain c = chains.findById(d.getChainId()).orElse(null);
-            if (c == null || !AppAuth.dans(ecriture, c.getApplication().getCode())) {
+            if (c == null || !ecriture.permet(c)) {
                 continue;
             }
             out.add(new BrouillonResume(c.getId(), c.getName(), c.getApplication().getCode(), d.getBaseVersion(), d.getSavedAt(),

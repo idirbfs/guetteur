@@ -68,7 +68,7 @@ public class ChainProposalService {
     }
 
     private boolean titulaireMep(Chain c) {
-        return auth.possede(c.getApplication(), TypeDroit.MEP, ActionDroit.EXECUTE);
+        return auth.possede(c, TypeDroit.MEP, ActionDroit.EXECUTE);
     }
 
     /** Voir une proposition : titulaire de MEP sur l'application ou auteur (404 sinon : son existence n'est pas révélée). */
@@ -112,7 +112,7 @@ public class ChainProposalService {
     @Transactional
     public Vue proposer(Long chainId, Long baseVersion, JsonNode state, String commentaire, String qui) {
         Chain c = chaine(chainId);
-        auth.assertDroit(c.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(c, TypeDroit.CHAINE, ActionDroit.WRITE);
         if (baseVersion == null || baseVersion < 0) {
             throw new IllegalArgumentException("baseVersion obligatoire (entier positif ou nul)");
         }
@@ -144,7 +144,7 @@ public class ChainProposalService {
         Chain c = chaine(chainId);
         boolean mep = titulaireMep(c);
         if (!mep) {
-            auth.assertDroit(c.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+            auth.assertDroit(c, TypeDroit.CHAINE, ActionDroit.WRITE);
         }
         List<Vue> out = new ArrayList<>();
         for (ChainProposal p : propositions.findByChainIdOrderByCreatedAtDescIdDesc(chainId)) {
@@ -158,11 +158,14 @@ public class ChainProposalService {
     /** Propositions en attente des applications où la personne a le droit MEP (toutes pour un admin / sécurité coupée). */
     @Transactional(readOnly = true)
     public List<Vue> aPublier() {
-        Set<String> codes = auth.applicationsAvec(TypeDroit.MEP, ActionDroit.EXECUTE);
-        boolean toutes = codes.contains("*");
+        AppAuth.Acces mep = auth.acces(TypeDroit.MEP, ActionDroit.EXECUTE);
         List<Vue> out = new ArrayList<>();
-        for (ChainProposal p : propositions.enAttente(Statut.PROPOSED, toutes, codes.isEmpty() ? List.of("") : codes)) {
-            out.add(vue(p, chaine(p.getChainId()), false));
+        // les propositions en attente sont peu nombreuses : filtrées ici par la règle (environnement, application, regroupement)
+        for (ChainProposal p : propositions.enAttente(Statut.PROPOSED, true, List.of(""))) {
+            Chain c = chaine(p.getChainId());
+            if (mep.permet(c)) {
+                out.add(vue(p, c, false));
+            }
         }
         return out;
     }
@@ -194,7 +197,7 @@ public class ChainProposalService {
         ChainProposal p = proposition(id);
         Chain c = chaine(p.getChainId());
         verifierVisible(p, c, qui);
-        auth.assertDroit(c.getApplication(), TypeDroit.MEP, ActionDroit.EXECUTE);
+        auth.assertDroit(c, TypeDroit.MEP, ActionDroit.EXECUTE);
         if (motif == null || motif.isBlank()) {
             throw new IllegalArgumentException("Le motif du refus est obligatoire");
         }
@@ -217,7 +220,7 @@ public class ChainProposalService {
         ChainProposal p = proposition(id);
         Chain c = chaine(p.getChainId());
         verifierVisible(p, c, qui);
-        auth.assertDroit(c.getApplication(), TypeDroit.MEP, ActionDroit.EXECUTE);
+        auth.assertDroit(c, TypeDroit.MEP, ActionDroit.EXECUTE);
         java.util.List<VerificationExterne.Controle> r = executerVerification(p, c);
         audit.record("VERIFY_CHAIN_PROPOSAL", "chain " + c.getId(), qui,
                 "proposition " + id + " : " + r.stream().filter(VerificationExterne.Controle::ok).count() + "/" + r.size()
@@ -235,7 +238,7 @@ public class ChainProposalService {
             throw new IllegalArgumentException("La proposition " + id + " ne concerne pas cette chaîne");
         }
         Chain c = chaine(chainId);
-        auth.assertDroit(c.getApplication(), TypeDroit.MEP, ActionDroit.EXECUTE);
+        auth.assertDroit(c, TypeDroit.MEP, ActionDroit.EXECUTE);
         enAttente(p);
         java.util.List<VerificationExterne.Controle> r = executerVerification(p, c);
         java.util.List<String> rouges = r.stream().filter(x -> !x.ok())

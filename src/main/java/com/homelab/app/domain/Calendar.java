@@ -15,7 +15,7 @@ public class Calendar {
     private Application application;
 
     /** Environnement de rattachement (V20) ; {@code _OLD_} pour l'existant. Nul toléré pour les anciens écrans. */
-    @jakarta.persistence.ManyToOne(fetch = jakarta.persistence.FetchType.LAZY)
+    @jakarta.persistence.ManyToOne(fetch = jakarta.persistence.FetchType.EAGER)
     @jakarta.persistence.JoinColumn(name = "environment_id")
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Environment environment;

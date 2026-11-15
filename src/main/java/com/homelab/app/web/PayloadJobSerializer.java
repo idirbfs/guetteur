@@ -28,7 +28,7 @@ public class PayloadJobSerializer extends JsonSerializer<String> {
     @Override
     public void serialize(String valeur, JsonGenerator gen, SerializerProvider fournisseur) throws IOException {
         Object courant = gen.currentValue();
-        if (courant instanceof Job job && !auth.possede(job.getApplication(), TypeDroit.JOB, ActionDroit.READ)) {
+        if (courant instanceof Job job && !auth.possede(job, TypeDroit.JOB, ActionDroit.READ)) {
             gen.writeNull();
             return;
         }

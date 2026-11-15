@@ -55,14 +55,14 @@ public class VariableController {
 
     @GetMapping
     public List<VariableView> list(@RequestParam VariableScope scope, @RequestParam Long scopeId) {
-        auth.assertDroit(owner(scope, scopeId), TypeDroit.VARIABLE, ActionDroit.READ);
+        assertVariable(scope, scopeId, ActionDroit.READ);
         return repository.findByScopeAndScopeIdOrderByName(scope, scopeId).stream().map(VariableView::of).toList();
     }
 
     @GetMapping("/{id}")
     public VariableView get(@PathVariable Long id) {
         Variable v = find(id);
-        auth.assertDroit(owner(v.getScope(), v.getScopeId()), TypeDroit.VARIABLE, ActionDroit.READ);
+        assertVariable(v.getScope(), v.getScopeId(), ActionDroit.READ);
         return VariableView.of(v);
     }
 
@@ -71,7 +71,7 @@ public class VariableController {
     public VariableView create(@Valid @RequestBody VariableRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         VariableService.validateName(req.name());
         verrouillerSiChaine(req.scope(), req.scopeId());
-        auth.assertDroit(owner(req.scope(), req.scopeId()), TypeDroit.VARIABLE, ActionDroit.WRITE);
+        assertVariable(req.scope(), req.scopeId(), ActionDroit.WRITE);
         if (repository.existsByScopeAndScopeIdAndName(req.scope(), req.scopeId(), req.name())) {
             throw new ConflictException("Variable déjà définie : " + req.name());
         }
@@ -107,7 +107,7 @@ public class VariableController {
     public VariableView update(@PathVariable Long id, @Valid @RequestBody VariableRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         verrouillerSiChaine(id);
         Variable v = find(id);
-        auth.assertDroit(owner(v.getScope(), v.getScopeId()), TypeDroit.VARIABLE, ActionDroit.WRITE);
+        assertVariable(v.getScope(), v.getScopeId(), ActionDroit.WRITE);
         if (v.getScope() != req.scope() || !v.getScopeId().equals(req.scopeId())) {
             throw new IllegalArgumentException("La portée d'une variable ne peut pas être modifiée");
         }
@@ -164,7 +164,7 @@ public class VariableController {
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         verrouillerSiChaine(id);
         Variable v = find(id);
-        auth.assertDroit(owner(v.getScope(), v.getScopeId()), TypeDroit.VARIABLE, ActionDroit.WRITE);
+        assertVariable(v.getScope(), v.getScopeId(), ActionDroit.WRITE);
         String nom = v.getName();
         boolean deChaine = deChaine(v);
         Long chaine = v.getScopeId();
@@ -213,6 +213,20 @@ public class VariableController {
     }
 
     /** Application propriétaire : l'application elle-même, ou celle de la chaîne. */
+    /**
+     * Droit sur une variable : portée CHAINE = règle (environnement, application, regroupement) de la chaîne ; portée
+     * APPLICATION (ancien regroupement) = droit sur lui, inchangé.
+     */
+    private void assertVariable(VariableScope scope, Long scopeId, ActionDroit action) {
+        if (scope == VariableScope.APPLICATION) {
+            auth.assertDroit(owner(scope, scopeId), TypeDroit.VARIABLE, action);
+            return;
+        }
+        Chain chain = chainRepository.findById(scopeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + scopeId));
+        auth.assertDroit(chain, TypeDroit.VARIABLE, action);
+    }
+
     private Application owner(VariableScope scope, Long scopeId) {
         if (scope == VariableScope.APPLICATION) {
             return applicationRepository.findById(scopeId)

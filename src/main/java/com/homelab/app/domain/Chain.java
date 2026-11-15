@@ -19,7 +19,7 @@ public class Chain {
     private String name;
 
     /** Environnement de l'application (V20) ; {@code _OLD_} pour les chaînes migrées, défaut posé par {@code ChainRepository.save}. */
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @ManyToOne(fetch = FetchType.EAGER, optional = false)
     @JoinColumn(name = "environment_id", nullable = false)
     @JsonIgnore
     private Environment environment;
@@ -87,6 +87,14 @@ public class Chain {
     /** Identifiant de l'environnement (sans charger la relation paresseuse). */
     public Long getEnvironmentId() {
         return environment == null ? null : environment.getId();
+    }
+
+    /**
+     * Code de l'environnement : la portée d'un droit d'environnement est {@code ENV:<code>} ; l'interface le lit ici pour
+     * reconnaître ce droit sans deviner. Relation chargée avec la chaîne (pas de chargement paresseux hors session).
+     */
+    public String getEnvironmentCode() {
+        return environment == null ? null : environment.getCode();
     }
 
     public String getGroupe() {

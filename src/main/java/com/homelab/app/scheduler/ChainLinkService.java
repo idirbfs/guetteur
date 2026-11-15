@@ -53,7 +53,7 @@ public class ChainLinkService {
 
     private boolean lisible(Long chainId, Map<Long, Chain> cache) {
         Chain c = cache.computeIfAbsent(chainId, id -> chains.findById(id).orElse(null));
-        return c != null && auth.possede(c.getApplication(), TypeDroit.CHAINE, ActionDroit.READ);
+        return c != null && auth.possede(c, TypeDroit.CHAINE, ActionDroit.READ);
     }
 
     @Transactional
@@ -69,8 +69,8 @@ public class ChainLinkService {
         }
         Chain from = chain(fromId);
         Chain to = chain(toId);
-        auth.assertDroit(from.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
-        auth.assertDroit(to.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(from, TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(to, TypeDroit.CHAINE, ActionDroit.WRITE);
         // TODO(P1) : refuser un lien entre deux environnements différents quand chain.environment_id existera
         if (links.existsByFromChainIdAndToChainId(fromId, toId)) {
             throw new IllegalArgumentException("Ce lien existe déjà entre « " + from.getName() + " » et « " + to.getName() + " »");
@@ -93,8 +93,8 @@ public class ChainLinkService {
         ChainLink l = lien(id);
         Chain from = chain(l.getFromChainId());
         Chain to = chain(l.getToChainId());
-        auth.assertDroit(from.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
-        auth.assertDroit(to.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(from, TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(to, TypeDroit.CHAINE, ActionDroit.WRITE);
         DependencyCondition ancienne = l.getCondition();
         l.setCondition(condition);
         ChainLink saved = links.save(l);
@@ -108,8 +108,8 @@ public class ChainLinkService {
         ChainLink l = lien(id);
         Chain from = chain(l.getFromChainId());
         Chain to = chain(l.getToChainId());
-        auth.assertDroit(from.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
-        auth.assertDroit(to.getApplication(), TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(from, TypeDroit.CHAINE, ActionDroit.WRITE);
+        auth.assertDroit(to, TypeDroit.CHAINE, ActionDroit.WRITE);
         links.delete(l);
         audit.record("DELETE_CHAIN_LINK", "chain " + to.getId(), who,
                 "lien « " + from.getName() + " » → « " + to.getName() + " » supprimé");

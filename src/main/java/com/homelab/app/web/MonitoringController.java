@@ -90,7 +90,7 @@ public class MonitoringController {
         for (ProductionStatus st : ProductionStatus.values()) {
             res.put(st.name(), 0L);
         }
-        if (auth.applicationsLisibles(TypeDroit.PRODUCTION).contains("*")) {
+        if (auth.acces(TypeDroit.PRODUCTION, ActionDroit.READ).tout()) {
             for (Object[] row : productionRepository.countByStatusForDate(date)) {
                 res.put(((ProductionStatus) row[0]).name(), (Long) row[1]);
             }
@@ -104,12 +104,12 @@ public class MonitoringController {
     }
 
     private List<Production> filterAllowed(List<Production> list) {
-        Set<String> lisibles = auth.applicationsLisibles(TypeDroit.PRODUCTION);
-        if (lisibles.contains("*")) {
+        AppAuth.Acces lisibles = auth.acces(TypeDroit.PRODUCTION, ActionDroit.READ);
+        if (lisibles.tout()) {
             return list;
         }
         return list.stream()
-                .filter(p -> AppAuth.dans(lisibles, p.getChain().getApplication().getCode()))
+                .filter(p -> lisibles.permet(p.getChain()))
                 .toList();
     }
 
@@ -117,7 +117,7 @@ public class MonitoringController {
     public List<Run> runs(@PathVariable Long id) {
         Production production = productionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + id));
-        auth.assertDroit(production.getChain().getApplication(), TypeDroit.PRODUCTION, ActionDroit.READ);
+        auth.assertDroit(production.getChain(), TypeDroit.PRODUCTION, ActionDroit.READ);
         return runRepository.findByProductionId(id);
     }
 }
