@@ -121,10 +121,13 @@ public class AccesSsh {
             throws Exception {
         Connexion connexion = cible.connexion();
         AtomicBoolean empreinteRefusee = new AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<String> empreinteRecue = new java.util.concurrent.atomic.AtomicReference<>();
         SshClient client = SshClient.setUpDefaultClient();
         client.setServerKeyVerifier((session, adresse, cleHote) -> {
-            boolean ok = cible.empreinteAttendue().equals(KeyUtils.getFingerPrint(cleHote));
+            String recue = KeyUtils.getFingerPrint(cleHote);
+            boolean ok = cible.empreinteAttendue().equals(recue);
             if (!ok) {
+                empreinteRecue.set(recue);
                 empreinteRefusee.set(true);
             }
             return ok;
@@ -156,7 +159,9 @@ public class AccesSsh {
             // la clé d'hôte est contrôlée pendant l'échange de clés : l'échec peut surgir à la connexion comme à
             // l'authentification ; dans tous les cas rien n'a été envoyé au serveur
             if (empreinteRefusee.get()) {
-                throw new RefusPermanent("Empreinte de clé d'hôte inattendue pour " + connexion.getHost());
+                // les empreintes sont publiques (jamais un secret) : les donner évite de deviner la valeur à configurer
+                throw new RefusPermanent("Empreinte de clé d'hôte inattendue pour " + connexion.getHost() + " : reçue "
+                        + empreinteRecue.get() + ", attendue " + cible.empreinteAttendue());
             }
             throw e;
         }

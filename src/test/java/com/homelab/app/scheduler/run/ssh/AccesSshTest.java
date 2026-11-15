@@ -60,7 +60,10 @@ class AccesSshTest {
                 "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", false, MDP);
         assertThatThrownBy(() -> AccesSsh.ouvrir(cible, 10, s -> { }))
                 .isInstanceOf(AccesSsh.RefusPermanent.class)
-                .hasMessageContaining("Empreinte de clé d'hôte inattendue");
+                .hasMessageContaining("Empreinte de clé d'hôte inattendue")
+                // l'empreinte publique présentée par le serveur est donnée : on voit tout de suite quelle valeur configurer
+                .hasMessageContaining("reçue " + serveur.empreinte())
+                .hasMessageContaining("attendue SHA256:AAAA");
     }
 
     @Test
