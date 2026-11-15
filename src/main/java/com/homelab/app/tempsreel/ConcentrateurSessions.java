@@ -3,6 +3,9 @@ package com.homelab.app.tempsreel;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.homelab.app.securite.VersionSecuriteRepository;
+import com.homelab.app.web.AppAuth;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.PingMessage;
@@ -13,6 +16,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.LongSupplier;
 
 /**
  * Registre des sessions WebSocket de cette réplique et diffusion locale. Aucun appel réseau n'est fait ici :
@@ -28,8 +32,26 @@ public class ConcentrateurSessions {
     /** Un thread virtuel par envoi : un client qui bloque n'occupe aucun thread de la plateforme. */
     private final ExecutorService executeurEnvoi = Executors.newVirtualThreadPerTaskExecutor();
 
-    public ConcentrateurSessions(TempsReelMetrics metrics) {
+    /** Lecture de la version de sécurité ; {@code SANS_SUIVI} quand la sécurité est désactivée. */
+    private final LongSupplier versionSecurite;
+
+    @Autowired
+    public ConcentrateurSessions(TempsReelMetrics metrics, AppAuth auth, VersionSecuriteRepository versions) {
+        this(metrics, () -> auth.isEnabled() ? versions.lire() : SessionTempsReel.SANS_SUIVI);
+    }
+
+    ConcentrateurSessions(TempsReelMetrics metrics) {
+        this(metrics, () -> SessionTempsReel.SANS_SUIVI);
+    }
+
+    ConcentrateurSessions(TempsReelMetrics metrics, LongSupplier versionSecurite) {
         this.metrics = metrics;
+        this.versionSecurite = versionSecurite;
+    }
+
+    /** Version de sécurité courante (à lire AVANT de calculer les droits d'une session qui s'ouvre). */
+    long versionSecurite() {
+        return versionSecurite.getAsLong();
     }
 
     ExecutorService executeurEnvoi() {
@@ -105,7 +127,17 @@ public class ConcentrateurSessions {
      * les événements ; une file pleine déconnecte ce client. Garde aussi les connexions ouvertes à travers Nginx.
      */
     void battement() {
+        if (sessions.isEmpty()) {
+            return;
+        }
+        long version = versionSecurite.getAsLong(); // une seule lecture par passage, comparée à toutes les sessions
         for (SessionTempsReel session : sessions.values()) {
+            if (session.droitsPerimes(version)) {
+                retirer(session);
+                session.fermer(new CloseStatus(4401, "Droits modifiés"));
+                log.debug("Client temps réel {} fermé : droits modifiés", session.id());
+                continue;
+            }
             if (!session.offrir(new PingMessage())) {
                 deconnecterClientLent(session);
             }

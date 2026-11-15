@@ -70,6 +70,11 @@ public class AppAuth {
         return !isEnabled() || droits.possede(sujet(current()), new CodeDroit(null, type, action));
     }
 
+    /** Droit global pour une authentification fournie (canal temps réel, hors du thread de la requête). */
+    public boolean possedeGlobal(Authentication auth, TypeDroit type, ActionDroit action) {
+        return !isEnabled() || droits.possede(sujet(auth), new CodeDroit(null, type, action));
+    }
+
     /** Codes des applications dont l'utilisateur peut lire ce type d'objet ; {@code {"*"}} sécurité désactivée. */
     public Set<String> applicationsLisibles(TypeDroit type) {
         return applicationsAvec(type, ActionDroit.READ);

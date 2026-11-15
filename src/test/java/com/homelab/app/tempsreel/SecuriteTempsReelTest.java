@@ -139,11 +139,17 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
         long chaineRh = chaineDeLApplication(rh);
         chaineDeLApplication(commun); // l'application doit exister pour porter des droits
 
-        ClientWs admin = ClientWs.connecter(urlAvec(jetonAdmin("root", 3600)));
-        ClientWs delaFin = ClientWs.connecter(urlAvec(jeton("fin", List.of(fin, commun), 3600)));
-        ClientWs delaRh = ClientWs.connecter(urlAvec(jeton("rh", List.of(rh, commun), 3600)));
-        ClientWs sansDroit = ClientWs.connecter(urlAvec(jeton("nul", null, 3600)));
-        ClientWs tous = ClientWs.connecter(urlAvec(jeton("multi", List.of(fin, rh, commun), 3600)));
+        // tous les jetons d'abord : créer un utilisateur change la version de sécurité et ferme les sessions ouvertes
+        String jAdmin = jetonAdmin("root", 3600);
+        String jFin = jeton("fin", List.of(fin, commun), 3600);
+        String jRh = jeton("rh", List.of(rh, commun), 3600);
+        String jNul = jeton("nul", null, 3600);
+        String jMulti = jeton("multi", List.of(fin, rh, commun), 3600);
+        ClientWs admin = ClientWs.connecter(urlAvec(jAdmin));
+        ClientWs delaFin = ClientWs.connecter(urlAvec(jFin));
+        ClientWs delaRh = ClientWs.connecter(urlAvec(jRh));
+        ClientWs sansDroit = ClientWs.connecter(urlAvec(jNul));
+        ClientWs tous = ClientWs.connecter(urlAvec(jMulti));
         try {
             for (ClientWs c : List.of(admin, delaFin, delaRh, sansDroit, tous)) {
                 c.suivante(5000); // HELLO
@@ -172,6 +178,45 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
                 c.fermer();
             }
         }
+    }
+
+    @Test
+    void lesEvenementsAgentsNeVontQuAuxSessionsAvecLeDroitAgentLecture() throws Exception {
+        String sujetAgents = "agents-" + idUnique();
+        String sujetSans = "sans-" + idUnique();
+        com.homelab.app.DroitsDeTest droits = new com.homelab.app.DroitsDeTest(contexte);
+        droits.utilisateur(sujetAgents, "GLOBAL:AGENT:READ");
+        droits.utilisateur(sujetSans, "GLOBAL:APPLICATION:READ");
+        ClientWs avec = ClientWs.connecter(urlAvec(jetonDe(sujetAgents, 3600)));
+        ClientWs sans = ClientWs.connecter(urlAvec(jetonDe(sujetSans, 3600)));
+        try {
+            avec.suivante(5000);
+            sans.suivante(5000);
+            long sentinelle = idUnique();
+            dansUneTransaction(() -> {
+                publicateur.publier(EvenementTempsReel.agent(42L));
+                publicateur.publier(EvenementTempsReel.chaine(sentinelle));
+            });
+            assertThat(avec.attendre(t -> "AGENT_UPDATED".equals(t.get("type").asText()), 5000)).isNotNull();
+            sans.attendre(t -> t.has("chainId") && t.get("chainId").asLong() == sentinelle, 5000);
+            assertThat(sans.videLaFile()).noneMatch(t -> "AGENT_UPDATED".equals(t.get("type").asText()));
+        } finally {
+            avec.fermer();
+            sans.fermer();
+        }
+    }
+
+    @Test
+    void laSessionEstFermeeEn4401QuandLesDroitsChangent() throws Exception {
+        String sujet = "change-" + idUnique();
+        com.homelab.app.DroitsDeTest droits = new com.homelab.app.DroitsDeTest(contexte);
+        droits.utilisateur(sujet, "GLOBAL:AGENT:READ");
+        ClientWs client = ClientWs.connecter(urlAvec(jetonDe(sujet, 3600)));
+        client.suivante(5000); // HELLO
+        droits.utilisateur(sujet, "GLOBAL:APPLICATION:READ"); // nouvelle version de sécurité
+        assertThat(client.attendreFermeture(10_000)).as("fermée par le serveur").isTrue();
+        assertThat(client.codeFermeture()).isEqualTo(4401);
+        assertThat(client.motifFermeture()).isEqualTo("Droits modifiés");
     }
 
     @Test
