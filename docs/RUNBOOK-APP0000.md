@@ -518,6 +518,12 @@ Le superviseur (processus à côté de l'agent) met à jour, désactive et dési
 - Activer est une retraite : `POST /agents/{id}/activer` annule une désactivation ou une désinstallation demandée mais pas encore exécutée, même si le superviseur est absent ; il répond 409 pendant une mise à jour en cours ou si l'agent est déjà désinstallé, et ne change rien (ni ordre ni audit) si l'agent est déjà actif. Les actions sans effet (désactiver un agent déjà désactivé, redemander la même désinstallation) sont idempotentes.
 - Réinstaller un agent désinstallé : l'enregistrement reste sur le serveur avec `desinstalle` vrai et un ordre inerte. Régénérer le jeton (`POST /agents/{id}/jeton`) réinitialise l'état de supervision (actif, ni désinstallation ni version cible, suspension levée), puis réinstaller l'agent et son superviseur sur la machine avec le nouveau jeton.
 
+### Mettre à jour le superviseur
+Quand `superviseurVersionDisponible` est renseignée (un paquet plus récent que la version du superviseur), l'agent peut mettre à jour son propre superviseur : `POST /api/v1/agents/{id}/superviseur/mise-a-jour` `{"version":"1.4.0"}` (plusieurs : `POST /api/v1/agents/superviseur/mise-a-jour`, droit `AGENT:WRITE`). Cette cible est indépendante de la mise à jour de l'agent (état `superviseurMajEtat`, message `superviseurMajMessage`).
+- **Conditions** : agent **en ligne** et **capable** (`agentCapableMajSuperviseur` vrai) ; sinon 409. Un agent ancien n'est pas capable : le mettre d'abord à jour par son superviseur (mise à jour de l'agent), puis demander celle du superviseur.
+- **États** : `DEMANDEE` ordre en attente d'envoi (renvoyé à la reconnexion de l'agent) ; `TELECHARGEMENT`, `INSTALLATION`, `VERIFICATION` étapes rapportées par l'agent ; `REUSSIE` le superviseur interrogé annonce la version cible ; `ECHEC` voir `superviseurMajMessage`.
+- **Bloquée** : `DEMANDEE` -> `/superviseur/mise-a-jour/annuler`. Commencée (agent déconnecté en cours de route) : `/superviseur/mise-a-jour/abandonner`, permis si l'agent est hors ligne ou sans rapport depuis 15 minutes ; puis vérifier la machine et relancer. Si le superviseur et l'agent sont tous deux morts, aucun ne peut réparer l'autre : réinstaller.
+
 ## PostgreSQL haute disponibilité (CloudNativePG)
 
 Manifeste de référence : `k8s/cnpg/cluster.yaml` (cluster `scheduler-pg`, 3 instances, anti-affinité). **Rien n'est appliqué** et Argo CD ne synchronise pas ce sous-répertoire. Procédure :

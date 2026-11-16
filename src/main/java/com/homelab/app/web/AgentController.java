@@ -55,7 +55,9 @@ public class AgentController {
                             long runsEnAttente, boolean superviseurPresent, String superviseurVersion,
                             Boolean serviceActif, MajEtat majEtat, String majMessage, String versionCible,
                             boolean actifSouhaite, boolean desinstallationDemandee, boolean desinstalle,
-                            String versionDisponible) {
+                            String versionDisponible, String superviseurVersionCible, MajEtat superviseurMajEtat,
+                            String superviseurMajMessage, String superviseurVersionDisponible,
+                            boolean agentCapableMajSuperviseur) {
     }
 
     /** Projection de la liste pour qui n'a que {@code JOB:WRITE} : de quoi choisir un agent, rien de plus. */
@@ -208,12 +210,16 @@ public class AgentController {
         String disponible = paquetRecent != null
                 && (a.getVersion() == null || AgentService.comparerVersions(a.getVersion(), paquetRecent) < 0)
                 ? paquetRecent : null;
+        String disponibleSup = paquetRecent != null && (a.getSuperviseurVersion() == null
+                || AgentService.comparerVersions(a.getSuperviseurVersion(), paquetRecent) < 0) ? paquetRecent : null;
         return new AgentView(a.getId(), a.getNom(), a.getDescription(), service.etat(a, plusHauteVersion, runsEnCours),
                 a.isSuspendu(), service.enLigne(a), a.getVersion(), a.getProtocole(), a.getHote(), a.getOs(),
                 a.getJava(), a.getDernierContact(), a.getConnecteDepuis(), runsEnCours, a.getRunsMax(), runsEnAttente,
                 supervision.superviseurPresent(a), a.getSuperviseurVersion(), a.getSuperviseurServiceActif(),
                 a.getMajEtat(), a.getMajMessage(), a.getVersionCible(), a.isActifSouhaite(),
-                a.isDesinstallationDemandee(), a.isDesinstalle(), disponible);
+                a.isDesinstallationDemandee(), a.isDesinstalle(), disponible, a.getSuperviseurVersionCible(),
+                a.getSuperviseurMajEtat(), a.getSuperviseurMajMessage(), disponibleSup,
+                a.aCapacite("MAJ_SUPERVISEUR"));
     }
 
     private static Map<Long, Long> compter(List<Object[]> lignes) {

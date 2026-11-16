@@ -382,6 +382,16 @@ class AgentSupervisionAdminTest {
             assertThat(vue(ancien).versionDisponible()).isEqualTo(p.getVersion());
             assertThat(vue(jour).versionDisponible()).isNull();
             assertThat(vue(inconnu).versionDisponible()).isEqualTo(p.getVersion());
+            // superviseur : version inconnue = paquet le plus récent ; ancienne = idem ; à jour = nul
+            assertThat(vue(inconnu).superviseurVersionDisponible()).isEqualTo(p.getVersion());
+            Agent c = relire(ancien);
+            c.setSuperviseurVersion("1.0.0");
+            agents.saveAndFlush(c);
+            assertThat(vue(ancien).superviseurVersionDisponible()).isEqualTo(p.getVersion());
+            c = relire(ancien);
+            c.setSuperviseurVersion(p.getVersion());
+            agents.saveAndFlush(c);
+            assertThat(vue(ancien).superviseurVersionDisponible()).isNull();
         } finally {
             for (Long id : List.of(ancien, jour, inconnu)) {
                 agentService.supprimer(id, "test");
