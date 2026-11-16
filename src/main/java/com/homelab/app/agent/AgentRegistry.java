@@ -136,15 +136,18 @@ public class AgentRegistry implements ClientsLocaux {
      * jamais ce message (type inconnu pour lui). Ne doit pas être appelé dans une transaction (envoi après commit).
      */
     public boolean envoyerMajSuperviseur(Long agentId, MessageAgent.MajSuperviseur m) {
-        if (!estConnecteIci(agentId)) {
+        SessionAgent s = parAgent.get(agentId);
+        if (s == null) {
             return false;
         }
-        boolean capable = agents.findById(agentId).map(a -> a.aCapacite(CAPACITE_MAJ_SUPERVISEUR)).orElse(false);
-        if (!capable) {
+        // capacité de la session courante elle-même (même consultation que la session d'envoi : aucune fenêtre)
+        if (!s.aCapacite(CAPACITE_MAJ_SUPERVISEUR)) {
             log.info("MAJ_SUPERVISEUR non envoyé à l'agent {} : capacité non annoncée", agentId);
             return false;
         }
-        return envoyer(agentId, m);
+        synchronized (s.verrou()) {
+            return s.envoyer(m);
+        }
     }
 
     public boolean estConnecteIci(Long agentId) {
@@ -249,10 +252,12 @@ public class AgentRegistry implements ClientsLocaux {
                 if (s.estTerminee()) {
                     return false; // fermée entre-temps : rien à inscrire
                 }
+                String capacites = capacitesAnnoncees(b.capacites());
+                s.definirCapacites(capacites == null ? Set.of() : Set.of(capacites.split(",")));
                 int lignes = agents.ouvrirSession(s.agentId(), s.empreinte(), tronquer(b.version(), VERSION_MAX),
                         b.protocole(), tronquer(b.hote(), HOTE_MAX), tronquer(b.os(), OS_MAX),
                         tronquer(b.java(), JAVA_MAX), instance, s.id(), horloge.now(),
-                        capacitesAnnoncees(b.capacites()));
+                        capacites);
                 if (lignes == 0) {
                     log.info("Connexion de l'agent {} refusée : agent supprimé ou jeton régénéré", s.agentId());
                     s.fermer(CloseStatus.POLICY_VIOLATION.withReason("agent inconnu ou jeton révoqué"));

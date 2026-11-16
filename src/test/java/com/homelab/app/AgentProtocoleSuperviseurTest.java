@@ -80,4 +80,20 @@ class AgentProtocoleSuperviseurTest {
             assertThat(a.estOuvert()).isTrue();
         }
     }
+
+    @Test
+    void reconnexionSansCapaciteNeRecoitJamais() throws Exception {
+        AgentService.AgentCree c = creer();
+        Long id = c.agent().getId();
+        try (FauxAgent premiere = FauxAgent.connecter(port, c.jeton())) {
+            premiere.envoyer(bonjour(c.agent().getNom(), List.of("MAJ_SUPERVISEUR")));
+            premiere.attendre(MessageAgent.Bienvenue.class, Duration.ofSeconds(10));
+            try (FauxAgent seconde = FauxAgent.connecter(port, c.jeton())) {
+                seconde.direBonjour(c.agent().getNom(), "1.0.0"); // sans capacités : remplace la première
+                assertThat(registre.envoyerMajSuperviseur(id, ORDRE)).isFalse();
+                seconde.battre(0);
+                assertThat(seconde.recus()).noneMatch(m -> m instanceof MessageAgent.MajSuperviseur);
+            }
+        }
+    }
 }
