@@ -8,6 +8,8 @@ import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
+import com.homelab.app.tempsreel.EvenementTempsReel;
+import com.homelab.app.tempsreel.PublicateurTempsReel;
 import com.homelab.app.repository.AgentRepository;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -100,11 +102,14 @@ public class JobController {
     private final SousChaineService sousChaines;
     private final AgentRepository agentRepository;
     private final ValidationJobAgent validationAgent;
+    private final PublicateurTempsReel temps;
 
     public JobController(JobRepository jobRepository, ApplicationRepository applicationRepository, AppAuth auth,
                          ExpectedDurationService expectedDuration, AuditService audit,
                          ChainStepRepository stepRepository, SousChaineService sousChaines,
-                         AgentRepository agentRepository, ValidationJobAgent validationAgent) {
+                         AgentRepository agentRepository, ValidationJobAgent validationAgent,
+                         PublicateurTempsReel temps) {
+        this.temps = temps;
         this.agentRepository = agentRepository;
         this.validationAgent = validationAgent;
         this.sousChaines = sousChaines;
@@ -257,6 +262,9 @@ public class JobController {
                 .champ("agent", ancienAgent, nomDeLAgent(saved))
                 .resume();
         audit.record("UPDATE_JOB", cible(id), OperatorIdentity.resolve(who), details);
+        // le job a changé sans que la version des chaînes qui l'utilisent bouge : indice temps réel pour chacune
+        // (aucun bump : chain.version ne suit que la conception, le client relit les jobs des étapes)
+        stepRepository.findChainIdsUsingJob(id).forEach(chaineId -> temps.publier(EvenementTempsReel.chaine(chaineId)));
         return saved;
     }
 
