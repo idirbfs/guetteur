@@ -66,8 +66,10 @@ public class SupervisionOrdre {
     public OrdreVue interroger(Long agentId, String versionSuperviseur) {
         String version = versionSuperviseur == null || versionSuperviseur.isBlank() ? null
                 : tronquer(versionSuperviseur.strip(), VERSION_MAX);
-        agents.contactSuperviseur(agentId, version, horloge.now());
-        return etat(agents.findById(agentId).orElseThrow(), version);
+        if (agents.contactSuperviseur(agentId, version, horloge.now()) == 0) {
+            throw new SupervisionNonAuthentifie(); // agent supprimé entre le filtre et l'appel
+        }
+        return etat(agents.findById(agentId).orElseThrow(SupervisionNonAuthentifie::new), version);
     }
 
     public OrdreVue etat(Agent a, String versionSuperviseur) {
@@ -84,7 +86,7 @@ public class SupervisionOrdre {
 
     /** Métadonnées du paquet de la version cible de l'agent ; 404 pour toute autre version. */
     public AgentPaquet paquetDeLaCible(Long agentId, String version) {
-        Agent a = agents.findById(agentId).orElseThrow(() -> new ResourceNotFoundException("Agent introuvable"));
+        Agent a = agents.findById(agentId).orElseThrow(SupervisionNonAuthentifie::new);
         if (a.getVersionCible() == null || !a.getVersionCible().equals(version)) {
             throw new ResourceNotFoundException("Paquet introuvable : " + version);
         }
@@ -112,8 +114,10 @@ public class SupervisionOrdre {
                     MajEtat.INSTALLATION, message);
             case VERIFICATION -> avancer(agentId, ordre,
                     EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION),
-                    MajEtat.VERIFICATION, message);
-            case ECHEC -> avancer(agentId, ordre, EN_COURS, MajEtat.ECHEC, message);
+                    MajEtat.VERIFICATION, message) || dejaReussie(agentId, ordre);
+            // le verdict du superviseur l'emporte sur REUSSIE posée par le BONJOUR (preuve locale ET confirmation serveur)
+            case ECHEC -> avancer(agentId, ordre, EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT,
+                    MajEtat.INSTALLATION, MajEtat.VERIFICATION, MajEtat.REUSSIE), MajEtat.ECHEC, message);
             case SERVICE_ARRETE -> agents.poserServiceActif(agentId, ordre,
                     r.serviceActif() != null ? r.serviceActif() : false) == 1;
             case SERVICE_DEMARRE -> agents.poserServiceActif(agentId, ordre,
@@ -131,6 +135,12 @@ public class SupervisionOrdre {
         audit.record("SUPERVISION_REPORT", "agent " + nom, "superviseur:" + nom,
                 "étape " + r.etape() + " (ordre " + ordre + ")");
         tempsReel.publier(EvenementTempsReel.agent(agentId));
+    }
+
+    /** VERIFICATION rapportée alors que le BONJOUR a déjà posé REUSSIE (même ordre) : acceptée sans rien changer. */
+    private boolean dejaReussie(Long agentId, long ordre) {
+        return agents.findById(agentId).map(a -> a.getMajOrdreId() == ordre && a.getMajEtat() == MajEtat.REUSSIE)
+                .orElse(false);
     }
 
     private boolean avancer(Long agentId, long ordre, Set<MajEtat> depart, MajEtat etat, String message) {

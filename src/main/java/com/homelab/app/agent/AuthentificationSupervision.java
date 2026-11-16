@@ -9,6 +9,10 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
+
 import java.io.IOException;
 import java.util.Optional;
 
@@ -29,7 +33,12 @@ public class AuthentificationSupervision extends OncePerRequestFilter {
     /** Routes du superviseur, sous les deux préfixes du projet (ouvertes dans {@code SecurityConfig}). */
     public static final String[] CHEMINS = {"/api/v1/agents/supervision/**", "/api/agents/supervision/**"};
 
-    private static final String[] PREFIXES = {"/api/v1/agents/supervision/", "/api/agents/supervision/"};
+    /**
+     * Même mécanisme de correspondance que le {@code permitAll} de {@code SecurityConfig} (chemin de servlet décodé et
+     * normalisé, pas l'URI brute) : {@code /api/v1/agents/%73upervision/...} est bien filtré.
+     */
+    public static final RequestMatcher ROUTES = new OrRequestMatcher(
+            java.util.Arrays.stream(CHEMINS).map(AntPathRequestMatcher::new).toArray(RequestMatcher[]::new));
     private static final String PREFIXE_BEARER = "Bearer ";
 
     private final AgentRepository agents;
@@ -38,20 +47,9 @@ public class AuthentificationSupervision extends OncePerRequestFilter {
         this.agents = agents;
     }
 
-    /** Vrai si le chemin (sans contexte) est une route du superviseur. */
-    public static boolean concerne(String chemin) {
-        for (String prefixe : PREFIXES) {
-            if (chemin.startsWith(prefixe)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String contexte = request.getContextPath() == null ? "" : request.getContextPath();
-        return !concerne(request.getRequestURI().substring(contexte.length()));
+        return !ROUTES.matches(request);
     }
 
     @Override

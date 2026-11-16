@@ -47,6 +47,7 @@ class AgentSupervisionOrdreTest {
     @Autowired PaquetAgentService paquets;
     @Autowired ClockService horloge;
     @Autowired AuditLogRepository audit;
+    @Autowired com.homelab.app.agent.SupervisionOrdre ordres;
 
     private record Machine(Long id, String nom, String jeton) {
     }
@@ -246,5 +247,33 @@ class AgentSupervisionOrdreTest {
             faux.direBonjour(n.nom(), "3.1.0");
         }
         assertThat(relire(n).getMajEtat()).isEqualTo(MajEtat.DEMANDEE);
+    }
+
+    @Test
+    void echecApresReussieLEmporte() throws Exception {
+        Machine m = machine();
+        etat(m, "3.1.0", MajEtat.REUSSIE, 6);
+        rapport(m, 5, "ECHEC", "périmé", null, 409);
+        assertThat(relire(m).getMajEtat()).isEqualTo(MajEtat.REUSSIE);
+        rapport(m, 6, "ECHEC", "retour arrière", null, 204);
+        assertThat(relire(m).getMajEtat()).isEqualTo(MajEtat.ECHEC);
+        assertThat(relire(m).getMajMessage()).isEqualTo("retour arrière");
+    }
+
+    @Test
+    void verificationApresReussieEstIdempotente() throws Exception {
+        Machine m = machine();
+        etat(m, "3.1.0", MajEtat.REUSSIE, 6);
+        rapport(m, 6, "VERIFICATION", null, null, 204);
+        assertThat(relire(m).getMajEtat()).isEqualTo(MajEtat.REUSSIE);
+        rapport(m, 5, "VERIFICATION", null, null, 409);
+    }
+
+    @Test
+    void agentSupprimeEnCoursDAppelEst401() {
+        Machine m = machine();
+        agents.deleteById(m.id());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ordres.interroger(m.id(), "1.0.0"))
+                .isInstanceOf(com.homelab.app.agent.SupervisionNonAuthentifie.class);
     }
 }

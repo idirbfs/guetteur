@@ -50,6 +50,14 @@ class AgentSupervisionSecuriteTest {
     }
 
     @Test
+    void cheminEncodeContourneLeFiltre401() throws Exception {
+        mvc.perform(get(java.net.URI.create("/api/v1/agents/%73upervision/ordre"))).andExpect(status().isUnauthorized())
+                .andExpect(content().string(""));
+        mvc.perform(get(java.net.URI.create("/api/v1/agents/%73upervision/ordre")).header("Authorization", "Bearer inconnu"))
+                .andExpect(status().isUnauthorized()).andExpect(content().string(""));
+    }
+
+    @Test
     void jetonRegenere401SansCorps() throws Exception {
         AgentService.AgentCree c = creer();
         mvc.perform(get(ROUTES[0]).header("Authorization", "Bearer " + c.jeton())).andExpect(status().isOk());

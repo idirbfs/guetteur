@@ -1,6 +1,7 @@
 package com.homelab.app.web;
 
 import com.homelab.app.agent.AuthentificationSupervision;
+import com.homelab.app.agent.SupervisionNonAuthentifie;
 import com.homelab.app.agent.SupervisionOrdre;
 import com.homelab.app.agent.SupervisionOrdre.OrdreVue;
 import com.homelab.app.agent.SupervisionOrdre.RapportSupervision;
@@ -8,6 +9,7 @@ import com.homelab.app.domain.AgentPaquet;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,6 +33,12 @@ public class SupervisionAgentController {
 
     public SupervisionAgentController(SupervisionOrdre ordres) {
         this.ordres = ordres;
+    }
+
+    /** Agent supprimé en cours de requête : même réponse qu'un jeton inconnu (401, aucun corps). */
+    @ExceptionHandler(SupervisionNonAuthentifie.class)
+    public ResponseEntity<Void> nonAuthentifie() {
+        return ResponseEntity.status(401).header(HttpHeaders.WWW_AUTHENTICATE, "Bearer").build();
     }
 
     @GetMapping("/ordre")

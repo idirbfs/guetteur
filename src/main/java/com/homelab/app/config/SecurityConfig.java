@@ -86,7 +86,7 @@ public class SecurityConfig {
         return request -> {
             String contexte = request.getContextPath() == null ? "" : request.getContextPath();
             String chemin = request.getRequestURI().substring(contexte.length());
-            return connexionsAgent.contains(chemin) || AuthentificationSupervision.concerne(chemin) ? null
+            return connexionsAgent.contains(chemin) || AuthentificationSupervision.ROUTES.matches(request) ? null
                     : parDefaut.resolve(request);
         };
     }
