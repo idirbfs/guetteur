@@ -589,8 +589,12 @@ public class RunScheduler {
             if (st == RunStatus.WAITING || st == RunStatus.PENDING || st == RunStatus.RUNNING || st == RunStatus.HELD) {
                 return null;
             }
-            boolean ok = st == RunStatus.DONE_OK;
-            boolean failed = st == RunStatus.DONE_KO || st == RunStatus.ABORTED || st == RunStatus.SKIPPED;
+            // un saut décidé par l'opérateur compte comme une étape terminée avec succès (style VTOM) ; le SKIPPED de
+            // propagation, lui, reste un échec pour les conditions ON_FAILURE
+            boolean sautOperateur = st == RunStatus.SKIPPED && prerequis.isSkippedByOperator();
+            boolean ok = st == RunStatus.DONE_OK || sautOperateur;
+            boolean failed = st == RunStatus.DONE_KO || st == RunStatus.ABORTED
+                    || (st == RunStatus.SKIPPED && !sautOperateur);
 
             DependencyCondition condition = dep.condition() != null ? dep.condition() : DependencyCondition.ON_SUCCESS;
             boolean satisfaite;

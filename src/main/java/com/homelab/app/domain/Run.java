@@ -72,6 +72,14 @@ public class Run {
     @Column(name = "forced", nullable = false, insertable = false, updatable = false)
     private boolean forced;
 
+    /**
+     * Run sauté volontairement par un opérateur (SKIPPED « sauté par l'opérateur », distinct du SKIPPED de
+     * propagation). Écrit à l'insertion (saut prévu) ou par {@code RunRepository.marquerSautOperateur} dans la
+     * transaction du CAS ; jamais réécrit par la sauvegarde de l'entité.
+     */
+    @Column(name = "skipped_by_operator", nullable = false, updatable = false)
+    private boolean skippedByOperator;
+
     /*
      * Colonnes de la remise à un agent (R4) : insertable (fixtures, copies) mais jamais réécrites par la sauvegarde de
      * l'entité, qui les écraserait avec des valeurs lues avant la remise ou le RECU. Écrites seulement par les UPDATE
@@ -207,6 +215,14 @@ public class Run {
 
     public boolean isForced() {
         return forced;
+    }
+
+    public boolean isSkippedByOperator() {
+        return skippedByOperator;
+    }
+
+    public void setSkippedByOperator(boolean skippedByOperator) {
+        this.skippedByOperator = skippedByOperator;
     }
 
     public String getLancementId() {

@@ -8,7 +8,10 @@ import com.homelab.app.scheduler.OperatorService;
 import com.homelab.app.repository.RunRepository;
 import com.homelab.app.repository.ProductionRepository;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -78,6 +81,47 @@ public class OperatorController {
                           @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
         return operatorService.forceOk(id, OperatorIdentity.resolve(who));
+    }
+
+    /** Saute un run WAITING / PENDING / HELD (409 sinon) : compté comme terminé pour la suite. */
+    @PostMapping("/runs/{id}/skip")
+    public Run skipRun(@PathVariable Long id,
+                       @RequestHeader(value = "X-Operator", required = false) String who) {
+        assertOperateRun(id);
+        return operatorService.skipRun(id, OperatorIdentity.resolve(who));
+    }
+
+    public record SautPrevuDemande(java.time.LocalDate dateProduction) {}
+
+    private void assertOperateEtape(Long stepId) {
+        auth.assertDroit(operatorService.findStep(stepId).getChain(), TypeDroit.PRODUCTION, ActionDroit.EXECUTE);
+    }
+
+    /** Prévoit le saut d'une étape pour une date de production à venir. */
+    @PostMapping("/chain-steps/{stepId}/planned-skips")
+    public com.homelab.app.domain.SautEtapePrevu prevoirSaut(@PathVariable Long stepId,
+            @RequestBody SautPrevuDemande demande,
+            @RequestHeader(value = "X-Operator", required = false) String who) {
+        assertOperateEtape(stepId);
+        if (demande == null || demande.dateProduction() == null) {
+            throw new IllegalArgumentException("dateProduction obligatoire");
+        }
+        return operatorService.prevoirSaut(stepId, demande.dateProduction(), OperatorIdentity.resolve(who));
+    }
+
+    @GetMapping("/chain-steps/{stepId}/planned-skips")
+    public java.util.List<com.homelab.app.domain.SautEtapePrevu> sautsPrevus(@PathVariable Long stepId) {
+        assertOperateEtape(stepId);
+        return operatorService.sautsPrevus(stepId);
+    }
+
+    @DeleteMapping("/chain-steps/{stepId}/planned-skips/{date}")
+    public org.springframework.http.ResponseEntity<Void> annulerSautPrevu(@PathVariable Long stepId,
+            @PathVariable @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate date,
+            @RequestHeader(value = "X-Operator", required = false) String who) {
+        assertOperateEtape(stepId);
+        operatorService.annulerSautPrevu(stepId, date, OperatorIdentity.resolve(who));
+        return org.springframework.http.ResponseEntity.noContent().build();
     }
 
     @PostMapping("/productions/{id}/rerun")

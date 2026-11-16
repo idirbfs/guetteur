@@ -41,6 +41,9 @@ du chart `monitoring-kube-prometheus` (pattern : `receivers → routes(match: ap
 | arrêter un run (kill réel) | `POST /api/runs/{id}/abort` |
 | relancer / arrêter une production | `POST /api/productions/{id}/rerun` · `abort` |
 | lancement manuel | `POST /api/triggers/{id}/fire` |
+| sauter une étape (WAITING/PENDING/HELD) : comptée comme terminée OK pour la suite | `POST /api/runs/{id}/skip` |
+| prévoir / lister / annuler le saut d'une étape pour une date de production à venir | `POST` · `GET /api/chain-steps/{id}/planned-skips`, `DELETE .../{date}` |
+| simulation « et si férié / ouvert » du planning (lecture seule) | `GET /api/planning/simulation?jours=14&ferie=AAAA-MM-JJ&ouvert=AAAA-MM-JJ` |
 
 Header optionnel `X-Operator: <nom>` pour la traçabilité (audit).
 

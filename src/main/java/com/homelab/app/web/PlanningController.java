@@ -30,4 +30,27 @@ public class PlanningController {
                 .filter(p -> lisibles.permet(p.chainId(), p.environmentCode(), p.applicationCode()))
                 .toList();
     }
+
+    /**
+     * Simulation « et si » (lecture seule) : planning recalculé comme si les jours {@code ferie} étaient fermés et les
+     * jours {@code ouvert} ouverts dans les calendriers {@code calendrier} (tous si absent), avec le différentiel.
+     */
+    @GetMapping("/simulation")
+    public PlanningService.Simulation simulation(
+            @RequestParam(name = "jours", defaultValue = "14") int jours,
+            @RequestParam(name = "ferie", required = false) List<java.time.LocalDate> ferie,
+            @RequestParam(name = "ouvert", required = false) List<java.time.LocalDate> ouvert,
+            @RequestParam(name = "calendrier", required = false) List<Long> calendrier) {
+        AppAuth.Acces lisibles = auth.acces(TypeDroit.PLANNING, ActionDroit.READ);
+        var hypothese = new PlanningService.Hypothese(
+                ferie == null ? Set.of() : Set.copyOf(ferie),
+                ouvert == null ? Set.of() : Set.copyOf(ouvert),
+                calendrier == null ? Set.of() : Set.copyOf(calendrier));
+        var simulation = planningService.simuler(jours, hypothese);
+        return new PlanningService.Simulation(
+                simulation.planning().stream()
+                        .filter(p -> lisibles.permet(p.chainId(), p.environmentCode(), p.applicationCode())).toList(),
+                simulation.differences().stream()
+                        .filter(d -> lisibles.permet(d.chainId(), d.environmentCode(), d.applicationCode())).toList());
+    }
 }

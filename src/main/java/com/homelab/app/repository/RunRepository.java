@@ -222,7 +222,8 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
            " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null," +
            " r.overrunAlerted = false" +
-           " where r.production.id = :productionId and r.status in :statuts")
+           " where r.production.id = :productionId and r.status in :statuts" +
+           " and not (r.status = com.homelab.app.domain.RunStatus.SKIPPED and r.skippedByOperator = true)")
     int resetForResume(@Param("productionId") Long productionId,
                        @Param("statuts") List<RunStatus> statuts,
                        @Param("waiting") RunStatus waiting);
@@ -281,10 +282,23 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
            " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null," +
            " r.overrunAlerted = false" +
-           " where r.production.id = :productionId and r.status = :skipped")
+           " where r.production.id = :productionId and r.status = :skipped and r.skippedByOperator = false")
     int resetSkippedForResume(@Param("productionId") Long productionId,
                               @Param("skipped") RunStatus skipped,
                               @Param("waiting") RunStatus waiting);
+
+    /**
+     * Marque un run comme sauté par un opérateur (requête ciblée ; jamais remis à zéro). Appelée dans la même
+     * transaction que le CAS vers SKIPPED : le moteur ne voit jamais un SKIPPED « de propagation » transitoire.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE run SET skipped_by_operator = TRUE WHERE id = :id", nativeQuery = true)
+    int marquerSautOperateur(@Param("id") Long id);
+
+    /** Relance complète d'une production : les sauts opérateur sont effacés (tous les runs repartent de zéro). */
+    @Modifying(flushAutomatically = true)
+    @Query(value = "UPDATE run SET skipped_by_operator = FALSE WHERE production_id = :productionId", nativeQuery = true)
+    int effacerSautsOperateur(@Param("productionId") Long productionId);
 
     /** Marque un run comme forcé OK par un opérateur (requête ciblée ; jamais remis à zéro). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
