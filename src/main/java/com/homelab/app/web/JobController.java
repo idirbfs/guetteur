@@ -36,11 +36,33 @@ import java.util.Objects;
 @RequestMapping({"/api/v1/jobs", "/api/jobs"})
 public class JobController {
 
+    /** Ressource consommée par un job : {@code quantite} jetons (absente : 1). */
+    public record RessourceJob(Long ressourceId, Integer quantite) {
+    }
+
+    /** Priorités admises : de {@value #PRIORITE_MIN} à {@value #PRIORITE_MAX}. */
+    public static final int PRIORITE_MIN = -1000;
+    public static final int PRIORITE_MAX = 1000;
+
+    /**
+     * {@code priorite} : plus grand = lancé d'abord (absente : inchangée, 0 à la création). {@code ressources} : état
+     * voulu complet des ressources consommées (absent : inchangé ; liste vide : aucune).
+     */
     public record JobRequest(@NotNull Long applicationId, @NotBlank String name, String description,
                              @NotNull JobType type, String taskPayload,
                              @Min(1) Integer timeoutSeconds, @Min(0) Integer retryCount,
                              @Min(0) Integer retryDelaySeconds, Boolean enabled, Long agentId,
-                             Boolean propagerErreur) {
+                             Boolean propagerErreur,
+                             @Min(PRIORITE_MIN) @jakarta.validation.constraints.Max(PRIORITE_MAX) Integer priorite,
+                             List<RessourceJob> ressources) {
+
+        /** Constructeur sans priorité ni ressources (absentes : inchangées). */
+        public JobRequest(Long applicationId, String name, String description, JobType type, String taskPayload,
+                          Integer timeoutSeconds, Integer retryCount, Integer retryDelaySeconds, Boolean enabled, Long agentId,
+                          Boolean propagerErreur) {
+            this(applicationId, name, description, type, taskPayload, timeoutSeconds, retryCount, retryDelaySeconds,
+                    enabled, agentId, propagerErreur, null, null);
+        }
 
         /** Constructeur sans {@code propagerErreur} (absent : inchangé, vrai à la création). */
         public JobRequest(Long applicationId, String name, String description, JobType type, String taskPayload,
@@ -76,6 +98,9 @@ public class JobController {
             if (propagerErreur != null) {
                 job.setPropagerErreur(propagerErreur);
             }
+            if (priorite != null) {
+                job.setPriorite(priorite);
+            }
         }
 
         /** Vrai si {@link #appliquerA} changerait réellement le job (hors application). */
@@ -89,6 +114,7 @@ public class JobController {
                     || (retryDelaySeconds != null && !retryDelaySeconds.equals(job.getRetryDelaySeconds()))
                     || (enabled != null && !enabled.equals(job.getEnabled()))
                     || (propagerErreur != null && !propagerErreur.equals(job.getPropagerErreur()))
+                    || (priorite != null && !priorite.equals(job.getPriorite()))
                     || !Objects.equals(agentId, job.getAgentId());
         }
     }
@@ -103,12 +129,21 @@ public class JobController {
     private final AgentRepository agentRepository;
     private final ValidationJobAgent validationAgent;
     private final PublicateurTempsReel temps;
+    private final com.homelab.app.scheduler.LiensRessourcesJob liensRessources;
+    private final com.homelab.app.repository.ChainRepository chainRepository;
+    private final com.homelab.app.scheduler.EnvironnementAncien environnementAncien;
 
     public JobController(JobRepository jobRepository, ApplicationRepository applicationRepository, AppAuth auth,
                          ExpectedDurationService expectedDuration, AuditService audit,
                          ChainStepRepository stepRepository, SousChaineService sousChaines,
                          AgentRepository agentRepository, ValidationJobAgent validationAgent,
-                         PublicateurTempsReel temps) {
+                         PublicateurTempsReel temps,
+                         com.homelab.app.scheduler.LiensRessourcesJob liensRessources,
+                         com.homelab.app.repository.ChainRepository chainRepository,
+                         com.homelab.app.scheduler.EnvironnementAncien environnementAncien) {
+        this.liensRessources = liensRessources;
+        this.chainRepository = chainRepository;
+        this.environnementAncien = environnementAncien;
         this.temps = temps;
         this.agentRepository = agentRepository;
         this.validationAgent = validationAgent;
@@ -211,10 +246,12 @@ public class JobController {
         verifierAgent(req);
         verifierPorte(req);
         verifierErreurApplication(req);
+        verifierRessources(req, null);
         Job job = new Job();
         job.setApplication(app);
         apply(job, req);
         Job saved = jobRepository.save(job);
+        liensRessources.remplacer(saved, req.ressources());
         audit.record("CREATE_JOB", cible(saved.getId()), OperatorIdentity.resolve(who),
                 "job « " + saved.getName() + " » créé (id " + saved.getId() + ", type " + saved.getType() + ")");
         return saved;
@@ -244,7 +281,9 @@ public class JobController {
         verifierAgent(req);
         verifierPorte(req);
         verifierErreurApplication(req);
+        verifierRessources(req, job);
         String ancienNom = job.getName();
+        Integer anciennePriorite = job.getPriorite();
         String ancienneDescription = job.getDescription();
         JobType ancienType = job.getType();
         String ancienPayload = job.getTaskPayload();
@@ -259,6 +298,7 @@ public class JobController {
         }
         apply(job, req);
         Job saved = jobRepository.save(job);
+        String ressourcesChangees = liensRessources.remplacer(saved, req.ressources());
         String details = new AuditDiff()
                 .champ("applicationId", ancienneApplication, saved.getApplication().getId())
                 .champ("name", ancienNom, saved.getName())
@@ -271,6 +311,8 @@ public class JobController {
                 .champ("enabled", ancienActif, saved.getEnabled())
                 .champ("propagerErreur", anciennePropagation, saved.getPropagerErreur())
                 .champ("agent", ancienAgent, nomDeLAgent(saved))
+                .champ("priorite", anciennePriorite, saved.getPriorite())
+                .champMasque("ressources " + ressourcesChangees, null, ressourcesChangees)
                 .resume();
         audit.record("UPDATE_JOB", cible(id), OperatorIdentity.resolve(who), details);
         // le job a changé sans que la version des chaînes qui l'utilisent bouge : indice temps réel pour chacune
@@ -311,6 +353,20 @@ public class JobController {
     private void verifierErreurApplication(JobRequest req) {
         if (req.type() == JobType.ERREUR_APPLICATION) {
             ErreurApplication.lireMessage(req.taskPayload());
+        }
+    }
+
+    /** Ressources du job : existantes, de l'environnement de la chaîne du job, quantités valides (400 sinon, avant toute écriture). */
+    private void verifierRessources(JobRequest req, Job job) {
+        if (req.ressources() == null) {
+            return;
+        }
+        Long environnement = job != null && job.getChainId() != null
+                ? chainRepository.findById(job.getChainId()).map(c -> c.getEnvironmentId()).orElse(null)
+                : environnementAncien.get().getId();
+        List<String> problemes = liensRessources.problemes(environnement, req.ressources());
+        if (!problemes.isEmpty()) {
+            throw new IllegalArgumentException(String.join(" ; ", problemes));
         }
     }
 

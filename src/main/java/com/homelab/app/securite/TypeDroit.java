@@ -13,6 +13,8 @@ public enum TypeDroit {
     JOB("des jobs", false, Set.of(READ, WRITE, EXECUTE_CODE)),
     VARIABLE("des variables", false, Set.of(READ, WRITE)),
     CONNEXION("des connexions", false, Set.of(READ, WRITE)),
+    /** Ressources partagées (mutex, quotas) d'un environnement ; rattachées à l'environnement comme les connexions. */
+    RESSOURCE("des ressources", false, Set.of(READ, WRITE)),
     CALENDRIER("des calendriers", false, Set.of(READ, WRITE)),
     DECLENCHEUR("des déclencheurs", false, Set.of(READ, WRITE)),
     ALERTE("des alertes", false, Set.of(READ, WRITE)),
@@ -51,10 +53,10 @@ public enum TypeDroit {
 
     /**
      * Applicable à une application seule ({@code APP:<id>}) : les types non globaux, sauf connexions et calendriers,
-     * rattachés à l'environnement.
+     * rattachés à l'environnement (comme les ressources).
      */
     public boolean pourApplication() {
-        return !global && this != CONNEXION && this != CALENDRIER;
+        return !global && this != CONNEXION && this != CALENDRIER && this != RESSOURCE;
     }
 
     /** Complément du nom pour les libellés : « Lecture des connexions ». */

@@ -54,9 +54,12 @@ class ChainDesignValidator {
     private final JobRepository jobRepository;
     private final SousChaineService sousChaines;
     private final ValidationJobAgent validationAgent;
+    private final LiensRessourcesJob liensRessources;
 
     ChainDesignValidator(ChainStepRepository stepRepository, JobRepository jobRepository,
-                         SousChaineService sousChaines, ValidationJobAgent validationAgent) {
+                         SousChaineService sousChaines, ValidationJobAgent validationAgent,
+                         LiensRessourcesJob liensRessources) {
+        this.liensRessources = liensRessources;
         this.validationAgent = validationAgent;
         this.stepRepository = stepRepository;
         this.jobRepository = jobRepository;
@@ -71,7 +74,9 @@ class ChainDesignValidator {
         if (job == null || !job.modifieUnJobExistant()) {
             return false;
         }
-        return jobRepository.findById(job.id()).map(j -> job.fields().differeDe(j)).orElse(false);
+        return jobRepository.findById(job.id())
+                .map(j -> job.fields().differeDe(j) || liensRessources.differe(j.getId(), job.fields().ressources()))
+                .orElse(false);
     }
 
     /**
@@ -294,7 +299,7 @@ class ChainDesignValidator {
             return null;
         }
         JobRequest champs = design.fields();
-        boolean champsValides = champs == null || validerChamps(ref, champs, problemes);
+        boolean champsValides = champs == null || validerChamps(chain, ref, champs, problemes);
         Job existant = null;
         if (design.id() != null) {
             existant = jobRepository.findById(design.id()).orElse(null);
@@ -312,7 +317,7 @@ class ChainDesignValidator {
         if (existant == null) {
             return new ActionJob(ModeJob.CREER, null, champs);
         }
-        if (!champs.differeDe(existant)) {
+        if (!champs.differeDe(existant) && !liensRessources.differe(existant.getId(), champs.ressources())) {
             // renvoyé tel quel : ce n'est pas une modification (ni confirmation ni copie nécessaire)
             return new ActionJob(ModeJob.UTILISER, existant, null);
         }
@@ -344,7 +349,7 @@ class ChainDesignValidator {
     }
 
     /** Mêmes règles que {@code JobController.JobRequest} (annotations de validation), en problèmes lisibles. */
-    private boolean validerChamps(String ref, JobRequest f, List<Problem> problemes) {
+    private boolean validerChamps(Chain chain, String ref, JobRequest f, List<Problem> problemes) {
         int avant = problemes.size();
         if (vide(f.name())) {
             problemes.add(new Problem(ref, "job.name", "Le nom du job est obligatoire"));
@@ -365,6 +370,14 @@ class ChainDesignValidator {
         if (f.retryDelaySeconds() != null && f.retryDelaySeconds() < 0) {
             problemes.add(new Problem(ref, "job.retryDelaySeconds",
                     "Le délai entre tentatives ne peut pas être négatif"));
+        }
+        if (f.priorite() != null && (f.priorite() < com.homelab.app.web.JobController.PRIORITE_MIN
+                || f.priorite() > com.homelab.app.web.JobController.PRIORITE_MAX)) {
+            problemes.add(new Problem(ref, "job.priorite", "La priorité doit être comprise entre "
+                    + com.homelab.app.web.JobController.PRIORITE_MIN + " et " + com.homelab.app.web.JobController.PRIORITE_MAX));
+        }
+        for (String probleme : liensRessources.problemes(chain.getEnvironmentId(), f.ressources())) {
+            problemes.add(new Problem(ref, "job.ressources", probleme));
         }
         if (f.type() != null) { // type absent : déjà signalé
             String agent = validationAgent.problemeAgent(f.type(), f.agentId());
