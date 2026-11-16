@@ -38,6 +38,7 @@ class AgentSuperviseurRapportTest {
 
     private static final AtomicInteger SEQ = new AtomicInteger();
 
+    @org.springframework.boot.test.web.server.LocalServerPort int port;
     @Autowired MockMvc mvc;
     @Autowired AgentService agentService;
     @Autowired AgentRepository agents;
@@ -207,5 +208,84 @@ class AgentSuperviseurRapportTest {
                 .header("Authorization", "Bearer " + m.jeton())).andExpect(status().isNotFound());
         mvc.perform(get("/api/v1/agents/supervision/paquets/" + vSup)
                 .header("Authorization", "Bearer " + n.jeton())).andExpect(status().isNotFound());
+    }
+
+    private void superviseurVersion(Machine m, String v) {
+        jdbc.update("update agent set superviseur_version = ? where id = ?", v, m.id());
+    }
+
+    @Test
+    void memeEtapeRepeteeUneSeuleFoisAuditeeMaisDateRafraichie() {
+        Machine m = machine(MajEtat.DEMANDEE, 1, "9.0.0");
+        rapport(m, 1, EtapeMaj.INSTALLATION, "a");
+        assertThat(nbAudit(m)).isEqualTo(1);
+        jdbc.update("update agent set superviseur_maj_modifie_le = ? where id = ?",
+                java.sql.Timestamp.from(java.time.Instant.parse("2020-01-01T00:00:00Z")), m.id());
+        rapport(m, 1, EtapeMaj.INSTALLATION, "b");
+        rapport(m, 1, EtapeMaj.INSTALLATION, "c");
+        assertThat(nbAudit(m)).isEqualTo(1);
+        Agent a = relire(m);
+        assertThat(a.getSuperviseurMajModifieLe()).isAfter(java.time.Instant.parse("2021-01-01T00:00:00Z"));
+        assertThat(a.getSuperviseurMajMessage()).isEqualTo("c");
+    }
+
+    @Test
+    void lAuditDUnRapportNeContientPasLeMessage() {
+        Machine m = machine(MajEtat.DEMANDEE, 1, "9.0.0");
+        rapport(m, 1, EtapeMaj.ECHEC, "SECRET-DU-MESSAGE");
+        assertThat(audit.findAll().stream().filter(a -> "UPDATE_SUPERVISOR_REPORT".equals(a.getAction())
+                && ("agent " + m.nom()).equals(a.getTarget())).toList())
+                .isNotEmpty().allSatisfy(a -> assertThat(String.valueOf(a.getDetails()))
+                        .doesNotContain("SECRET-DU-MESSAGE").doesNotContain(m.jeton()));
+    }
+
+    @Test
+    void reussiteSurVraiChangementDeVersion() {
+        Machine m = machine(MajEtat.INSTALLATION, 2, "1.4.0");
+        superviseurVersion(m, "1.3.0");
+        ordres.interroger(m.id(), "1.4.0");
+        assertThat(relire(m).getSuperviseurMajEtat()).isEqualTo(MajEtat.REUSSIE);
+    }
+
+    @Test
+    void reinstallationDeLaMemeVersionAttendLaVerification() {
+        Machine m = machine(MajEtat.INSTALLATION, 2, "1.4.0");
+        superviseurVersion(m, "1.4.0");
+        ordres.interroger(m.id(), "1.4.0");
+        assertThat(relire(m).getSuperviseurMajEtat()).isEqualTo(MajEtat.INSTALLATION);
+        rapport(m, 2, EtapeMaj.VERIFICATION, null);
+        ordres.interroger(m.id(), "1.4.0");
+        assertThat(relire(m).getSuperviseurMajEtat()).isEqualTo(MajEtat.REUSSIE);
+    }
+
+    @Test
+    void reussiteSurInterrogationNeRessuscitePasUneDemandeAnnuleeOuAbandonnee() {
+        Machine m = machine(MajEtat.AUCUNE, 3, null);
+        ordres.interroger(m.id(), "1.4.0");
+        assertThat(relire(m).getSuperviseurMajEtat()).isEqualTo(MajEtat.AUCUNE);
+        Machine e = machine(MajEtat.ECHEC, 3, "1.4.0");
+        ordres.interroger(e.id(), "1.4.0");
+        assertThat(relire(e).getSuperviseurMajEtat()).isEqualTo(MajEtat.ECHEC);
+    }
+
+    @Test
+    void leGestionnaireUtiliseLIdentiteDeLaSession() throws Exception {
+        Machine a = machine(MajEtat.DEMANDEE, 1, "9.0.0");
+        Machine b = machine(MajEtat.DEMANDEE, 1, "9.0.0");
+        FauxAgent fa = FauxAgent.connecter(port, a.jeton());
+        try {
+            fa.envoyer(new MessageAgent.Bonjour(a.nom(), "1.0.0", 1, "21.0.5", "Linux", "hote", java.time.Instant.now(),
+                    java.util.List.of(), java.util.List.of(), java.util.List.of("MAJ_SUPERVISEUR")));
+            fa.attendre(MessageAgent.Bienvenue.class, java.time.Duration.ofSeconds(10));
+            fa.envoyer(new MessageAgent.RapportMajSuperviseur(1, EtapeMaj.ECHEC, "boom", null));
+            long fin = System.nanoTime() + 10_000_000_000L;
+            while (relire(a).getSuperviseurMajEtat() != MajEtat.ECHEC && System.nanoTime() < fin) {
+                Thread.sleep(20);
+            }
+        } finally {
+            fa.close();
+        }
+        assertThat(relire(a).getSuperviseurMajEtat()).isEqualTo(MajEtat.ECHEC);
+        assertThat(relire(b).getSuperviseurMajEtat()).isEqualTo(MajEtat.DEMANDEE);
     }
 }

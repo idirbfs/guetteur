@@ -62,14 +62,24 @@ public class SupervisionOrdre {
         this.tempsReel = tempsReel;
     }
 
-    /** Interrogation : enregistre le contact (heure du serveur) et la version du superviseur, puis rend l'ordre. */
+    /**
+     * Interrogation : enregistre le contact (heure du serveur) et la version du superviseur, puis rend l'ordre.
+     * La détection de réussite (cible SUPERVISEUR) est sans verrou par conception : un seul UPDATE conditionnel
+     * (version cible et état dans la clause WHERE), contrairement aux chemins d'administration.
+     */
     public OrdreVue interroger(Long agentId, String versionSuperviseur) {
         String version = versionSuperviseur == null || versionSuperviseur.isBlank() ? null
                 : tronquer(versionSuperviseur.strip(), VERSION_MAX);
+        // version enregistrée AVANT cette interrogation : sert à savoir si la version a réellement changé
+        String versionAvant = agents.findById(agentId).map(Agent::getSuperviseurVersion).orElse(null);
         if (agents.contactSuperviseur(agentId, version, horloge.now()) == 0) {
             throw new SupervisionNonAuthentifie(); // agent supprimé entre le filtre et l'appel
         }
-        if (version != null && agents.reussirMajSuperviseur(agentId, version, horloge.now()) == 1) {
+        // VERIFICATION : la version annoncée suffit. INSTALLATION : seulement si la version a réellement changé
+        // (une réinstallation de la même version annonce encore l'ancien processus avant la bascule).
+        Set<MajEtat> departs = version != null && !version.equals(versionAvant)
+                ? EnumSet.of(MajEtat.INSTALLATION, MajEtat.VERIFICATION) : EnumSet.of(MajEtat.VERIFICATION);
+        if (version != null && agents.reussirMajSuperviseur(agentId, version, departs, horloge.now()) == 1) {
             tempsReel.publier(EvenementTempsReel.agent(agentId)); // la mise à jour du superviseur est réussie
         }
         return etat(agents.findById(agentId).orElseThrow(SupervisionNonAuthentifie::new), version);

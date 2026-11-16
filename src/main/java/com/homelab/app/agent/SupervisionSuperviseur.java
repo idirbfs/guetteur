@@ -121,7 +121,9 @@ public class SupervisionSuperviseur {
      * Rapport de l'agent sur la mise à jour de son superviseur. L'identité est celle de la session authentifiée, jamais
      * celle du message. Chaque transition est un UPDATE conditionnel sur l'ordre courant et l'état de départ ; un
      * rapport périmé ou impossible est ignoré (journal debug) sans rien changer ni lever d'exception. Pas de
-     * transaction englobante : l'événement temps réel n'est publié qu'après le commit de l'UPDATE.
+     * transaction englobante ni verrou de ligne par conception (UPDATE conditionnel unique, contrairement aux chemins
+     * d'administration). L'audit et l'événement n'ont lieu que si l'état change ; la répétition de la même étape
+     * rafraîchit seulement la date (et le message) en silence. L'événement temps réel n'est publié qu'après le commit de l'UPDATE.
      */
     public void rapporter(Long agentIdDeLaSession, MessageAgent.RapportMajSuperviseur r) {
         if (agentIdDeLaSession == null || r == null) {
@@ -130,7 +132,7 @@ public class SupervisionSuperviseur {
         try {
             appliquer(agentIdDeLaSession, r);
         } catch (RuntimeException e) {
-            log.debug("Rapport de mise à jour du superviseur de l'agent {} non appliqué : {}", agentIdDeLaSession,
+            log.warn("Rapport de mise à jour du superviseur de l'agent {} non appliqué : {}", agentIdDeLaSession,
                     e.getClass().getSimpleName());
         }
     }
@@ -139,6 +141,12 @@ public class SupervisionSuperviseur {
         long ordre = r.ordreId();
         String message = r.message() == null ? null
                 : (r.message().length() <= MESSAGE_MAX ? r.message() : r.message().substring(0, MESSAGE_MAX));
+        MajEtat etat = switch (r.etape()) {
+            case TELECHARGEMENT -> MajEtat.TELECHARGEMENT;
+            case INSTALLATION -> MajEtat.INSTALLATION;
+            case VERIFICATION -> MajEtat.VERIFICATION;
+            case ECHEC -> MajEtat.ECHEC;
+        };
         boolean change = switch (r.etape()) {
             case TELECHARGEMENT -> avancer(agentId, ordre, EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT),
                     MajEtat.TELECHARGEMENT, message);
@@ -153,6 +161,10 @@ public class SupervisionSuperviseur {
                     MajEtat.INSTALLATION, MajEtat.VERIFICATION, MajEtat.REUSSIE), MajEtat.ECHEC, message);
         };
         if (!change) {
+            // même étape répétée : date et message rafraîchis, sans audit ni événement
+            if (agents.avancerMajSuperviseur(agentId, ordre, EnumSet.of(etat), etat, message, horloge.now()) == 1) {
+                return;
+            }
             log.debug("Rapport {} (ordre {}) de l'agent {} ignoré : ordre périmé ou transition impossible",
                     r.etape(), ordre, agentId);
             return;
@@ -164,7 +176,9 @@ public class SupervisionSuperviseur {
     }
 
     private boolean avancer(Long agentId, long ordre, Set<MajEtat> depart, MajEtat etat, String message) {
-        return agents.avancerMajSuperviseur(agentId, ordre, depart, etat, message, horloge.now()) == 1;
+        Set<MajEtat> changeant = EnumSet.copyOf(depart);
+        changeant.remove(etat); // l'état voulu lui-même n'est pas un changement d'état
+        return agents.avancerMajSuperviseur(agentId, ordre, changeant, etat, message, horloge.now()) == 1;
     }
 
     private static String cible(Agent a) {

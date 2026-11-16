@@ -149,9 +149,9 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     @Query("update Agent a set a.superviseurMajEtat = com.homelab.app.agent.MajEtat.REUSSIE,"
            + " a.superviseurMajMessage = null, a.superviseurMajModifieLe = :maintenant"
            + " where a.id = :id and a.superviseurVersionCible = :version"
-           + " and a.superviseurMajEtat in (com.homelab.app.agent.MajEtat.INSTALLATION,"
-           + " com.homelab.app.agent.MajEtat.VERIFICATION)")
+           + " and a.superviseurMajEtat in :depart")
     int reussirMajSuperviseur(@Param("id") Long id, @Param("version") String version,
+                              @Param("depart") java.util.Collection<com.homelab.app.agent.MajEtat> depart,
                               @Param("maintenant") Instant maintenant);
 
     /** Réinstallation (jeton régénéré) : état de supervision remis à neuf, suspension levée ; incrémente l'ordre. */
