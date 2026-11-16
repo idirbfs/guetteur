@@ -35,6 +35,8 @@ public class SupervisionSuperviseur {
     static final int MESSAGE_MAX = 512;
     private static final Logger log = LoggerFactory.getLogger(SupervisionSuperviseur.class);
     static final Duration ABANDON_APRES = Duration.ofMinutes(15);
+    private static final Set<MajEtat> EN_COURS =
+            EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION);
     private static final Set<MajEtat> COMMENCEE =
             EnumSet.of(MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION);
 
@@ -75,7 +77,7 @@ public class SupervisionSuperviseur {
             throw new ConflictException("Agent désactivé : réactivez-le (activer) avant de demander une mise à jour");
         }
         MajEtat etat = a.getSuperviseurMajEtat();
-        if (COMMENCEE.contains(a.getMajEtat())) {
+        if (EN_COURS.contains(a.getMajEtat())) {
             throw new ConflictException("Une mise à jour de l'autre service est en cours (agent : " + a.getMajEtat()
                     + ") : jamais deux services remplacés en même temps");
         }

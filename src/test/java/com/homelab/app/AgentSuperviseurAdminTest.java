@@ -273,30 +273,57 @@ class AgentSuperviseurAdminTest {
         assertThat(nbAudit(id)).isEqualTo(audits);
     }
 
+    /** Photo de ce qu'un refus ne doit pas toucher : ordres, audit de la cible, événements AGENT_UPDATED. */
+    private record Photo(long ordreAgent, long ordreSuperviseur, long audits, long evenements) {
+    }
+
+    private Photo photo(Long id) {
+        Agent a = relire(id);
+        long audits = audit.findAll().stream().filter(x -> ("agent " + a.getNom()).equals(x.getTarget())).count();
+        long evenements = jdbc.queryForObject(
+                "select count(*) from realtime_event where type = 'AGENT_UPDATED' and agent_id = ?", Long.class, id);
+        return new Photo(a.getMajOrdreId(), a.getSuperviseurMajOrdreId(), audits, evenements);
+    }
+
+    /** L'action est refusée en 409 et ne change ni ordre, ni audit, ni événement. */
+    private void refuse(Long id, String message, org.assertj.core.api.ThrowableAssert.ThrowingCallable action)
+            throws InterruptedException {
+        Photo avant = photo(id);
+        var verif = assertThatThrownBy(action).isInstanceOf(ConflictException.class);
+        if (message != null) {
+            verif.hasMessageContaining(message);
+        }
+        TimeUnit.MILLISECONDS.sleep(250); // laisse le temps à un événement émis par erreur d'atteindre l'outbox
+        assertThat(photo(id)).isEqualTo(avant);
+    }
+
     @Test
-    void lesDeuxCiblesSontIndependantesEnDonneesMaisJamaisEnMemeTemps() {
-        // DEMANDEE d'une cible ne bloque pas l'autre, et chaque demande ne touche que ses colonnes
+    void lesDeuxCiblesSontIndependantesEnDonneesMaisJamaisEnMemeTemps() throws Exception {
+        // une demande en attente (DEMANDEE) d'une cible refuse déjà l'autre, dans les deux sens
         Long id = agentEnLigne(CAPACITE);
         presence(id);
         agentCible.demanderMiseAJour(id, paquet(), "alice");
-        Agent a = superviseur.demanderMiseAJour(id, paquet(), "alice");
-        assertThat(a.getMajEtat()).isEqualTo(MajEtat.DEMANDEE);
+        refuse(id, "l'autre service est en cours", () -> superviseur.demanderMiseAJour(id, paquet(), "alice"));
+        assertThat(relire(id).getSuperviseurMajEtat()).isEqualTo(MajEtat.AUCUNE);
+        agentCible.annulerMiseAJour(id, "alice");
+        Agent a = superviseur.demanderMiseAJour(id, paquet(), "alice"); // après annuler : accepté
         assertThat(a.getSuperviseurMajEtat()).isEqualTo(MajEtat.DEMANDEE);
-        assertThat(a.getVersionCible()).isNotEqualTo(a.getSuperviseurVersionCible());
+        assertThat(a.getMajEtat()).isEqualTo(MajEtat.AUCUNE); // données indépendantes
+        refuse(id, "l'autre service est en cours", () -> agentCible.demanderMiseAJour(id, paquet(), "alice"));
+        superviseur.annuler(id, "alice");
+        assertThat(agentCible.demanderMiseAJour(id, paquet(), "alice").getMajEtat()).isEqualTo(MajEtat.DEMANDEE);
 
         // une mise à jour commencée d'une cible refuse l'autre (symétrique)
         Long x = agentEnLigne(CAPACITE);
         presence(x);
         etat(x, "maj_etat", "INSTALLATION");
-        assertThatThrownBy(() -> superviseur.demanderMiseAJour(x, paquet(), "alice"))
-                .isInstanceOf(ConflictException.class).hasMessageContaining("l'autre service est en cours");
+        refuse(x, "l'autre service est en cours", () -> superviseur.demanderMiseAJour(x, paquet(), "alice"));
         assertThat(relire(x).getSuperviseurMajEtat()).isEqualTo(MajEtat.AUCUNE);
 
         Long y = agentEnLigne(CAPACITE);
         presence(y);
         etat(y, "superviseur_maj_etat", "VERIFICATION");
-        assertThatThrownBy(() -> agentCible.demanderMiseAJour(y, paquet(), "alice"))
-                .isInstanceOf(ConflictException.class).hasMessageContaining("l'autre service est en cours");
+        refuse(y, "l'autre service est en cours", () -> agentCible.demanderMiseAJour(y, paquet(), "alice"));
         assertThat(relire(y).getMajEtat()).isEqualTo(MajEtat.AUCUNE);
     }
 
@@ -306,32 +333,29 @@ class AgentSuperviseurAdminTest {
     }
 
     @Test
-    void actionsAdminRefuseesPendantUneMiseAJourDuSuperviseur() {
+    void actionsAdminRefuseesPendantUneMiseAJourDuSuperviseur() throws Exception {
         for (MajEtat etat : List.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION)) {
             Long id = agentEnLigne(CAPACITE);
             presence(id);
             etat(id, "superviseur_maj_etat", etat.name());
-            assertThatThrownBy(() -> agentCible.desactiver(id, false, "alice")).isInstanceOf(ConflictException.class);
-            assertThatThrownBy(() -> agentCible.desinstaller(id, false, false, "alice"))
-                    .isInstanceOf(ConflictException.class);
-            assertThatThrownBy(() -> agentCible.activer(id, "alice")).isInstanceOf(ConflictException.class);
+            refuse(id, null, () -> agentCible.desactiver(id, false, "alice"));
+            refuse(id, null, () -> agentCible.desinstaller(id, false, false, "alice"));
+            refuse(id, null, () -> agentCible.activer(id, "alice")); // même sur un agent déjà actif
             assertThat(relire(id).isActifSouhaite()).isTrue();
             assertThat(relire(id).isDesinstallationDemandee()).isFalse();
         }
     }
 
     @Test
-    void demandeSuperviseurRefuseeApresDesinstallationOuSiDesactive() {
+    void demandeSuperviseurRefuseeApresDesinstallationOuSiDesactive() throws Exception {
         Long id = agentEnLigne(CAPACITE);
         presence(id);
         agentCible.desinstaller(id, false, false, "alice");
-        assertThatThrownBy(() -> superviseur.demanderMiseAJour(id, paquet(), "alice"))
-                .isInstanceOf(ConflictException.class).hasMessageContaining("Désinstallation demandée");
+        refuse(id, "Désinstallation demandée", () -> superviseur.demanderMiseAJour(id, paquet(), "alice"));
         Long d = agentEnLigne(CAPACITE);
         presence(d);
         agentCible.desactiver(d, false, "alice");
-        assertThatThrownBy(() -> superviseur.demanderMiseAJour(d, paquet(), "alice"))
-                .isInstanceOf(ConflictException.class).hasMessageContaining("désactivé");
+        refuse(d, "désactivé", () -> superviseur.demanderMiseAJour(d, paquet(), "alice"));
     }
 
     @Test
@@ -363,7 +387,17 @@ class AgentSuperviseurAdminTest {
 
         jetons.put(id, c.jeton());
         FauxAgent fa = connecter(id, true);
-        TimeUnit.MILLISECONDS.sleep(500);
+        // un BATTEMENT n'est traité qu'après l'accueil complet (renvoi de la reconnexion compris) : attente par condition
+        java.time.Instant contact = relire(id).getDernierContact();
+        sonder("accueil terminé", () -> {
+            try {
+                fa.battre(0);
+                TimeUnit.MILLISECONDS.sleep(20);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+            return !java.util.Objects.equals(relire(id).getDernierContact(), contact);
+        });
         assertThat(fa.recus()).noneMatch(x -> x instanceof MessageAgent.MajSuperviseur);
     }
 

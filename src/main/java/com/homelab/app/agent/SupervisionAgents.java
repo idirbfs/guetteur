@@ -84,7 +84,7 @@ public class SupervisionAgents {
         if (COMMENCEE.contains(a.getMajEtat())) {
             throw new ConflictException("Une mise à jour est déjà en cours (" + a.getMajEtat() + ")");
         }
-        if (COMMENCEE.contains(a.getSuperviseurMajEtat())) {
+        if (EN_COURS.contains(a.getSuperviseurMajEtat())) {
             throw new ConflictException("Une mise à jour de l'autre service est en cours (superviseur : "
                     + a.getSuperviseurMajEtat() + ") : jamais deux services remplacés en même temps");
         }
