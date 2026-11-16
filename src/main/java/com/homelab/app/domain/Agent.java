@@ -1,6 +1,7 @@
 package com.homelab.app.domain;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.homelab.app.agent.MajEtat;
 import jakarta.persistence.*;
 
 import java.time.Instant;
@@ -62,6 +63,38 @@ public class Agent {
     @Column(name = "dernier_contact")
     private Instant dernierContact;
 
+    /** Version cible demandée par l'opérateur (supervision) ; nulle = aucune. */
+    @Column(name = "version_cible", length = 32)
+    private String versionCible;
+
+    @Column(name = "actif_souhaite", nullable = false)
+    private boolean actifSouhaite = true;
+
+    @Column(name = "desinstallation_demandee", nullable = false)
+    private boolean desinstallationDemandee = false;
+
+    @Column(nullable = false)
+    private boolean desinstalle = false;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "maj_etat", nullable = false, length = 16)
+    private MajEtat majEtat = MajEtat.AUCUNE;
+
+    @Column(name = "maj_message", length = 512)
+    private String majMessage;
+
+    @Column(name = "maj_ordre_id", nullable = false)
+    private long majOrdreId = 0;
+
+    @Column(name = "maj_modifie_le")
+    private Instant majModifieLe;
+
+    @Column(name = "superviseur_version", length = 32)
+    private String superviseurVersion;
+
+    @Column(name = "superviseur_dernier_contact")
+    private Instant superviseurDernierContact;
+
     @Column(name = "cree_le", nullable = false)
     private Instant creeLe;
 
@@ -105,6 +138,26 @@ public class Agent {
     public void setConnecteDepuis(Instant connecteDepuis) { this.connecteDepuis = connecteDepuis; }
     public Instant getDernierContact() { return dernierContact; }
     public void setDernierContact(Instant dernierContact) { this.dernierContact = dernierContact; }
+    public String getVersionCible() { return versionCible; }
+    public void setVersionCible(String versionCible) { this.versionCible = versionCible; }
+    public boolean isActifSouhaite() { return actifSouhaite; }
+    public void setActifSouhaite(boolean actifSouhaite) { this.actifSouhaite = actifSouhaite; }
+    public boolean isDesinstallationDemandee() { return desinstallationDemandee; }
+    public void setDesinstallationDemandee(boolean v) { this.desinstallationDemandee = v; }
+    public boolean isDesinstalle() { return desinstalle; }
+    public void setDesinstalle(boolean desinstalle) { this.desinstalle = desinstalle; }
+    public MajEtat getMajEtat() { return majEtat; }
+    public void setMajEtat(MajEtat majEtat) { this.majEtat = majEtat; }
+    public String getMajMessage() { return majMessage; }
+    public void setMajMessage(String majMessage) { this.majMessage = majMessage; }
+    public long getMajOrdreId() { return majOrdreId; }
+    public void setMajOrdreId(long majOrdreId) { this.majOrdreId = majOrdreId; }
+    public Instant getMajModifieLe() { return majModifieLe; }
+    public void setMajModifieLe(Instant majModifieLe) { this.majModifieLe = majModifieLe; }
+    public String getSuperviseurVersion() { return superviseurVersion; }
+    public void setSuperviseurVersion(String superviseurVersion) { this.superviseurVersion = superviseurVersion; }
+    public Instant getSuperviseurDernierContact() { return superviseurDernierContact; }
+    public void setSuperviseurDernierContact(Instant v) { this.superviseurDernierContact = v; }
     public Instant getCreeLe() { return creeLe; }
     public void setCreeLe(Instant creeLe) { this.creeLe = creeLe; }
 
