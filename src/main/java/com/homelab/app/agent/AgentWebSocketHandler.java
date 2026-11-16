@@ -119,8 +119,15 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
             case MessageAgent.Recu r -> remise.recu(s.agentId(), r.lancementId());
             case MessageAgent.Demarre d -> resultats.demarrage(s.agentId(), d);
             case MessageAgent.Fini f -> resultats.appliquer(s.agentId(), f);
+            case MessageAgent.RapportMajSuperviseur r -> rapportMajSuperviseur(s, r);
             default -> log.debug("Message {} de l'agent {} ignoré", message.getClass().getSimpleName(), s.agentId());
         }
+    }
+
+    /** Rapport de mise à jour du superviseur : décodé seulement, aucun état modifié ici (traitement à venir). */
+    void rapportMajSuperviseur(SessionAgent s, MessageAgent.RapportMajSuperviseur r) {
+        log.debug("RAPPORT_MAJ_SUPERVISEUR de l'agent {} (ordre {}, étape {}) reçu", s.agentId(), r.ordreId(),
+                r.etape());
     }
 
     @Override

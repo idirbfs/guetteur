@@ -34,12 +34,13 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     @Modifying
     @Query("update Agent a set a.version = :version, a.protocole = :protocole, a.hote = :hote, a.os = :os,"
            + " a.java = :java, a.repliqueConnectee = :replique, a.sessionId = :sessionId,"
-           + " a.connecteDepuis = :maintenant, a.dernierContact = :maintenant"
+           + " a.connecteDepuis = :maintenant, a.dernierContact = :maintenant, a.capacites = :capacites"
            + " where a.id = :id and a.jetonEmpreinte = :empreinte")
     int ouvrirSession(@Param("id") Long id, @Param("empreinte") String empreinte, @Param("version") String version,
                       @Param("protocole") int protocole, @Param("hote") String hote, @Param("os") String os,
                       @Param("java") String java, @Param("replique") String replique,
-                      @Param("sessionId") String sessionId, @Param("maintenant") Instant maintenant);
+                      @Param("sessionId") String sessionId, @Param("maintenant") Instant maintenant,
+                      @Param("capacites") String capacites);
 
     /** BONJOUR refusé (protocole incompatible) : seules les informations annoncées sont enregistrées (état INCOMPATIBLE). */
     @Transactional

@@ -20,14 +20,40 @@ public sealed interface MessageAgent {
 
     /** Agent vers serveur, premier message d'une connexion. {@code enCours} : lancements vivants chez l'agent ;
      * {@code resultats} : résultats non acquittés à (ré)appliquer. {@code java}, {@code os}, {@code hote} et
-     * {@code ts} sont facultatifs. */
+     * {@code ts} sont facultatifs. {@code capacites} : fonctions optionnelles de l'agent (par exemple
+     * {@code MAJ_SUPERVISEUR}) ; absent ou nul = aucune. */
     record Bonjour(String nom, String version, int protocole, String java, String os, String hote, Instant ts,
-                   List<String> enCours, List<Fini> resultats) implements MessageAgent {
+                   List<String> enCours, List<Fini> resultats, List<String> capacites) implements MessageAgent {
         public Bonjour {
             Objects.requireNonNull(nom, "nom");
             Objects.requireNonNull(version, "version");
             enCours = enCours == null ? List.of() : List.copyOf(enCours);
             resultats = resultats == null ? List.of() : List.copyOf(resultats);
+            capacites = capacites == null ? List.of() : List.copyOf(capacites);
+        }
+
+        /** Ancienne forme, sans capacités. */
+        public Bonjour(String nom, String version, int protocole, String java, String os, String hote, Instant ts,
+                       List<String> enCours, List<Fini> resultats) {
+            this(nom, version, protocole, java, os, hote, ts, enCours, resultats, List.of());
+        }
+    }
+
+    /** Serveur vers agent : mise à jour du superviseur (à n'envoyer qu'à un agent ayant annoncé la capacité
+     * {@code MAJ_SUPERVISEUR}). */
+    record MajSuperviseur(long ordreId, String version, String sha256, long taille, int javaMinimum)
+            implements MessageAgent {
+    }
+
+    /** Étape rapportée par l'agent pour une mise à jour du superviseur. */
+    enum EtapeMaj { TELECHARGEMENT, INSTALLATION, VERIFICATION, ECHEC }
+
+    /** Agent vers serveur : avancement d'une mise à jour du superviseur. {@code message} et
+     * {@code versionInstallee} sont facultatifs. */
+    record RapportMajSuperviseur(long ordreId, EtapeMaj etape, String message, String versionInstallee)
+            implements MessageAgent {
+        public RapportMajSuperviseur {
+            Objects.requireNonNull(etape, "etape");
         }
     }
 

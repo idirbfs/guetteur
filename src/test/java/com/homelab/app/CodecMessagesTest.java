@@ -394,4 +394,67 @@ class CodecMessagesTest {
     void lireNullLeveMessageInvalide() {
         assertThrows(MessageInvalide.class, () -> CodecMessages.lire(null));
     }
+
+    /** BONJOUR avec capacités (champ facultatif, écrit seulement s'il est non vide). */
+    static final String BONJOUR_CAPACITES_REFERENCE = "{\"type\":\"BONJOUR\",\"nom\":\"srv-batch-01\",\"version\":\"1.0.0\","
+            + "\"protocole\":1,\"java\":\"21.0.5\",\"os\":\"Linux 6.8.0\",\"hote\":\"srv-batch-01.homelab.local\","
+            + "\"ts\":\"2026-11-14T10:00:00Z\",\"enCours\":[],\"resultats\":[],\"capacites\":[\"MAJ_SUPERVISEUR\"]}";
+
+    /** MAJ_SUPERVISEUR de référence (serveur vers agent). */
+    static final String MAJ_SUPERVISEUR_REFERENCE = "{\"type\":\"MAJ_SUPERVISEUR\",\"ordreId\":12,\"version\":\"1.4.0\","
+            + "\"sha256\":\"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\",\"taille\":123456,"
+            + "\"javaMinimum\":21}";
+
+    /** RAPPORT_MAJ_SUPERVISEUR de référence (agent vers serveur). */
+    static final String RAPPORT_MAJ_SUPERVISEUR_REFERENCE = "{\"type\":\"RAPPORT_MAJ_SUPERVISEUR\",\"ordreId\":12,"
+            + "\"etape\":\"ECHEC\",\"message\":\"disque plein\",\"versionInstallee\":\"1.3.0\"}";
+
+    @Test
+    void bonjourSansCapacitesAccepte() {
+        Bonjour b = assertInstanceOf(Bonjour.class, CodecMessages.lire(BONJOUR_REFERENCE));
+        assertEquals(List.of(), b.capacites());
+        Bonjour nul = assertInstanceOf(Bonjour.class, CodecMessages.lire(
+                "{\"type\":\"BONJOUR\",\"nom\":\"a\",\"version\":\"1\",\"protocole\":1,\"capacites\":null}"));
+        assertEquals(List.of(), nul.capacites());
+    }
+
+    @Test
+    void bonjourAvecCapacites() {
+        Bonjour attendu = new Bonjour("srv-batch-01", "1.0.0", 1, "21.0.5", "Linux 6.8.0",
+                "srv-batch-01.homelab.local", T0, List.of(), List.of(), List.of("MAJ_SUPERVISEUR"));
+        assertEquals(attendu, CodecMessages.lire(BONJOUR_CAPACITES_REFERENCE));
+        assertEquals(BONJOUR_CAPACITES_REFERENCE, CodecMessages.ecrire(attendu));
+    }
+
+    @Test
+    void majSuperviseurSerialiseExactement() {
+        MessageAgent.MajSuperviseur m = new MessageAgent.MajSuperviseur(12L, "1.4.0",
+                "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", 123456L, 21);
+        assertEquals(MAJ_SUPERVISEUR_REFERENCE, CodecMessages.ecrire(m));
+        assertEquals(m, CodecMessages.lire(MAJ_SUPERVISEUR_REFERENCE));
+    }
+
+    @Test
+    void rapportLuAvecChampsNuls() {
+        MessageAgent.RapportMajSuperviseur plein = new MessageAgent.RapportMajSuperviseur(12L,
+                MessageAgent.EtapeMaj.ECHEC, "disque plein", "1.3.0");
+        assertEquals(plein, CodecMessages.lire(RAPPORT_MAJ_SUPERVISEUR_REFERENCE));
+        assertEquals(RAPPORT_MAJ_SUPERVISEUR_REFERENCE, CodecMessages.ecrire(plein));
+        MessageAgent.RapportMajSuperviseur vide = new MessageAgent.RapportMajSuperviseur(7L,
+                MessageAgent.EtapeMaj.TELECHARGEMENT, null, null);
+        assertEquals(vide, CodecMessages.lire(
+                "{\"type\":\"RAPPORT_MAJ_SUPERVISEUR\",\"ordreId\":7,\"etape\":\"TELECHARGEMENT\"}"));
+        assertEquals(vide, CodecMessages.lire("{\"type\":\"RAPPORT_MAJ_SUPERVISEUR\",\"ordreId\":7,"
+                + "\"etape\":\"TELECHARGEMENT\",\"message\":null,\"versionInstallee\":null}"));
+    }
+
+    @Test
+    void rapportEtapeInconnue() {
+        assertThrows(MessageInvalide.class, () -> CodecMessages.lire(
+                "{\"type\":\"RAPPORT_MAJ_SUPERVISEUR\",\"ordreId\":7,\"etape\":\"AUTRE\"}"));
+        assertThrows(MessageInvalide.class, () -> CodecMessages.lire(
+                "{\"type\":\"RAPPORT_MAJ_SUPERVISEUR\",\"ordreId\":7}"));
+        assertThrows(MessageInvalide.class, () -> CodecMessages.lire(
+                "{\"type\":\"RAPPORT_MAJ_SUPERVISEUR\",\"etape\":\"ECHEC\"}"));
+    }
 }
