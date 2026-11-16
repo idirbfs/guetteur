@@ -382,3 +382,34 @@ retrouve le profil `ADMIN`. Retirer la propriété ensuite si ce n'est plus voul
 3. Prévoir le temps mesuré avec marge dans le `failureThreshold` du `startupProbe`.
 4. Pendant le déploiement : `kubectl -n app0000 logs -f deploy/app` (progression Flyway) ; une seule réplique doit migrer (le `RollingUpdate` ne démarre pas la seconde avant que la première soit prête).
 5. Retour arrière : une migration Flyway appliquée ne se défait pas en revenant à l'ancienne image ; restaurer le dump si le schéma doit revenir en arrière.
+
+## Rétention des données
+
+Une tâche `PurgeRetention` (thread `retention`, hors pool `@Scheduled`) supprime par lots bornés (500 lignes, une transaction par lot, au plus 200 lots par catégorie et par passage) : productions terminées (runs compris, jamais `PENDING`/`RUNNING`), sorties de runs, audit, propositions décidées. Elle ne tourne que sur la réplique qui détient le lease moteur ; le passage suivant reprend où le précédent s'est arrêté.
+
+| Réglage (`scheduler.retention.*`) | Défaut | Rôle |
+|---|---|---|
+| `productions-jours` | 90 | plancher 7 j (le rattrapage regarde 48 h) |
+| `logs-jours` | 30 | `run.output_ref` remis à NULL |
+| `audit-jours` | 365 | table `audit_log` |
+| `propositions-jours` | 180 | propositions `PUBLISHED`/`WITHDRAWN`/`REJECTED` |
+| `lot-taille`, `max-lots-par-passage`, `pause-entre-lots-ms`, `intervalle-minutes` | 500, 200, 50, 60 | cadence |
+| `enabled` | true | passage automatique |
+
+Valeur <= 0 : catégorie conservée sans limite. API (droit ADMINISTRATION) : `GET /api/admin/retention` (réglages et dernier passage, quelle que soit la réplique), `POST /api/admin/retention/run` (passage immédiat ; 409 si déjà en cours sur cette réplique ; audit `PURGE_RETENTION`, compteurs seulement). Métriques : `scheduler_retention_purged_total{categorie}`, `scheduler_retention_errors_total`, `scheduler_retention_duration_seconds`. Un lot en échec est annulé et compté en erreur : surveiller `scheduler_retention_errors_total`.
+
+## Haute disponibilité : deux répliques et reprise après crash
+
+- **Une seule réplique pilote** : le tick, le tick rapide, les dépassements de durée, la réconciliation, la surveillance des agents et la purge exigent le lease moteur (`EngineLease`, token de fencing `epoch`). Si la réplique porteuse meurt, l'autre prend le lease à l'expiration (`scheduler.lease-ttl-ms`) et reprend le tick ; `reconcileOrphans` traite les runs SHELL/HTTP laissés orphelins. Une réplique qui a perdu le lease est écartée par l'`epoch` (ses écritures de fencing échouent).
+- **Sans état** : REST (JWT), outbox temps réel (V12), remise aux agents de la réplique, matérialisation des calendriers au démarrage (idempotente).
+- **Kubernetes** : `replicas: 2`, `RollingUpdate` (surge 1, indisponible 0), `PodDisruptionBudget` `minAvailable: 1` (`k8s/pdb.yaml`), anti-affinité douce par nœud, arrêt en douceur (`server.shutdown=graceful`, `preStop` 10 s).
+- **Test de bascule** : `kubectl -n app0000 delete pod <porteur>` ; vérifier dans les journaux de l'autre « Lease moteur acquis par ... » dans le délai du TTL, et que les productions continuent d'avancer.
+
+## PostgreSQL haute disponibilité (CloudNativePG)
+
+Manifeste de référence : `k8s/cnpg/cluster.yaml` (cluster `scheduler-pg`, 3 instances, anti-affinité). **Rien n'est appliqué** et Argo CD ne synchronise pas ce sous-répertoire. Procédure :
+1. Installer l'opérateur CloudNativePG, puis `kubectl apply -f k8s/cnpg/cluster.yaml`.
+2. Sauvegarde du Postgres actuel (`pg_dump -Fc`, voir « Déploiement ») et arrêt des écritures (`kubectl -n app0000 scale deploy/app --replicas=0`).
+3. Restauration dans le service `scheduler-pg-rw` (`pg_restore`), puis changer `DB_URL` pour `jdbc:postgresql://scheduler-pg-rw.app0000.svc.cluster.local:5432/scheduler` et les identifiants (secret `scheduler-pg-app` généré par l'opérateur, à reporter dans `scheduler-db`).
+4. Remonter à 2 répliques et vérifier `/actuator/health`.
+5. **Retour arrière** : remettre l'ancien `DB_URL` ; l'ancien Postgres reste intact tant qu'il n'est pas supprimé (les écritures faites depuis la bascule sont perdues).

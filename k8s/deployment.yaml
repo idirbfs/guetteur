@@ -4,7 +4,12 @@ metadata:
   name: app
   namespace: app0000
 spec:
-  replicas: 1
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: app
@@ -13,6 +18,17 @@ spec:
       labels:
         app: app
     spec:
+      terminationGracePeriodSeconds: 45
+      # anti-affinité douce : répartir les deux répliques sur des nœuds différents si possible
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: app
       imagePullSecrets:
         - name: gitea-registry
       serviceAccountName: scheduler
@@ -100,6 +116,11 @@ spec:
               port: 8080
             initialDelaySeconds: 0
             periodSeconds: 30
+          # laisse le temps à l'équilibreur de retirer le pod avant l'arrêt en douceur (server.shutdown=graceful)
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 10"]
           resources:
             requests:
               cpu: "1"
