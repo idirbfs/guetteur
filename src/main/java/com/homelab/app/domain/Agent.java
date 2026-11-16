@@ -63,6 +63,27 @@ public class Agent {
     @Column(name = "dernier_contact")
     private Instant dernierContact;
 
+    /** Version cible du superviseur (mise à jour pilotée par l'agent) ; nulle = aucune. */
+    @Column(name = "superviseur_version_cible", length = 32)
+    private String superviseurVersionCible;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "superviseur_maj_etat", nullable = false, length = 16)
+    private MajEtat superviseurMajEtat = MajEtat.AUCUNE;
+
+    @Column(name = "superviseur_maj_message", length = 512)
+    private String superviseurMajMessage;
+
+    @Column(name = "superviseur_maj_ordre_id", nullable = false)
+    private long superviseurMajOrdreId = 0;
+
+    @Column(name = "superviseur_maj_modifie_le")
+    private Instant superviseurMajModifieLe;
+
+    /** Capacités déclarées par l'agent, séparées par des virgules ; nul = aucune. */
+    @Column(name = "capacites", length = 255)
+    private String capacites;
+
     /** Version cible demandée par l'opérateur (supervision) ; nulle = aucune. */
     @Column(name = "version_cible", length = 32)
     private String versionCible;
@@ -156,6 +177,27 @@ public class Agent {
     public void setSupprimerDonnees(boolean v) { this.supprimerDonnees = v; }
     public boolean isDesinstalle() { return desinstalle; }
     public void setDesinstalle(boolean desinstalle) { this.desinstalle = desinstalle; }
+    public String getSuperviseurVersionCible() { return superviseurVersionCible; }
+    public void setSuperviseurVersionCible(String v) { this.superviseurVersionCible = v; }
+    public MajEtat getSuperviseurMajEtat() { return superviseurMajEtat; }
+    public void setSuperviseurMajEtat(MajEtat v) { this.superviseurMajEtat = v; }
+    public String getSuperviseurMajMessage() { return superviseurMajMessage; }
+    public void setSuperviseurMajMessage(String v) { this.superviseurMajMessage = v; }
+    public long getSuperviseurMajOrdreId() { return superviseurMajOrdreId; }
+    public void setSuperviseurMajOrdreId(long v) { this.superviseurMajOrdreId = v; }
+    public Instant getSuperviseurMajModifieLe() { return superviseurMajModifieLe; }
+    public void setSuperviseurMajModifieLe(Instant v) { this.superviseurMajModifieLe = v; }
+    public String getCapacites() { return capacites; }
+    public void setCapacites(String capacites) { this.capacites = capacites; }
+
+    /** Vrai si la liste de capacités (séparées par des virgules, éléments rognés) contient exactement ce nom. */
+    public boolean aCapacite(String nom) {
+        if (nom == null || capacites == null || capacites.isBlank()) return false;
+        for (String c : capacites.split(",")) {
+            if (c.trim().equals(nom)) return true;
+        }
+        return false;
+    }
     public MajEtat getMajEtat() { return majEtat; }
     public void setMajEtat(MajEtat majEtat) { this.majEtat = majEtat; }
     public String getMajMessage() { return majMessage; }
