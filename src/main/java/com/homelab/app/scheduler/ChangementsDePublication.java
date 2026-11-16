@@ -75,6 +75,7 @@ final class ChangementsDePublication {
     }
 
     private boolean jobsEcrits;
+    private boolean codeEcrit;
     private boolean declencheursEcrits;
     private boolean variablesEcrites;
     private boolean alerteEcrite;
@@ -94,6 +95,19 @@ final class ChangementsDePublication {
     /** Vrai si la publication a créé, dupliqué ou modifié un job (droit {@code JOB:WRITE} requis). */
     boolean aEcritDesJobs() {
         return jobsEcrits;
+    }
+
+    /** Vrai si un job qui exécute du code a été créé, dupliqué ou modifié (ou l'était avant) : {@code JOB:EXECUTE_CODE}. */
+    boolean aEcritDuCode() {
+        return codeEcrit;
+    }
+
+    void codeConcerne(JobType... types) {
+        for (JobType t : types) {
+            if (t != null && t.executeDuCode()) {
+                codeEcrit = true;
+            }
+        }
     }
 
     void jobCree(String nom) {

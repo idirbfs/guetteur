@@ -33,9 +33,13 @@ subjects:
     name: scheduler
     namespace: app0000
 ---
-# Lecture seule des Secrets du namespace, pour scheduler.secrets.provider=k8s : les connexions
-# (SQL_SCRIPT, SSH) ne stockent que la RÉFÉRENCE « nomDuSecret/clé » ; la valeur est lue ici à chaque run.
-# Aucun « list » (pas d'énumération des secrets), aucune valeur de secret dans ce dépôt.
+# Lecture des SEULS Secrets de connexions nommés ci-dessous, pour scheduler.secrets.provider=k8s : les connexions
+# (SQL_SCRIPT, SSH, EMAIL, KAFKA) ne stockent que la RÉFÉRENCE « nomDuSecret/clé » ; la valeur est lue ici à chaque run.
+# Aucun « list » (pas d'énumération), verbe « get » seul, et surtout `resourceNames` : le Role ne donne PAS accès aux autres
+# Secrets du namespace (scheduler-db avec DB_PASSWORD, app0000-tls, mkcert…). Sans `resourceNames`, « get » vaudrait pour TOUS les
+# Secrets : ne jamais retirer cette ligne, ne jamais la laisser vide (vide = tous). Les noms ne sont pas secrets : ajouter ici
+# chaque nouveau Secret de connexion (voir « Créer un secret de connexion » dans docs/RUNBOOK-APP0000.md). ArgoCD (selfHeal)
+# rétablit cette liste : toute modification passe par le dépôt, pas par `kubectl edit`.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -45,6 +49,8 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get"]
+    resourceNames:
+      - chargeload-ssh
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

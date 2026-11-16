@@ -140,6 +140,7 @@ class ChainDesignApplier {
                 action.champs().appliquerA(existant, agentDe(action.champs()));
                 Job sauve = jobRepository.save(existant);
                 modifies.put(existant.getId(), sauve);
+                changements.codeConcerne(avant.type(), sauve.getType());
                 changements.jobModifie(avant, sauve, autresChaines);
                 yield sauve;
             }
@@ -148,6 +149,7 @@ class ChainDesignApplier {
                 neuf.setApplication(chain.getApplication());
                 action.champs().appliquerA(neuf, agentDe(action.champs()));
                 Job sauve = jobRepository.save(neuf);
+                changements.codeConcerne(sauve.getType());
                 changements.jobCree(sauve.getName());
                 yield sauve;
             }
@@ -156,6 +158,7 @@ class ChainDesignApplier {
                 action.champs().appliquerA(copie, agentDe(action.champs()));
                 copie.setName(nomDeCopie(copie.getApplication().getId(), action.champs().name()));
                 Job sauve = jobRepository.save(copie);
+                changements.codeConcerne(action.existant().getType(), sauve.getType());
                 changements.jobDuplique(action.existant().getName(), sauve.getName());
                 yield sauve;
             }

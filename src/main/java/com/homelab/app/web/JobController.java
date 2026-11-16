@@ -197,6 +197,10 @@ public class JobController {
     public Job create(@Valid @RequestBody JobRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Application app = lookupApplication(req.applicationId());
         auth.assertDroit(app, TypeDroit.JOB, ActionDroit.WRITE);
+        // job qui exécute du code (SHELL, SSH, SQL_SCRIPT, AGENT, K8S_JOB) : droit dédié en plus de JOB:WRITE
+        if (req.type().executeDuCode()) {
+            auth.assertDroit(app, TypeDroit.JOB, ActionDroit.EXECUTE_CODE);
+        }
         // job SUB_CHAIN : payload, cible et droits contrôlés avant toute écriture (400 sinon)
         sousChaines.verifierJob(null, new SousChaineService.VueJob(req.type(), req.taskPayload(), app));
         verifierAgent(req);
@@ -222,6 +226,13 @@ public class JobController {
         // déplacer un job vers une autre application : droit d'écriture aussi sur la destination
         if (!applicationVoulue.getId().equals(ancienneApplication)) {
             auth.assertDroit(applicationVoulue, TypeDroit.JOB, ActionDroit.WRITE);
+        }
+        // modifier un job qui exécute du code, ou en faire un : droit dédié (aussi sur l'application de destination)
+        if (req.type().executeDuCode() || job.getType().executeDuCode()) {
+            auth.assertDroit(job, TypeDroit.JOB, ActionDroit.EXECUTE_CODE);
+            if (!applicationVoulue.getId().equals(ancienneApplication)) {
+                auth.assertDroit(applicationVoulue, TypeDroit.JOB, ActionDroit.EXECUTE_CODE);
+            }
         }
         // job SUB_CHAIN : cible, droits, cycle et profondeur (chaînes qui l'utilisent) contrôlés avant toute écriture
         sousChaines.verifierJob(id, new SousChaineService.VueJob(req.type(), req.taskPayload(), applicationVoulue));

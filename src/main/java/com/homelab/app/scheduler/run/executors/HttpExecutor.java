@@ -7,6 +7,7 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
+import com.homelab.app.scheduler.run.FiltreSortantHttp;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
 import com.homelab.app.scheduler.run.UnknownVariableException;
@@ -37,9 +38,16 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
     private static final int MAX_BODY = 8000;
 
     private final ExecutorService workers;
+    private final FiltreSortantHttp filtre;
+    private final SchedulerProperties properties;
+    /** Sans suivi automatique des redirections : chacune est revérifiée par le filtre avant d'être suivie. */
+    private final HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
 
-    public HttpExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService) {
+    public HttpExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService,
+                        FiltreSortantHttp filtre) {
         super(runState, variableService);
+        this.filtre = filtre;
+        this.properties = properties;
         this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
             Thread t = new Thread(r, "http-executor");
             t.setDaemon(true);
@@ -90,19 +98,15 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
                     url = payloadTrimmed;
                 }
 
-                HttpRequest.Builder builder = HttpRequest.newBuilder()
-                        .uri(URI.create(url))
-                        .timeout(Duration.ofSeconds(Math.max(1,
-                                run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 60)));
-                if ("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method)) {
-                    builder.method(method.toUpperCase(),
-                            HttpRequest.BodyPublishers.ofString(body != null ? body : ""));
-                } else {
-                    builder.method(method.toUpperCase(), HttpRequest.BodyPublishers.noBody());
+                long timeout = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 60);
+                URI cible = URI.create(url);
+                HttpResponse<String> response;
+                try {
+                    response = appeler(cible, method, body, timeout);
+                } catch (FiltreSortantHttp.DestinationRefusee e) {
+                    fail(run, 403, e.getMessage());
+                    return;
                 }
-
-                HttpResponse<String> response = HttpClient.newHttpClient()
-                        .send(builder.build(), HttpResponse.BodyHandlers.ofString());
                 int status = response.statusCode();
                 if (status >= 200 && status < 300) {
                     // corps entier masqué PUIS coupé à MAX_BODY (dans succeed)
@@ -114,5 +118,44 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
                 fail(run, null, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             }
         });
+    }
+
+    private static boolean avecCorps(String methode) {
+        return "POST".equalsIgnoreCase(methode) || "PUT".equalsIgnoreCase(methode) || "PATCH".equalsIgnoreCase(methode);
+    }
+
+    /**
+     * Appel avec contrôle anti-SSRF de la destination, puis de chaque redirection (au plus
+     * {@code scheduler.http.max-redirections}) : une redirection vers un hôte refusé n'est jamais suivie.
+     */
+    private HttpResponse<String> appeler(URI depart, String methode, String corps, long timeoutSecondes) throws Exception {
+        URI cible = depart;
+        String m = methode.toUpperCase();
+        String c = corps;
+        for (int saut = 0; ; saut++) {
+            filtre.verifier(cible);
+            HttpRequest.Builder builder = HttpRequest.newBuilder().uri(cible).timeout(Duration.ofSeconds(timeoutSecondes));
+            if (avecCorps(m)) {
+                builder.method(m, HttpRequest.BodyPublishers.ofString(c != null ? c : ""));
+            } else {
+                builder.method(m, HttpRequest.BodyPublishers.noBody());
+            }
+            HttpResponse<String> reponse = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            int code = reponse.statusCode();
+            boolean redirection = code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+            String lieu = reponse.headers().firstValue("Location").orElse(null);
+            if (!redirection || lieu == null) {
+                return reponse;
+            }
+            if (saut >= properties.getHttp().getMaxRedirections()) {
+                throw new FiltreSortantHttp.DestinationRefusee("Trop de redirections (> "
+                        + properties.getHttp().getMaxRedirections() + ")");
+            }
+            cible = cible.resolve(lieu);
+            if (code == 303 || ((code == 301 || code == 302) && avecCorps(m))) {
+                m = "GET";
+                c = null;
+            }
+        }
     }
 }
