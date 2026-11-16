@@ -224,6 +224,7 @@ public class ChainDesignService {
      */
     private void verifierDroitsDesJobs(Chain chain, DesignRequest req) {
         boolean jobEcrit = false;
+        boolean codeEcrit = false;
         for (StepDesign step : req.steps()) {
             JobDesign job = step == null ? null : step.job();
             if (job == null) {
@@ -232,10 +233,19 @@ public class ChainDesignService {
             if (job.fields() != null && (job.id() == null || Boolean.TRUE.equals(job.duplicate())
                     || validator.modifieReellementUnJob(job))) {
                 jobEcrit = true;
+                // le type voulu OU l'ancien type du job est un type de code : droit dédié en plus de JOB:WRITE
+                Job existant = job.id() == null ? null : jobRepository.findById(job.id()).orElse(null);
+                if ((job.fields().type() != null && job.fields().type().executeDuCode())
+                        || (existant != null && existant.getType().executeDuCode())) {
+                    codeEcrit = true;
+                }
             }
         }
         if (jobEcrit) {
             auth.assertDroit(chain, TypeDroit.JOB, ActionDroit.WRITE);
+        }
+        if (codeEcrit) {
+            auth.assertDroit(chain, TypeDroit.JOB, ActionDroit.EXECUTE_CODE);
         }
         for (StepDesign step : req.steps()) {
             JobDesign job = step == null ? null : step.job();
@@ -346,7 +356,7 @@ public class ChainDesignService {
                     JobRequest f = j.fields();
                     JobRequest garde = new JobRequest(f.applicationId(), f.name(), f.description(), f.type(),
                             existant.getTaskPayload(), f.timeoutSeconds(), f.retryCount(), f.retryDelaySeconds(),
-                            f.enabled(), f.agentId(), f.propagerErreur());
+                            f.enabled(), f.agentId(), f.propagerErreur(), f.priorite(), f.ressources(), f.sorties());
                     s = new StepDesign(s.ref(), s.id(), s.name(),
                             new JobDesign(j.id(), garde, j.confirmShared(), j.duplicate()), s.x(), s.y());
                     change = true;
@@ -473,6 +483,9 @@ public class ChainDesignService {
         // écrit dans une seule transaction : le refus l'annule en entier
         if (changements.aEcritDesJobs()) {
             auth.assertDroit(chain, TypeDroit.JOB, ActionDroit.WRITE);
+        }
+        if (changements.aEcritDuCode()) {
+            auth.assertDroit(chain, TypeDroit.JOB, ActionDroit.EXECUTE_CODE);
         }
         if (changements.aEcritDesDeclencheurs()) {
             auth.assertDroit(chain, TypeDroit.DECLENCHEUR, ActionDroit.WRITE);

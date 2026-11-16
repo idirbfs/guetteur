@@ -45,6 +45,36 @@ public class SchedulerProperties {
 
     private final Email email = new Email();
 
+    private final Webhook webhook = new Webhook();
+
+    public Webhook getWebhook() {
+        return webhook;
+    }
+
+    /** Déclencheurs WEBHOOK : limites de débit (par réplique, fenêtre fixe d'une minute). */
+    public static class Webhook {
+        /** Appels acceptés par minute et par déclencheur (au-delà : 429). */
+        private int limiteParMinute = 30;
+        /** Échecs d'authentification par minute et par adresse distante (au-delà : 429, même avec le bon jeton). */
+        private int echecsParMinute = 10;
+
+        public int getLimiteParMinute() {
+            return limiteParMinute;
+        }
+
+        public void setLimiteParMinute(int limiteParMinute) {
+            this.limiteParMinute = limiteParMinute;
+        }
+
+        public int getEchecsParMinute() {
+            return echecsParMinute;
+        }
+
+        public void setEchecsParMinute(int echecsParMinute) {
+            this.echecsParMinute = echecsParMinute;
+        }
+    }
+
     public Email getEmail() {
         return email;
     }
@@ -582,6 +612,79 @@ public class SchedulerProperties {
         this.workerThreads = workerThreads;
     }
 
+    /** Jobs SHELL : environnement du processus et répertoire de travail (voir {@code ShellEnvironnement}). */
+    public static class Shell {
+        /**
+         * Variables d'environnement du pod transmises au shell ; toutes les autres (DB_PASSWORD, secrets Kubernetes
+         * injectés, jetons) sont retirées. Les variables de l'application et de la chaîne s'y ajoutent.
+         */
+        private java.util.List<String> variablesHeritees = new java.util.ArrayList<>(
+                java.util.List.of("PATH", "LANG", "LC_ALL", "TZ"));
+
+        /** Racine des répertoires de travail (un sous-répertoire par run, supprimé ensuite) ; vide = répertoire temporaire. */
+        private String workDir = "";
+
+        public java.util.List<String> getVariablesHeritees() { return variablesHeritees; }
+        public void setVariablesHeritees(java.util.List<String> v) {
+            this.variablesHeritees = v == null ? new java.util.ArrayList<>() : v;
+        }
+        public String getWorkDir() { return workDir; }
+        public void setWorkDir(String workDir) { this.workDir = workDir == null ? "" : workDir; }
+    }
+
+    private final Shell shell = new Shell();
+
+    /** Jobs HTTP : filtrage des destinations (anti-SSRF, voir {@code FiltreSortantHttp}). */
+    public static class Http {
+        /**
+         * Exceptions au refus : motifs de noms d'hôtes ({@code *.homelab.local}, {@code vault.vault.svc.cluster.local}) ou
+         * réseaux CIDR ({@code 10.43.0.0/16}, {@code 192.168.20.5}). Un hôte désigné ici est joignable même si son adresse
+         * est dans une plage refusée.
+         */
+        private java.util.List<String> hotesAutorises = new java.util.ArrayList<>();
+
+        /** Vrai : seuls les hôtes de {@link #hotesAutorises} sont joignables (liste blanche exclusive). */
+        private boolean modeStrict = false;
+
+        /** Plages refusées en plus du bouclage, du link-local (métadonnées cloud) et de l'adresse nulle : services Kubernetes. */
+        private java.util.List<String> reseauxRefuses = new java.util.ArrayList<>(java.util.List.of(
+                "10.96.0.0/12", "10.43.0.0/16", "fc00::/7", "0.0.0.0/8"));
+
+        /** Suffixes de noms refusés (services Kubernetes, métadonnées). */
+        private java.util.List<String> suffixesRefuses = new java.util.ArrayList<>(java.util.List.of(
+                ".svc", ".cluster.local", ".internal", "localhost"));
+
+        /** Nombre maximal de redirections suivies (chacune est revérifiée). */
+        private int maxRedirections = 5;
+
+        public java.util.List<String> getHotesAutorises() { return hotesAutorises; }
+        public void setHotesAutorises(java.util.List<String> v) {
+            this.hotesAutorises = v == null ? new java.util.ArrayList<>() : v;
+        }
+        public boolean isModeStrict() { return modeStrict; }
+        public void setModeStrict(boolean modeStrict) { this.modeStrict = modeStrict; }
+        public java.util.List<String> getReseauxRefuses() { return reseauxRefuses; }
+        public void setReseauxRefuses(java.util.List<String> v) {
+            this.reseauxRefuses = v == null ? new java.util.ArrayList<>() : v;
+        }
+        public java.util.List<String> getSuffixesRefuses() { return suffixesRefuses; }
+        public void setSuffixesRefuses(java.util.List<String> v) {
+            this.suffixesRefuses = v == null ? new java.util.ArrayList<>() : v;
+        }
+        public int getMaxRedirections() { return maxRedirections; }
+        public void setMaxRedirections(int maxRedirections) { this.maxRedirections = Math.max(0, maxRedirections); }
+    }
+
+    private final Http http = new Http();
+
+    public Shell getShell() {
+        return shell;
+    }
+
+    public Http getHttp() {
+        return http;
+    }
+
     public K8s getK8s() {
         return k8s;
     }
@@ -596,5 +699,46 @@ public class SchedulerProperties {
 
     public Publication getPublication() {
         return publication;
+    }
+
+    private final Retention retention = new Retention();
+
+    public Retention getRetention() {
+        return retention;
+    }
+
+    /** Rétention des données (voir {@code PurgeRetention}) : durées en jours, une valeur <= 0 conserve sans limite. */
+    public static class Retention {
+        /** Passage automatique (sur la réplique porteuse du lease) ; le passage manuel reste possible. */
+        private boolean enabled = true;
+        private int productionsJours = 90;
+        private int logsJours = 30;
+        private int auditJours = 365;
+        private int propositionsJours = 180;
+        /** Lignes (productions, runs…) supprimées par transaction. */
+        private int lotTaille = 500;
+        /** Lots maximum par catégorie et par passage ; le passage suivant reprend. */
+        private int maxLotsParPassage = 200;
+        private long pauseEntreLotsMs = 50;
+        private long intervalleMinutes = 60;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public int getProductionsJours() { return productionsJours; }
+        public void setProductionsJours(int v) { this.productionsJours = v; }
+        public int getLogsJours() { return logsJours; }
+        public void setLogsJours(int v) { this.logsJours = v; }
+        public int getAuditJours() { return auditJours; }
+        public void setAuditJours(int v) { this.auditJours = v; }
+        public int getPropositionsJours() { return propositionsJours; }
+        public void setPropositionsJours(int v) { this.propositionsJours = v; }
+        public int getLotTaille() { return lotTaille; }
+        public void setLotTaille(int v) { this.lotTaille = v; }
+        public int getMaxLotsParPassage() { return maxLotsParPassage; }
+        public void setMaxLotsParPassage(int v) { this.maxLotsParPassage = v; }
+        public long getPauseEntreLotsMs() { return pauseEntreLotsMs; }
+        public void setPauseEntreLotsMs(long v) { this.pauseEntreLotsMs = v; }
+        public long getIntervalleMinutes() { return intervalleMinutes; }
+        public void setIntervalleMinutes(long v) { this.intervalleMinutes = v; }
     }
 }

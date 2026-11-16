@@ -74,6 +74,10 @@ public class RunScheduler {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ChainLinkRepository linkRepository;
 
+    /** Jetons de ressources (mutex / quotas) : absent = aucun contrôle (tests qui construisent le moteur à la main). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RessourceService ressourceService;
+
     /** [LIENS] Productions PENDING retenues par la barrière pendant la passe : rejouées à la passe suivante si le reste a bougé. */
     private Set<Long> bloqueesParLiens = new java.util.HashSet<>();
 
@@ -101,7 +105,23 @@ public class RunScheduler {
      * @return nombre de passes effectuées (la dernière n'a rien changé, sauf si la borne est atteinte)
      */
     public synchronized int advanceEnChaine() {
+        balayerLesRessources();
         return advance(Math.max(1, properties.getMaxPassesPerTick()));
+    }
+
+    /**
+     * Rend les jetons des runs qui ne sont plus actifs (fin, abandon opérateur, crash) ou dont la réservation est périmée,
+     * avant de lancer : une ressource libérée sert dès cet avancement. Ne doit jamais interrompre l'avancement.
+     */
+    private void balayerLesRessources() {
+        if (ressourceService == null) {
+            return;
+        }
+        try {
+            ressourceService.balayer();
+        } catch (Exception e) {
+            log.warn("Balayage des ressources en échec", e);
+        }
     }
 
     /** Places restantes pour lancer des runs K8S_JOB pendant la passe en cours (limite scheduler.k8s.max-concurrent). */
@@ -287,6 +307,7 @@ public class RunScheduler {
             runsParProduction.computeIfAbsent(r.getProduction().getId(), k -> new java.util.ArrayList<>()).add(r);
         }
         chrono.lecture += System.nanoTime() - t;
+        productions = trierParPriorite(productions, runsParProduction);
 
         t = System.nanoTime();
         Set<Long> chainesAvecAttente = new java.util.HashSet<>();
@@ -358,6 +379,45 @@ public class RunScheduler {
             });
         }
         return changees;
+    }
+
+    // ---- Priorités ----
+
+    private static int priorite(Run r) {
+        Integer p = r.getJob() == null ? null : r.getJob().getPriorite();
+        return p == null ? 0 : p;
+    }
+
+    /**
+     * Ordre de traitement d'une passe : la production dont un run actif (WAITING / PENDING) a la meilleure priorité passe
+     * d'abord, et dans une production les runs de plus forte priorité d'abord. Tris stables : à priorités égales, l'ordre
+     * d'origine (identifiants croissants, donc l'ancienneté) est conservé. L'ordre de lancement fixe l'ordre d'entrée dans le
+     * pool des fils d'exécution et l'ordre d'acquisition des ressources.
+     */
+    private List<Production> trierParPriorite(List<Production> productions, Map<Long, List<Run>> runsParProduction) {
+        Map<Long, Integer> meilleure = new java.util.HashMap<>();
+        boolean tousEgaux = true;
+        for (Production p : productions) {
+            List<Run> runs = runsParProduction.get(p.getId());
+            if (runs == null) {
+                continue;
+            }
+            int max = 0;
+            for (Run r : runs) {
+                if (r.getStatus() == RunStatus.WAITING || r.getStatus() == RunStatus.PENDING) {
+                    max = Math.max(max, priorite(r));
+                }
+            }
+            meilleure.put(p.getId(), max);
+            tousEgaux &= max == 0;
+            runs.sort(java.util.Comparator.comparingInt((Run r) -> -priorite(r)));
+        }
+        if (tousEgaux) {
+            return productions;
+        }
+        List<Production> triees = new java.util.ArrayList<>(productions);
+        triees.sort(java.util.Comparator.comparingInt((Production p) -> -meilleure.getOrDefault(p.getId(), 0)));
+        return triees;
     }
 
     // ---- [LIENS ENTRE APPLICATIONS] Barrière entre productions ----
@@ -518,6 +578,11 @@ public class RunScheduler {
                             "Aucun exécuteur disponible pour le type " + run.getJob().getType());
                     return true; // le run a changé d'état : la production doit être réévaluée (clôture)
                 }
+                // ressources : tous les jetons ou rien ; sinon le run reste PENDING avec son motif d'attente
+                boolean avecRessources = ressourceService != null && ressourceService.consomme(run.getJob().getId());
+                if (avecRessources && !ressourceService.acquerir(run).ok()) {
+                    return false;
+                }
                 if (executor.remiseExterne()) {
                     // run AGENT : le moteur ne parle jamais à un agent, il signale seulement le run prêt ; la remise (CAS
                     // PENDING -> RUNNING puis LANCER) est faite par la réplique qui tient la session de l'agent. Le run
@@ -533,6 +598,10 @@ public class RunScheduler {
                 }
                 executor.dispatch(run);
                 chrono.lancements++;
+                if (avecRessources && runRepository.statutDe(run.getId()) == RunStatus.PENDING) {
+                    // lancement avorté (CAS perdu, échec avant RUNNING, retry) : les jetons ne sont pas gardés
+                    ressourceService.liberer(run.getId());
+                }
                 // changement seulement si le CAS du lancement a abouti (un autre fil peut avoir pris le run entre-temps) : sinon
                 // la boucle d'avancement se croirait toujours en mouvement et irait jusqu'à sa borne de passes
                 return runRepository.statutDe(run.getId()) != RunStatus.PENDING;
@@ -589,8 +658,12 @@ public class RunScheduler {
             if (st == RunStatus.WAITING || st == RunStatus.PENDING || st == RunStatus.RUNNING || st == RunStatus.HELD) {
                 return null;
             }
-            boolean ok = st == RunStatus.DONE_OK;
-            boolean failed = st == RunStatus.DONE_KO || st == RunStatus.ABORTED || st == RunStatus.SKIPPED;
+            // un saut décidé par l'opérateur compte comme une étape terminée avec succès (style VTOM) ; le SKIPPED de
+            // propagation, lui, reste un échec pour les conditions ON_FAILURE
+            boolean sautOperateur = st == RunStatus.SKIPPED && prerequis.isSkippedByOperator();
+            boolean ok = st == RunStatus.DONE_OK || sautOperateur;
+            boolean failed = st == RunStatus.DONE_KO || st == RunStatus.ABORTED
+                    || (st == RunStatus.SKIPPED && !sautOperateur);
 
             DependencyCondition condition = dep.condition() != null ? dep.condition() : DependencyCondition.ON_SUCCESS;
             boolean satisfaite;

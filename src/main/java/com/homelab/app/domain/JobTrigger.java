@@ -1,5 +1,8 @@
 package com.homelab.app.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.*;
 
 import java.time.Instant;
@@ -61,7 +64,52 @@ public class JobTrigger {
     @Column(name = "last_fired_at")
     private Instant lastFiredAt;
 
+    /** SHA-256 hexadécimal du jeton du webhook (jamais le jeton lui-même, jamais sérialisé). */
+    @JsonIgnore
+    @Column(name = "webhook_token_hash", length = 64)
+    private String webhookTokenHash;
+
+    /** Champs du corps JSON devenant variables : une ligne « NOM=chemin.json » par variable. */
+    @Column(name = "webhook_mapping", columnDefinition = "text")
+    private String webhookMapping;
+
+    /** Jeton en clair, renseigné seulement dans la réponse de la création ou de la rotation (jamais persisté). */
+    @Transient
+    private String webhookJeton;
+
     public JobTrigger() {
+    }
+
+    @JsonIgnore
+    public String getWebhookTokenHash() {
+        return webhookTokenHash;
+    }
+
+    public void setWebhookTokenHash(String webhookTokenHash) {
+        this.webhookTokenHash = webhookTokenHash;
+    }
+
+    /** Vrai si un jeton est défini (le webhook accepte alors des appels). */
+    @JsonProperty("webhookJetonDefini")
+    public boolean isWebhookJetonDefini() {
+        return webhookTokenHash != null;
+    }
+
+    public String getWebhookMapping() {
+        return webhookMapping;
+    }
+
+    public void setWebhookMapping(String webhookMapping) {
+        this.webhookMapping = webhookMapping;
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public String getWebhookJeton() {
+        return webhookJeton;
+    }
+
+    public void setWebhookJeton(String webhookJeton) {
+        this.webhookJeton = webhookJeton;
     }
 
     public Long getId() {

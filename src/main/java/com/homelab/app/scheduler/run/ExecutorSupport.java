@@ -123,6 +123,27 @@ public abstract class ExecutorSupport {
                 masquer(outputRef, secrets), proteger(details, secrets, maxDetails, fluxDeborde));
     }
 
+    /**
+     * Succès qui publie des sorties : les valeurs sont masquées de tout secret du run, enregistrées AVANT la transition
+     * DONE_OK (les étapes aval les voient), puis le run passe en DONE_OK. Enregistrement impossible : le run échoue
+     * (jamais un succès dont les sorties manquent).
+     */
+    protected void succeed(Run run, Integer exitCode, String outputRef, String details, int maxDetails,
+                           boolean fluxDeborde, Map<String, String> sorties) {
+        if (sorties != null && !sorties.isEmpty()) {
+            Map<String, String> masquees = new java.util.LinkedHashMap<>();
+            sorties.forEach((nom, valeur) -> masquees.put(nom, redactForRun(run, valeur)));
+            try {
+                variableService.enregistrerSorties(run, masquees);
+            } catch (RuntimeException e) {
+                LOG.warn("Run {} : enregistrement des sorties impossible ({})", run.getId(), e.toString());
+                fail(run, null, "Enregistrement des sorties impossible");
+                return;
+            }
+        }
+        succeed(run, exitCode, outputRef, details, maxDetails, fluxDeborde);
+    }
+
     /** Échec : le RunStateService gère les retries (run repassé en PENDING différé) ou le KO. */
     protected void fail(Run run, Integer exitCode, String details) {
         fail(run, exitCode, details, Integer.MAX_VALUE, false);

@@ -43,6 +43,25 @@ public class RunStateService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AgentRepository agentRepository;
 
+    /** Jetons de ressources, rendus à chaque sortie de RUNNING (absent dans les tests qui construisent le service à la main). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RessourceService ressourceService;
+
+    /**
+     * Rend les jetons du run. Ne lève jamais : en cas d'échec le balayage du tick (jetons dont le run n'est plus actif)
+     * les libère. Appelé dans la transaction REQUIRES_NEW de la transition, donc commité avec elle.
+     */
+    private void libererJetons(Long runId) {
+        if (ressourceService == null) {
+            return;
+        }
+        try {
+            ressourceService.liberer(runId);
+        } catch (RuntimeException e) {
+            log.warn("Libération des jetons du run {} impossible (le balayage du tick prendra le relais)", runId, e);
+        }
+    }
+
     public RunStateService(RunRepository runRepository, ProductionRepository productionRepository,
                            SchedulerMetrics metrics, AlertService alerts, ClockService clock) {
         this.runRepository = runRepository;
@@ -101,6 +120,12 @@ public class RunStateService {
         if (agent.isSuspendu() || runRepository.compterRunningDeLAgent(agentId) >= agent.getRunsMax()) {
             return false;
         }
+        if (ressourceService != null) {
+            Run candidat = runRepository.findById(runId).orElse(null);
+            if (candidat != null && !ressourceService.pretPourRemise(candidat)) {
+                return false; // jetons de ressources pas encore acquis par le moteur : jamais de remise sans eux
+            }
+        }
         if (runRepository.remettreAgent(runId, agent, lancementId, clock.now()) != 1) {
             return false;
         }
@@ -120,6 +145,7 @@ public class RunStateService {
         Run saved = runRepository.findById(runId).orElseThrow();
         saved.setDetails(truncate(details, 32 * 1024));
         runRepository.saveAndFlush(saved);
+        libererJetons(runId);
         log.info("Run {} (production {}) -> DONE_KO avant remise", runId, saved.getProduction().getId());
         demanderAvancement(runId);
         metrics.runTermine(saved.getJob().getType().name(), RunStatus.DONE_KO.name());
@@ -185,6 +211,7 @@ public class RunStateService {
             saved.setDetails(truncate(details, 32 * 1024));
         }
         runRepository.saveAndFlush(saved);
+        libererJetons(run.getId());
         log.info("Run {} (production {}) -> {}", run.getId(), saved.getProduction().getId(), finalStatus);
         demanderAvancement(run.getId());
         metrics.runTermine(saved.getJob().getType().name(), finalStatus.name());
@@ -223,6 +250,7 @@ public class RunStateService {
                     saved.setDetails(truncate(details, 32 * 1024));
                 }
                 runRepository.saveAndFlush(saved);
+                libererJetons(run.getId()); // retour en PENDING (délai de relance) : les jetons sont rendus, réacquis à la relance
                 log.warn("Run {} en échec, tentative suivante dans {} s ({})",
                         run.getId(), delayMs / 1000, tentatives(fresh));
                 return;
@@ -297,6 +325,7 @@ public class RunStateService {
                 null, clock.now().plusMillis(delayMs)) != 1) {
             return false;
         }
+        libererJetons(runId);
         log.warn("Run {} en échec sur l'agent, tentative suivante dans {} s ({})", runId, delayMs / 1000, tentatives);
         return true;
     }
@@ -309,6 +338,7 @@ public class RunStateService {
             return false;
         }
         Run saved = runRepository.findById(runId).orElseThrow();
+        libererJetons(runId);
         log.info("Run {} (production {}) -> {} (résultat de l'agent)", runId, saved.getProduction().getId(), statut);
         demanderAvancement(runId);
         metrics.runTermine(saved.getJob().getType().name(), statut.name());
@@ -333,6 +363,10 @@ public class RunStateService {
     public boolean casRun(Long runId, RunStatus expected, RunStatus target) {
         Instant endedAt = (target == RunStatus.SKIPPED || target == RunStatus.ABORTED) ? clock.now() : null;
         int rows = runRepository.cas(runId, expected, target, null, endedAt);
+        if (rows == 1 && (target == RunStatus.SKIPPED || target == RunStatus.ABORTED || target == RunStatus.DONE_OK
+                || target == RunStatus.DONE_KO)) {
+            libererJetons(runId);
+        }
         if (rows == 1 && (target == RunStatus.SKIPPED || target == RunStatus.ABORTED || target == RunStatus.DONE_OK
                 || target == RunStatus.DONE_KO)) {
             demanderAvancement(runId);

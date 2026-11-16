@@ -44,10 +44,12 @@ class ChainDesignApplier {
     private final RunRepository runRepository;
     private final ChainRepository chainRepository;
     private final AgentRepository agentRepository;
+    private final LiensRessourcesJob liensRessources;
 
     ChainDesignApplier(ChainStepRepository stepRepository, ChainDependencyRepository dependencyRepository,
                        JobRepository jobRepository, RunRepository runRepository, ChainRepository chainRepository,
-                       AgentRepository agentRepository) {
+                       AgentRepository agentRepository, LiensRessourcesJob liensRessources) {
+        this.liensRessources = liensRessources;
         this.agentRepository = agentRepository;
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
@@ -140,7 +142,9 @@ class ChainDesignApplier {
                 action.champs().appliquerA(existant, agentDe(action.champs()));
                 Job sauve = jobRepository.save(existant);
                 modifies.put(existant.getId(), sauve);
-                changements.jobModifie(avant, sauve, autresChaines);
+                changements.codeConcerne(avant.type(), sauve.getType());
+                changements.jobModifie(avant, sauve, autresChaines,
+                        liensRessources.remplacer(sauve, action.champs().ressources()));
                 yield sauve;
             }
             case CREER -> {
@@ -148,6 +152,8 @@ class ChainDesignApplier {
                 neuf.setApplication(chain.getApplication());
                 action.champs().appliquerA(neuf, agentDe(action.champs()));
                 Job sauve = jobRepository.save(neuf);
+                changements.codeConcerne(sauve.getType());
+                liensRessources.remplacer(sauve, action.champs().ressources());
                 changements.jobCree(sauve.getName());
                 yield sauve;
             }
@@ -156,6 +162,13 @@ class ChainDesignApplier {
                 action.champs().appliquerA(copie, agentDe(action.champs()));
                 copie.setName(nomDeCopie(copie.getApplication().getId(), action.champs().name()));
                 Job sauve = jobRepository.save(copie);
+                changements.codeConcerne(action.existant().getType(), sauve.getType());
+                // ressources : celles du job d'origine, sauf état voulu explicite dans le corps
+                if (action.champs().ressources() == null) {
+                    liensRessources.copier(action.existant().getId(), sauve);
+                } else {
+                    liensRessources.remplacer(sauve, action.champs().ressources());
+                }
                 changements.jobDuplique(action.existant().getName(), sauve.getName());
                 yield sauve;
             }
@@ -188,6 +201,8 @@ class ChainDesignApplier {
         copie.setRetryDelaySeconds(origine.getRetryDelaySeconds());
         copie.setEnabled(origine.getEnabled());
         copie.setPropagerErreur(origine.getPropagerErreur());
+        copie.setPriorite(origine.getPriorite());
+        copie.setSorties(origine.getSorties());
         copie.setAgent(origine.getAgent());
         return copie;
     }

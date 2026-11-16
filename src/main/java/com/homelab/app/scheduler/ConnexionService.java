@@ -231,6 +231,10 @@ public class ConnexionService {
         return null;
     }
 
+    /** Préfixes de variables d'environnement du pod qui appartiennent à l'ordonnanceur (base, Spring, JVM, Kubernetes). */
+    private static final java.util.List<String> PREFIXES_ENV_RESERVES = java.util.List.of(
+            "DB_", "SPRING_", "SCHEDULER_", "KUBERNETES_", "JAVA_", "JDK_", "AWS_", "KEYCLOAK_");
+
     /**
      * Une référence de secret n'est valable que pour l'application de la connexion : le nom du secret
      * (variable d'environnement, ou partie avant « / » pour Kubernetes) commence par le code de l'application
@@ -243,6 +247,12 @@ public class ConnexionService {
         int barre = secretRef.indexOf('/');
         String nom = (barre < 0 ? secretRef : secretRef.substring(0, barre)).toLowerCase(java.util.Locale.ROOT);
         String code = codeApplication.toLowerCase(java.util.Locale.ROOT);
+        // référence de type « variable d'environnement » (sans « / ») : jamais une variable de l'ordonnanceur lui-même
+        // (une application de code « DB » ne doit pas pouvoir lire DB_PASSWORD, ni « SPRING » les réglages Spring)
+        String env = nom.replace('-', '_').toUpperCase(java.util.Locale.ROOT);
+        if (barre < 0 && PREFIXES_ENV_RESERVES.stream().anyMatch(env::startsWith)) {
+            return "Référence de secret refusée : « " + secretRef + " » désigne une variable de l'ordonnanceur lui-même";
+        }
         if (nom.startsWith(code + "-") || nom.startsWith(code + "_")) {
             return null;
         }

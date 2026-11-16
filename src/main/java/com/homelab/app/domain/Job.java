@@ -58,7 +58,31 @@ public class Job {
     @Column(name = "copie_de")
     private Long copieDe;
 
+    /** Priorité de lancement (plus grand = plus prioritaire), 0 par défaut. */
+    @Column(nullable = false)
+    private Integer priorite = 0;
+
+    public Integer getPriorite() {
+        return priorite;
+    }
+
+    public void setPriorite(Integer priorite) {
+        this.priorite = priorite == null ? 0 : priorite;
+    }
+
+    /** Sorties déclarées (HTTP : « NOM=chemin.json » ; SQL_SCRIPT : « NOM=colonne »), une par ligne ; nul si aucune. */
+    @Column(columnDefinition = "text")
+    private String sorties;
+
     public Job() {
+    }
+
+    public String getSorties() {
+        return sorties;
+    }
+
+    public void setSorties(String sorties) {
+        this.sorties = sorties;
     }
 
     public Long getChainId() {

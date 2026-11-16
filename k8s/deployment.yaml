@@ -4,7 +4,12 @@ metadata:
   name: app
   namespace: app0000
 spec:
-  replicas: 1
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: app
@@ -13,6 +18,17 @@ spec:
       labels:
         app: app
     spec:
+      terminationGracePeriodSeconds: 45
+      # anti-affinité douce : répartir les deux répliques sur des nœuds différents si possible
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: app
       imagePullSecrets:
         - name: gitea-registry
       serviceAccountName: scheduler
@@ -67,6 +83,11 @@ spec:
               value: "https://keycloak.homelab.local/auth/admin/master/console/#/infra/groups/729dd4b8-193c-4a0a-86cc-ecd082bb92a7/members"
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=65 -Djavax.net.ssl.trustStore=/trust/cacerts -Djavax.net.ssl.trustStorePassword=changeit"
+            # Jobs HTTP : bouclage, link-local/métadonnées cloud et services Kubernetes sont REFUSÉS par défaut (anti-SSRF) ;
+            # seuls les hôtes ci-dessous (vérifications de santé du homelab, voir docs/INFRA-HOMELAB.md) sont des exceptions.
+            # Motifs de noms (*.domaine) ou réseaux CIDR, séparés par des virgules.
+            - name: SCHEDULER_HTTP_HOTES_AUTORISES
+              value: "*.monitoring.svc.cluster.local,*.app0000.svc.cluster.local,*.app0000-ui.svc.cluster.local,*.app0001.svc.cluster.local,*.app0002.svc.cluster.local,*.app0003.svc.cluster.local,vault.vault.svc.cluster.local"
             # mot de passe du serveur SSH de test de charge (sshd-charge) : Secret « chargeload-ssh » créé à la main, hors dépôt ;
             # c'est le secretRef de la connexion « sshd-charge » (provider de secrets « env ») : retiré par erreur avec les réglages
             # du test de charge, ce qui rendait la connexion rouge (« Secret introuvable : CHARGELOAD_SSH_PASSWORD »)
@@ -100,6 +121,11 @@ spec:
               port: 8080
             initialDelaySeconds: 0
             periodSeconds: 30
+          # laisse le temps à l'équilibreur de retirer le pod avant l'arrêt en douceur (server.shutdown=graceful)
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 10"]
           resources:
             requests:
               cpu: "1"

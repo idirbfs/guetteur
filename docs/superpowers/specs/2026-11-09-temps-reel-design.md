@@ -183,8 +183,8 @@ client trop lent, déconnecté), `envoi` (envoi en échec ou délai dépassé : 
   son polling lent de repli, et relire tout après chaque `HELLO`.
 - Pas de garantie d'ordre entre deux répliques (les événements d'une même réplique restent ordonnés).
 - Un jeton valide au moment de la connexion garde ses droits jusqu'à son échéance (pas de révocation en cours de session).
-- Les modifications de job (`JobController`) ne bumpent pas la chaîne : elles n'émettent pas de `CHAIN_UPDATED`
-  (même règle que la version de chaîne).
+- Les modifications de job (`JobController`) ne bumpent pas la chaîne mais émettent un `CHAIN_UPDATED` pour chaque
+  chaîne qui utilise le job (indice ; le client relit les jobs de ses étapes).
 
 ## 8. Tests
 

@@ -88,12 +88,14 @@ class ReconstructeurDeConception {
     private final ConnexionRepository connexionRepository;
     private final AgentRepository agentRepository;
     private final ObjectMapper json;
+    private final LiensRessourcesJob liensRessources;
 
     ReconstructeurDeConception(ChainRepository chainRepository, ChainStepRepository stepRepository,
                                JobRepository jobRepository,
                                JobTriggerRepository triggerRepository, VariableRepository variableRepository,
                                AlertRuleRepository alertRuleRepository, ConnexionRepository connexionRepository,
-                               AgentRepository agentRepository, ObjectMapper json) {
+                               AgentRepository agentRepository, ObjectMapper json, LiensRessourcesJob liensRessources) {
+        this.liensRessources = liensRessources;
         this.agentRepository = agentRepository;
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
@@ -156,6 +158,31 @@ class ReconstructeurDeConception {
 
     // ---- Jobs ----
 
+    /**
+     * Ressources du job dans l'instantané, retrouvées par NOM dans l'environnement de la chaîne. Instantané antérieur
+     * (pas de clé {@code ressources}) : {@code null}, ressources du job inchangées. Ressource disparue : problème signalé.
+     */
+    private List<com.homelab.app.web.JobController.RessourceJob> ressourcesDeLInstantane(Chain chain, String ref, JsonNode j,
+                                                                                         long numeroSource, List<Problem> problemes) {
+        if (!j.has("ressources") || !j.get("ressources").isArray()) {
+            return null;
+        }
+        List<com.homelab.app.web.JobController.RessourceJob> voulues = new ArrayList<>();
+        for (JsonNode r : j.get("ressources")) {
+            String nom = r.path("ressource").asText(null);
+            com.homelab.app.domain.Ressource trouvee = liensRessources.parNom(chain.getEnvironmentId(), nom);
+            if (trouvee == null) {
+                problemes.add(new Problem(ref, "job.ressources", "La ressource « " + nom + " » du job « "
+                        + j.path("name").asText() + " » (version " + numeroSource
+                        + ") n'existe plus dans l'environnement : la recréer avant de rétablir cette version"));
+                continue;
+            }
+            voulues.add(new com.homelab.app.web.JobController.RessourceJob(trouvee.getId(),
+                    r.hasNonNull("quantite") ? r.get("quantite").asInt() : 1));
+        }
+        return voulues;
+    }
+
     private JobDesign reconstruireJob(Chain chain, String ref, long jobId, Map<Long, JsonNode> jobsInstantane,
                                       JobsPartages politique, long numeroSource, List<Problem> problemes,
                                       List<String> avertissements, Set<Long> jobsSignales) {
@@ -192,7 +219,11 @@ class ReconstructeurDeConception {
                 : courant.getDescription(), type, j.hasNonNull("taskPayload") ? j.get("taskPayload").asText() : null,
                 entier(j, "timeoutSeconds"), entier(j, "retryCount"), entier(j, "retryDelaySeconds"), null, agentId,
                 // instantanés antérieurs à V18 : pas de champ, donc comportement historique (vrai)
-                j.hasNonNull("propagerErreur") ? j.get("propagerErreur").asBoolean() : Boolean.TRUE);
+                j.hasNonNull("propagerErreur") ? j.get("propagerErreur").asBoolean() : Boolean.TRUE,
+                j.hasNonNull("priorite") ? j.get("priorite").asInt() : null,
+                ressourcesDeLInstantane(chain, ref, j, numeroSource, problemes),
+                // instantanés antérieurs à V27 : pas de champ ; vide = effacer (l'instantané est l'état voulu)
+                j.hasNonNull("sorties") ? j.get("sorties").asText() : "");
         signalerConnexionAbsente(application, jobId, champs, jobsSignales, avertissements);
         if (courant == null) {
             return new JobDesign(null, champs, null, null);
@@ -266,7 +297,7 @@ class ReconstructeurDeConception {
             TriggerRequest champs = new TriggerRequest(chain.getId(), longue(t, "calendarId"),
                     entier(t, "productionDateOffset"), type, t.path("cronExpression").asText(null),
                     entier(t, "cycleSeconds"), heure(t, "windowStartTime"), heure(t, "windowEndTime"), rattrapage,
-                    t.hasNonNull("enabled") ? t.get("enabled").asBoolean() : null);
+                    t.hasNonNull("enabled") ? t.get("enabled").asBoolean() : null, t.path("webhookMapping").asText(null));
             long id = t.path("id").asLong();
             resultat.add(new TriggerDesign(presents.contains(id) ? id : null, champs));
         }

@@ -43,6 +43,7 @@ public class TriggerScheduler {
     private final SchedulerProperties properties;
     private final PublicateurTempsReel temps;
     private final ChainLinkRepository linkRepository;
+    private final com.homelab.app.repository.SautEtapePrevuRepository sautsPrevus;
     /** Une transaction indépendante par déclencheur : l'échec de l'un n'annule pas les autres. */
     private final TransactionTemplate perTriggerTx;
 
@@ -51,7 +52,9 @@ public class TriggerScheduler {
                             ChainRepository chainRepository,
                             CalendarService calendarService, ProductionDateResolver dateResolver,
                             SchedulerProperties properties, PlatformTransactionManager txManager,
-                            PublicateurTempsReel temps, ChainLinkRepository linkRepository) {
+                            PublicateurTempsReel temps, ChainLinkRepository linkRepository,
+                            com.homelab.app.repository.SautEtapePrevuRepository sautsPrevus) {
+        this.sautsPrevus = sautsPrevus;
         this.linkRepository = linkRepository;
         this.triggerRepository = triggerRepository;
         this.productionRepository = productionRepository;
@@ -92,6 +95,17 @@ public class TriggerScheduler {
         return createProductionIfAbsent(trigger, fireDate, now);
     }
 
+    /**
+     * Création d'une production par un appel de webhook : mêmes runs et mêmes productions liées que le tick ou
+     * {@link #fireNow}. L'appelant a verrouillé la chaîne et vérifié qu'aucune production n'existe pour cette date.
+     */
+    public Production creerPourWebhook(Chain chain, LocalDate productionDate, Instant now) {
+        Production production = creerProduction(chain, productionDate, now);
+        creerProductionsDesSuccesseurs(chain.getId(), productionDate, now,
+                new java.util.HashSet<>(java.util.Set.of(chain.getId())));
+        return production;
+    }
+
     private void processTrigger(JobTrigger trigger, Instant now, ZoneId zone) {
         if (trigger.getTargetType() == TargetType.JOB) {
             log.warn("Déclencheur {} : cible JOB non gérée (chaînes uniquement) au jalon 2", trigger.getId());
@@ -99,7 +113,7 @@ public class TriggerScheduler {
             return;
         }
 
-        if (trigger.getScheduleType() == ScheduleType.MANUAL) {
+        if (trigger.getScheduleType() == ScheduleType.MANUAL || trigger.getScheduleType() == ScheduleType.WEBHOOK) {
             markFired(trigger, now);
             return;
         }
@@ -260,6 +274,13 @@ public class TriggerScheduler {
             run.setScheduledAt(slot);
             run.setStatus(RunStatus.WAITING);
             run.setAttempt(0);
+            if (sautsPrevus.consommer(step.getId(), productionDate) > 0) {
+                // saut prévu par un opérateur pour cette date : le run naît sauté (compté comme terminé pour l'aval)
+                run.setStatus(RunStatus.SKIPPED);
+                run.setSkippedByOperator(true);
+                run.setEndedAt(Instant.now());
+                run.setDetails("sauté par l'opérateur (saut prévu pour le " + productionDate + ")");
+            }
             runRepository.save(run);
         }
         log.info("Production {} créée pour la chaîne {} (date de production {})",
@@ -285,7 +306,8 @@ public class TriggerScheduler {
                 continue;
             }
             boolean aSesDeclencheurs = triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, cibleId).stream()
-                    .anyMatch(t -> Boolean.TRUE.equals(t.getEnabled()) && t.getScheduleType() != ScheduleType.MANUAL);
+                    .anyMatch(t -> Boolean.TRUE.equals(t.getEnabled()) && t.getScheduleType() != ScheduleType.MANUAL
+                            && t.getScheduleType() != ScheduleType.WEBHOOK);
             if (aSesDeclencheurs) {
                 continue;
             }

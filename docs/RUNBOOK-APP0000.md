@@ -41,8 +41,33 @@ du chart `monitoring-kube-prometheus` (pattern : `receivers → routes(match: ap
 | arrêter un run (kill réel) | `POST /api/runs/{id}/abort` |
 | relancer / arrêter une production | `POST /api/productions/{id}/rerun` · `abort` |
 | lancement manuel | `POST /api/triggers/{id}/fire` |
+| sauter une étape (WAITING/PENDING/HELD) : comptée comme terminée OK pour la suite | `POST /api/runs/{id}/skip` |
+| prévoir / lister / annuler le saut d'une étape pour une date de production à venir | `POST` · `GET /api/chain-steps/{id}/planned-skips`, `DELETE .../{date}` |
+| simulation « et si férié / ouvert » du planning (lecture seule) | `GET /api/planning/simulation?jours=14&ferie=AAAA-MM-JJ&ouvert=AAAA-MM-JJ` |
 
 Header optionnel `X-Operator: <nom>` pour la traçabilité (audit).
+
+## Ressources (mutex / quotas) et priorités
+
+Un job peut consommer des ressources de son environnement : **mutex** (un seul run à la fois) ou **quota** (N runs). Un run ne
+passe `PENDING → RUNNING` que s'il obtient tous ses jetons (tout ou rien) ; sinon il reste `PENDING` et son motif est visible
+(« en attente de la ressource X (u/c utilisés, n demandés) ») dans l'exploitation et sur `GET /ressources/{id}`
+(détenteurs et runs en attente).
+- **Voir l'occupation** : page « Ressources » de l'interface, ou `GET /api/ressources?environmentId=`. Métriques :
+  `scheduler_ressource_jetons_utilises{ressource,environnement}`, `scheduler_ressource_attente_runs`,
+  `scheduler_ressource_refus_total{ressource}`, `scheduler_ressource_acquisitions_total`.
+- **Libération** : à la fin du run (tout statut final) et au retour en `PENDING` pour une relance ; le moteur balaie aussi à chaque
+  avancement les jetons des runs qui ne sont plus `PENDING`/`RUNNING` (abandon opérateur, crash). Un jeton d'un run `PENDING`
+  plus vieux que le TTL de la ressource (`ttlSecondes`, 3600 s par défaut) est rendu (réservation périmée). Un jeton de run
+  `RUNNING` n'expire jamais seul : un run bloqué doit être arrêté (abort) ou réconcilié, le jeton part alors.
+- **Run bloqué en attente** : vérifier le détenteur (`GET /ressources/{id}`), puis l'arrêter ou le forcer. Réduire la capacité
+  sous l'occupation est permis (les détenteurs gardent leurs jetons, les nouveaux attendent). Une ressource utilisée par un job ne
+  peut pas être supprimée (409).
+- **Priorités** : entier du job (-1000..1000, 0 par défaut, grand = prioritaire) ; en contention (ressources ou
+  `scheduler.worker-threads`), les runs prêts partent par priorité puis ancienneté. Pas de préemption : un run lancé n'est jamais interrompu.
+- **Deux répliques** : acquisition par verrou de ligne sur les ressources (ordre des ids), donc exacte entre répliques ; la libération par
+  balayage est idempotente sur toute réplique. Un run `AGENT` n'est remis qu'une fois ses jetons acquis.
+- Droit `RESSOURCE` (lecture/écriture) à l'échelle de l'environnement, à ajouter aux profils des exploitants.
 
 ## Connexions (SQL_SCRIPT, SSH, EMAIL) et secrets
 
@@ -65,12 +90,20 @@ Kubernetes) doit commencer par le **code de l'application** suivi de `-` ou `_` 
 connexion de l'application `FIN` ne peut référencer que `fin-…` / `FIN_…` : un opérateur ne peut pas lire le
 secret d'une autre application. Contrôlé à la création, et refait à chaque run et test.
 
-Créer un secret (commande à exécuter par l'exploitant, la valeur n'entre jamais dans le dépôt) :
+**Créer un secret de connexion** (commande à exécuter par l'exploitant, la valeur n'entre jamais dans le dépôt) :
 
 ```bash
 kubectl create secret generic fin-db-prod -n app0000 --from-literal=pwd='<mot de passe>'
 # connexion de l'application FIN : "secretRef": "fin-db-prod/pwd"
 ```
+
+Puis, avec le provider `k8s` : **ajouter le nom du secret** (`fin-db-prod`) dans `resourceNames` du `Role` `scheduler-secrets`
+(`k8s/rbac.yaml`), par une PR : le `Role` ne donne accès qu'aux secrets listés, pas aux autres Secrets du namespace
+(`scheduler-db`, `app0000-tls`…), et ArgoCD rétablit la liste du dépôt (`selfHeal`). Ne jamais vider `resourceNames` (vide = tous
+les Secrets). Avec le provider `env` (production actuelle), le Secret est injecté en variable d'environnement dans
+`k8s/deployment.yaml` (`secretKeyRef`) et le `Role` n'est pas utilisé. Une référence `env` ne peut jamais désigner une variable de
+l'ordonnanceur (préfixes `DB_`, `SPRING_`, `SCHEDULER_`, `KUBERNETES_`, `JAVA_`, `JDK_`, `AWS_`, `KEYCLOAK_`), même si le code
+de l'application y ressemble.
 
 Les options ne doivent contenir aucun secret (champ `password`, `?password=`, `user:mdp@hôte` refusés) ni option de pilote
 dangereuse (`allowLoadLocalInfile`, `autoDeserialize`, `socketFactory`, `sslFactory`, intercepteurs, `INIT`…) ; seules les
@@ -370,6 +403,48 @@ retrouve le profil `ADMIN`. Retirer la propriété ensuite si ce n'est plus voul
 - Les droits sont mis en cache par version de sécurité (`securite_version`, relue à chaque contrôle) : un changement est
   vu par les deux répliques immédiatement, et ferme au battement suivant les sessions temps réel des utilisateurs dont les droits ont changé.
 
+## Durcissement des exécuteurs (SHELL, HTTP, droit de code)
+
+### Jobs SHELL : environnement et répertoire de travail
+Le shell n'hérite **pas** de l'environnement du pod (qui porte `DB_PASSWORD`, les Secrets injectés, `KUBERNETES_*`, les jetons).
+Il reçoit : la liste blanche `scheduler.shell.variables-heritees` (défaut `PATH,LANG,LC_ALL,TZ` ; `PATH` a une valeur par défaut
+s'il manque), `HOME` et `PWD` = répertoire de travail du run, puis les variables de l'application et de la chaîne
+(`DATE_PRODUCTION`, `CHAINE`, `RUN_ID`, variables définies). Le répertoire de travail est un sous-répertoire propre au run sous
+`scheduler.shell.work-dir` (défaut : répertoire temporaire de la JVM), supprimé à la fin ; ce n'est **pas une prison** : le
+shell garde les droits de l'utilisateur du pod. Un script qui avait besoin d'une variable du pod doit la recevoir comme
+variable d'application ou d'être ajoutée à `variables-heritees`. Le timeout du job (`timeoutSeconds`, 3600 s par défaut) tue le
+shell et ses descendants (code 124).
+
+### Jobs HTTP : filtre anti-SSRF (`scheduler.http.*`)
+Refusés par défaut (échec du run, code 403, message « Destination refusée (…) ») : schémas autres que http/https, bouclage
+(127/8, ::1, `localhost`), adresse nulle, link-local (169.254/16 dont `169.254.169.254`, fe80::/10), multicast, plages de services
+Kubernetes (`scheduler.http.reseaux-refuses`, défaut `10.96.0.0/12,10.43.0.0/16,fc00::/7,0.0.0.0/8`) et noms internes
+(`scheduler.http.suffixes-refuses`, défaut `.svc,.cluster.local,.internal,localhost`). Les réseaux privés ordinaires (192.168/16,
+172.16/12, autres 10/8, dont l'ingress du homelab) restent joignables. Le nom est résolu **au moment de l'appel** et toutes les
+adresses obtenues sont contrôlées (un nom qui pointe, même en partie, vers une adresse refusée est refusé ; la JVM met en cache
+30 s les résolutions, ce qui limite le « DNS rebinding » sans l'éliminer pour un DNS à TTL nul). Les redirections ne sont plus
+suivies automatiquement : chacune est revérifiée (5 au maximum, `scheduler.http.max-redirections`).
+
+Exceptions : `scheduler.http.hotes-autorises` (variable `SCHEDULER_HTTP_HOTES_AUTORISES`, liste séparée par des virgules) :
+motifs de noms (`*.monitoring.svc.cluster.local`, `vault.vault.svc.cluster.local`) ou réseaux CIDR (`10.43.0.0/16`,
+`192.168.20.5`). `scheduler.http.mode-strict=true` : **seuls** les hôtes de cette liste sont joignables. Le manifeste
+`k8s/deployment.yaml` autorise les services de vérification de santé du homelab (voir `docs/INFRA-HOMELAB.md`) : à compléter
+si un job HTTP échoue en 403 sur un service interne légitime. Ne touche que le type HTTP (pas les webhooks d'alerte).
+
+### Droit `JOB:EXECUTE_CODE`
+Créer ou modifier (ou transformer en) un job **SHELL, SSH, SQL_SCRIPT, AGENT ou K8S_JOB** exige `JOB:EXECUTE_CODE` en plus de
+`JOB:WRITE`, au catalogue de jobs (`POST/PUT /jobs`) comme dans la publication de conception (`PUT /chains/{id}/design`, y compris
+publication d'une proposition et restauration d'une version : 403 « Droit manquant : <portée>:JOB:EXECUTE_CODE », rien n'est
+écrit). Un job renvoyé tel quel (déplacement de boîtes) n'exige rien. HTTP, MESSAGE, EMAIL, SFTP, FILE_WATCH, SUB_CHAIN, GATE
+et ERREUR_APPLICATION ne l'exigent pas. La migration V25 donne le droit au profil `ADMIN` (et aux profils à inclusion `TOUT`) ;
+aucun autre profil, même avec `JOB:WRITE`, ne l'a : pour l'attribuer, Administration > Profils > cocher « Écriture de code
+exécutable » sur la portée voulue (environnement, application), ou le code `<portée>:JOB:EXECUTE_CODE` par l'API
+`PUT /admin/profils/{id}/droits` (champ `droits`). Sécurité désactivée : aucun contrôle (inchangé).
+
+**Secrets** : `JOB:WRITE` ne permet pas de lire une valeur de secret (variables secrètes renvoyées en `***`, `secretRef` = simple
+référence, jamais de valeur dans l'audit ni les logs). Un job de code, lui, peut lire les variables de son application : c'est
+pourquoi son écriture est réservée par `JOB:EXECUTE_CODE`.
+
 ## Déploiement : migrations longues et sondes de démarrage
 
 **Incident V21** : la migration Flyway V21 a pris 2 min 15 en production. Avec l'ancienne sonde de vivacité (`initialDelaySeconds: 60`, 3 échecs × 30 s = 150 s), Kubernetes tuait le pod avant la fin de la migration, qui repartait de zéro : boucle de redémarrage.
@@ -382,3 +457,38 @@ retrouve le profil `ADMIN`. Retirer la propriété ensuite si ce n'est plus voul
 3. Prévoir le temps mesuré avec marge dans le `failureThreshold` du `startupProbe`.
 4. Pendant le déploiement : `kubectl -n app0000 logs -f deploy/app` (progression Flyway) ; une seule réplique doit migrer (le `RollingUpdate` ne démarre pas la seconde avant que la première soit prête).
 5. Retour arrière : une migration Flyway appliquée ne se défait pas en revenant à l'ancienne image ; restaurer le dump si le schéma doit revenir en arrière.
+
+## Migration V24 : index trigramme de la recherche
+
+La migration Java `V24__index_recherche_trigramme` crée l'extension `pg_trgm` (rôle propriétaire de la base suffisant, l'extension est « trusted » depuis PostgreSQL 13) puis des index GIN sur `job`, `connexion`, `calendar`, `variable`. `CREATE INDEX` non concurrent : les écritures sur ces tables attendent la fin de la construction (secondes à quelques minutes selon la volumétrie ; chronométrer sur une copie, voir l'incident V21). Si l'extension ne peut pas être créée, la migration passe quand même (message `[V24]` dans les journaux) et la recherche fonctionne sans index ; pour les créer plus tard : `CREATE EXTENSION pg_trgm;` par un administrateur, puis rejouer les `CREATE INDEX` de la classe.
+
+## Rétention des données
+
+Une tâche `PurgeRetention` (thread `retention`, hors pool `@Scheduled`) supprime par lots bornés (500 lignes, une transaction par lot, au plus 200 lots par catégorie et par passage) : productions terminées (runs compris, jamais `PENDING`/`RUNNING`), sorties de runs, audit, propositions décidées. Elle ne tourne que sur la réplique qui détient le lease moteur ; le passage suivant reprend où le précédent s'est arrêté.
+
+| Réglage (`scheduler.retention.*`) | Défaut | Rôle |
+|---|---|---|
+| `productions-jours` | 90 | plancher 7 j (le rattrapage regarde 48 h) |
+| `logs-jours` | 30 | `run.output_ref` remis à NULL |
+| `audit-jours` | 365 | table `audit_log` |
+| `propositions-jours` | 180 | propositions `PUBLISHED`/`WITHDRAWN`/`REJECTED` |
+| `lot-taille`, `max-lots-par-passage`, `pause-entre-lots-ms`, `intervalle-minutes` | 500, 200, 50, 60 | cadence |
+| `enabled` | true | passage automatique |
+
+Valeur <= 0 : catégorie conservée sans limite. API (droit ADMINISTRATION) : `GET /api/admin/retention` (réglages et dernier passage, quelle que soit la réplique), `POST /api/admin/retention/run` (passage immédiat ; 409 si déjà en cours sur cette réplique ; audit `PURGE_RETENTION`, compteurs seulement). Métriques : `scheduler_retention_purged_total{categorie}`, `scheduler_retention_errors_total`, `scheduler_retention_duration_seconds`. Un lot en échec est annulé et compté en erreur : surveiller `scheduler_retention_errors_total`.
+
+## Haute disponibilité : deux répliques et reprise après crash
+
+- **Une seule réplique pilote** : le tick, le tick rapide, les dépassements de durée, la réconciliation, la surveillance des agents et la purge exigent le lease moteur (`EngineLease`, token de fencing `epoch`). Si la réplique porteuse meurt, l'autre prend le lease à l'expiration (`scheduler.lease-ttl-ms`) et reprend le tick ; `reconcileOrphans` traite les runs SHELL/HTTP laissés orphelins. Une réplique qui a perdu le lease est écartée par l'`epoch` (ses écritures de fencing échouent).
+- **Sans état** : REST (JWT), outbox temps réel (V12), remise aux agents de la réplique, matérialisation des calendriers au démarrage (idempotente).
+- **Kubernetes** : `replicas: 2`, `RollingUpdate` (surge 1, indisponible 0), `PodDisruptionBudget` `minAvailable: 1` (`k8s/pdb.yaml`), anti-affinité douce par nœud, arrêt en douceur (`server.shutdown=graceful`, `preStop` 10 s).
+- **Test de bascule** : `kubectl -n app0000 delete pod <porteur>` ; vérifier dans les journaux de l'autre « Lease moteur acquis par ... » dans le délai du TTL, et que les productions continuent d'avancer.
+
+## PostgreSQL haute disponibilité (CloudNativePG)
+
+Manifeste de référence : `k8s/cnpg/cluster.yaml` (cluster `scheduler-pg`, 3 instances, anti-affinité). **Rien n'est appliqué** et Argo CD ne synchronise pas ce sous-répertoire. Procédure :
+1. Installer l'opérateur CloudNativePG, puis `kubectl apply -f k8s/cnpg/cluster.yaml`.
+2. Sauvegarde du Postgres actuel (`pg_dump -Fc`, voir « Déploiement ») et arrêt des écritures (`kubectl -n app0000 scale deploy/app --replicas=0`).
+3. Restauration dans le service `scheduler-pg-rw` (`pg_restore`), puis changer `DB_URL` pour `jdbc:postgresql://scheduler-pg-rw.app0000.svc.cluster.local:5432/scheduler` et les identifiants (secret `scheduler-pg-app` généré par l'opérateur, à reporter dans `scheduler-db`).
+4. Remonter à 2 répliques et vérifier `/actuator/health`.
+5. **Retour arrière** : remettre l'ancien `DB_URL` ; l'ancien Postgres reste intact tant qu'il n'est pas supprimé (les écritures faites depuis la bascule sont perdues).

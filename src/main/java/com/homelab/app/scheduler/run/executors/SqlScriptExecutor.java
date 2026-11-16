@@ -13,6 +13,7 @@ import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
+import com.homelab.app.scheduler.run.sorties.DeclarationDeSorties;
 import com.homelab.app.scheduler.run.sql.SqlScriptParser;
 import com.homelab.app.scheduler.run.sql.SqlStatement;
 import com.homelab.app.scheduler.secrets.SecretProvider;
@@ -139,12 +140,19 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
                 conn.setAutoCommit(false);
                 StringBuilder sortie = new StringBuilder();
                 boolean[] deborde = {false};
+                java.util.List<String[]> premiere = new java.util.ArrayList<>(); // [libellés, valeurs] de la 1re ligne
                 int capacite = MAX_OUTPUT + margeSecrets(run);
+                Map<String, String> sorties = new java.util.LinkedHashMap<>();
                 try {
                     for (SqlStatement instruction : instructions) {
                         verifierEtat(etat, echeance, delai);
                         executerInstruction(etat, conn, instruction, variables, echeance, maxRows, sortie, capacite,
-                                deborde);
+                                deborde, premiere);
+                    }
+                    // sorties déclarées introuvables : le script est annulé (rollback) plutôt que validé à moitié
+                    String manque = sortiesDeclarees(run.getJob().getSorties(), premiere, sorties);
+                    if (manque != null) {
+                        throw new SQLException(manque);
                     }
                     verifierEtat(etat, echeance, delai); // jamais de commit après un abort ou un délai dépassé
                     conn.commit();
@@ -152,7 +160,7 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
                     annuler(conn);
                     throw e;
                 }
-                succeed(run, 0, "sql", sortie.toString(), MAX_OUTPUT, deborde[0]);
+                succeed(run, 0, "sql", sortie.toString(), MAX_OUTPUT, deborde[0], sorties);
             }
         } catch (Exception e) {
             fail(run, null, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
@@ -207,7 +215,8 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
 
     private void executerInstruction(EtatRun etat, Connection conn, SqlStatement instruction,
                                      Map<String, String> variables, long echeance, int maxRows, StringBuilder sortie,
-                                     int capacite, boolean[] deborde) throws SQLException {
+                                     int capacite, boolean[] deborde, java.util.List<String[]> premiere)
+            throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(instruction.sql())) {
             long restantNs = echeance - System.nanoTime();
             ps.setQueryTimeout((int) Math.max(1, TimeUnit.NANOSECONDS.toSeconds(restantNs + 999_999_999L)));
@@ -221,7 +230,7 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
             }
             if (ps.execute()) {
                 try (ResultSet rs = ps.getResultSet()) {
-                    ecrireLignes(rs, maxRows, sortie, capacite, deborde);
+                    ecrireLignes(rs, maxRows, sortie, capacite, deborde, premiere);
                 }
             } else {
                 ajouter(sortie, ps.getUpdateCount() + " ligne(s) modifiée(s)\n", capacite, deborde);
@@ -230,25 +239,73 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     /** En-tête puis au plus {@code maxRows} lignes, valeurs séparées par des tabulations. */
-    private static void ecrireLignes(ResultSet rs, int maxRows, StringBuilder sortie, int capacite, boolean[] deborde)
-            throws SQLException {
+    private static void ecrireLignes(ResultSet rs, int maxRows, StringBuilder sortie, int capacite, boolean[] deborde,
+                                     java.util.List<String[]> premiere) throws SQLException {
         ResultSetMetaData meta = rs.getMetaData();
         int colonnes = meta.getColumnCount();
         StringBuilder ligne = new StringBuilder();
         for (int c = 1; c <= colonnes; c++) {
             ligne.append(c > 1 ? "\t" : "").append(meta.getColumnLabel(c));
         }
+        boolean capturer = premiere.isEmpty();
+        String[] libelles = new String[colonnes];
+        for (int c = 1; c <= colonnes; c++) {
+            libelles[c - 1] = meta.getColumnLabel(c);
+        }
         ajouter(sortie, ligne.append('\n').toString(), capacite, deborde);
         int n = 0;
+        String[] valeursPremiere = new String[colonnes];
         while (n < maxRows && rs.next()) {
             ligne.setLength(0);
             for (int c = 1; c <= colonnes; c++) {
                 String valeur = rs.getString(c);
                 ligne.append(c > 1 ? "\t" : "").append(valeur == null ? "NULL" : valeur);
+                if (capturer && n == 0) {
+                    valeursPremiere[c - 1] = valeur == null ? "" : valeur;
+                }
+            }
+            if (capturer && n == 0) {
+                premiere.add(libelles);
+                premiere.add(valeursPremiere);
             }
             ajouter(sortie, ligne.append('\n').toString(), capacite, deborde);
             n++;
         }
+    }
+
+    /**
+     * Sorties déclarées ({@code NOM=colonne}, libellé sans casse ou rang 1-based) lues sur la première ligne du premier
+     * résultat. Message d'échec si aucune ligne ou colonne introuvable (la déclaration est un contrat), nul sinon.
+     */
+    static String sortiesDeclarees(String declaration, java.util.List<String[]> premiere, Map<String, String> sorties) {
+        Map<String, String> declarees = DeclarationDeSorties.analyser(declaration).variables();
+        if (declarees.isEmpty()) {
+            return null;
+        }
+        if (premiere.isEmpty()) {
+            return "Sorties déclarées mais le script n'a retourné aucune ligne";
+        }
+        String[] libelles = premiere.get(0);
+        String[] valeurs = premiere.get(1);
+        for (Map.Entry<String, String> e : declarees.entrySet()) {
+            int index = -1;
+            String colonne = e.getValue();
+            if (colonne.matches("[0-9]{1,3}")) {
+                index = Integer.parseInt(colonne) - 1;
+            } else {
+                for (int i = 0; i < libelles.length; i++) {
+                    if (libelles[i] != null && libelles[i].equalsIgnoreCase(colonne)) {
+                        index = i;
+                        break;
+                    }
+                }
+            }
+            if (index < 0 || index >= valeurs.length) {
+                return "Sortie « " + e.getKey() + " » : colonne « " + colonne + " » introuvable dans le résultat";
+            }
+            sorties.put(e.getKey(), valeurs[index]);
+        }
+        return null;
     }
 
     /** Ajoute au tampon borné ; {@code deborde} passe à vrai si du texte est jeté. */

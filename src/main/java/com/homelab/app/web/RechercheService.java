@@ -21,7 +21,8 @@ import java.util.Set;
  * <p>Insensibilité aux accents : {@code translate(lower(colonne), ...)} côté SQL (fonction commune à H2 et PostgreSQL,
  * sans extension {@code unaccent}) et la même table de correspondance côté Java pour le texte cherché. Le motif
  * {@code LIKE '%q%'} ne peut pas utiliser d'index B-tree : le balayage de quelques dizaines de milliers de lignes
- * reste de l'ordre de la dizaine de millisecondes (mesuré, voir {@code RechercheVolumePostgresTest}).
+ * n'utilise pas d'index B-tree : sur PostgreSQL, la migration V24 crée des index GIN trigramme ({@code pg_trgm}) sur les
+ * mêmes expressions {@code translate(lower(nom), ...)} (mesures avant/après dans {@code RechercheVolumePostgresTest}).
  */
 @Service
 public class RechercheService {
@@ -77,7 +78,8 @@ public class RechercheService {
         return sb.toString();
     }
 
-    private static String sql(String colonne) {
+    /** Expression SQL normalisée d'une colonne (celle des index trigramme de V24). */
+    public static String sql(String colonne) {
         return "translate(lower(" + colonne + "), '" + ACCENTS + "', '" + SANS_ACCENT + "')";
     }
 
@@ -133,7 +135,7 @@ public class RechercheService {
                         rs.getLong("environment_id")));
 
         // Jobs, connexions, calendriers, variables : tables volumineuses. Le filtre de droits est un semi-join sur
-        // un petit ensemble (« in (select ...) »), le motif n'est évalué qu'une fois par ligne (barrière « offset 0 »),
+        // un petit ensemble (« in (select ...) »), le motif porte directement sur l'expression indexée dans la barrière « offset 0 rows » (index trigramme PostgreSQL, V24),
         // et la jointure sur la chaîne (environnement) ne se fait que sur les lignes retenues par le LIMIT.
         Set<String> codesJobs = inter(chaines, auth.applicationsLisibles(TypeDroit.JOB));
         List<JobTrouve> jobs = codesJobs.isEmpty() ? List.of() : jdbc.query(
@@ -185,6 +187,7 @@ public class RechercheService {
             case "CRON" -> "cron " + cron;
             case "CYCLIC" -> "toutes les " + cycle + " s";
             case "MANUAL" -> "manuel";
+            case "WEBHOOK" -> "webhook";
             default -> String.valueOf(type).toLowerCase();
         };
         return chaine + " · " + quand;
@@ -255,8 +258,11 @@ public class RechercheService {
      */
     private static String volumineux(String colonnes, String table, String filtre, String nom, String sortie, String jointure) {
         String rang = "case when %1$s.n = :q then 0 when %1$s.n like :pre escape '!' then 1 else 2 end, %1$s.n, %1$s.id";
-        return "select t.id, t.name, " + sortie + " from (select u.* from (select " + colonnes + ", " + sql("s." + nom) + " as n from "
-                + table + " where " + filtre + " offset 0 rows) u where u.n like :contient escape '!' order by "
+        // le motif est dans le WHERE de la table, sur l'expression indexée (index trigramme V24), à l'intérieur de la barrière
+        // « offset 0 » : l'index sert au balayage de la table, et la barrière garde la jointure après le LIMIT
+        String normalise = sql("s." + nom);
+        return "select t.id, t.name, " + sortie + " from (select u.* from (select " + colonnes + ", " + normalise + " as n from "
+                + table + " where " + filtre + " and " + normalise + " like :contient escape '!' offset 0 rows) u order by "
                 + rang.formatted("u") + " limit :lim) t " + jointure + " order by " + rang.formatted("t");
     }
 

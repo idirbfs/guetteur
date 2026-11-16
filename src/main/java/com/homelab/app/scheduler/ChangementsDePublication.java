@@ -30,13 +30,14 @@ final class ChangementsDePublication {
 
     /** État d'un job avant modification, pour le comparer à l'état appliqué. */
     record EtatJob(String name, String description, JobType type, String taskPayload, Integer timeoutSeconds,
-                   Integer retryCount, Integer retryDelaySeconds, Boolean enabled, String agent, Boolean propagerErreur) {
+                   Integer retryCount, Integer retryDelaySeconds, Boolean enabled, String agent, Boolean propagerErreur,
+                   Integer priorite, String sorties) {
 
         /** {@code agent} : le NOM de l'agent (un nom n'est pas un secret), jamais son jeton ni son empreinte. */
         static EtatJob de(Job j) {
             return new EtatJob(j.getName(), j.getDescription(), j.getType(), j.getTaskPayload(),
                     j.getTimeoutSeconds(), j.getRetryCount(), j.getRetryDelaySeconds(), j.getEnabled(),
-                    j.getAgent() == null ? null : j.getAgent().getNom(), j.getPropagerErreur());
+                    j.getAgent() == null ? null : j.getAgent().getNom(), j.getPropagerErreur(), j.getPriorite(), j.getSorties());
         }
     }
 
@@ -75,6 +76,7 @@ final class ChangementsDePublication {
     }
 
     private boolean jobsEcrits;
+    private boolean codeEcrit;
     private boolean declencheursEcrits;
     private boolean variablesEcrites;
     private boolean alerteEcrite;
@@ -96,6 +98,19 @@ final class ChangementsDePublication {
         return jobsEcrits;
     }
 
+    /** Vrai si un job qui exécute du code a été créé, dupliqué ou modifié (ou l'était avant) : {@code JOB:EXECUTE_CODE}. */
+    boolean aEcritDuCode() {
+        return codeEcrit;
+    }
+
+    void codeConcerne(JobType... types) {
+        for (JobType t : types) {
+            if (t != null && t.executeDuCode()) {
+                codeEcrit = true;
+            }
+        }
+    }
+
     void jobCree(String nom) {
         jobsEcrits = true;
         libelles.add("job créé : " + nom);
@@ -110,7 +125,7 @@ final class ChangementsDePublication {
      * Job modifié en place : chaque champ changé avec ancienne et nouvelle valeur, sauf le payload (masqué).
      * {@code autresChaines} non vide = job partagé modifié pour toutes les chaînes (avec confirmation).
      */
-    void jobModifie(EtatJob avant, Job apres, List<String> autresChaines) {
+    void jobModifie(EtatJob avant, Job apres, List<String> autresChaines, String ressources) {
         jobsEcrits = true;
         String champs = new AuditDiff()
                 .champ("name", avant.name(), apres.getName())
@@ -122,7 +137,10 @@ final class ChangementsDePublication {
                 .champ("retryDelaySeconds", avant.retryDelaySeconds(), apres.getRetryDelaySeconds())
                 .champ("enabled", avant.enabled(), apres.getEnabled())
                 .champ("propagerErreur", avant.propagerErreur(), apres.getPropagerErreur())
+                .champ("sorties", avant.sorties(), apres.getSorties())
                 .champ("agent", avant.agent(), apres.getAgent() == null ? null : apres.getAgent().getNom())
+                .champ("priorite", avant.priorite(), apres.getPriorite())
+                .champMasque("ressources " + ressources, null, ressources)
                 .resume();
         if (autresChaines.isEmpty()) {
             libelles.add("job modifié : " + avant.name() + " (" + champs + ")");

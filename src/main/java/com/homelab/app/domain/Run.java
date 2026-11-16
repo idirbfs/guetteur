@@ -72,6 +72,14 @@ public class Run {
     @Column(name = "forced", nullable = false, insertable = false, updatable = false)
     private boolean forced;
 
+    /**
+     * Run sauté volontairement par un opérateur (SKIPPED « sauté par l'opérateur », distinct du SKIPPED de
+     * propagation). Écrit à l'insertion (saut prévu) ou par {@code RunRepository.marquerSautOperateur} dans la
+     * transaction du CAS ; jamais réécrit par la sauvegarde de l'entité.
+     */
+    @Column(name = "skipped_by_operator", nullable = false, updatable = false)
+    private boolean skippedByOperator;
+
     /*
      * Colonnes de la remise à un agent (R4) : insertable (fixtures, copies) mais jamais réécrites par la sauvegarde de
      * l'entité, qui les écraserait avec des valeurs lues avant la remise ou le RECU. Écrites seulement par les UPDATE
@@ -97,6 +105,17 @@ public class Run {
     /** Accusé RECU de l'agent (ou lancement cité dans les {@code enCours} de son BONJOUR). */
     @Column(name = "recu_le", updatable = false)
     private Instant recuLe;
+
+    /**
+     * Motif d'attente d'un run PENDING (« en attente de la ressource X »). Écrit uniquement par l'UPDATE ciblé
+     * {@code RunRepository.poserMotifAttente} (la sauvegarde de l'entité ne le touche jamais).
+     */
+    @Column(name = "motif_attente", length = 255, insertable = false, updatable = false)
+    private String motifAttente;
+
+    public String getMotifAttente() {
+        return motifAttente;
+    }
 
     public Run() {
     }
@@ -207,6 +226,14 @@ public class Run {
 
     public boolean isForced() {
         return forced;
+    }
+
+    public boolean isSkippedByOperator() {
+        return skippedByOperator;
+    }
+
+    public void setSkippedByOperator(boolean skippedByOperator) {
+        this.skippedByOperator = skippedByOperator;
     }
 
     public String getLancementId() {

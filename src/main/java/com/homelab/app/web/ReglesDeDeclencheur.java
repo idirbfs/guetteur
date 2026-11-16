@@ -58,6 +58,12 @@ public final class ReglesDeDeclencheur {
         if (req.scheduleType() == ScheduleType.CYCLIC && (req.cycleSeconds() == null || req.cycleSeconds() < 1)) {
             return List.of(new Probleme("cycleSeconds", "cycle_seconds obligatoire pour un déclencheur CYCLIC"));
         }
+        if (req.scheduleType() == ScheduleType.WEBHOOK) {
+            String mapping = com.homelab.app.scheduler.run.sorties.DeclarationDeSorties.premierProbleme(req.webhookMapping());
+            if (mapping != null) {
+                return List.of(new Probleme("webhookMapping", "Champs du webhook : " + mapping));
+            }
+        }
         return List.of();
     }
 
@@ -104,6 +110,14 @@ public final class ReglesDeDeclencheur {
             trigger.setCronExpression(null);
             trigger.setCycleSeconds(null);
         }
+        if (req.scheduleType() == ScheduleType.WEBHOOK) {
+            // le jeton n'est jamais touché ici (création et rotation dédiées) ; le mapping est l'état voulu
+            trigger.setWebhookMapping(req.webhookMapping() == null || req.webhookMapping().isBlank()
+                    ? null : req.webhookMapping().strip());
+        } else {
+            trigger.setWebhookMapping(null);
+            trigger.setWebhookTokenHash(null); // un déclencheur qui cesse d'être un webhook n'a plus de jeton
+        }
         trigger.setWindowStartTime(req.windowStartTime());
         trigger.setWindowEndTime(req.windowEndTime());
         if (req.catchUpPolicy() != null) {
@@ -117,12 +131,12 @@ public final class ReglesDeDeclencheur {
     /** Champs de conception d'un déclencheur, pour comparer avant / après (sans {@code lastFiredAt}). */
     public record Etat(Long targetId, Long calendarId, Integer productionDateOffset, ScheduleType scheduleType,
                        String cronExpression, Integer cycleSeconds, LocalTime windowStartTime,
-                       LocalTime windowEndTime, CatchUpPolicy catchUpPolicy, Boolean enabled) {
+                       LocalTime windowEndTime, CatchUpPolicy catchUpPolicy, Boolean enabled, String webhookMapping) {
 
         public static Etat de(JobTrigger t) {
             return new Etat(t.getTargetId(), t.getCalendar() != null ? t.getCalendar().getId() : null,
                     t.getProductionDateOffset(), t.getScheduleType(), t.getCronExpression(), t.getCycleSeconds(),
-                    t.getWindowStartTime(), t.getWindowEndTime(), t.getCatchUpPolicy(), t.getEnabled());
+                    t.getWindowStartTime(), t.getWindowEndTime(), t.getCatchUpPolicy(), t.getEnabled(), t.getWebhookMapping());
         }
 
         /** Champs changés, « champ ancien → nouveau » séparés par des virgules ; « aucun changement » sinon. */
@@ -138,6 +152,7 @@ public final class ReglesDeDeclencheur {
                     .champ("windowEndTime", windowEndTime, apres.windowEndTime)
                     .champ("catchUpPolicy", catchUpPolicy, apres.catchUpPolicy)
                     .champ("enabled", enabled, apres.enabled)
+                    .champ("webhookMapping", webhookMapping, apres.webhookMapping)
                     .resume();
         }
     }

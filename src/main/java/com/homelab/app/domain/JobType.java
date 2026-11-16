@@ -18,5 +18,13 @@ public enum JobType {
     /** Porte logique (ET, OU, XOR, XAND, NON) : évaluée par le moteur à partir de ses prérequis, sans exécuteur ni exécution (voir {@code PorteLogique}). */
     GATE,
     /** Met la production en erreur avec un message (payload {"message":"…"}) : évalué par le moteur sans exécuteur (voir {@code ErreurApplication}). */
-    ERREUR_APPLICATION
+    ERREUR_APPLICATION;
+
+    /**
+     * Vrai si le job exécute du code arbitraire (commande, script SQL, script distant, conteneur) : le créer ou le modifier
+     * exige {@code JOB:EXECUTE_CODE} en plus de {@code JOB:WRITE}.
+     */
+    public boolean executeDuCode() {
+        return this == SHELL || this == SSH || this == SQL_SCRIPT || this == AGENT || this == K8S_JOB;
+    }
 }

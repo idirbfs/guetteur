@@ -1,0 +1,22 @@
+# PostgreSQL haute disponibilité (CloudNativePG). NON appliqué par Argo CD (sous-répertoire non synchronisé) :
+# procédure de migration dans docs/RUNBOOK-APP0000.md, « PostgreSQL haute disponibilité ».
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: scheduler-pg
+  namespace: app0000
+spec:
+  instances: 3
+  primaryUpdateStrategy: unsupervised
+  storage:
+    size: 10Gi
+  bootstrap:
+    initdb:
+      database: scheduler
+      owner: scheduler
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: preferred
+  postgresql:
+    parameters:
+      max_connections: "200"

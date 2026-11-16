@@ -66,6 +66,24 @@ class RechercheVolumePostgresTest extends AbstractPostgresTest {
             System.out.println("DUREE-RECHERCHE '" + q + "' : " + ms + " ms");
             assertThat(ms).as("recherche « " + q + " »").isLessThan(1500);
         }
+        // l'index trigramme est utilisable par le motif (EXPLAIN, balayage séquentiel interdit : sur 40 000 lignes le
+        // planificateur préfère à raison le balayage, l'index ne l'emporte que sur de plus gros volumes)
+        for (String[] t : new String[][]{{"job", "idx_job_name_trgm"}, {"connexion", "idx_connexion_name_trgm"},
+                {"calendar", "idx_calendar_name_trgm"}, {"variable", "idx_variable_name_trgm"}}) {
+            String plan = j.execute((org.springframework.jdbc.core.ConnectionCallback<String>) c -> {
+                try (var st = c.createStatement()) {
+                    st.execute("set enable_seqscan = off");
+                    var rs = st.executeQuery("explain select id from " + t[0] + " s where "
+                            + com.homelab.app.web.RechercheService.sql("s.name") + " like '%xyz-introuvable%'");
+                    StringBuilder b = new StringBuilder();
+                    while (rs.next()) { b.append(rs.getString(1)).append('\n'); }
+                    return b.toString();
+                } finally {
+                    try (var st = c.createStatement()) { st.execute("reset enable_seqscan"); }
+                }
+            });
+            assertThat(plan).as("plan de " + t[0]).contains(t[1]);
+        }
         mvc.perform(get("/api/v1/search").param("q", "job-vol-").param("limit", "20"))
                 .andExpect(jsonPath("$.jobs", hasSize(20)));
     }

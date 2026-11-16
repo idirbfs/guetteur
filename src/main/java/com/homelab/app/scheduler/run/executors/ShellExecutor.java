@@ -7,6 +7,7 @@ import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
+import com.homelab.app.scheduler.run.sorties.SortiesShell;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -34,9 +35,11 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
     private final Map<Long, Process> processes = new ConcurrentHashMap<>();
 
     private final ExecutorService workers;
+    private final SchedulerProperties properties;
 
     public ShellExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService) {
         super(runState, variableService);
+        this.properties = properties;
         this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
             Thread t = new Thread(r, "shell-executor");
             t.setDaemon(true);
@@ -60,12 +63,22 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                 ? run.getJob().getTimeoutSeconds() : 3600;
 
         workers.submit(() -> {
+            java.nio.file.Path repertoire = null;
+            java.nio.file.Path fichierSorties = null;
             try {
                 // Variables passées en ENVIRONNEMENT, jamais substituées dans le texte de la commande
                 // (risque d'injection) : $NOM / ${NOM} sont développés par le shell lui-même.
                 Map<String, String> vars = variables(run);
                 ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", payload == null ? "" : payload);
-                pb.environment().putAll(vars);
+                repertoire = ShellEnvironnement.creerRepertoire(properties.getShell().getWorkDir(), run.getId());
+                pb.directory(repertoire.toFile());
+                // environnement maîtrisé : rien n'est hérité du pod hors liste blanche (DB_PASSWORD, Secrets injectés…)
+                pb.environment().clear();
+                pb.environment().putAll(ShellEnvironnement.construire(System.getenv(),
+                        properties.getShell().getVariablesHeritees(), repertoire, vars));
+                // fichier dédié aux sorties (NOM=valeur par ligne) : pas de limite de tampon stdout ; supprimé en fin de run
+                fichierSorties = java.nio.file.Files.createTempFile("app0000-sorties-", ".txt");
+                pb.environment().put(SortiesShell.VARIABLE_FICHIER, fichierSorties.toString());
                 pb.redirectErrorStream(true);
                 Process process = pb.start();
                 if (run.getId() != null) {
@@ -104,7 +117,8 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                     coupe = deborde.get() || outputReader.isAlive();
                 }
                 if (exit == 0) {
-                    succeed(run, exit, "stdout:" + Math.min(out.length(), MAX_OUTPUT), out, MAX_OUTPUT, coupe);
+                    succeed(run, exit, "stdout:" + Math.min(out.length(), MAX_OUTPUT), out, MAX_OUTPUT, coupe,
+                            sorties(run, out, coupe, fichierSorties));
                 } else {
                     fail(run, exit, out.isEmpty() ? "exit code " + exit : out, MAX_OUTPUT, coupe);
                 }
@@ -114,11 +128,36 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
             } catch (Exception e) {
                 fail(run, null, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             } finally {
+                ShellEnvironnement.supprimer(repertoire);
                 if (run.getId() != null) {
                     processes.remove(run.getId());
                 }
+                if (fichierSorties != null) {
+                    try {
+                        java.nio.file.Files.deleteIfExists(fichierSorties);
+                    } catch (IOException e) {
+                        LOG.warn("Fichier de sorties {} non supprimé", fichierSorties);
+                    }
+                }
             }
         });
+    }
+
+    /** Sorties du run : lignes {@code ##sortie NOM=valeur} de stdout et fichier dédié (qui l'emporte à nom égal). */
+    private static Map<String, String> sorties(Run run, String stdout, boolean coupe, java.nio.file.Path fichier) {
+        Map<String, String> deStdout = SortiesShell.depuisStdout(stdout, coupe);
+        Map<String, String> deFichier = Map.of();
+        try {
+            if (fichier != null && java.nio.file.Files.size(fichier) > 0) {
+                try (java.io.InputStream in = java.nio.file.Files.newInputStream(fichier)) {
+                    deFichier = SortiesShell.depuisFichier(
+                            new String(in.readNBytes(SortiesShell.MAX_FICHIER), StandardCharsets.UTF_8));
+                }
+            }
+        } catch (IOException e) {
+            LOG.warn("Run {} : fichier de sorties illisible ({})", run.getId(), e.toString());
+        }
+        return SortiesShell.fusion(deStdout, deFichier);
     }
 
     /**

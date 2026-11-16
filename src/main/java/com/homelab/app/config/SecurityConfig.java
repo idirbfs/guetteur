@@ -2,6 +2,7 @@ package com.homelab.app.config;
 
 import com.homelab.app.agent.AgentWebSocketConfig;
 import com.homelab.app.scheduler.SchedulerProperties;
+import com.homelab.app.web.WebhookController;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -62,6 +63,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/config/securite", "/api/v1/config/securite").permitAll()
                         // connexion des agents : authentifiée par le jeton de l'agent (AuthentificationAgent), pas OIDC
                         .requestMatchers(AgentWebSocketConfig.CHEMINS).permitAll()
+                        // webhook : authentifié par le jeton du déclencheur (X-Hook-Token), seule route d'écriture ouverte
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, WebhookController.CHEMINS).permitAll()
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth -> oauth
