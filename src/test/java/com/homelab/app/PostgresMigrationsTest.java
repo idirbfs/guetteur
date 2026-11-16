@@ -24,8 +24,10 @@ class PostgresMigrationsTest extends AbstractPostgresTest {
         assertThat(echecs).isZero();
 
         // Le nombre attendu vient des fichiers V*.sql eux-mêmes : le test ne se périme pas à chaque migration.
-        int attendues = new PathMatchingResourcePatternResolver()
-                .getResources("classpath:db/migration/V*.sql").length;
+        // (SQL et migrations Java : classes V*.java compilées dans db/migration)
+        var resolveur = new PathMatchingResourcePatternResolver();
+        int attendues = resolveur.getResources("classpath:db/migration/V*.sql").length
+                + resolveur.getResources("classpath:db/migration/V*.class").length;
         Integer appliquees = jdbc.queryForObject(
                 "select count(*) from flyway_schema_history where success = true and version is not null", Integer.class);
         assertThat(attendues).isGreaterThanOrEqualTo(5);

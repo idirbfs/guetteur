@@ -90,6 +90,34 @@ class ConceptionTempsReelTest extends AbstractTempsReelTest {
     }
 
     @Test
+    void laModificationDUnJobAnnonceLesChainesQuiLUtilisent() throws Exception {
+        long app = application();
+        long chaine = creer("/chains", Map.of("applicationId", app, "name", "utilisatrice"));
+        long autre = creer("/chains", Map.of("applicationId", app, "name", "etrangere"));
+        long job = creer("/jobs", Map.of("applicationId", app, "name", "j", "type", "SHELL", "taskPayload", "true"));
+        creer("/chains/" + chaine + "/steps", Map.of("jobId", job, "name", "etape"));
+        ClientWs client = connecter();
+        try {
+            client.envoyer("{\"action\":\"subscribe\",\"chainIds\":[" + chaine + "," + autre + "]}");
+            client.envoyer("{\"action\":\"ping\"}");
+            client.attendre(t -> "PONG".equals(t.get("type").asText()), 5000);
+            long avant = rest().get().uri("/chains/{id}", chaine).retrieve().body(JsonNode.class).get("version").asLong();
+
+            rest().put().uri("/jobs/{id}", job)
+                    .body(Map.of("applicationId", app, "name", "j2", "type", "SHELL", "taskPayload", "false"))
+                    .retrieve().toBodilessEntity();
+
+            assertThat(chaineMiseAJour(client, chaine)).as("chaîne utilisatrice").isNotNull();
+            assertThat(client.videLaFile()).as("aucune trame pour la chaîne étrangère")
+                    .noneMatch(t -> t.has("chainId") && t.get("chainId").asLong() == autre);
+            long apres = rest().get().uri("/chains/{id}", chaine).retrieve().body(JsonNode.class).get("version").asLong();
+            assertThat(apres).as("la version de la chaîne ne bouge pas").isEqualTo(avant);
+        } finally {
+            client.fermer();
+        }
+    }
+
+    @Test
     void laPublicationDeConceptionEstAnnonceeApresSonCommit() throws Exception {
         long app = application();
         long chaine = creer("/chains", Map.of("applicationId", app, "name", "publiee"));

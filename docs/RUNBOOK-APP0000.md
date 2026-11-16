@@ -435,3 +435,7 @@ pourquoi son écriture est réservée par `JOB:EXECUTE_CODE`.
 3. Prévoir le temps mesuré avec marge dans le `failureThreshold` du `startupProbe`.
 4. Pendant le déploiement : `kubectl -n app0000 logs -f deploy/app` (progression Flyway) ; une seule réplique doit migrer (le `RollingUpdate` ne démarre pas la seconde avant que la première soit prête).
 5. Retour arrière : une migration Flyway appliquée ne se défait pas en revenant à l'ancienne image ; restaurer le dump si le schéma doit revenir en arrière.
+
+## Migration V24 : index trigramme de la recherche
+
+La migration Java `V24__index_recherche_trigramme` crée l'extension `pg_trgm` (rôle propriétaire de la base suffisant, l'extension est « trusted » depuis PostgreSQL 13) puis des index GIN sur `job`, `connexion`, `calendar`, `variable`. `CREATE INDEX` non concurrent : les écritures sur ces tables attendent la fin de la construction (secondes à quelques minutes selon la volumétrie ; chronométrer sur une copie, voir l'incident V21). Si l'extension ne peut pas être créée, la migration passe quand même (message `[V24]` dans les journaux) et la recherche fonctionne sans index ; pour les créer plus tard : `CREATE EXTENSION pg_trgm;` par un administrateur, puis rejouer les `CREATE INDEX` de la classe.
