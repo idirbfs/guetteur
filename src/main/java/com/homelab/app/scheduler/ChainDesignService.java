@@ -346,7 +346,7 @@ public class ChainDesignService {
                     JobRequest f = j.fields();
                     JobRequest garde = new JobRequest(f.applicationId(), f.name(), f.description(), f.type(),
                             existant.getTaskPayload(), f.timeoutSeconds(), f.retryCount(), f.retryDelaySeconds(),
-                            f.enabled(), f.agentId(), f.propagerErreur());
+                            f.enabled(), f.agentId(), f.propagerErreur(), f.priorite(), f.ressources());
                     s = new StepDesign(s.ref(), s.id(), s.name(),
                             new JobDesign(j.id(), garde, j.confirmShared(), j.duplicate()), s.x(), s.y());
                     change = true;

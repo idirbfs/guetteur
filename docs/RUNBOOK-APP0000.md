@@ -44,6 +44,28 @@ du chart `monitoring-kube-prometheus` (pattern : `receivers → routes(match: ap
 
 Header optionnel `X-Operator: <nom>` pour la traçabilité (audit).
 
+## Ressources (mutex / quotas) et priorités
+
+Un job peut consommer des ressources de son environnement : **mutex** (un seul run à la fois) ou **quota** (N runs). Un run ne
+passe `PENDING → RUNNING` que s'il obtient tous ses jetons (tout ou rien) ; sinon il reste `PENDING` et son motif est visible
+(« en attente de la ressource X (u/c utilisés, n demandés) ») dans l'exploitation et sur `GET /ressources/{id}`
+(détenteurs et runs en attente).
+- **Voir l'occupation** : page « Ressources » de l'interface, ou `GET /api/ressources?environmentId=`. Métriques :
+  `scheduler_ressource_jetons_utilises{ressource,environnement}`, `scheduler_ressource_attente_runs`,
+  `scheduler_ressource_refus_total{ressource}`, `scheduler_ressource_acquisitions_total`.
+- **Libération** : à la fin du run (tout statut final) et au retour en `PENDING` pour une relance ; le moteur balaie aussi à chaque
+  avancement les jetons des runs qui ne sont plus `PENDING`/`RUNNING` (abandon opérateur, crash). Un jeton d'un run `PENDING`
+  plus vieux que le TTL de la ressource (`ttlSecondes`, 3600 s par défaut) est rendu (réservation périmée). Un jeton de run
+  `RUNNING` n'expire jamais seul : un run bloqué doit être arrêté (abort) ou réconcilié, le jeton part alors.
+- **Run bloqué en attente** : vérifier le détenteur (`GET /ressources/{id}`), puis l'arrêter ou le forcer. Réduire la capacité
+  sous l'occupation est permis (les détenteurs gardent leurs jetons, les nouveaux attendent). Une ressource utilisée par un job ne
+  peut pas être supprimée (409).
+- **Priorités** : entier du job (-1000..1000, 0 par défaut, grand = prioritaire) ; en contention (ressources ou
+  `scheduler.worker-threads`), les runs prêts partent par priorité puis ancienneté. Pas de préemption : un run lancé n'est jamais interrompu.
+- **Deux répliques** : acquisition par verrou de ligne sur les ressources (ordre des ids), donc exacte entre répliques ; la libération par
+  balayage est idempotente sur toute réplique. Un run `AGENT` n'est remis qu'une fois ses jetons acquis.
+- Droit `RESSOURCE` (lecture/écriture) à l'échelle de l'environnement, à ajouter aux profils des exploitants.
+
 ## Connexions (SQL_SCRIPT, SSH, EMAIL) et secrets
 
 Une **connexion** (`/api/v1/connexions`) décrit une base JDBC ou une machine SSH d'une application. Elle ne

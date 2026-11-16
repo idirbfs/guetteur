@@ -46,11 +46,13 @@ public class ChainSnapshotService {
     private final VariableRepository variableRepository;
     private final AlertRuleRepository alertRuleRepository;
     private final ObjectMapper json;
+    private final LiensRessourcesJob liensRessources;
 
     public ChainSnapshotService(ChainRepository chainRepository, ChainStepRepository stepRepository,
                                 ChainDependencyRepository dependencyRepository, JobTriggerRepository triggerRepository,
                                 VariableRepository variableRepository, AlertRuleRepository alertRuleRepository,
-                                ObjectMapper json) {
+                                ObjectMapper json, LiensRessourcesJob liensRessources) {
+        this.liensRessources = liensRessources;
         this.triggerRepository = triggerRepository;
         this.variableRepository = variableRepository;
         this.alertRuleRepository = alertRuleRepository;
@@ -82,7 +84,7 @@ public class ChainSnapshotService {
                 .map(s -> objet("id", s.getId(), "name", s.getName(), "jobId", s.getJob().getId(),
                         "x", s.getPosX(), "y", s.getPosY()))
                 .toList());
-        racine.put("jobs", jobs.values().stream().map(ChainSnapshotService::job).toList());
+        racine.put("jobs", jobs.values().stream().map(this::job).toList());
         racine.put("dependencies", liens.stream()
                 .map(d -> objet("stepId", d.getStep().getId(), "dependsOnStepId", d.getDependsOnStep().getId(),
                         "condition", d.getCondition().name()))
@@ -107,7 +109,7 @@ public class ChainSnapshotService {
         }
     }
 
-    private static Map<String, Object> job(Job j) {
+    private Map<String, Object> job(Job j) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", j.getId());
         m.put("name", j.getName());
@@ -117,6 +119,9 @@ public class ChainSnapshotService {
         m.put("retryCount", j.getRetryCount());
         m.put("retryDelaySeconds", j.getRetryDelaySeconds());
         m.put("propagerErreur", j.getPropagerErreur());
+        m.put("priorite", j.getPriorite());
+        // ressources par NOM (un retour arrière les retrouve par nom dans l'environnement de la chaîne)
+        m.put("ressources", liensRessources.pourInstantane(j.getId()));
         // le NOM de l'agent (ni son id, ni son jeton, ni son empreinte) : un retour arrière le retrouve par son nom
         m.put("agent", j.getAgent() == null ? null : j.getAgent().getNom());
         return m;

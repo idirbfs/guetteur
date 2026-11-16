@@ -58,6 +58,18 @@ public class Job {
     @Column(name = "copie_de")
     private Long copieDe;
 
+    /** Priorité de lancement (plus grand = plus prioritaire), 0 par défaut. */
+    @Column(nullable = false)
+    private Integer priorite = 0;
+
+    public Integer getPriorite() {
+        return priorite;
+    }
+
+    public void setPriorite(Integer priorite) {
+        this.priorite = priorite == null ? 0 : priorite;
+    }
+
     public Job() {
     }
 

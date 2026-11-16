@@ -17,6 +17,33 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     List<Run> findByProductionId(Long productionId);
 
     /**
+     * Motif d'attente d'un run PENDING (UPDATE ciblé : la sauvegarde de l'entité ne l'écrit jamais). N'écrit rien si le
+     * motif est déjà celui-là, ou si le run n'est plus PENDING.
+     */
+    @Modifying
+    @Query("update Run r set r.motifAttente = :motif where r.id = :id and r.status = com.homelab.app.domain.RunStatus.PENDING"
+            + " and (r.motifAttente is null or r.motifAttente <> :motif)")
+    int poserMotifAttente(@Param("id") Long id, @Param("motif") String motif);
+
+    /** Efface le motif d'attente (acquisition réussie) ; n'écrit rien s'il est déjà vide. */
+    @Modifying
+    @Query("update Run r set r.motifAttente = null where r.id = :id and r.motifAttente is not null")
+    int effacerMotifAttente(@Param("id") Long id);
+
+    /** Motifs d'attente de tous les runs PENDING qui en ont un. */
+    @Query("select r.motifAttente from Run r where r.motifAttente is not null and r.status = com.homelab.app.domain.RunStatus.PENDING")
+    List<String> motifsEnAttente();
+
+    /** Runs PENDING dont le motif commence comme {@code motif} (suffixe {@code %} inclus par l'appelant). */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain"})
+    @Query("select r from Run r where r.status = com.homelab.app.domain.RunStatus.PENDING and r.motifAttente like :motif order by r.id")
+    List<Run> enAttenteDeRessource(@Param("motif") String motif);
+
+    /** Nombre de runs PENDING avec un motif d'attente de ressource. */
+    @Query("select count(r) from Run r where r.motifAttente is not null and r.status = com.homelab.app.domain.RunStatus.PENDING")
+    long compterEnAttenteDeRessource();
+
+    /**
      * Run remis à un agent sous cet identifiant de lancement (unique) : RECU, DEMARRE, FINI et reprise de session le
      * retrouvent par là. Job, production, chaîne et application sont chargés (secrets du run lus hors transaction).
      */
@@ -34,7 +61,11 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("select r from Run r where r.status = com.homelab.app.domain.RunStatus.PENDING"
             + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent.id = :agentId"
             + " and (r.nextAttemptAt is null or r.nextAttemptAt <= :now)"
-            + " and r.production.status = com.homelab.app.domain.ProductionStatus.RUNNING order by r.id")
+            + " and r.production.status = com.homelab.app.domain.ProductionStatus.RUNNING"
+            // un job qui consomme des ressources n'est remis qu'une fois ses jetons acquis par le moteur
+            + " and (not exists (select 1 from JobRessource jr where jr.jobId = r.job.id)"
+            + "      or exists (select 1 from RessourceJeton t where t.runId = r.id))"
+            + " order by r.id")
     List<Run> pendingsPourAgent(@Param("agentId") Long agentId, @Param("now") Instant now);
 
     /** Agent du job d'un run, ou {@code null} si le run n'existe pas ou si son job n'est pas de type AGENT. */

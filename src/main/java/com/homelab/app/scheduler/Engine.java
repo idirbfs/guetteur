@@ -28,6 +28,8 @@ public class Engine {
     private final ClockService clock;
     private final SchedulerProperties properties;
     private final AlertService alertService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MetriquesRessources metriquesRessources;
     private final ReentrantLock tickLock = new ReentrantLock();
 
     public Engine(TriggerScheduler triggerScheduler, RunScheduler runScheduler,
@@ -62,6 +64,9 @@ public class Engine {
                 log.warn("Contrôle des dépassements de durée en échec", e);
             }
             runScheduler.reconcileOrphans();
+            if (metriquesRessources != null) {
+                metriquesRessources.synchroniser(); // jauges des ressources créées depuis le dernier tick
+            }
         } catch (Exception e) {
             log.error("Echec du tick", e);
         } finally {

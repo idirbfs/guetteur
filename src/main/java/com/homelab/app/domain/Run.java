@@ -98,6 +98,17 @@ public class Run {
     @Column(name = "recu_le", updatable = false)
     private Instant recuLe;
 
+    /**
+     * Motif d'attente d'un run PENDING (« en attente de la ressource X »). Écrit uniquement par l'UPDATE ciblé
+     * {@code RunRepository.poserMotifAttente} (la sauvegarde de l'entité ne le touche jamais).
+     */
+    @Column(name = "motif_attente", length = 255, insertable = false, updatable = false)
+    private String motifAttente;
+
+    public String getMotifAttente() {
+        return motifAttente;
+    }
+
     public Run() {
     }
 
