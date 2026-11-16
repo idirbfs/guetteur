@@ -199,6 +199,19 @@ public class AgentRegistry implements ClientsLocaux {
     }
 
     /**
+     * L'agent revient à la version cible après INSTALLATION / VERIFICATION : mise à jour réussie (UPDATE ciblé). Pas
+     * d'événement ici : {@link #annoncer} suit dans {@link #accueillir}.
+     */
+    private void reussirMiseAJour(Long agentId, String version) {
+        try {
+            agents.reussirMiseAJour(agentId, tronquer(version, VERSION_MAX), horloge.now());
+        } catch (RuntimeException e) {
+            log.warn("Réussite de la mise à jour de l'agent {} non enregistrée ({})", agentId,
+                    e.getClass().getSimpleName());
+        }
+    }
+
+    /**
      * Inscription et {@code BIENVENUE} (voir {@link #accueillir}). Vrai si la session est accueillie et a reçu son
      * {@code BIENVENUE} ; faux pour un BONJOUR répété ou une session refusée / fermée entre-temps.
      */
@@ -232,6 +245,7 @@ public class AgentRegistry implements ClientsLocaux {
                 log.info("Agent {} : connexion {} remplacée par {}", s.agentId(), ancienne.id(), s.id());
                 ancienne.fermer(CloseStatus.POLICY_VIOLATION.withReason("connexion remplacée par une plus récente"));
             }
+            reussirMiseAJour(s.agentId(), b.version()); // avant le BIENVENUE : visible dès que l'agent est accueilli
             Optional<Agent> lu = agents.findById(s.agentId());
             if (lu.isEmpty()) {
                 s.fermer(CloseStatus.POLICY_VIOLATION.withReason("agent inconnu ou jeton révoqué"));

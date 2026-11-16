@@ -99,6 +99,10 @@ public class Agent {
     @Column(name = "superviseur_dernier_contact")
     private Instant superviseurDernierContact;
 
+    /** Dernier état du service de l'agent rapporté par le superviseur ; nul = jamais rapporté. */
+    @Column(name = "superviseur_service_actif")
+    private Boolean superviseurServiceActif;
+
     @Column(name = "cree_le", nullable = false)
     private Instant creeLe;
 
@@ -164,6 +168,8 @@ public class Agent {
     public void setSuperviseurVersion(String superviseurVersion) { this.superviseurVersion = superviseurVersion; }
     public Instant getSuperviseurDernierContact() { return superviseurDernierContact; }
     public void setSuperviseurDernierContact(Instant v) { this.superviseurDernierContact = v; }
+    public Boolean getSuperviseurServiceActif() { return superviseurServiceActif; }
+    public void setSuperviseurServiceActif(Boolean v) { this.superviseurServiceActif = v; }
     public Instant getCreeLe() { return creeLe; }
     public void setCreeLe(Instant creeLe) { this.creeLe = creeLe; }
 

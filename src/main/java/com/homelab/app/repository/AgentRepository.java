@@ -116,4 +116,48 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
            + " a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant where a.id = :id")
     int activer(@Param("id") Long id, @Param("leverSuspension") boolean leverSuspension,
                 @Param("maintenant") Instant maintenant);
+
+    /** Interrogation du superviseur : dernier contact et version, sans toucher aux autres colonnes. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.superviseurVersion = :version, a.superviseurDernierContact = :maintenant"
+           + " where a.id = :id")
+    int contactSuperviseur(@Param("id") Long id, @Param("version") String version,
+                           @Param("maintenant") Instant maintenant);
+
+    /**
+     * Avancement de la mise à jour rapporté par le superviseur : vérifie l'ordre courant et que l'état actuel fait
+     * partie des états de départ permis. 0 ligne = rapport périmé ou transition impossible.
+     */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.majEtat = :etat, a.majMessage = :message, a.majModifieLe = :maintenant"
+           + " where a.id = :id and a.majOrdreId = :ordre and a.majEtat in :depart")
+    int avancerMiseAJour(@Param("id") Long id, @Param("ordre") long ordre,
+                         @Param("depart") java.util.Collection<com.homelab.app.agent.MajEtat> depart,
+                         @Param("etat") com.homelab.app.agent.MajEtat etat, @Param("message") String message,
+                         @Param("maintenant") Instant maintenant);
+
+    /** État du service rapporté (l'ordre doit être le courant). */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.superviseurServiceActif = :actif where a.id = :id and a.majOrdreId = :ordre")
+    int poserServiceActif(@Param("id") Long id, @Param("ordre") long ordre, @Param("actif") boolean actif);
+
+    /** Désinstallation exécutée (irréversible) : exige l'ordre courant et la désinstallation demandée. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.desinstalle = true, a.majModifieLe = :maintenant"
+           + " where a.id = :id and a.majOrdreId = :ordre and a.desinstallationDemandee = true")
+    int marquerDesinstalle(@Param("id") Long id, @Param("ordre") long ordre, @Param("maintenant") Instant maintenant);
+
+    /** BONJOUR à la version cible pendant l'installation ou la vérification : mise à jour réussie. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.majEtat = com.homelab.app.agent.MajEtat.REUSSIE, a.majMessage = null,"
+           + " a.majModifieLe = :maintenant where a.id = :id and a.versionCible = :version"
+           + " and a.majEtat in (com.homelab.app.agent.MajEtat.INSTALLATION,"
+           + " com.homelab.app.agent.MajEtat.VERIFICATION)")
+    int reussirMiseAJour(@Param("id") Long id, @Param("version") String version,
+                         @Param("maintenant") Instant maintenant);
 }
