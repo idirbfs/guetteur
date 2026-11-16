@@ -5,9 +5,11 @@ import com.homelab.app.repository.AgentPaquetRepository;
 import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.web.ConflictException;
 import com.homelab.app.web.ResourceNotFoundException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -41,15 +43,26 @@ public class PaquetAgentService {
     private final AgentPaquetRepository repository;
     private final JdbcTemplate jdbc;
     private final AuditService audit;
+    private final TransactionTemplate tx;
 
-    public PaquetAgentService(AgentPaquetRepository repository, JdbcTemplate jdbc, AuditService audit) {
+    /** Résultat d'un dépôt : {@code cree} vaut false pour un rejeu idempotent (même version, même empreinte). */
+    public record Depot(PaquetVue paquet, boolean cree) {
+    }
+
+    public PaquetAgentService(AgentPaquetRepository repository, JdbcTemplate jdbc, AuditService audit,
+                              TransactionTemplate tx) {
+        this.tx = tx;
         this.repository = repository;
         this.jdbc = jdbc;
         this.audit = audit;
     }
 
-    @Transactional
     public PaquetVue deposer(byte[] jar, String who) {
+        return deposerAvecStatut(jar, who).paquet();
+    }
+
+    /** Pas de transaction englobante : un conflit d'unicité d'un dépôt concurrent est rattrapé après le rollback. */
+    public Depot deposerAvecStatut(byte[] jar, String who) {
         if (jar == null || jar.length < 4 || jar[0] != 'P' || jar[1] != 'K') {
             throw new IllegalArgumentException("Le fichier n'est pas un jar");
         }
@@ -81,12 +94,29 @@ public class PaquetAgentService {
             }
         }
         String sha = sha256(jar);
+        String versionFinale = version;
+        int javaMin = javaMinimum;
+        try {
+            return tx.execute(st -> creer(jar, versionFinale, sha, javaMin, who));
+        } catch (DataIntegrityViolationException e) {
+            return reconcilier(version, sha);
+        }
+    }
+
+    /** Dépôt concurrent perdu : relit la version gagnante et répond comme le chemin séquentiel. */
+    public Depot reconcilier(String version, String sha) {
+        AgentPaquet existant = repository.findByVersion(version).orElseThrow(() ->
+                new ConflictException("La version " + version + " est en cours de dépôt, réessayer"));
+        if (existant.getSha256().equals(sha)) {
+            return new Depot(PaquetVue.de(existant), false);
+        }
+        throw new ConflictException("La version " + version + " existe déjà avec un contenu différent");
+    }
+
+    private Depot creer(byte[] jar, String version, String sha, int javaMinimum, String who) {
         Optional<AgentPaquet> existant = repository.findByVersion(version);
         if (existant.isPresent()) {
-            if (existant.get().getSha256().equals(sha)) {
-                return PaquetVue.de(existant.get());
-            }
-            throw new ConflictException("La version " + version + " existe déjà avec un contenu différent");
+            return reconcilier(version, sha);
         }
         AgentPaquet p = new AgentPaquet();
         p.setVersion(version);
@@ -101,7 +131,7 @@ public class PaquetAgentService {
         });
         audit.record("UPLOAD_AGENT_PACKAGE", "agent-paquet " + version, who,
                 "version=" + version + " sha256=" + sha + " taille=" + jar.length);
-        return PaquetVue.de(p);
+        return new Depot(PaquetVue.de(p), true);
     }
 
     @Transactional(readOnly = true)

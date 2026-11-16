@@ -93,6 +93,27 @@ class AgentPaquetTest {
     }
 
     @Test
+    void depotHttpCree201PuisRejeuIdempotent200SansDoublon() throws Exception {
+        String ver = v();
+        byte[] j = jar(ver, null, "rejeu");
+        assertThat(poster(j).statusCode()).isEqualTo(201);
+        assertThat(poster(j).statusCode()).isEqualTo(200);
+        assertThat(service.lister().stream().filter(p -> p.version().equals(ver))).hasSize(1);
+    }
+
+    @Test
+    void depotConcurrentPerduRepondCommeLeCheminSequentiel() throws Exception {
+        String ver = v();
+        PaquetVue gagnant = service.deposer(jar(ver, null, "gagnant"), "t");
+        // chemin de rattrapage après violation d'unicité : même empreinte = rejeu, autre empreinte = 409
+        PaquetAgentService.Depot rejeu = service.reconcilier(ver, gagnant.sha256());
+        assertThat(rejeu.cree()).isFalse();
+        assertThat(rejeu.paquet().version()).isEqualTo(ver);
+        assertThatThrownBy(() -> service.reconcilier(ver, "autre"))
+                .isInstanceOf(com.homelab.app.web.ConflictException.class);
+    }
+
+    @Test
     void memeVersionAutreEmpreinte409() throws Exception {
         String ver = v();
         assertThat(poster(jar(ver, null, "un")).statusCode()).isEqualTo(201);

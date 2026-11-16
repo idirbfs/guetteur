@@ -30,8 +30,8 @@ public class PaquetAgentController {
                                              @RequestHeader(value = "X-Operator", required = false) String who)
             throws IOException {
         auth.assertDroitGlobal(TypeDroit.ADMINISTRATION, ActionDroit.WRITE);
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(service.deposer(fichier.getBytes(), OperatorIdentity.resolve(who)));
+        PaquetAgentService.Depot depot = service.deposerAvecStatut(fichier.getBytes(), OperatorIdentity.resolve(who));
+        return ResponseEntity.status(depot.cree() ? HttpStatus.CREATED : HttpStatus.OK).body(depot.paquet());
     }
 
     @GetMapping
