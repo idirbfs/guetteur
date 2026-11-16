@@ -29,9 +29,12 @@ public class AgentWebSocketConfig implements WebSocketConfigurer {
     private final ResultatsAgent resultats;
     private final AgentRepository agents;
     private final SchedulerProperties proprietes;
+    private final SupervisionSuperviseur majSuperviseur;
 
     public AgentWebSocketConfig(AgentRegistry registre, RemiseDesRuns remise, ResultatsAgent resultats,
-                                AgentRepository agents, SchedulerProperties proprietes) {
+                                AgentRepository agents, SchedulerProperties proprietes,
+                                SupervisionSuperviseur majSuperviseur) {
+        this.majSuperviseur = majSuperviseur;
         this.registre = registre;
         this.remise = remise;
         this.resultats = resultats;
@@ -49,7 +52,7 @@ public class AgentWebSocketConfig implements WebSocketConfigurer {
         if (registry instanceof ServletWebSocketHandlerRegistry servlet) {
             servlet.setOrder(Ordered.HIGHEST_PRECEDENCE);
         }
-        registry.addHandler(new AgentWebSocketHandler(registre, remise, resultats, proprietes), CHEMINS)
+        registry.addHandler(new AgentWebSocketHandler(registre, remise, resultats, proprietes, majSuperviseur), CHEMINS)
                 .addInterceptors(new AuthentificationAgent(agents));
     }
 }

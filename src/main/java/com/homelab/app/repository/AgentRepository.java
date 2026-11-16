@@ -128,6 +128,32 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     int abandonnerMajSuperviseur(@Param("id") Long id, @Param("message") String message,
                                  @Param("maintenant") Instant maintenant);
 
+    /**
+     * Avancement de la mise à jour du superviseur rapporté par l'agent : garde sur l'ordre courant
+     * ({@code superviseur_maj_ordre_id}, pas {@code maj_ordre_id}) et sur les états de départ permis. 0 ligne =
+     * rapport périmé ou transition impossible. N'incrémente jamais l'ordre.
+     */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.superviseurMajEtat = :etat, a.superviseurMajMessage = :message,"
+           + " a.superviseurMajModifieLe = :maintenant"
+           + " where a.id = :id and a.superviseurMajOrdreId = :ordre and a.superviseurMajEtat in :depart")
+    int avancerMajSuperviseur(@Param("id") Long id, @Param("ordre") long ordre,
+                              @Param("depart") java.util.Collection<com.homelab.app.agent.MajEtat> depart,
+                              @Param("etat") com.homelab.app.agent.MajEtat etat, @Param("message") String message,
+                              @Param("maintenant") Instant maintenant);
+
+    /** Le superviseur annonce la version cible pendant l'installation ou la vérification : mise à jour réussie. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.superviseurMajEtat = com.homelab.app.agent.MajEtat.REUSSIE,"
+           + " a.superviseurMajMessage = null, a.superviseurMajModifieLe = :maintenant"
+           + " where a.id = :id and a.superviseurVersionCible = :version"
+           + " and a.superviseurMajEtat in (com.homelab.app.agent.MajEtat.INSTALLATION,"
+           + " com.homelab.app.agent.MajEtat.VERIFICATION)")
+    int reussirMajSuperviseur(@Param("id") Long id, @Param("version") String version,
+                              @Param("maintenant") Instant maintenant);
+
     /** Réinstallation (jeton régénéré) : état de supervision remis à neuf, suspension levée ; incrémente l'ordre. */
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)

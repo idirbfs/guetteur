@@ -42,9 +42,11 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
     private final RemiseDesRuns remise;
     private final ResultatsAgent resultats;
     private final SchedulerProperties.Agents proprietes;
+    private final SupervisionSuperviseur majSuperviseur;
 
     public AgentWebSocketHandler(AgentRegistry registre, RemiseDesRuns remise, ResultatsAgent resultats,
-                                 SchedulerProperties proprietes) {
+                                 SchedulerProperties proprietes, SupervisionSuperviseur majSuperviseur) {
+        this.majSuperviseur = majSuperviseur;
         this.registre = registre;
         this.remise = remise;
         this.resultats = resultats;
@@ -124,10 +126,11 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
-    /** Rapport de mise à jour du superviseur : décodé seulement, aucun état modifié ici (traitement à venir). */
+    /** Rapport de mise à jour du superviseur : l'identité est celle de la session, jamais celle du message. */
     void rapportMajSuperviseur(SessionAgent s, MessageAgent.RapportMajSuperviseur r) {
         log.debug("RAPPORT_MAJ_SUPERVISEUR de l'agent {} (ordre {}, étape {}) reçu", s.agentId(), r.ordreId(),
                 r.etape());
+        majSuperviseur.rapporter(s.agentId(), r);
     }
 
     @Override

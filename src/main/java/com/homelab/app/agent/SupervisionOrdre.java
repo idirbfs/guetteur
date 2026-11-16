@@ -69,6 +69,9 @@ public class SupervisionOrdre {
         if (agents.contactSuperviseur(agentId, version, horloge.now()) == 0) {
             throw new SupervisionNonAuthentifie(); // agent supprimé entre le filtre et l'appel
         }
+        if (version != null && agents.reussirMajSuperviseur(agentId, version, horloge.now()) == 1) {
+            tempsReel.publier(EvenementTempsReel.agent(agentId)); // la mise à jour du superviseur est réussie
+        }
         return etat(agents.findById(agentId).orElseThrow(SupervisionNonAuthentifie::new), version);
     }
 
@@ -89,10 +92,10 @@ public class SupervisionOrdre {
         return new PaquetOrdre(p.getVersion(), p.getSha256(), p.getTaille(), p.getJavaMinimum());
     }
 
-    /** Métadonnées du paquet de la version cible de l'agent ; 404 pour toute autre version. */
+    /** Métadonnées du paquet de la version cible de l'agent (cible AGENT ou SUPERVISEUR) ; 404 pour toute autre version. */
     public AgentPaquet paquetDeLaCible(Long agentId, String version) {
         Agent a = agents.findById(agentId).orElseThrow(SupervisionNonAuthentifie::new);
-        if (a.getVersionCible() == null || !a.getVersionCible().equals(version)) {
+        if (!version.equals(a.getVersionCible()) && !version.equals(a.getSuperviseurVersionCible())) {
             throw new ResourceNotFoundException("Paquet introuvable : " + version);
         }
         return paquets.findByVersion(version)

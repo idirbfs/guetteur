@@ -9,6 +9,9 @@ import com.homelab.app.tempsreel.EvenementTempsReel;
 import com.homelab.app.tempsreel.PublicateurTempsReel;
 import com.homelab.app.web.ConflictException;
 import com.homelab.app.web.ResourceNotFoundException;
+import com.homelab.app.agent.protocole.MessageAgent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,6 +32,8 @@ import java.util.Set;
 @Service
 public class SupervisionSuperviseur {
 
+    static final int MESSAGE_MAX = 512;
+    private static final Logger log = LoggerFactory.getLogger(SupervisionSuperviseur.class);
     static final Duration ABANDON_APRES = Duration.ofMinutes(15);
     private static final Set<MajEtat> COMMENCEE =
             EnumSet.of(MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION);
@@ -110,6 +115,56 @@ public class SupervisionSuperviseur {
                         + a.getSuperviseurMajEtat() + ")");
         tempsReel.publier(EvenementTempsReel.agent(agentId));
         return agents.findById(agentId).orElseThrow();
+    }
+
+    /**
+     * Rapport de l'agent sur la mise à jour de son superviseur. L'identité est celle de la session authentifiée, jamais
+     * celle du message. Chaque transition est un UPDATE conditionnel sur l'ordre courant et l'état de départ ; un
+     * rapport périmé ou impossible est ignoré (journal debug) sans rien changer ni lever d'exception. Pas de
+     * transaction englobante : l'événement temps réel n'est publié qu'après le commit de l'UPDATE.
+     */
+    public void rapporter(Long agentIdDeLaSession, MessageAgent.RapportMajSuperviseur r) {
+        if (agentIdDeLaSession == null || r == null) {
+            return;
+        }
+        try {
+            appliquer(agentIdDeLaSession, r);
+        } catch (RuntimeException e) {
+            log.debug("Rapport de mise à jour du superviseur de l'agent {} non appliqué : {}", agentIdDeLaSession,
+                    e.getClass().getSimpleName());
+        }
+    }
+
+    private void appliquer(Long agentId, MessageAgent.RapportMajSuperviseur r) {
+        long ordre = r.ordreId();
+        String message = r.message() == null ? null
+                : (r.message().length() <= MESSAGE_MAX ? r.message() : r.message().substring(0, MESSAGE_MAX));
+        boolean change = switch (r.etape()) {
+            case TELECHARGEMENT -> avancer(agentId, ordre, EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT),
+                    MajEtat.TELECHARGEMENT, message);
+            case INSTALLATION -> avancer(agentId, ordre,
+                    EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION),
+                    MajEtat.INSTALLATION, message);
+            // VERIFICATION reçue en REUSSIE (même ordre) : acceptée sans changement, faute de départ valide
+            case VERIFICATION -> avancer(agentId, ordre, EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT,
+                    MajEtat.INSTALLATION, MajEtat.VERIFICATION), MajEtat.VERIFICATION, message);
+            // le verdict local de l'agent l'emporte, même après REUSSIE posée par l'annonce de version
+            case ECHEC -> avancer(agentId, ordre, EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT,
+                    MajEtat.INSTALLATION, MajEtat.VERIFICATION, MajEtat.REUSSIE), MajEtat.ECHEC, message);
+        };
+        if (!change) {
+            log.debug("Rapport {} (ordre {}) de l'agent {} ignoré : ordre périmé ou transition impossible",
+                    r.etape(), ordre, agentId);
+            return;
+        }
+        String nom = agents.findById(agentId).map(Agent::getNom).orElse(String.valueOf(agentId));
+        audit.record("UPDATE_SUPERVISOR_REPORT", "agent " + nom, "superviseur:" + nom,
+                "étape " + r.etape() + " (ordre " + ordre + ")");
+        tempsReel.publier(EvenementTempsReel.agent(agentId));
+    }
+
+    private boolean avancer(Long agentId, long ordre, Set<MajEtat> depart, MajEtat etat, String message) {
+        return agents.avancerMajSuperviseur(agentId, ordre, depart, etat, message, horloge.now()) == 1;
     }
 
     private static String cible(Agent a) {
