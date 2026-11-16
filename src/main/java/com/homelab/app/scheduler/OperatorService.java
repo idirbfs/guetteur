@@ -53,13 +53,16 @@ public class OperatorService {
     private final ClockService clock;
     private final PublicateurTempsReel temps;
     private final AgentRepository agentRepository;
+    private final com.homelab.app.repository.SautEtapePrevuRepository sautsPrevus;
 
     public OperatorService(RunRepository runRepository, ProductionRepository productionRepository,
                            ChainStepRepository stepRepository, ChainRepository chainRepository,
                            RunScheduler runScheduler, RunStateService runState, AuditService audit,
                            com.homelab.app.scheduler.SchedulerMetrics metrics,
                            java.util.List<RunExecutor> executorList, ClockService clock,
-                           PublicateurTempsReel temps, AgentRepository agentRepository) {
+                           PublicateurTempsReel temps, AgentRepository agentRepository,
+                           com.homelab.app.repository.SautEtapePrevuRepository sautsPrevus) {
+        this.sautsPrevus = sautsPrevus;
         this.runRepository = runRepository;
         this.productionRepository = productionRepository;
         this.stepRepository = stepRepository;
@@ -113,6 +116,85 @@ public class OperatorService {
         return findRun(runId);
     }
 
+    /**
+     * Saut d'étape par l'opérateur : un run WAITING, PENDING ou HELD passe SKIPPED « sauté par l'opérateur ». Pour
+     * les dépendances aval, ce saut compte comme une étape terminée avec succès (les successeurs ON_SUCCESS et ALWAYS
+     * continuent, les ON_FAILURE ne sont pas joués), à la différence du SKIPPED de propagation. Le CAS et le marquage
+     * sont dans la même transaction : le moteur ne voit jamais un SKIPPED transitoire. Un run déjà parti (RUNNING,
+     * remis à un agent) ou terminé est refusé (409) ; un run en échec se traite par « forcer OK ».
+     */
+    @Transactional
+    public Run skipRun(Long runId, String who) {
+        verrouillerLaChaineDuRun(runId);
+        Long productionId = findRun(runId).getProduction().getId();
+        // verrou de ligne sur la production : sérialise le saut avec une reprise ou un forçage
+        productionRepository.findByIdForUpdate(productionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + productionId));
+        Run run = findRun(runId);
+        RunStatus avant = run.getStatus();
+        if (avant != RunStatus.WAITING && avant != RunStatus.PENDING && avant != RunStatus.HELD) {
+            throw new ConflictException("Saut impossible : seul un run WAITING, PENDING ou HELD peut être sauté"
+                    + " (run " + runId + " au statut " + avant + ")");
+        }
+        transiter(runId, avant, RunStatus.SKIPPED, clock.now());
+        runRepository.marquerSautOperateur(runId);
+        String trace = "sauté par l'opérateur " + who + " le " + clock.now();
+        runRepository.updateDetails(runId,
+                (run.getDetails() == null || run.getDetails().isBlank() ? "" : run.getDetails() + " | ") + trace);
+        audit.record("SKIP_RUN", "run " + runId, who, "statut précédent : " + avant);
+        log.info("Run {} sauté par {} (précédemment {})", runId, who, avant);
+        runScheduler.advanceAfterCommit();
+        return findRun(runId);
+    }
+
+    /**
+     * Prévoit le saut d'une étape pour une date de production à venir : à la création de la production de cette
+     * date, le run de l'étape naît sauté par l'opérateur. Refusé (409) si la production existe déjà (sauter alors
+     * son run) ou si l'étape est retirée. Idempotent : un saut déjà prévu est conservé.
+     */
+    @Transactional
+    public com.homelab.app.domain.SautEtapePrevu prevoirSaut(Long stepId, java.time.LocalDate date, String who) {
+        ChainStep step = findStep(stepId);
+        chainRepository.lockById(step.getChain().getId());
+        if (step.isRetired()) {
+            throw new ConflictException("Saut prévu impossible : l'étape " + step.getName() + " est retirée");
+        }
+        if (productionRepository.findByChainIdAndDateProduction(step.getChain().getId(), date).isPresent()) {
+            throw new ConflictException("La production du " + date + " existe déjà : sauter directement le run de l'étape");
+        }
+        return sautsPrevus.findByChainStepIdOrderByDateProduction(stepId).stream()
+                .filter(s -> s.getDateProduction().equals(date)).findFirst()
+                .orElseGet(() -> {
+                    var saut = sautsPrevus.save(new com.homelab.app.domain.SautEtapePrevu(stepId, date, who));
+                    audit.record("PLAN_SKIP_STEP", "chain " + step.getChain().getId(), who,
+                            "étape " + step.getName() + " sautée pour la date de production " + date);
+                    return saut;
+                });
+    }
+
+    /** Annule un saut prévu (404 s'il n'y en a pas). */
+    @Transactional
+    public void annulerSautPrevu(Long stepId, java.time.LocalDate date, String who) {
+        ChainStep step = findStep(stepId);
+        chainRepository.lockById(step.getChain().getId());
+        if (sautsPrevus.consommer(stepId, date) != 1) {
+            throw new ResourceNotFoundException("Aucun saut prévu pour l'étape " + stepId + " au " + date);
+        }
+        audit.record("CANCEL_SKIP_STEP", "chain " + step.getChain().getId(), who,
+                "étape " + step.getName() + ", date de production " + date);
+    }
+
+    @Transactional(readOnly = true)
+    public List<com.homelab.app.domain.SautEtapePrevu> sautsPrevus(Long stepId) {
+        findStep(stepId);
+        return sautsPrevus.findByChainStepIdOrderByDateProduction(stepId);
+    }
+
+    public ChainStep findStep(Long stepId) {
+        return stepRepository.findById(stepId)
+                .orElseThrow(() -> new ResourceNotFoundException("Étape introuvable : " + stepId));
+    }
+
     /** Libère un run HELD (retour WAITING). */
     @Transactional
     public Run releaseRun(Long runId, String who) {
@@ -157,6 +239,7 @@ public class OperatorService {
             run.setNextAttemptAt(null);
             runRepository.save(run);
         }
+        runRepository.effacerSautsOperateur(productionId);
         // les étapes ajoutées à la chaîne depuis la création de la production
         // n'ont pas de run : on les crée
         Set<Long> stepsWithRun = runRepository.findByProductionId(productionId).stream()

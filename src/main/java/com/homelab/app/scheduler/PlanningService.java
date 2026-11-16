@@ -20,6 +20,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import com.homelab.app.domain.Calendar;
 
 /**
  * Planning prévisionnel : pour chaque chaîne et chaque jour de l'horizon, la
@@ -54,7 +56,74 @@ public class PlanningService {
     public record ChainPlan(Long chainId, String chainName, String applicationCode, List<DayCell> days,
                             String environmentCode) {}
 
+    /**
+     * Hypothèse de simulation « et si » : jours supposés fermés ({@code fermes}) ou ouverts ({@code ouverts}) dans les
+     * calendriers concernés ({@code calendriers} vide = tous). Rien n'est écrit : seule la lecture des calendriers est
+     * surchargée. Un jour à la fois fermé et ouvert est fermé (le plus prudent).
+     */
+    public record Hypothese(Set<LocalDate> fermes, Set<LocalDate> ouverts, Set<Long> calendriers) {
+        public static final Hypothese AUCUNE = new Hypothese(Set.of(), Set.of(), Set.of());
+
+        boolean concerne(Calendar calendrier) {
+            return calendriers.isEmpty() || calendriers.contains(calendrier.getId());
+        }
+    }
+
+    public enum TypeDifference { SUPPRIMEE, AJOUTEE, DECALEE }
+
+    /** Différence d'une cellule jour/chaîne entre le planning réel et le planning simulé. */
+    public record Difference(Long chainId, String chainName, String applicationCode, String environmentCode,
+                             String date, TypeDifference type, boolean plannedAvant, boolean plannedApres,
+                             String productionDateAvant, String productionDateApres) {}
+
+    public record Simulation(List<ChainPlan> planning, List<Difference> differences) {}
+
+    /** Planning recalculé sous l'hypothèse, avec le différentiel par rapport au planning réel. */
+    public Simulation simuler(int days, Hypothese hypothese) {
+        List<ChainPlan> reel = plan(days, Hypothese.AUCUNE);
+        List<ChainPlan> simule = plan(days, hypothese);
+        List<Difference> differences = new ArrayList<>();
+        for (int c = 0; c < reel.size(); c++) {
+            ChainPlan avant = reel.get(c);
+            ChainPlan apres = simule.get(c);
+            for (int j = 0; j < avant.days().size(); j++) {
+                DayCell a = avant.days().get(j);
+                DayCell b = apres.days().get(j);
+                TypeDifference type = null;
+                if (a.planned() && !b.planned()) {
+                    type = TypeDifference.SUPPRIMEE;
+                } else if (!a.planned() && b.planned()) {
+                    type = TypeDifference.AJOUTEE;
+                } else if (a.planned() && b.planned() && !java.util.Objects.equals(a.productionDate(), b.productionDate())) {
+                    type = TypeDifference.DECALEE;
+                }
+                if (type != null) {
+                    differences.add(new Difference(avant.chainId(), avant.chainName(), avant.applicationCode(),
+                            avant.environmentCode(), a.date(), type, a.planned(), b.planned(),
+                            a.productionDate(), b.productionDate()));
+                }
+            }
+        }
+        return new Simulation(simule, differences);
+    }
+
     public List<ChainPlan> plan(int days) {
+        return plan(days, Hypothese.AUCUNE);
+    }
+
+    private boolean ouvert(Calendar calendrier, LocalDate jour, Hypothese h) {
+        if (h.concerne(calendrier)) {
+            if (h.fermes().contains(jour)) {
+                return false;
+            }
+            if (h.ouverts().contains(jour)) {
+                return true;
+            }
+        }
+        return calendarService.isOpen(calendrier, jour);
+    }
+
+    public List<ChainPlan> plan(int days, Hypothese hypothese) {
         int horizon = Math.max(1, Math.min(days, 31));
         ZoneId zone = ZoneId.of(properties.getTimezone());
         LocalDate today = LocalDate.now(zone);
@@ -86,7 +155,7 @@ public class PlanningService {
                 for (JobTrigger trigger : triggers) {
                     try {
                         boolean calOpen = trigger.getCalendar() == null
-                                || calendarService.isOpen(trigger.getCalendar(), day);
+                                || ouvert(trigger.getCalendar(), day, hypothese);
                         if (trigger.getScheduleType() == ScheduleType.CRON) {
                             CronExpression cron = CronExpression.parse(trigger.getCronExpression());
                             ZonedDateTime cursor = ZonedDateTime.of(dayStart.minusHours(24), zone);
@@ -103,7 +172,7 @@ public class PlanningService {
                                         closed = true;
                                         label = cronTrigger.getCalendar() != null ? cronTrigger.getCalendar().getName() : null;
                                     } else {
-                                        LocalDate prod = resolveProd(next.toInstant(), cronTrigger, zone);
+                                        LocalDate prod = resolveProd(next.toInstant(), cronTrigger, zone, hypothese);
                                         if (bestProd == null || bestProd.isBefore(prod)) bestProd = prod;
                                     }
                                 }
@@ -114,7 +183,7 @@ public class PlanningService {
                             if (calOpen) {
                                 planned = true;
                                 final JobTrigger cyclicTrigger = trigger;
-                                LocalDate prod = resolveProd(ZonedDateTime.of(dayStart, zone).toInstant(), cyclicTrigger, zone);
+                                LocalDate prod = resolveProd(ZonedDateTime.of(dayStart, zone).toInstant(), cyclicTrigger, zone, hypothese);
                                 if (bestProd == null || bestProd.isBefore(prod)) bestProd = prod;
                             } else {
                                 closed = true;
@@ -148,10 +217,22 @@ public class PlanningService {
     }
 
     /** Date de production prévisionnelle pour un tirage à l'instant 'slot'. */
-    private LocalDate resolveProd(Instant slot, JobTrigger trigger, ZoneId zone) {
+    private LocalDate resolveProd(Instant slot, JobTrigger trigger, ZoneId zone, Hypothese hypothese) {
         LocalDate fireDate = LocalDateTime.ofInstant(slot, zone).toLocalDate();
         try {
-            return dateResolver.resolve(fireDate, trigger);
+            if (hypothese == Hypothese.AUCUNE || trigger.getCalendar() == null) {
+                return dateResolver.resolve(fireDate, trigger);
+            }
+            // même règle que ProductionDateResolver (offset puis dernier jour ouvert), avec les jours simulés
+            int offset = trigger.getProductionDateOffset() != null ? trigger.getProductionDateOffset() : 0;
+            LocalDate jour = fireDate.plusDays(offset);
+            for (int i = 0; i < 400; i++) {
+                if (ouvert(trigger.getCalendar(), jour, hypothese)) {
+                    return jour;
+                }
+                jour = jour.minusDays(1);
+            }
+            return fireDate;
         } catch (IllegalStateException e) {
             return fireDate;
         }
