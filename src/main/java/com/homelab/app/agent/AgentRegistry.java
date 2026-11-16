@@ -81,6 +81,8 @@ public class AgentRegistry implements ClientsLocaux {
     private final ObjectProvider<RemiseDesRuns> remise;
     /** Résultats rejoués dans le BONJOUR (fournisseur : {@link ResultatsAgent} dépend de ce registre). */
     private final ObjectProvider<ResultatsAgent> resultats;
+    /** Renvoi de l'ordre MAJ_SUPERVISEUR courant après le BIENVENUE (fournisseur : dépend de ce registre). */
+    private final ObjectProvider<LivraisonMajSuperviseur> livraison;
     /** Décalage d'horloge de chaque agent, mesuré au BONJOUR et à chaque BATTEMENT. */
     private final DecalageHorloge decalage;
     /** Événements {@code AGENT_UPDATED} vers les clients UI et les autres répliques (non bloquant, après commit). */
@@ -97,7 +99,8 @@ public class AgentRegistry implements ClientsLocaux {
     public AgentRegistry(AgentRepository agents, ClockService horloge, SchedulerProperties proprietes,
                          LeaseService lease, ObjectProvider<RemiseDesRuns> remise,
                          ObjectProvider<ResultatsAgent> resultats, DecalageHorloge decalage,
-                         PublicateurTempsReel tempsReel) {
+                         PublicateurTempsReel tempsReel, ObjectProvider<LivraisonMajSuperviseur> livraison) {
+        this.livraison = livraison;
         this.agents = agents;
         this.tempsReel = tempsReel;
         this.remise = remise;
@@ -196,6 +199,10 @@ public class AgentRegistry implements ClientsLocaux {
             return;
         }
         tempsReel.clientLocalConnecte(); // l'outbox est lue dès maintenant (réveil de la remise entre répliques)
+        LivraisonMajSuperviseur maj = livraison.getIfAvailable();
+        if (maj != null) {
+            maj.livrerALaReconnexion(s.agentId()); // avant annoncer : l'événement qui suit ne le double pas ; sans effet si l'état n'est pas en cours ou sans capacité
+        }
         annoncer(s.agentId()); // connexion, version, hôte : les écrans relisent l'agent
         decalage.mesurer(s.agentId(), b.ts(), recuLe);
         ResultatsAgent res = resultats.getIfAvailable();

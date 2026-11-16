@@ -98,6 +98,36 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     int abandonnerMiseAJour(@Param("id") Long id, @Param("message") String message,
                             @Param("maintenant") Instant maintenant);
 
+    /** Demande de mise à jour du superviseur : version cible, DEMANDEE, nouvel ordre (colonnes propres à cette cible). */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.superviseurVersionCible = :version,"
+           + " a.superviseurMajEtat = com.homelab.app.agent.MajEtat.DEMANDEE, a.superviseurMajMessage = null,"
+           + " a.superviseurMajOrdreId = a.superviseurMajOrdreId + 1, a.superviseurMajModifieLe = :maintenant"
+           + " where a.id = :id")
+    int demanderMajSuperviseur(@Param("id") Long id, @Param("version") String version,
+                               @Param("maintenant") Instant maintenant);
+
+    /** Annulation d'une demande du superviseur non commencée (DEMANDEE). */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.superviseurVersionCible = null,"
+           + " a.superviseurMajEtat = com.homelab.app.agent.MajEtat.AUCUNE, a.superviseurMajMessage = null,"
+           + " a.superviseurMajOrdreId = a.superviseurMajOrdreId + 1, a.superviseurMajModifieLe = :maintenant"
+           + " where a.id = :id and a.superviseurMajEtat = com.homelab.app.agent.MajEtat.DEMANDEE")
+    int annulerMajSuperviseur(@Param("id") Long id, @Param("maintenant") Instant maintenant);
+
+    /** Abandon d'une mise à jour commencée du superviseur : ECHEC, nouvel ordre. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.superviseurMajEtat = com.homelab.app.agent.MajEtat.ECHEC,"
+           + " a.superviseurMajMessage = :message, a.superviseurMajOrdreId = a.superviseurMajOrdreId + 1,"
+           + " a.superviseurMajModifieLe = :maintenant where a.id = :id"
+           + " and a.superviseurMajEtat in (com.homelab.app.agent.MajEtat.TELECHARGEMENT,"
+           + " com.homelab.app.agent.MajEtat.INSTALLATION, com.homelab.app.agent.MajEtat.VERIFICATION)")
+    int abandonnerMajSuperviseur(@Param("id") Long id, @Param("message") String message,
+                                 @Param("maintenant") Instant maintenant);
+
     /** Réinstallation (jeton régénéré) : état de supervision remis à neuf, suspension levée ; incrémente l'ordre. */
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)

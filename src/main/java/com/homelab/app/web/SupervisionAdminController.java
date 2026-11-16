@@ -2,6 +2,7 @@ package com.homelab.app.web;
 
 import com.homelab.app.agent.MajEtat;
 import com.homelab.app.agent.SupervisionAgents;
+import com.homelab.app.agent.SupervisionSuperviseur;
 import com.homelab.app.domain.Agent;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
@@ -45,11 +46,22 @@ public class SupervisionAdminController {
         }
     }
 
+    /** État de la cible SUPERVISEUR rendu : jamais de jeton ni d'empreinte. */
+    public record DemandeSuperviseurView(Long id, String versionCible, MajEtat majEtat, long majOrdreId,
+                                         String majMessage) {
+        static DemandeSuperviseurView de(Agent a) {
+            return new DemandeSuperviseurView(a.getId(), a.getSuperviseurVersionCible(), a.getSuperviseurMajEtat(),
+                    a.getSuperviseurMajOrdreId(), a.getSuperviseurMajMessage());
+        }
+    }
+
     private final SupervisionAgents supervision;
+    private final SupervisionSuperviseur superviseur;
     private final AppAuth auth;
 
-    public SupervisionAdminController(SupervisionAgents supervision, AppAuth auth) {
+    public SupervisionAdminController(SupervisionAgents supervision, SupervisionSuperviseur superviseur, AppAuth auth) {
         this.supervision = supervision;
+        this.superviseur = superviseur;
         this.auth = auth;
     }
 
@@ -85,6 +97,47 @@ public class SupervisionAdminController {
         for (Long id : req.ids()) {
             try {
                 supervision.demanderMiseAJour(id, req.version(), operateur);
+                resultats.add(new ResultatMiseAJour(id, true, null));
+            } catch (ConflictException | ResourceNotFoundException e) {
+                resultats.add(new ResultatMiseAJour(id, false, e.getMessage()));
+            }
+        }
+        return resultats;
+    }
+
+    // Cible SUPERVISEUR. « /superviseur/mise-a-jour » (littéral) l'emporte sur « /{id}/mise-a-jour » ; les chemins
+    // « /{id}/superviseur/... » ont un segment de plus : aucune ambiguïté.
+    @PostMapping("/{id}/superviseur/mise-a-jour")
+    public DemandeSuperviseurView miseAJourSuperviseur(@PathVariable Long id, @Valid @RequestBody MiseAJourRequest req,
+                                                       @RequestHeader(value = "X-Operator", required = false) String who) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
+        return DemandeSuperviseurView.de(superviseur.demanderMiseAJour(id, req.version(), OperatorIdentity.resolve(who)));
+    }
+
+    @PostMapping("/{id}/superviseur/mise-a-jour/annuler")
+    public DemandeSuperviseurView annulerSuperviseur(@PathVariable Long id,
+                                                     @RequestHeader(value = "X-Operator", required = false) String who) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
+        return DemandeSuperviseurView.de(superviseur.annuler(id, OperatorIdentity.resolve(who)));
+    }
+
+    @PostMapping("/{id}/superviseur/mise-a-jour/abandonner")
+    public DemandeSuperviseurView abandonnerSuperviseur(@PathVariable Long id,
+                                                        @RequestHeader(value = "X-Operator", required = false) String who) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
+        return DemandeSuperviseurView.de(superviseur.abandonner(id, OperatorIdentity.resolve(who)));
+    }
+
+    /** Un résultat par agent, une transaction par agent ; 404 et 409 deviennent {@code ok=false} + motif. */
+    @PostMapping("/superviseur/mise-a-jour")
+    public List<ResultatMiseAJour> miseAJourSuperviseurMultiple(@Valid @RequestBody MiseAJourMultipleRequest req,
+                                                                @RequestHeader(value = "X-Operator", required = false) String who) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
+        String operateur = OperatorIdentity.resolve(who);
+        List<ResultatMiseAJour> resultats = new ArrayList<>();
+        for (Long id : req.ids()) {
+            try {
+                superviseur.demanderMiseAJour(id, req.version(), operateur);
                 resultats.add(new ResultatMiseAJour(id, true, null));
             } catch (ConflictException | ResourceNotFoundException e) {
                 resultats.add(new ResultatMiseAJour(id, false, e.getMessage()));
