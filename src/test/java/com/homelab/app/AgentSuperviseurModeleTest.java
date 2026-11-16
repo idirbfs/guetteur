@@ -41,5 +41,10 @@ class AgentSuperviseurModeleTest {
         assertThat(a.aCapacite("autre")).isTrue();
         assertThat(a.aCapacite("maj")).isFalse();
         assertThat(a.aCapacite(null)).isFalse();
+        a.setCapacites("MAJ_SUPERVISEUR, AUTRE");
+        assertThat(a.aCapacite("MAJ")).isFalse();
+        assertThat(a.aCapacite("maj_superviseur")).isFalse();
+        assertThat(a.aCapacite("MAJ_SUPERVISEUR")).isTrue();
+        assertThat(a.aCapacite("AUTRE")).isTrue();
     }
 }
