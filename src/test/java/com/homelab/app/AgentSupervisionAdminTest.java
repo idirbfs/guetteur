@@ -358,7 +358,6 @@ class AgentSupervisionAdminTest {
 
     @Test
     void versionDisponibleSeulementSiPlusRecente() {
-        String plusRecente = paquet();
         // un paquet 99.x garantit d'être le plus récent de la base de test
         AgentPaquet p = new AgentPaquet();
         p.setVersion("99." + SEQ.incrementAndGet() + ".0");
@@ -382,7 +381,6 @@ class AgentSupervisionAdminTest {
         assertThat(vue(ancien).versionDisponible()).isEqualTo(p.getVersion());
         assertThat(vue(jour).versionDisponible()).isNull();
         assertThat(vue(inconnu).versionDisponible()).isEqualTo(p.getVersion());
-        assertThat(plusRecente).isNotNull();
     }
 
     @Test

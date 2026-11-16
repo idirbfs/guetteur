@@ -498,15 +498,15 @@ Valeur <= 0 : catégorie conservée sans limite. API (droit ADMINISTRATION) : `G
 Le superviseur (processus à côté de l'agent) met à jour, désactive et désinstalle l'agent à la demande de l'administrateur. Il doit avoir contacté le serveur dans les 2 dernières minutes (`superviseurPresent`), sinon toute demande répond 409.
 
 ### Déposer un paquet
-`curl -H "Authorization: Bearer <jeton OIDC>" -F fichier=@agent-1.4.0.jar https://<hôte>/api/v1/agents/paquets` (droit `AGENT:WRITE`). La version est lue dans le manifeste du jar ; une version déjà déposée est refusée. `GET /api/v1/agents/paquets` liste les paquets ; l'écran des agents affiche `versionDisponible` quand un paquet est plus récent que la version de l'agent.
+`curl -H "Authorization: Bearer <jeton OIDC>" -F fichier=@agent-1.4.0.jar https://<hôte>/api/v1/agents/paquets` (droit `ADMINISTRATION:WRITE`). La version est lue dans le manifeste du jar ; redéposer le même contenu est sans effet (idempotent), un contenu différent sous une version déjà déposée est refusé (409). `GET /api/v1/agents/paquets` liste les paquets ; l'écran des agents affiche `versionDisponible` quand un paquet est plus récent que la version de l'agent.
 
 ### Mettre à jour
-- Un agent : `POST /api/v1/agents/{id}/mise-a-jour` `{"version":"1.4.0"}` ; plusieurs : `POST /api/v1/agents/mise-a-jour` `{"ids":[1,2],"version":"1.4.0"}` (un résultat par agent, les agents sans superviseur sont sautés avec un motif). `POST /agents/{id}/mise-a-jour/annuler` retire la demande tant qu'elle n'est pas prise en charge.
+- Un agent : `POST /api/v1/agents/{id}/mise-a-jour` `{"version":"1.4.0"}` ; plusieurs : `POST /api/v1/agents/mise-a-jour` `{"ids":[1,2],"version":"1.4.0"}` (un résultat par agent, les agents sans superviseur sont sautés avec un motif). `POST /agents/{id}/mise-a-jour/annuler` n'est possible que pour une demande encore en `DEMANDEE` (sinon 409).
 - Le superviseur télécharge le paquet (empreinte `X-Sha256` vérifiée), installe, redémarre le service, puis rapporte.
 
 ### Désactiver, activer, désinstaller
 - Désactiver : suspend l'agent puis arrête le service ; refusé (409) si des runs tournent, sauf `{"forcer":true}`. Activer : relance le service et reprend l'agent.
-- Désinstaller (droit `ADMINISTRATION:WRITE`) : même contrôle des runs ; `{"supprimerDonnees":true}` efface aussi les données locales de l'agent. Une fois `desinstalle` vrai, l'agent ne se reconnecte plus.
+- Désinstaller (droit `ADMINISTRATION:WRITE`) : même contrôle des runs ; `{"supprimerDonnees":true}` efface aussi les données locales de l'agent. Une fois `desinstalle` vrai, l'agent a disparu de la machine ; son enregistrement reste sur le serveur jusqu'à sa suppression (le serveur ne refuse pas pour autant une reconnexion avec son jeton).
 
 ### États de mise à jour (`majEtat`)
 `AUCUNE` rien en cours ; `DEMANDEE` en attente que le superviseur la lise ; `TELECHARGEMENT`, `INSTALLATION`, `VERIFICATION` étapes rapportées ; `REUSSIE` la version installée est la cible ; `ECHEC` voir `majMessage`.
