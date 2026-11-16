@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -16,15 +18,30 @@ import java.util.Set;
  * Tout champ inconnu est refusé. Pas de variables {@code {{NOM}}} : la cible doit être connue statiquement
  * pour détecter les cycles.
  *
+ * <p>
+ * Variables (facultatives, objets {@code {"CIBLE": "SOURCE"}}) : {@code variables} = variables de la fille, copiées depuis
+ * des variables du parent à la CRÉATION de la fille (secrets refusés) ; {@code sorties} = sorties de l'étape parente,
+ * copiées depuis des variables de la fille à sa fin OK.
+ *
  * @param offsetDays décalage appliqué à la date de production de la production parente (défaut 0)
+ * @param variables  variable de la fille -> variable du parent dont elle reçoit la valeur
+ * @param sorties    sortie de l'étape parente -> variable de la fille dont elle reçoit la valeur
  */
-public record SousChaineCible(Long chainId, String chain, String application, int offsetDays) {
+public record SousChaineCible(Long chainId, String chain, String application, int offsetDays,
+                              Map<String, String> variables, Map<String, String> sorties) {
+
+    /** Nombre maximal de variables transmises, dans chaque sens. */
+    public static final int VARIABLES_MAX = 20;
+
+    public SousChaineCible(Long chainId, String chain, String application, int offsetDays) {
+        this(chainId, chain, application, offsetDays, Map.of(), Map.of());
+    }
 
     /** Borne du décalage de date, en jours. */
     public static final int DECALAGE_MAX = 366;
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final Set<String> CHAMPS = Set.of("chainId", "chain", "application", "offsetDays");
+    private static final Set<String> CHAMPS = Set.of("chainId", "chain", "application", "offsetDays", "variables", "sorties");
 
     /** @throws SousChaineInvalide si le payload n'est pas conforme */
     public static SousChaineCible analyser(String payload) {
@@ -45,7 +62,7 @@ public record SousChaineCible(Long chainId, String chain, String application, in
             String nom = noms.next();
             if (!CHAMPS.contains(nom)) {
                 throw new SousChaineInvalide("Payload SUB_CHAIN : champ inconnu « " + nom
-                        + " » (champs admis : chainId, chain, application, offsetDays)");
+                        + " » (champs admis : chainId, chain, application, offsetDays, variables, sorties)");
             }
         }
         boolean parId = racine.has("chainId");
@@ -85,7 +102,36 @@ public record SousChaineCible(Long chainId, String chain, String application, in
             }
             decalage = n.asInt();
         }
-        return new SousChaineCible(chainId, chain, application, decalage);
+        return new SousChaineCible(chainId, chain, application, decalage, correspondances(racine, "variables"),
+                correspondances(racine, "sorties"));
+    }
+
+    /** Objet {@code {"CIBLE": "SOURCE"}} : noms de variables valides et non réservés (cible), au plus 20 paires. */
+    private static Map<String, String> correspondances(JsonNode racine, String champ) {
+        Map<String, String> r = new LinkedHashMap<>();
+        if (!racine.has(champ)) {
+            return r;
+        }
+        JsonNode n = racine.get(champ);
+        if (!n.isObject()) {
+            throw new SousChaineInvalide("Payload SUB_CHAIN : " + champ + " doit être un objet {\"CIBLE\": \"SOURCE\"}");
+        }
+        if (n.size() > VARIABLES_MAX) {
+            throw new SousChaineInvalide("Payload SUB_CHAIN : " + champ + " : au plus " + VARIABLES_MAX + " variables");
+        }
+        for (Iterator<Map.Entry<String, JsonNode>> it = n.fields(); it.hasNext(); ) {
+            Map.Entry<String, JsonNode> e = it.next();
+            String probleme = VariableService.problemeDeNom(e.getKey());
+            if (probleme != null) {
+                throw new SousChaineInvalide("Payload SUB_CHAIN : " + champ + " : " + probleme);
+            }
+            if (!e.getValue().isTextual() || !VariableService.NAME_PATTERN.matcher(e.getValue().asText()).matches()) {
+                throw new SousChaineInvalide("Payload SUB_CHAIN : " + champ + " : la source de « " + e.getKey()
+                        + " » doit être un nom de variable valide");
+            }
+            r.put(e.getKey(), e.getValue().asText());
+        }
+        return r;
     }
 
     private static String texte(JsonNode racine, String champ) {

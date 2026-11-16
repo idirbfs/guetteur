@@ -15,6 +15,7 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.Engine;
+import com.homelab.app.scheduler.WebhookService;
 import com.homelab.app.repository.CalendarRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobTriggerRepository;
@@ -41,7 +42,15 @@ public class TriggerController {
     public record TriggerRequest(@NotNull Long targetId, Long calendarId, @Min(-365) @Max(0) Integer productionDateOffset,
                                  @NotNull ScheduleType scheduleType, String cronExpression,
                                  @Min(1) Integer cycleSeconds, LocalTime windowStartTime, LocalTime windowEndTime,
-                                 CatchUpPolicy catchUpPolicy, Boolean enabled) {
+                                 CatchUpPolicy catchUpPolicy, Boolean enabled, String webhookMapping) {
+
+        /** Sans {@code webhookMapping} (absent : aucun champ du corps du webhook ne devient variable). */
+        public TriggerRequest(Long targetId, Long calendarId, Integer productionDateOffset, ScheduleType scheduleType,
+                              String cronExpression, Integer cycleSeconds, LocalTime windowStartTime,
+                              LocalTime windowEndTime, CatchUpPolicy catchUpPolicy, Boolean enabled) {
+            this(targetId, calendarId, productionDateOffset, scheduleType, cronExpression, cycleSeconds,
+                    windowStartTime, windowEndTime, catchUpPolicy, enabled, null);
+        }
     }
 
     private final JobTriggerRepository repository;
@@ -51,10 +60,12 @@ public class TriggerController {
     private final ChainRepository chainRepository;
     private final AuditService audit;
     private final JobRepository jobRepository;
+    private final WebhookService webhooks;
 
     public TriggerController(JobTriggerRepository repository, CalendarRepository calendarRepository,
                              Engine engine, AppAuth auth, ChainRepository chainRepository,
-                             AuditService audit, JobRepository jobRepository) {
+                             AuditService audit, JobRepository jobRepository, WebhookService webhooks) {
+        this.webhooks = webhooks;
         this.jobRepository = jobRepository;
         this.audit = audit;
         this.repository = repository;
@@ -129,9 +140,16 @@ public class TriggerController {
         JobTrigger trigger = new JobTrigger();
         apply(trigger, req);
         JobTrigger saved = repository.save(trigger);
+        String jeton = null;
+        if (saved.getScheduleType() == ScheduleType.WEBHOOK) {
+            // le jeton n'est montré qu'ici (et à la rotation) : seul son hachage est conservé ; posé AVANT bumpVersion
+            // (requête de mise à jour qui détache les entités : une modification postérieure ne serait pas écrite)
+            jeton = webhooks.renouvelerJeton(saved);
+        }
         chainRepository.bumpVersion(saved.getTargetId());
         audit.record("CREATE_TRIGGER", "chain " + saved.getTargetId(), OperatorIdentity.resolve(who),
                 objet(saved.getId()) + saved.getScheduleType() + " créé");
+        saved.setWebhookJeton(jeton);
         return saved;
     }
 
@@ -199,6 +217,35 @@ public class TriggerController {
             audit.record("DELETE_TRIGGER", cible(id), OperatorIdentity.resolve(who),
                     "déclencheur " + type + " supprimé (id " + id + ", chaîne " + chaine + ")", codeApplication);
         }
+    }
+
+    /**
+     * Nouveau jeton d'un déclencheur WEBHOOK : l'ancien cesse aussitôt de fonctionner, le nouveau est renvoyé UNE fois
+     * (seul son hachage est conservé). Chaîne verrouillée d'abord (ordre de verrous) ; {@code chain.version} n'est pas
+     * incrémentée : le jeton n'est ni dans la conception ni dans l'instantané, une publication ne le touche pas.
+     * Audit sans le jeton.
+     */
+    @PostMapping("/{id}/webhook/rotate")
+    @Transactional
+    public java.util.Map<String, Object> renouvelerJeton(@PathVariable Long id,
+                                                         @RequestHeader(value = "X-Operator", required = false) String who) {
+        if (!deChaine(id)) {
+            throw new IllegalArgumentException("Un webhook cible une chaîne");
+        }
+        Long chaine = repository.cibleDe(id).map(JobTriggerRepository.Cible::getTargetId).orElseThrow();
+        verrouillerChaine(chaine);
+        JobTrigger trigger = find(id);
+        if (trigger.getScheduleType() != ScheduleType.WEBHOOK) {
+            throw new IllegalArgumentException("Le déclencheur " + id + " n'est pas de type WEBHOOK");
+        }
+        String jeton = webhooks.renouvelerJeton(trigger);
+        repository.save(trigger);
+        audit.record("ROTATE_WEBHOOK_TOKEN", "chain " + chaine, OperatorIdentity.resolve(who),
+                objet(id) + "jeton du webhook renouvelé");
+        java.util.Map<String, Object> r = new java.util.LinkedHashMap<>();
+        r.put("id", id);
+        r.put("webhookJeton", jeton);
+        return r;
     }
 
     /** Vrai si le déclencheur cible une chaîne ; 404 s'il n'existe pas. */

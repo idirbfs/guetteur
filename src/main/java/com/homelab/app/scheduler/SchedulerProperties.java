@@ -45,6 +45,36 @@ public class SchedulerProperties {
 
     private final Email email = new Email();
 
+    private final Webhook webhook = new Webhook();
+
+    public Webhook getWebhook() {
+        return webhook;
+    }
+
+    /** Déclencheurs WEBHOOK : limites de débit (par réplique, fenêtre fixe d'une minute). */
+    public static class Webhook {
+        /** Appels acceptés par minute et par déclencheur (au-delà : 429). */
+        private int limiteParMinute = 30;
+        /** Échecs d'authentification par minute et par adresse distante (au-delà : 429, même avec le bon jeton). */
+        private int echecsParMinute = 10;
+
+        public int getLimiteParMinute() {
+            return limiteParMinute;
+        }
+
+        public void setLimiteParMinute(int limiteParMinute) {
+            this.limiteParMinute = limiteParMinute;
+        }
+
+        public int getEchecsParMinute() {
+            return echecsParMinute;
+        }
+
+        public void setEchecsParMinute(int echecsParMinute) {
+            this.echecsParMinute = echecsParMinute;
+        }
+    }
+
     public Email getEmail() {
         return email;
     }

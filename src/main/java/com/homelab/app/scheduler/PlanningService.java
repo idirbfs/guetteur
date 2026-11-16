@@ -60,7 +60,8 @@ public class PlanningService {
         LocalDate today = LocalDate.now(zone);
         Map<Long, List<JobTrigger>> byChain = new LinkedHashMap<>();
         for (JobTrigger t : triggerRepository.findByEnabledTrue()) {
-            if (t.getTargetType() == com.homelab.app.domain.TargetType.CHAIN && t.getScheduleType() != ScheduleType.MANUAL) {
+            if (t.getTargetType() == com.homelab.app.domain.TargetType.CHAIN && t.getScheduleType() != ScheduleType.MANUAL
+                    && t.getScheduleType() != ScheduleType.WEBHOOK) {
                 byChain.computeIfAbsent(t.getTargetId(), k -> new ArrayList<>()).add(t);
             }
         }

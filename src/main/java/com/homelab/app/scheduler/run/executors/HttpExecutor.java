@@ -10,6 +10,8 @@ import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
 import com.homelab.app.scheduler.run.UnknownVariableException;
+import com.homelab.app.scheduler.run.sorties.DeclarationDeSorties;
+import com.homelab.app.scheduler.run.sorties.ExtractionJson;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -17,6 +19,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -105,8 +109,14 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
                         .send(builder.build(), HttpResponse.BodyHandlers.ofString());
                 int status = response.statusCode();
                 if (status >= 200 && status < 300) {
+                    Map<String, String> sorties = new LinkedHashMap<>();
+                    String manque = extraireSorties(run.getJob().getSorties(), response.body(), sorties);
+                    if (manque != null) {
+                        fail(run, status, manque);
+                        return;
+                    }
                     // corps entier masqué PUIS coupé à MAX_BODY (dans succeed)
-                    succeed(run, status, "http-status:" + status, response.body(), MAX_BODY, false);
+                    succeed(run, status, "http-status:" + status, response.body(), MAX_BODY, false, sorties);
                 } else {
                     fail(run, status, "HTTP " + status + " : " + response.body());
                 }
@@ -114,5 +124,28 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
                 fail(run, null, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             }
         });
+    }
+
+    /**
+     * Applique les sorties déclarées ({@code NOM=chemin.json}) au corps de réponse. Renvoie un message d'échec si le
+     * corps n'est pas du JSON ou si un chemin déclaré ne mène à rien (la déclaration est un contrat), nul sinon.
+     */
+    static String extraireSorties(String declaration, String corps, Map<String, String> sorties) {
+        Map<String, String> declarees = DeclarationDeSorties.analyser(declaration).variables();
+        if (declarees.isEmpty()) {
+            return null;
+        }
+        JsonNode json = ExtractionJson.lire(corps);
+        if (json == null) {
+            return "Sorties déclarées mais la réponse n'est pas du JSON";
+        }
+        for (Map.Entry<String, String> e : declarees.entrySet()) {
+            var valeur = ExtractionJson.extraire(json, e.getValue());
+            if (valeur.isEmpty()) {
+                return "Sortie « " + e.getKey() + " » introuvable au chemin « " + e.getValue() + " » de la réponse";
+            }
+            sorties.put(e.getKey(), valeur.get());
+        }
+        return null;
     }
 }

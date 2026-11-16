@@ -359,6 +359,10 @@ class ChainDesignValidator {
         if (f.timeoutSeconds() != null && f.timeoutSeconds() < 1) {
             problemes.add(new Problem(ref, "job.timeoutSeconds", "Le délai maximal doit être d'au moins 1 seconde"));
         }
+        String sorties = com.homelab.app.scheduler.run.sorties.DeclarationDeSorties.premierProbleme(f.sorties());
+        if (sorties != null) {
+            problemes.add(new Problem(ref, "job.sorties", sorties));
+        }
         if (f.retryCount() != null && f.retryCount() < 0) {
             problemes.add(new Problem(ref, "job.retryCount", "Le nombre de tentatives ne peut pas être négatif"));
         }

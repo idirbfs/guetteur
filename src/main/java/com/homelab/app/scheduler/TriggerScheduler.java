@@ -92,6 +92,17 @@ public class TriggerScheduler {
         return createProductionIfAbsent(trigger, fireDate, now);
     }
 
+    /**
+     * Création d'une production par un appel de webhook : mêmes runs et mêmes productions liées que le tick ou
+     * {@link #fireNow}. L'appelant a verrouillé la chaîne et vérifié qu'aucune production n'existe pour cette date.
+     */
+    public Production creerPourWebhook(Chain chain, LocalDate productionDate, Instant now) {
+        Production production = creerProduction(chain, productionDate, now);
+        creerProductionsDesSuccesseurs(chain.getId(), productionDate, now,
+                new java.util.HashSet<>(java.util.Set.of(chain.getId())));
+        return production;
+    }
+
     private void processTrigger(JobTrigger trigger, Instant now, ZoneId zone) {
         if (trigger.getTargetType() == TargetType.JOB) {
             log.warn("Déclencheur {} : cible JOB non gérée (chaînes uniquement) au jalon 2", trigger.getId());
@@ -99,7 +110,7 @@ public class TriggerScheduler {
             return;
         }
 
-        if (trigger.getScheduleType() == ScheduleType.MANUAL) {
+        if (trigger.getScheduleType() == ScheduleType.MANUAL || trigger.getScheduleType() == ScheduleType.WEBHOOK) {
             markFired(trigger, now);
             return;
         }
@@ -285,7 +296,8 @@ public class TriggerScheduler {
                 continue;
             }
             boolean aSesDeclencheurs = triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, cibleId).stream()
-                    .anyMatch(t -> Boolean.TRUE.equals(t.getEnabled()) && t.getScheduleType() != ScheduleType.MANUAL);
+                    .anyMatch(t -> Boolean.TRUE.equals(t.getEnabled()) && t.getScheduleType() != ScheduleType.MANUAL
+                            && t.getScheduleType() != ScheduleType.WEBHOOK);
             if (aSesDeclencheurs) {
                 continue;
             }

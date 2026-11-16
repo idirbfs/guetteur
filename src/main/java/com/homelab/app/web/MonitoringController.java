@@ -34,8 +34,11 @@ public class MonitoringController {
     private final ProductionRepository productionRepository;
     private final RunRepository runRepository;
     private final AppAuth auth;
+    private final com.homelab.app.scheduler.VariableService variables;
 
-    public MonitoringController(ProductionRepository productionRepository, RunRepository runRepository, AppAuth auth) {
+    public MonitoringController(ProductionRepository productionRepository, RunRepository runRepository, AppAuth auth,
+                                com.homelab.app.scheduler.VariableService variables) {
+        this.variables = variables;
         this.productionRepository = productionRepository;
         this.runRepository = runRepository;
         this.auth = auth;
@@ -119,5 +122,24 @@ public class MonitoringController {
                 .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + id));
         auth.assertDroit(production.getChain(), TypeDroit.PRODUCTION, ActionDroit.READ);
         return runRepository.findByProductionId(id);
+    }
+
+    /**
+     * Variables de la production : entrées (webhook, sous-chaîne parente) puis sorties des runs DONE_OK, dans l'ordre
+     * d'enregistrement. Jamais de valeur de secret (masquées avant l'enregistrement).
+     */
+    @GetMapping("/productions/{id}/variables")
+    public List<Map<String, Object>> variables(@PathVariable Long id) {
+        Production production = productionRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + id));
+        auth.assertDroit(production.getChain(), TypeDroit.PRODUCTION, ActionDroit.READ);
+        return variables.deProduction(id).stream().map(v -> {
+            Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("nom", v.nom());
+            m.put("valeur", v.valeur());
+            m.put("source", v.source());
+            m.put("runId", v.runId());
+            return m;
+        }).toList();
     }
 }

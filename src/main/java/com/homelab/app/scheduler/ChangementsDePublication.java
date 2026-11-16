@@ -30,13 +30,13 @@ final class ChangementsDePublication {
 
     /** État d'un job avant modification, pour le comparer à l'état appliqué. */
     record EtatJob(String name, String description, JobType type, String taskPayload, Integer timeoutSeconds,
-                   Integer retryCount, Integer retryDelaySeconds, Boolean enabled, String agent, Boolean propagerErreur) {
+                   Integer retryCount, Integer retryDelaySeconds, Boolean enabled, String agent, Boolean propagerErreur, String sorties) {
 
         /** {@code agent} : le NOM de l'agent (un nom n'est pas un secret), jamais son jeton ni son empreinte. */
         static EtatJob de(Job j) {
             return new EtatJob(j.getName(), j.getDescription(), j.getType(), j.getTaskPayload(),
                     j.getTimeoutSeconds(), j.getRetryCount(), j.getRetryDelaySeconds(), j.getEnabled(),
-                    j.getAgent() == null ? null : j.getAgent().getNom(), j.getPropagerErreur());
+                    j.getAgent() == null ? null : j.getAgent().getNom(), j.getPropagerErreur(), j.getSorties());
         }
     }
 
@@ -122,6 +122,7 @@ final class ChangementsDePublication {
                 .champ("retryDelaySeconds", avant.retryDelaySeconds(), apres.getRetryDelaySeconds())
                 .champ("enabled", avant.enabled(), apres.getEnabled())
                 .champ("propagerErreur", avant.propagerErreur(), apres.getPropagerErreur())
+                .champ("sorties", avant.sorties(), apres.getSorties())
                 .champ("agent", avant.agent(), apres.getAgent() == null ? null : apres.getAgent().getNom())
                 .resume();
         if (autresChaines.isEmpty()) {

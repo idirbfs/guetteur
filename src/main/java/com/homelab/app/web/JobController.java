@@ -38,13 +38,21 @@ public class JobController {
                              @NotNull JobType type, String taskPayload,
                              @Min(1) Integer timeoutSeconds, @Min(0) Integer retryCount,
                              @Min(0) Integer retryDelaySeconds, Boolean enabled, Long agentId,
-                             Boolean propagerErreur) {
+                             Boolean propagerErreur, String sorties) {
 
-        /** Constructeur sans {@code propagerErreur} (absent : inchangé, vrai à la création). */
+        /** Constructeur sans {@code propagerErreur} ni {@code sorties} (absents : inchangés, vrai et aucune à la création). */
         public JobRequest(Long applicationId, String name, String description, JobType type, String taskPayload,
                           Integer timeoutSeconds, Integer retryCount, Integer retryDelaySeconds, Boolean enabled, Long agentId) {
             this(applicationId, name, description, type, taskPayload, timeoutSeconds, retryCount, retryDelaySeconds,
-                    enabled, agentId, null);
+                    enabled, agentId, null, null);
+        }
+
+        /** Constructeur sans {@code sorties} (absentes : inchangées, aucune à la création). */
+        public JobRequest(Long applicationId, String name, String description, JobType type, String taskPayload,
+                          Integer timeoutSeconds, Integer retryCount, Integer retryDelaySeconds, Boolean enabled, Long agentId,
+                          Boolean propagerErreur) {
+            this(applicationId, name, description, type, taskPayload, timeoutSeconds, retryCount, retryDelaySeconds,
+                    enabled, agentId, propagerErreur, null);
         }
 
         /**
@@ -74,6 +82,9 @@ public class JobController {
             if (propagerErreur != null) {
                 job.setPropagerErreur(propagerErreur);
             }
+            if (sorties != null) { // vide : déclaration effacée
+                job.setSorties(sorties.isBlank() ? null : sorties.strip());
+            }
         }
 
         /** Vrai si {@link #appliquerA} changerait réellement le job (hors application). */
@@ -87,6 +98,7 @@ public class JobController {
                     || (retryDelaySeconds != null && !retryDelaySeconds.equals(job.getRetryDelaySeconds()))
                     || (enabled != null && !enabled.equals(job.getEnabled()))
                     || (propagerErreur != null && !propagerErreur.equals(job.getPropagerErreur()))
+                    || (sorties != null && !Objects.equals(sorties.isBlank() ? null : sorties.strip(), job.getSorties()))
                     || !Objects.equals(agentId, job.getAgentId());
         }
     }
@@ -202,6 +214,7 @@ public class JobController {
         verifierAgent(req);
         verifierPorte(req);
         verifierErreurApplication(req);
+        verifierSorties(req);
         Job job = new Job();
         job.setApplication(app);
         apply(job, req);
@@ -228,6 +241,7 @@ public class JobController {
         verifierAgent(req);
         verifierPorte(req);
         verifierErreurApplication(req);
+        verifierSorties(req);
         String ancienNom = job.getName();
         String ancienneDescription = job.getDescription();
         JobType ancienType = job.getType();
@@ -237,6 +251,7 @@ public class JobController {
         Integer ancienDelai = job.getRetryDelaySeconds();
         Boolean ancienActif = job.getEnabled();
         Boolean anciennePropagation = job.getPropagerErreur();
+        String anciennesSorties = job.getSorties();
         String ancienAgent = nomDeLAgent(job);
         if (!job.getApplication().getId().equals(req.applicationId())) {
             job.setApplication(lookupApplication(req.applicationId()));
@@ -254,6 +269,7 @@ public class JobController {
                 .champ("retryDelaySeconds", ancienDelai, saved.getRetryDelaySeconds())
                 .champ("enabled", ancienActif, saved.getEnabled())
                 .champ("propagerErreur", anciennePropagation, saved.getPropagerErreur())
+                .champ("sorties", anciennesSorties, saved.getSorties())
                 .champ("agent", ancienAgent, nomDeLAgent(saved))
                 .resume();
         audit.record("UPDATE_JOB", cible(id), OperatorIdentity.resolve(who), details);
@@ -285,6 +301,14 @@ public class JobController {
     private void verifierPorte(JobRequest req) {
         if (req.type() == JobType.GATE) {
             PorteLogique.lire(req.taskPayload());
+        }
+    }
+
+    /** Sorties déclarées : « NOM=source » par ligne, noms valides (400 sinon). */
+    private void verifierSorties(JobRequest req) {
+        String probleme = com.homelab.app.scheduler.run.sorties.DeclarationDeSorties.premierProbleme(req.sorties());
+        if (probleme != null) {
+            throw new IllegalArgumentException("Sorties : " + probleme);
         }
     }
 

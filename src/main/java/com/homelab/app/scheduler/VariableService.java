@@ -4,7 +4,11 @@ import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
+import com.homelab.app.domain.ProductionVariable;
+import com.homelab.app.repository.ProductionVariableRepository;
 import com.homelab.app.repository.VariableRepository;
+import com.homelab.app.scheduler.run.sorties.SortiesShell;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,7 +29,7 @@ public class VariableService {
     /** Noms interdits : variables système sensibles et variables prédéfinies. */
     public static final Set<String> RESERVED = Set.of(
             "PATH", "HOME", "IFS", "USER", "SHELL", "PWD", "LD_PRELOAD", "LD_LIBRARY_PATH",
-            DATE_PRODUCTION, CHAINE, RUN_ID);
+            DATE_PRODUCTION, CHAINE, RUN_ID, SortiesShell.VARIABLE_FICHIER);
 
     public static final Pattern NAME_PATTERN = Pattern.compile("[A-Z_][A-Z0-9_]{0,79}");
 
@@ -33,9 +37,95 @@ public class VariableService {
     public static final String MASQUE = "***";
 
     private final VariableRepository repository;
+    /** Variables de production (entrées de webhook ou de sous-chaîne, sorties de jobs) ; nul : aucune (tests). */
+    private final ProductionVariableRepository productionVariables;
+
+    @Autowired
+    public VariableService(VariableRepository repository, ProductionVariableRepository productionVariables) {
+        this.repository = repository;
+        this.productionVariables = productionVariables;
+    }
 
     public VariableService(VariableRepository repository) {
-        this.repository = repository;
+        this(repository, null);
+    }
+
+    /** Source d'une variable de production, pour l'affichage. */
+    public record VariableDeProduction(String nom, String valeur, Long runId) {
+        public String source() {
+            return runId == null ? "ENTREE" : "SORTIE";
+        }
+    }
+
+    /** Entrées puis sorties (DONE_OK) de la production, dans l'ordre d'enregistrement. */
+    @Transactional(readOnly = true)
+    public java.util.List<VariableDeProduction> deProduction(Long productionId) {
+        java.util.List<VariableDeProduction> liste = new java.util.ArrayList<>();
+        if (productionVariables == null || productionId == null) {
+            return liste;
+        }
+        productionVariables.entrees(productionId)
+                .forEach(v -> liste.add(new VariableDeProduction(v.getName(), v.getValue(), null)));
+        productionVariables.sorties(productionId)
+                .forEach(v -> liste.add(new VariableDeProduction(v.getName(), v.getValue(), v.getRunId())));
+        return liste;
+    }
+
+    /** Variables de production par nom (la sortie la plus récente l'emporte sur l'entrée et sur les sorties plus anciennes). */
+    @Transactional(readOnly = true)
+    public Map<String, String> variablesDeProduction(Long productionId) {
+        Map<String, String> r = new LinkedHashMap<>();
+        deProduction(productionId).forEach(v -> r.put(v.nom(), v.valeur()));
+        return r;
+    }
+
+    /**
+     * Enregistre les sorties du run (remplace celles d'un essai précédent). Appelé AVANT la transition DONE_OK : les
+     * étapes aval, avancées ensuite, les voient. Valeurs déjà masquées par l'appelant ; bornées ici (50 sorties, 1000 caractères).
+     */
+    @Transactional
+    public void enregistrerSorties(Run run, Map<String, String> sorties) {
+        if (productionVariables == null || run.getId() == null) {
+            return;
+        }
+        productionVariables.supprimerDuRun(run.getId());
+        if (sorties == null) {
+            return;
+        }
+        int n = 0;
+        for (Map.Entry<String, String> e : sorties.entrySet()) {
+            if (e.getValue() == null || problemeDeNom(e.getKey()) != null || n >= SortiesShell.MAX_SORTIES) {
+                continue;
+            }
+            productionVariables.save(new ProductionVariable(run.getProduction().getId(), run.getId(), e.getKey(),
+                    SortiesShell.borner(e.getValue())));
+            n++;
+        }
+    }
+
+    /** Enregistre des entrées de production (webhook, sous-chaîne parente) ; nom déjà présent : remplacé. */
+    @Transactional
+    public void enregistrerEntrees(Long productionId, Map<String, String> entrees) {
+        if (productionVariables == null || entrees == null) {
+            return;
+        }
+        for (Map.Entry<String, String> e : entrees.entrySet()) {
+            productionVariables.save(new ProductionVariable(productionId, null, e.getKey(), e.getValue()));
+        }
+    }
+
+    /**
+     * Variables du run hors secrets (application, chaîne), prédéfinies et de production : ce qu'on peut transmettre à une
+     * production fille sans écrire de secret en base.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, String> transmissibles(Run run) {
+        Map<String, String> r = resolve(run);
+        Chain chain = run.getProduction().getChain();
+        effective(chain).values().stream().filter(Variable::isSecret).forEach(v -> r.remove(v.getName()));
+        // un nom secret surchargé par une variable de production n'est plus secret : on le garde alors
+        variablesDeProduction(run.getProduction().getId()).forEach(r::put);
+        return r;
     }
 
     /** Lève IllegalArgumentException (HTTP 400) si le nom est mal formé ou réservé. */
@@ -76,7 +166,7 @@ public class VariableService {
         return null;
     }
 
-    /** Variables à injecter : prédéfinies, puis application, puis chaîne (la chaîne l'emporte). */
+    /** Variables à injecter : prédéfinies, application, chaîne, puis entrées et sorties de la production (la dernière l'emporte). */
     @Transactional(readOnly = true)
     public Map<String, String> resolve(Run run) {
         Chain chain = run.getProduction().getChain();
@@ -85,6 +175,8 @@ public class VariableService {
         result.put(CHAINE, chain.getName());
         result.put(RUN_ID, String.valueOf(run.getId()));
         effective(chain).values().forEach(v -> result.put(v.getName(), v.getValue()));
+        // entrées de production (webhook, sous-chaîne) puis sorties de jobs : sortie > chaîne > application
+        variablesDeProduction(run.getProduction().getId()).forEach(result::put);
         return result;
     }
 

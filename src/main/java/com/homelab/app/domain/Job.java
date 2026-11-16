@@ -58,7 +58,19 @@ public class Job {
     @Column(name = "copie_de")
     private Long copieDe;
 
+    /** Sorties déclarées (HTTP : « NOM=chemin.json » ; SQL_SCRIPT : « NOM=colonne »), une par ligne ; nul si aucune. */
+    @Column(columnDefinition = "text")
+    private String sorties;
+
     public Job() {
+    }
+
+    public String getSorties() {
+        return sorties;
+    }
+
+    public void setSorties(String sorties) {
+        this.sorties = sorties;
     }
 
     public Long getChainId() {
