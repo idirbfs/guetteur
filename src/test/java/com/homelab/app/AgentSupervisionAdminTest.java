@@ -48,6 +48,7 @@ class AgentSupervisionAdminTest {
 
     @Autowired SupervisionAgents supervision;
     @Autowired SupervisionAdminController controleur;
+    @Autowired com.homelab.app.web.AgentController agentController;
     @Autowired AgentService agentService;
     @Autowired AgentRepository agents;
     @Autowired AgentPaquetRepository paquets;
@@ -319,5 +320,75 @@ class AgentSupervisionAdminTest {
         assertThat(l.getDetails()).contains("suppression des données");
         supervision.activer(id, "op");
         assertThat(relire(id).isSupprimerDonnees()).isFalse();
+    }
+
+    private com.homelab.app.web.AgentController.AgentView vue(Long id) {
+        return agentController.detail(id).agent();
+    }
+
+    @Test
+    void vueExposeLEtatDeMiseAJour() {
+        Long id = agent(true);
+        Agent a = relire(id);
+        a.setMajEtat(com.homelab.app.agent.MajEtat.ECHEC);
+        a.setMajMessage("checksum invalide");
+        a.setVersionCible("9.9.9");
+        a.setActifSouhaite(false);
+        a.setSuperviseurServiceActif(Boolean.TRUE);
+        agents.saveAndFlush(a);
+
+        var v = vue(id);
+        assertThat(v.superviseurPresent()).isTrue();
+        assertThat(v.superviseurVersion()).isEqualTo("1.0.0");
+        assertThat(v.majEtat()).isEqualTo(com.homelab.app.agent.MajEtat.ECHEC);
+        assertThat(v.majMessage()).isEqualTo("checksum invalide");
+        assertThat(v.versionCible()).isEqualTo("9.9.9");
+        assertThat(v.actifSouhaite()).isFalse();
+        assertThat(v.desinstalle()).isFalse();
+        assertThat(v.desinstallationDemandee()).isFalse();
+        assertThat(v.serviceActif()).isTrue();
+        var liste = agentController.liste().stream()
+                .map(o -> (com.homelab.app.web.AgentController.AgentView) o)
+                .filter(x -> x.id().equals(id)).findFirst().orElseThrow();
+        assertThat(liste.majEtat()).isEqualTo(com.homelab.app.agent.MajEtat.ECHEC);
+
+        presence(id, horloge.now().minusSeconds(600));
+        assertThat(vue(id).superviseurPresent()).isFalse();
+    }
+
+    @Test
+    void versionDisponibleSeulementSiPlusRecente() {
+        String plusRecente = paquet();
+        // un paquet 99.x garantit d'être le plus récent de la base de test
+        AgentPaquet p = new AgentPaquet();
+        p.setVersion("99." + SEQ.incrementAndGet() + ".0");
+        p.setSha256("b".repeat(64));
+        p.setTaille(10);
+        p.setJavaMinimum(21);
+        p.setCreePar("test");
+        p.setCreeLe(horloge.now());
+        paquets.saveAndFlush(p);
+
+        Long ancien = agent(false);
+        Agent a = relire(ancien);
+        a.setVersion("1.0.0");
+        agents.saveAndFlush(a);
+        Long jour = agent(false);
+        Agent b = relire(jour);
+        b.setVersion(p.getVersion());
+        agents.saveAndFlush(b);
+        Long inconnu = agent(false);
+
+        assertThat(vue(ancien).versionDisponible()).isEqualTo(p.getVersion());
+        assertThat(vue(jour).versionDisponible()).isNull();
+        assertThat(vue(inconnu).versionDisponible()).isEqualTo(p.getVersion());
+        assertThat(plusRecente).isNotNull();
+    }
+
+    @Test
+    void projectionPourJobWriteNExposePasLaSupervision() {
+        var composants = java.util.Arrays.stream(com.homelab.app.web.AgentController.AgentChoix.class
+                .getRecordComponents()).map(java.lang.reflect.RecordComponent::getName).toList();
+        assertThat(composants).containsExactly("id", "nom", "etat", "suspendu");
     }
 }

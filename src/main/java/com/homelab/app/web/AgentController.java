@@ -5,6 +5,9 @@ import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.agent.AgentService.AgentCree;
 import com.homelab.app.agent.EtatAgent;
+import com.homelab.app.agent.MajEtat;
+import com.homelab.app.agent.PaquetAgentService;
+import com.homelab.app.agent.SupervisionAgents;
 import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
@@ -49,7 +52,10 @@ public class AgentController {
     public record AgentView(Long id, String nom, String description, EtatAgent etat, boolean suspendu,
                             boolean enLigne, String version, Integer protocole, String hote, String os, String java,
                             Instant dernierContact, Instant connecteDepuis, long runsEnCours, int runsMax,
-                            long runsEnAttente) {
+                            long runsEnAttente, boolean superviseurPresent, String superviseurVersion,
+                            Boolean serviceActif, MajEtat majEtat, String majMessage, String versionCible,
+                            boolean actifSouhaite, boolean desinstallationDemandee, boolean desinstalle,
+                            String versionDisponible) {
     }
 
     /** Projection de la liste pour qui n'a que {@code JOB:WRITE} : de quoi choisir un agent, rien de plus. */
@@ -83,9 +89,13 @@ public class AgentController {
     private final RunRepository runRepository;
     private final AgentService service;
     private final AppAuth auth;
+    private final SupervisionAgents supervision;
+    private final PaquetAgentService paquets;
 
     public AgentController(AgentRepository repository, RunRepository runRepository, AgentService service,
-                           AppAuth auth) {
+                           AppAuth auth, SupervisionAgents supervision, PaquetAgentService paquets) {
+        this.supervision = supervision;
+        this.paquets = paquets;
         this.repository = repository;
         this.runRepository = runRepository;
         this.service = service;
@@ -105,11 +115,13 @@ public class AgentController {
                     .toList();
         }
         String plusHaute = service.plusHauteVersion();
+        String disponible = versionPaquetRecente();
         Map<Long, Long> enCours = compter(runRepository.compterRunningParAgent());
         Map<Long, Long> enAttente = compter(runRepository.compterPendingParAgent());
         return repository.findAll().stream()
                 .sorted(java.util.Comparator.comparing(Agent::getNom, String.CASE_INSENSITIVE_ORDER))
-                .map(a -> vue(a, plusHaute, enCours.getOrDefault(a.getId(), 0L), enAttente.getOrDefault(a.getId(), 0L)))
+                .map(a -> vue(a, plusHaute, disponible, enCours.getOrDefault(a.getId(), 0L),
+                        enAttente.getOrDefault(a.getId(), 0L)))
                 .toList();
     }
 
@@ -183,14 +195,25 @@ public class AgentController {
 
     /** Vue d'un agent isolé : compteurs lus pour lui seul. */
     private AgentView vue(Agent a) {
-        return vue(a, service.plusHauteVersion(), runRepository.compterRunningDeLAgent(a.getId()),
+        return vue(a, service.plusHauteVersion(), versionPaquetRecente(), runRepository.compterRunningDeLAgent(a.getId()),
                 runRepository.compterPendingDeLAgent(a.getId()));
     }
 
-    private AgentView vue(Agent a, String plusHauteVersion, long runsEnCours, long runsEnAttente) {
+    private String versionPaquetRecente() {
+        return paquets.plusRecente().map(PaquetAgentService.PaquetVue::version).orElse(null);
+    }
+
+    private AgentView vue(Agent a, String plusHauteVersion, String paquetRecent, long runsEnCours,
+                          long runsEnAttente) {
+        String disponible = paquetRecent != null
+                && (a.getVersion() == null || AgentService.comparerVersions(a.getVersion(), paquetRecent) < 0)
+                ? paquetRecent : null;
         return new AgentView(a.getId(), a.getNom(), a.getDescription(), service.etat(a, plusHauteVersion, runsEnCours),
                 a.isSuspendu(), service.enLigne(a), a.getVersion(), a.getProtocole(), a.getHote(), a.getOs(),
-                a.getJava(), a.getDernierContact(), a.getConnecteDepuis(), runsEnCours, a.getRunsMax(), runsEnAttente);
+                a.getJava(), a.getDernierContact(), a.getConnecteDepuis(), runsEnCours, a.getRunsMax(), runsEnAttente,
+                supervision.superviseurPresent(a), a.getSuperviseurVersion(), a.getSuperviseurServiceActif(),
+                a.getMajEtat(), a.getMajMessage(), a.getVersionCible(), a.isActifSouhaite(),
+                a.isDesinstallationDemandee(), a.isDesinstalle(), disponible);
     }
 
     private static Map<Long, Long> compter(List<Object[]> lignes) {

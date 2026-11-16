@@ -493,6 +493,29 @@ Valeur <= 0 : catégorie conservée sans limite. API (droit ADMINISTRATION) : `G
 - **Kubernetes** : `replicas: 2`, `RollingUpdate` (surge 1, indisponible 0), `PodDisruptionBudget` `minAvailable: 1` (`k8s/pdb.yaml`), anti-affinité douce par nœud, arrêt en douceur (`server.shutdown=graceful`, `preStop` 10 s).
 - **Test de bascule** : `kubectl -n app0000 delete pod <porteur>` ; vérifier dans les journaux de l'autre « Lease moteur acquis par ... » dans le délai du TTL, et que les productions continuent d'avancer.
 
+## Supervision des agents
+
+Le superviseur (processus à côté de l'agent) met à jour, désactive et désinstalle l'agent à la demande de l'administrateur. Il doit avoir contacté le serveur dans les 2 dernières minutes (`superviseurPresent`), sinon toute demande répond 409.
+
+### Déposer un paquet
+`curl -H "Authorization: Bearer <jeton OIDC>" -F fichier=@agent-1.4.0.jar https://<hôte>/api/v1/agents/paquets` (droit `AGENT:WRITE`). La version est lue dans le manifeste du jar ; une version déjà déposée est refusée. `GET /api/v1/agents/paquets` liste les paquets ; l'écran des agents affiche `versionDisponible` quand un paquet est plus récent que la version de l'agent.
+
+### Mettre à jour
+- Un agent : `POST /api/v1/agents/{id}/mise-a-jour` `{"version":"1.4.0"}` ; plusieurs : `POST /api/v1/agents/mise-a-jour` `{"ids":[1,2],"version":"1.4.0"}` (un résultat par agent, les agents sans superviseur sont sautés avec un motif). `POST /agents/{id}/mise-a-jour/annuler` retire la demande tant qu'elle n'est pas prise en charge.
+- Le superviseur télécharge le paquet (empreinte `X-Sha256` vérifiée), installe, redémarre le service, puis rapporte.
+
+### Désactiver, activer, désinstaller
+- Désactiver : suspend l'agent puis arrête le service ; refusé (409) si des runs tournent, sauf `{"forcer":true}`. Activer : relance le service et reprend l'agent.
+- Désinstaller (droit `ADMINISTRATION:WRITE`) : même contrôle des runs ; `{"supprimerDonnees":true}` efface aussi les données locales de l'agent. Une fois `desinstalle` vrai, l'agent ne se reconnecte plus.
+
+### États de mise à jour (`majEtat`)
+`AUCUNE` rien en cours ; `DEMANDEE` en attente que le superviseur la lise ; `TELECHARGEMENT`, `INSTALLATION`, `VERIFICATION` étapes rapportées ; `REUSSIE` la version installée est la cible ; `ECHEC` voir `majMessage`.
+
+### En cas de panne
+- `ECHEC` : lire `majMessage` (empreinte, espace disque, service non redémarré) et les journaux du superviseur sur la machine, corriger, puis relancer la mise à jour (nouvelle demande). L'ancienne version reste en place tant que le service n'a pas été basculé.
+- Superviseur absent (409) : vérifier que son service tourne sur la machine et qu'il joint le serveur avec le bon jeton ; la demande n'est pas mise en file, la renvoyer une fois `superviseurPresent` revenu.
+- Demande bloquée : annuler (`/mise-a-jour/annuler`) puis redemander ; un rapport périmé (ancien `ordreId`) est ignoré par le serveur.
+
 ## PostgreSQL haute disponibilité (CloudNativePG)
 
 Manifeste de référence : `k8s/cnpg/cluster.yaml` (cluster `scheduler-pg`, 3 instances, anti-affinité). **Rien n'est appliqué** et Argo CD ne synchronise pas ce sous-répertoire. Procédure :
