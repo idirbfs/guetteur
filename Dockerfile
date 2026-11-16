@@ -30,6 +30,8 @@ RUN mvn -q dependency:go-offline \
 # déploiement ne fait que compiler et empaqueter (mvn package, plus bas). Par défaut (et en CI) les tests tournent.
 ARG TESTS=oui
 COPY --chown=builder:builder src ./src
+# scripts/ : SchedctlScriptTest lit scripts/schedctl (absent du contexte, bash renvoyait 127)
+COPY --chown=builder:builder scripts ./scripts
 RUN if [ "$TESTS" = "oui" ]; then mvn test -Dsurefire.rerunFailingTestsCount=1; else echo "Tests non rejoués (TESTS=$TESTS) : déjà passés en CI sur la branche"; fi
 
 # Le dépôt Maven local est déjà rempli (pas de second téléchargement) et le jar ne peut pas exister
