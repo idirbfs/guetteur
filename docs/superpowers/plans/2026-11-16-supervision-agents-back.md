@@ -94,7 +94,7 @@
 **Interfaces:**
 - Consumes : Tasks 1-3, `Jetons.empreinte`, `AgentRepository.findByJetonEmpreinte`.
 - Produces (contrat exact, double mapping, préfixe `/agents/supervision`) :
-  - `GET /ordre?version=<versionDuSuperviseur>` → `200 {"ordreId":7,"versionCible":"1.3.0"|null,"paquet":{"version":"1.3.0","sha256":"<hex>","taille":123456,"javaMinimum":21}|null,"actif":true,"desinstaller":false,"agentEnLigne":true,"versionAgentEnLigne":"1.2.1"|null}` ; enregistre `superviseurDernierContact` et `superviseurVersion`.
+  - `GET /ordre?version=<versionDuSuperviseur>` → `200 {"ordreId":7,"versionCible":"1.3.0"|null,"paquet":{"version":"1.3.0","sha256":"<hex>","taille":123456,"javaMinimum":21}|null,"actif":true,"desinstaller":false,"supprimerDonnees":false,"agentEnLigne":true,"versionAgentEnLigne":"1.2.1"|null}` ; enregistre `superviseurDernierContact` et `superviseurVersion`.
   - `GET /paquets/{version}` → `application/java-archive`, en flux, en-tête `X-Sha256`.
   - `POST /rapport` `{"ordreId":7,"etape":"<EtapeSupervision>","message":"…","versionInstallee":"1.2.1","serviceActif":true}` → `204` ; `409` si `ordreId` périmé.
   - `SupervisionOrdre.etat(Agent, String versionSuperviseur): OrdreVue`, `rapporter(Long agentId, RapportSupervision r)` ; transitions : `TELECHARGEMENT`/`INSTALLATION`/`VERIFICATION` font avancer `majEtat` ; `ECHEC` pose `majEtat=ECHEC` et `majMessage` ; `DESINSTALLATION` pose `desinstalle=true` ; `SERVICE_ARRETE`/`SERVICE_DEMARRE` mettent à jour l'état du service affiché.
