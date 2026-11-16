@@ -1,0 +1,170 @@
+package com.homelab.app.agent;
+
+import com.homelab.app.domain.Agent;
+import com.homelab.app.repository.AgentPaquetRepository;
+import com.homelab.app.repository.AgentRepository;
+import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.AuditService;
+import com.homelab.app.scheduler.ClockService;
+import com.homelab.app.tempsreel.EvenementTempsReel;
+import com.homelab.app.tempsreel.PublicateurTempsReel;
+import com.homelab.app.web.ConflictException;
+import com.homelab.app.web.ResourceNotFoundException;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.EnumSet;
+import java.util.Set;
+
+/**
+ * Demandes de l'administrateur sur le superviseur d'un agent : mise à jour de version, désactivation, réactivation,
+ * désinstallation (spec supervision §4.3-§4.6, §9). Toute demande verrouille d'abord la ligne {@code agent} ; les
+ * changements passent par des UPDATE ciblés (le superviseur et les battements écrivent d'autres colonnes en parallèle)
+ * et chacun incrémente {@code maj_ordre_id}. L'audit ne contient jamais de jeton.
+ *
+ * <p>Désactiver ou désinstaller pose d'abord {@code suspendu} (plus aucune remise), puis compte les runs remis non
+ * terminés : s'il y en a sans {@code forcer}, la demande échoue en 409 et la transaction est annulée, ce qui lève la
+ * suspension et laisse l'agent tel qu'il était.
+ */
+@Service
+public class SupervisionAgents {
+
+    /** Le superviseur est « présent » si son dernier contact date de moins de cette durée. */
+    static final Duration PRESENCE = Duration.ofMinutes(2);
+    private static final Set<MajEtat> EN_COURS =
+            EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION);
+    private static final Set<MajEtat> COMMENCEE =
+            EnumSet.of(MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION);
+
+    private final AgentService agentService;
+    private final AgentRepository agents;
+    private final AgentPaquetRepository paquets;
+    private final RunRepository runs;
+    private final AuditService audit;
+    private final ClockService horloge;
+    private final ApplicationEventPublisher evenements;
+    private final PublicateurTempsReel tempsReel;
+
+    public SupervisionAgents(AgentService agentService, AgentRepository agents, AgentPaquetRepository paquets,
+                             RunRepository runs, AuditService audit, ClockService horloge,
+                             ApplicationEventPublisher evenements, PublicateurTempsReel tempsReel) {
+        this.agentService = agentService;
+        this.agents = agents;
+        this.paquets = paquets;
+        this.runs = runs;
+        this.audit = audit;
+        this.horloge = horloge;
+        this.evenements = evenements;
+        this.tempsReel = tempsReel;
+    }
+
+    public boolean superviseurPresent(Agent a) {
+        Instant contact = a.getSuperviseurDernierContact();
+        return contact != null && contact.isAfter(horloge.now().minus(PRESENCE));
+    }
+
+    @Transactional
+    public Agent demanderMiseAJour(Long agentId, String version, String who) {
+        Agent a = agentService.verrouiller(agentId);
+        if (version == null || paquets.findByVersion(version).isEmpty()) {
+            throw new ResourceNotFoundException("Version de l'agent introuvable : " + version);
+        }
+        exigerSuperviseur(a);
+        if (a.isDesinstallationDemandee() || a.isDesinstalle()) {
+            throw new ConflictException("Désinstallation demandée : mise à jour impossible");
+        }
+        if (COMMENCEE.contains(a.getMajEtat())) {
+            throw new ConflictException("Une mise à jour est déjà en cours (" + a.getMajEtat() + ")");
+        }
+        agents.demanderMiseAJour(agentId, version, horloge.now());
+        audit.record("UPDATE_AGENT_VERSION", cible(a), who,
+                "mise à jour de l'agent « " + a.getNom() + " » demandée vers la version " + version);
+        tempsReel.publier(EvenementTempsReel.agent(agentId));
+        return agents.findById(agentId).orElseThrow();
+    }
+
+    /** Annule une demande encore en {@code DEMANDEE} ; ne demande pas de superviseur présent (état local). */
+    @Transactional
+    public Agent annulerMiseAJour(Long agentId, String who) {
+        Agent a = agentService.verrouiller(agentId);
+        if (a.getMajEtat() != MajEtat.DEMANDEE) {
+            throw new ConflictException("Aucune demande de mise à jour à annuler (état " + a.getMajEtat() + ")");
+        }
+        agents.annulerMiseAJour(agentId, horloge.now());
+        audit.record("UPDATE_AGENT_VERSION", cible(a), who,
+                "demande de mise à jour de l'agent « " + a.getNom() + " » annulée");
+        tempsReel.publier(EvenementTempsReel.agent(agentId));
+        return agents.findById(agentId).orElseThrow();
+    }
+
+    @Transactional
+    public Agent desactiver(Long agentId, boolean forcer, String who) {
+        return retirer(agentId, forcer, false, "DISABLE_AGENT", "désactivé", who);
+    }
+
+    @Transactional
+    public Agent desinstaller(Long agentId, boolean forcer, String who) {
+        return retirer(agentId, forcer, true, "UNINSTALL_AGENT", "désinstallation demandée", who);
+    }
+
+    private Agent retirer(Long agentId, boolean forcer, boolean desinstaller, String action, String verbe, String who) {
+        Agent a = agentService.verrouiller(agentId);
+        exigerSuperviseur(a);
+        if (EN_COURS.contains(a.getMajEtat())) {
+            throw new ConflictException("Une mise à jour est en cours (" + a.getMajEtat() + ")");
+        }
+        if (a.isDesinstalle()) {
+            throw new ConflictException("Agent déjà désinstallé");
+        }
+        boolean etaitSuspendu = a.isSuspendu();
+        // 1. plus aucune remise ; 2. runs encore actifs côté agent. Un 409 annule la transaction : suspension levée.
+        agents.poserSuspension(agentId, true);
+        long actifs = runs.compterRemisNonTermines(agentId);
+        if (actifs > 0 && !forcer) {
+            throw new ConflictException(actifs + " run(s) en cours sur l'agent « " + a.getNom()
+                    + " » (forcer pour continuer)");
+        }
+        agents.desactiver(agentId, desinstaller, horloge.now());
+        audit.record(action, cible(a), who, "agent « " + a.getNom() + " » " + verbe
+                + (actifs > 0 ? " (forcé, " + actifs + " run(s) en cours)" : ""));
+        if (!etaitSuspendu) {
+            evenements.publishEvent(new AgentSuspensionChangee(agentId, true));
+        }
+        tempsReel.publier(EvenementTempsReel.agent(agentId));
+        return agents.findById(agentId).orElseThrow();
+    }
+
+    /**
+     * Rétablit l'activité voulue, lève la suspension et annule une désinstallation demandée tant que le superviseur
+     * ne l'a pas exécutée ({@code desinstalle} faux).
+     */
+    @Transactional
+    public Agent activer(Long agentId, String who) {
+        Agent a = agentService.verrouiller(agentId);
+        exigerSuperviseur(a);
+        if (a.isDesinstalle()) {
+            throw new ConflictException("Agent déjà désinstallé : réactivation impossible");
+        }
+        boolean etaitSuspendu = a.isSuspendu();
+        agents.activer(agentId, horloge.now());
+        audit.record("ENABLE_AGENT", cible(a), who, "agent « " + a.getNom() + " » réactivé");
+        if (etaitSuspendu) {
+            evenements.publishEvent(new AgentSuspensionChangee(agentId, false));
+        }
+        tempsReel.publier(EvenementTempsReel.agent(agentId));
+        return agents.findById(agentId).orElseThrow();
+    }
+
+    private void exigerSuperviseur(Agent a) {
+        if (!superviseurPresent(a)) {
+            throw new ConflictException("Superviseur absent de l'agent « " + a.getNom() + " » (aucun contact récent)");
+        }
+    }
+
+    private static String cible(Agent a) {
+        return "agent " + a.getNom();
+    }
+}

@@ -287,7 +287,7 @@ public class AgentService {
         }
     }
 
-    private Agent verrouiller(Long id) {
+    Agent verrouiller(Long id) {
         return agents.lockById(id).orElseThrow(() -> new ResourceNotFoundException("Agent introuvable : " + id));
     }
 

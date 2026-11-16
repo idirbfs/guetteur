@@ -70,4 +70,41 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     /** Versions annoncées par les agents déjà connectés (de quoi trouver la plus haute), sans charger les entités. */
     @Query("select a.version from Agent a where a.version is not null")
     List<String> versionsAnnoncees();
+
+    /** Demande de mise à jour : version cible, état DEMANDEE, nouvel ordre (supervision). Ciblée : pas de réécriture de l'entité. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.versionCible = :version, a.majEtat = com.homelab.app.agent.MajEtat.DEMANDEE,"
+           + " a.majMessage = null, a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant where a.id = :id")
+    int demanderMiseAJour(@Param("id") Long id, @Param("version") String version,
+                          @Param("maintenant") Instant maintenant);
+
+    /** Annulation d'une demande non commencée (DEMANDEE) : retour à AUCUNE. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.versionCible = null, a.majEtat = com.homelab.app.agent.MajEtat.AUCUNE,"
+           + " a.majMessage = null, a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant"
+           + " where a.id = :id and a.majEtat = com.homelab.app.agent.MajEtat.DEMANDEE")
+    int annulerMiseAJour(@Param("id") Long id, @Param("maintenant") Instant maintenant);
+
+    /** Pose la suspension seule (sans toucher aux autres colonnes). */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.suspendu = :suspendu where a.id = :id")
+    int poserSuspension(@Param("id") Long id, @Param("suspendu") boolean suspendu);
+
+    /** Désactivation ou désinstallation voulue ; incrémente l'ordre. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.actifSouhaite = false, a.desinstallationDemandee = :desinstaller,"
+           + " a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant where a.id = :id")
+    int desactiver(@Param("id") Long id, @Param("desinstaller") boolean desinstaller,
+                   @Param("maintenant") Instant maintenant);
+
+    /** Réactivation : rétablit l'activité voulue et annule une désinstallation demandée ; incrémente l'ordre. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.actifSouhaite = true, a.desinstallationDemandee = false, a.suspendu = false,"
+           + " a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant where a.id = :id")
+    int activer(@Param("id") Long id, @Param("maintenant") Instant maintenant);
 }

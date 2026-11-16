@@ -1,0 +1,111 @@
+package com.homelab.app.web;
+
+import com.homelab.app.agent.MajEtat;
+import com.homelab.app.agent.SupervisionAgents;
+import com.homelab.app.domain.Agent;
+import com.homelab.app.securite.ActionDroit;
+import com.homelab.app.securite.TypeDroit;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Demandes de l'administrateur : mise à jour, désactivation, réactivation, désinstallation d'un agent. */
+@RestController
+@RequestMapping({"/api/v1/agents", "/api/agents"})
+public class SupervisionAdminController {
+
+    public record MiseAJourRequest(@NotBlank String version) {
+    }
+
+    public record MiseAJourMultipleRequest(@NotEmpty List<Long> ids, @NotBlank String version) {
+    }
+
+    public record ForcerRequest(Boolean forcer) {
+    }
+
+    public record ResultatMiseAJour(Long id, boolean ok, String motif) {
+    }
+
+    /** État de supervision rendu : jamais de jeton ni d'empreinte. */
+    public record DemandeView(Long id, String versionCible, MajEtat majEtat, long majOrdreId, boolean actifSouhaite,
+                              boolean desinstallationDemandee, boolean desinstalle, boolean suspendu) {
+        static DemandeView de(Agent a) {
+            return new DemandeView(a.getId(), a.getVersionCible(), a.getMajEtat(), a.getMajOrdreId(),
+                    a.isActifSouhaite(), a.isDesinstallationDemandee(), a.isDesinstalle(), a.isSuspendu());
+        }
+    }
+
+    private final SupervisionAgents supervision;
+    private final AppAuth auth;
+
+    public SupervisionAdminController(SupervisionAgents supervision, AppAuth auth) {
+        this.supervision = supervision;
+        this.auth = auth;
+    }
+
+    @PostMapping("/{id}/mise-a-jour")
+    public DemandeView miseAJour(@PathVariable Long id, @Valid @RequestBody MiseAJourRequest req,
+                                 @RequestHeader(value = "X-Operator", required = false) String who) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
+        return DemandeView.de(supervision.demanderMiseAJour(id, req.version(), OperatorIdentity.resolve(who)));
+    }
+
+    @PostMapping("/{id}/mise-a-jour/annuler")
+    public DemandeView annuler(@PathVariable Long id,
+                               @RequestHeader(value = "X-Operator", required = false) String who) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
+        return DemandeView.de(supervision.annulerMiseAJour(id, OperatorIdentity.resolve(who)));
+    }
+
+    /** Un résultat par agent : les agents sans superviseur présent (ou en erreur) sont sautés avec un motif. */
+    @PostMapping("/mise-a-jour")
+    public List<ResultatMiseAJour> miseAJourMultiple(@Valid @RequestBody MiseAJourMultipleRequest req,
+                                                     @RequestHeader(value = "X-Operator", required = false) String who) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
+        String operateur = OperatorIdentity.resolve(who);
+        List<ResultatMiseAJour> resultats = new ArrayList<>();
+        for (Long id : req.ids()) {
+            try {
+                supervision.demanderMiseAJour(id, req.version(), operateur);
+                resultats.add(new ResultatMiseAJour(id, true, null));
+            } catch (ConflictException | ResourceNotFoundException e) {
+                resultats.add(new ResultatMiseAJour(id, false, e.getMessage()));
+            }
+        }
+        return resultats;
+    }
+
+    @PostMapping("/{id}/desactiver")
+    public DemandeView desactiver(@PathVariable Long id, @RequestBody(required = false) ForcerRequest req,
+                                  @RequestHeader(value = "X-Operator", required = false) String who) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
+        return DemandeView.de(supervision.desactiver(id, forcer(req), OperatorIdentity.resolve(who)));
+    }
+
+    @PostMapping("/{id}/activer")
+    public DemandeView activer(@PathVariable Long id,
+                               @RequestHeader(value = "X-Operator", required = false) String who) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
+        return DemandeView.de(supervision.activer(id, OperatorIdentity.resolve(who)));
+    }
+
+    @PostMapping("/{id}/desinstaller")
+    public DemandeView desinstaller(@PathVariable Long id, @RequestBody(required = false) ForcerRequest req,
+                                    @RequestHeader(value = "X-Operator", required = false) String who) {
+        auth.assertDroitGlobal(TypeDroit.ADMINISTRATION, ActionDroit.WRITE);
+        return DemandeView.de(supervision.desinstaller(id, forcer(req), OperatorIdentity.resolve(who)));
+    }
+
+    private static boolean forcer(ForcerRequest req) {
+        return req != null && Boolean.TRUE.equals(req.forcer());
+    }
+}
