@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# schedctl : CLI de l'ordonnanceur APP0000 (export/import YAML, promotion d'un environnement à l'autre).
+# Appelle l'API REST ; aucune logique métier ici. Spec : docs/superpowers/specs/2026-11-16-export-import-promotion-design.md
+#
+# Configuration (variables d'environnement) :
+#   SCHEDCTL_URL       base de l'API (défaut http://localhost:8080)
+#   SCHEDCTL_TOKEN     jeton Bearer (si scheduler.security.enabled=true)
+#   SCHEDCTL_OPERATOR  nom de l'opérateur (en-tête X-Operator, sécurité désactivée)
+set -euo pipefail
+
+URL="${SCHEDCTL_URL:-http://localhost:8080}"
+API="${URL%/}/api/v1"
+
+usage() {
+  cat <<USAGE
+Usage : schedctl <commande> [options]
+
+  envs                                   liste les environnements
+  chains <id-env>                        liste les applications (chaînes) d'un environnement (id numérique, voir « envs »)
+  export <id|env:CODE> [-o fichier]      exporte en YAML une chaîne (id) ou un environnement entier (env:CODE)
+  import <ENV> <fichier|-> [--dry-run] [--comment texte]
+                                         importe un document YAML (crée ou met à jour par nom) ; « - » = entrée standard
+  promote <id|env:CODE> --to <ENV> [--dry-run] [--comment texte] [--secret NOM=valeur]... [--chain nom]...
+                                         copie la conception vers l'environnement cible
+  help                                   cette aide
+
+--dry-run exécute et valide tout puis annule : aucune écriture.
+Variables : SCHEDCTL_URL, SCHEDCTL_TOKEN, SCHEDCTL_OPERATOR.
+USAGE
+}
+
+die() { echo "schedctl : $*" >&2; exit 2; }
+
+# appel HTTP : $1 méthode, $2 chemin, $3 type du corps (facultatif), $4 corps (fichier, facultatif)
+appel() {
+  local methode="$1" chemin="$2" ctype="${3:-}" corps="${4:-}"
+  local args=(-sS -X "$methode" -w '\n%{http_code}')
+  [ -n "${SCHEDCTL_TOKEN:-}" ] && args+=(-H "Authorization: Bearer ${SCHEDCTL_TOKEN}")
+  [ -n "${SCHEDCTL_OPERATOR:-}" ] && args+=(-H "X-Operator: ${SCHEDCTL_OPERATOR}")
+  [ -n "$ctype" ] && args+=(-H "Content-Type: $ctype")
+  [ -n "$corps" ] && args+=(--data-binary "@$corps")
+  local sortie
+  sortie="$(curl "${args[@]}" "${API}${chemin}")" || { echo "schedctl : API injoignable (${URL})" >&2; return 3; }
+  local code="${sortie##*$'\n'}" texte="${sortie%$'\n'*}"
+  if [ "$code" -ge 400 ]; then
+    echo "$texte" >&2
+    echo "schedctl : HTTP $code" >&2
+    return 1
+  fi
+  printf '%s\n' "$texte"
+}
+
+joli() { if command -v jq >/dev/null 2>&1; then jq .; else cat; fi; }
+
+# JSON minimal sans jq : échappe \ et "
+js() { local s="${1//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }
+
+cmd_export() {
+  [ $# -ge 1 ] || die "export : identifiant ou env:CODE attendu"
+  local cible="$1" sortie=""; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in -o) sortie="${2:?-o attend un fichier}"; shift 2 ;; *) die "option inconnue : $1" ;; esac
+  done
+  local chemin
+  case "$cible" in env:*) chemin="/environments/${cible#env:}/export" ;; *) chemin="/chains/${cible}/export" ;; esac
+  if [ -n "$sortie" ]; then appel GET "$chemin" > "$sortie"; echo "exporté dans $sortie" >&2; else appel GET "$chemin"; fi
+}
+
+cmd_import() {
+  [ $# -ge 2 ] || die "import : <ENV> <fichier|-> attendus"
+  local env="$1" fichier="$2" dry="false" comment=""; shift 2
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry="true"; shift ;;
+      --comment) comment="${2:?--comment attend un texte}"; shift 2 ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ "$fichier" = "-" ] && fichier="/dev/stdin"
+  local q="?dryRun=${dry}"
+  [ -n "$comment" ] && q="${q}&comment=$(printf '%s' "$comment" | sed 's/ /%20/g')"
+  appel POST "/environments/${env}/import${q}" application/yaml "$fichier" | joli
+}
+
+cmd_promote() {
+  [ $# -ge 1 ] || die "promote : identifiant ou env:CODE attendu"
+  local cible="$1" to="" dry="false" comment="" secrets="" noms=""; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --to) to="${2:?--to attend un environnement}"; shift 2 ;;
+      --dry-run) dry="true"; shift ;;
+      --comment) comment="${2:?--comment attend un texte}"; shift 2 ;;
+      --secret) local kv="${2:?--secret attend NOM=valeur}"
+                [[ "$kv" == *=* ]] || die "--secret : NOM=valeur attendu"
+                secrets="${secrets:+$secrets,}\"$(js "${kv%%=*}")\":\"$(js "${kv#*=}")\""; shift 2 ;;
+      --chain) noms="${noms:+$noms,}\"$(js "${2:?--chain attend un nom}")\""; shift 2 ;;
+      *) die "option inconnue : $1" ;;
+    esac
+  done
+  [ -n "$to" ] || die "promote : --to <ENV> obligatoire"
+  local corps; corps="$(mktemp)"; trap 'rm -f "$corps"' RETURN
+  printf '{"to":"%s","dryRun":%s' "$(js "$to")" "$dry" > "$corps"
+  [ -n "$comment" ] && printf ',"comment":"%s"' "$(js "$comment")" >> "$corps"
+  [ -n "$secrets" ] && printf ',"secretValues":{%s}' "$secrets" >> "$corps"
+  [ -n "$noms" ] && printf ',"chains":[%s]' "$noms" >> "$corps"
+  printf '}' >> "$corps"
+  local chemin
+  case "$cible" in env:*) chemin="/environments/${cible#env:}/promote" ;; *) chemin="/chains/${cible}/promote" ;; esac
+  appel POST "$chemin" application/json "$corps" | joli
+}
+
+[ $# -ge 1 ] || { usage; exit 2; }
+commande="$1"; shift
+case "$commande" in
+  help|-h|--help) usage ;;
+  envs)    appel GET /environments | joli ;;
+  chains)  [ $# -eq 1 ] || die "chains : <id-env> attendu"; appel GET "/environments/$1/applications" | joli ;;
+  export)  cmd_export "$@" ;;
+  import)  cmd_import "$@" ;;
+  promote) cmd_promote "$@" ;;
+  *) usage >&2; die "commande inconnue : $commande" ;;
+esac
