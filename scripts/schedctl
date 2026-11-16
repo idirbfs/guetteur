@@ -24,7 +24,11 @@ Usage : schedctl <commande> [options]
                                          copie la conception vers l'environnement cible
   help                                   cette aide
 
---dry-run exécute et valide tout puis annule : aucune écriture.
+--dry-run exécute et valide tout puis annule : aucune écriture (ni chaîne, ni proposition, ni audit).
+Proposition obligatoire (réglage serveur par défaut) : import et promotion ne publient PAS. Chaque chaîne (créée vide si elle
+n'existe pas) reçoit une proposition (action PROPOSEE, champ propositionId) qu'un titulaire du droit MEP vérifie puis publie
+depuis l'écran des MEPs. Dans ce mode --secret est refusé (400) : un secret déjà présent dans la cible est conservé, sinon
+créez-le d'abord dans l'environnement cible.
 Variables : SCHEDCTL_URL, SCHEDCTL_TOKEN, SCHEDCTL_OPERATOR.
 USAGE
 }
@@ -51,6 +55,15 @@ appel() {
 }
 
 joli() { if command -v jq >/dev/null 2>&1; then jq .; else cat; fi; }
+
+# rappelle sur stderr que PROPOSEE = rien n'est publié (la sortie JSON passe inchangée)
+rappel_proposition() {
+  local t; t="$(cat)"
+  printf '%s\n' "$t"
+  if printf '%s' "$t" | grep -q 'PROPOSEE'; then
+    echo "schedctl : proposition(s) déposée(s), rien n'est publié : à vérifier puis publier depuis l'écran des MEPs (droit MEP)." >&2
+  fi
+}
 
 # JSON minimal sans jq : échappe \ et "
 js() { local s="${1//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }
@@ -79,7 +92,7 @@ cmd_import() {
   [ "$fichier" = "-" ] && fichier="/dev/stdin"
   local q="?dryRun=${dry}"
   [ -n "$comment" ] && q="${q}&comment=$(printf '%s' "$comment" | sed 's/ /%20/g')"
-  appel POST "/environments/${env}/import${q}" application/yaml "$fichier" | joli
+  appel POST "/environments/${env}/import${q}" application/yaml "$fichier" | joli | rappel_proposition
 }
 
 cmd_promote() {
@@ -106,7 +119,7 @@ cmd_promote() {
   printf '}' >> "$corps"
   local chemin
   case "$cible" in env:*) chemin="/environments/${cible#env:}/promote" ;; *) chemin="/chains/${cible}/promote" ;; esac
-  appel POST "$chemin" application/json "$corps" | joli
+  appel POST "$chemin" application/json "$corps" | joli | rappel_proposition
 }
 
 [ $# -ge 1 ] || { usage; exit 2; }

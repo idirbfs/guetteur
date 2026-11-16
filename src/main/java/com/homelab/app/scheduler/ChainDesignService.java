@@ -140,6 +140,26 @@ public class ChainDesignService {
         return publierViaProposition(chainId, req, who);
     }
 
+    /**
+     * Valide une conception sans rien écrire (étapes, liens, sections) : même validation que la publication, sans verrou,
+     * sans changement de version ni audit. Sert à proposer (import, promotion) sans publier ; réservé à {@code CHAINE:WRITE}.
+     * Les droits propres à la mise en production (MEP, jobs, sections) sont exigés au moment de publier.
+     */
+    @Transactional(readOnly = true)
+    public void validerSansEcrire(Long chainId, DesignRequest req) {
+        Chain chain = chainRepository.findById(chainId)
+                .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + chainId));
+        auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.WRITE);
+        List<Problem> problemes = new ArrayList<>();
+        if (!req.etapesInchangees()) {
+            validator.valider(chain, req, problemes);
+        }
+        validateurDesSections.valider(chain, req, problemes);
+        if (!problemes.isEmpty()) {
+            throw new DesignValidationException(problemes);
+        }
+    }
+
     /** Publication issue d'une proposition vérifiée (droits, version attendue, validation et écriture inchangés). */
     @Transactional
     public DesignResult publierViaProposition(Long chainId, DesignRequest req, String who) {

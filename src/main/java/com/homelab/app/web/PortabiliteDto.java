@@ -54,7 +54,16 @@ public final class PortabiliteDto {
                                    List<String> chains) {
     }
 
-    public record LigneRapport(String name, String action, Long chainId, Long version, int steps) {
+    /**
+     * {@code action} : CREEE, MISE_A_JOUR (publication directe) ou PROPOSEE (proposition obligatoire : rien n'est publié,
+     * {@code propositionId} désigne la proposition à vérifier puis publier depuis l'écran des MEPs ; {@code version} est
+     * alors la version de départ de la proposition). {@code propositionId} absent hors mode proposition et en dry-run.
+     */
+    public record LigneRapport(String name, String action, Long chainId, Long version, int steps, Long propositionId) {
+
+        public LigneRapport(String name, String action, Long chainId, Long version, int steps) {
+            this(name, action, chainId, version, steps, null);
+        }
     }
 
     public record Rapport(boolean dryRun, List<LigneRapport> chains) {
