@@ -34,6 +34,8 @@ public class SupervisionAgents {
 
     /** Le superviseur est « présent » si son dernier contact date de moins de cette durée. */
     static final Duration PRESENCE = Duration.ofMinutes(2);
+    /** Une mise à jour commencée sans nouveau rapport depuis cette durée peut être abandonnée par l'opérateur. */
+    static final Duration ABANDON_APRES = Duration.ofMinutes(15);
     private static final Set<MajEtat> EN_COURS =
             EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION);
     private static final Set<MajEtat> COMMENCEE =
@@ -76,6 +78,9 @@ public class SupervisionAgents {
         if (a.isDesinstallationDemandee() || a.isDesinstalle()) {
             throw new ConflictException("Désinstallation demandée : mise à jour impossible");
         }
+        if (!a.isActifSouhaite()) {
+            throw new ConflictException("Agent désactivé : réactivez-le (activer) avant de demander une mise à jour");
+        }
         if (COMMENCEE.contains(a.getMajEtat())) {
             throw new ConflictException("Une mise à jour est déjà en cours (" + a.getMajEtat() + ")");
         }
@@ -100,6 +105,30 @@ public class SupervisionAgents {
         return agents.findById(agentId).orElseThrow();
     }
 
+    /**
+     * Échappatoire d'une mise à jour commencée dont le superviseur ne rapporte plus rien : permise seulement si le
+     * superviseur est absent ou si le dernier rapport date de plus de 15 minutes (sinon 409). L'état passe en
+     * {@code ECHEC} (la version cible est conservée) et un nouvel ordre est émis.
+     */
+    @Transactional
+    public Agent abandonnerMiseAJour(Long agentId, String who) {
+        Agent a = agentService.verrouiller(agentId);
+        if (!COMMENCEE.contains(a.getMajEtat())) {
+            throw new ConflictException("Aucune mise à jour commencée à abandonner (état " + a.getMajEtat() + ")");
+        }
+        Instant dernier = a.getMajModifieLe();
+        boolean perimee = dernier == null || dernier.isBefore(horloge.now().minus(ABANDON_APRES));
+        if (superviseurPresent(a) && !perimee) {
+            throw new ConflictException("Le superviseur de l'agent « " + a.getNom() + " » est présent et la mise à jour "
+                    + "a progressé il y a moins de 15 minutes : abandon refusé");
+        }
+        agents.abandonnerMiseAJour(agentId, "abandonnée par " + who, horloge.now());
+        audit.record("UPDATE_AGENT_VERSION", cible(a), who,
+                "mise à jour de l'agent « " + a.getNom() + " » abandonnée (état " + a.getMajEtat() + ")");
+        tempsReel.publier(EvenementTempsReel.agent(agentId));
+        return agents.findById(agentId).orElseThrow();
+    }
+
     @Transactional
     public Agent desactiver(Long agentId, boolean forcer, String who) {
         return retirer(agentId, forcer, false, false, "DISABLE_AGENT", "désactivé", who);
@@ -114,15 +143,26 @@ public class SupervisionAgents {
     private Agent retirer(Long agentId, boolean forcer, boolean desinstaller, boolean supprimerDonnees,
                           String action, String verbe, String who) {
         Agent a = agentService.verrouiller(agentId);
-        exigerSuperviseur(a);
-        if (EN_COURS.contains(a.getMajEtat())) {
-            throw new ConflictException("Une mise à jour est en cours (" + a.getMajEtat() + ")");
-        }
         if (a.isDesinstalle()) {
             throw new ConflictException("Agent déjà désinstallé");
         }
         if (!desinstaller && a.isDesinstallationDemandee()) {
             throw new ConflictException("Une désinstallation est demandée : réactivez l'agent avant de le désactiver");
+        }
+        // état déjà tel que demandé : rien à changer, ni ordre, ni audit
+        if (desinstaller && a.isDesinstallationDemandee()) {
+            if (a.isSupprimerDonnees() != supprimerDonnees) {
+                throw new ConflictException("Une désinstallation est déjà demandée avec une autre option de "
+                        + "suppression des données : réactivez l'agent puis redemandez");
+            }
+            return a;
+        }
+        if (!desinstaller && !a.isActifSouhaite()) {
+            return a;
+        }
+        exigerSuperviseur(a);
+        if (EN_COURS.contains(a.getMajEtat())) {
+            throw new ConflictException("Une mise à jour est en cours (" + a.getMajEtat() + ")");
         }
         boolean etaitSuspendu = a.isSuspendu();
         // 1. plus aucune remise ; 2. runs encore actifs côté agent. Un 409 annule la transaction : suspension levée.
@@ -147,7 +187,8 @@ public class SupervisionAgents {
     }
 
     /**
-     * Rétablit l'activité voulue, lève la suspension et annule une désinstallation demandée tant que le superviseur
+     * Retraite : ne demande pas de superviseur présent (elle ne fait qu'annuler une désactivation ou une désinstallation
+     * non encore exécutée). Sans effet si l'agent est déjà actif. Rétablit l'activité voulue, lève la suspension et annule une désinstallation demandée tant que le superviseur
      * ne l'a pas exécutée ({@code desinstalle} faux). La suspension n'est levée que si ce flux l'avait posée (agent
      * désactivé ou désinstallation demandée) : une suspension manuelle reste. Cas limite accepté : suspension manuelle,
      * puis désactivation, puis activation : la suspension manuelle est perdue.
@@ -155,9 +196,14 @@ public class SupervisionAgents {
     @Transactional
     public Agent activer(Long agentId, String who) {
         Agent a = agentService.verrouiller(agentId);
-        exigerSuperviseur(a);
         if (a.isDesinstalle()) {
             throw new ConflictException("Agent déjà désinstallé : réactivation impossible");
+        }
+        if (EN_COURS.contains(a.getMajEtat())) {
+            throw new ConflictException("Une mise à jour est en cours (" + a.getMajEtat() + ")");
+        }
+        if (a.isActifSouhaite() && !a.isDesinstallationDemandee()) {
+            return a; // déjà actif : rien à changer
         }
         boolean etaitSuspendu = a.isSuspendu();
         boolean lever = !a.isActifSouhaite() || a.isDesinstallationDemandee();

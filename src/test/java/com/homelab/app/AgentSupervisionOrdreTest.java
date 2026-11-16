@@ -276,4 +276,40 @@ class AgentSupervisionOrdreTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> ordres.interroger(m.id(), "1.0.0"))
                 .isInstanceOf(com.homelab.app.agent.SupervisionNonAuthentifie.class);
     }
+
+    @Test
+    void ordreExposeLEtatDeMiseAJourPourChaqueEtat() throws Exception {
+        for (MajEtat e : MajEtat.values()) {
+            Machine m = machine();
+            etat(m, e == MajEtat.AUCUNE ? null : "1.2.3", e, 3);
+            mvc.perform(avec(get("/api/v1/agents/supervision/ordre"), m)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.etat").value(e.name()));
+        }
+    }
+
+    @Test
+    void ordreInertePourUnAgentDesinstalleJusquALaRegenerationDuJeton() throws Exception {
+        String v = version();
+        paquets.deposer(jar(v), "test");
+        Machine m = machine();
+        etat(m, v, MajEtat.DEMANDEE, 4);
+        Agent a = relire(m);
+        a.setDesinstalle(true);
+        a.setDesinstallationDemandee(true);
+        a.setActifSouhaite(false);
+        agents.saveAndFlush(a);
+        mvc.perform(avec(get("/api/v1/agents/supervision/ordre"), m)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.desinstaller").value(false))
+                .andExpect(jsonPath("$.actif").value(false))
+                .andExpect(jsonPath("$.etat").value("AUCUNE"))
+                .andExpect(jsonPath("$.versionCible").doesNotExist())
+                .andExpect(jsonPath("$.paquet").doesNotExist());
+
+        AgentService.AgentCree neuf = agentService.regenererJeton(m.id(), "test");
+        mvc.perform(avec(get("/api/v1/agents/supervision/ordre"), new Machine(m.id(), m.nom(), neuf.jeton())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.actif").value(true))
+                .andExpect(jsonPath("$.desinstaller").value(false))
+                .andExpect(jsonPath("$.etat").value("AUCUNE"));
+    }
 }

@@ -68,7 +68,7 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     int fermerSession(@Param("id") Long id, @Param("sessionId") String sessionId);
 
     /** Versions annoncées par les agents déjà connectés (de quoi trouver la plus haute), sans charger les entités. */
-    @Query("select a.version from Agent a where a.version is not null")
+    @Query("select a.version from Agent a where a.version is not null and a.desinstalle = false")
     List<String> versionsAnnoncees();
 
     /** Demande de mise à jour : version cible, état DEMANDEE, nouvel ordre (supervision). Ciblée : pas de réécriture de l'entité. */
@@ -86,6 +86,25 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
            + " a.majMessage = null, a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant"
            + " where a.id = :id and a.majEtat = com.homelab.app.agent.MajEtat.DEMANDEE")
     int annulerMiseAJour(@Param("id") Long id, @Param("maintenant") Instant maintenant);
+
+    /** Abandon d'une mise à jour commencée (opérateur) : ECHEC, nouvel ordre ; la version cible est conservée. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.majEtat = com.homelab.app.agent.MajEtat.ECHEC, a.majMessage = :message,"
+           + " a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant where a.id = :id"
+           + " and a.majEtat in (com.homelab.app.agent.MajEtat.TELECHARGEMENT,"
+           + " com.homelab.app.agent.MajEtat.INSTALLATION, com.homelab.app.agent.MajEtat.VERIFICATION)")
+    int abandonnerMiseAJour(@Param("id") Long id, @Param("message") String message,
+                            @Param("maintenant") Instant maintenant);
+
+    /** Réinstallation (jeton régénéré) : état de supervision remis à neuf, suspension levée ; incrémente l'ordre. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.desinstalle = false, a.desinstallationDemandee = false, a.supprimerDonnees = false,"
+           + " a.actifSouhaite = true, a.suspendu = false, a.versionCible = null,"
+           + " a.majEtat = com.homelab.app.agent.MajEtat.AUCUNE, a.majMessage = null,"
+           + " a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant where a.id = :id")
+    int reinitialiserSupervision(@Param("id") Long id, @Param("maintenant") Instant maintenant);
 
     /** Pose la suspension seule (sans toucher aux autres colonnes). */
     @Transactional

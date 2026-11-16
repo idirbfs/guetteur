@@ -358,7 +358,7 @@ class AgentSupervisionAdminTest {
 
     @Test
     void versionDisponibleSeulementSiPlusRecente() {
-        // un paquet 99.x garantit d'être le plus récent de la base de test
+        // un paquet 99.x garantit d'être le plus récent de la base de test (contexte H2 partagé : tout est nettoyé)
         AgentPaquet p = new AgentPaquet();
         p.setVersion("99." + SEQ.incrementAndGet() + ".0");
         p.setSha256("b".repeat(64));
@@ -369,18 +369,25 @@ class AgentSupervisionAdminTest {
         paquets.saveAndFlush(p);
 
         Long ancien = agent(false);
-        Agent a = relire(ancien);
-        a.setVersion("1.0.0");
-        agents.saveAndFlush(a);
         Long jour = agent(false);
-        Agent b = relire(jour);
-        b.setVersion(p.getVersion());
-        agents.saveAndFlush(b);
         Long inconnu = agent(false);
+        try {
+            Agent a = relire(ancien);
+            a.setVersion("1.0.0");
+            agents.saveAndFlush(a);
+            Agent b = relire(jour);
+            b.setVersion(p.getVersion());
+            agents.saveAndFlush(b);
 
-        assertThat(vue(ancien).versionDisponible()).isEqualTo(p.getVersion());
-        assertThat(vue(jour).versionDisponible()).isNull();
-        assertThat(vue(inconnu).versionDisponible()).isEqualTo(p.getVersion());
+            assertThat(vue(ancien).versionDisponible()).isEqualTo(p.getVersion());
+            assertThat(vue(jour).versionDisponible()).isNull();
+            assertThat(vue(inconnu).versionDisponible()).isEqualTo(p.getVersion());
+        } finally {
+            for (Long id : List.of(ancien, jour, inconnu)) {
+                agentService.supprimer(id, "test");
+            }
+            paquets.delete(paquets.findByVersion(p.getVersion()).orElseThrow());
+        }
     }
 
     @Test
@@ -388,5 +395,252 @@ class AgentSupervisionAdminTest {
         var composants = java.util.Arrays.stream(com.homelab.app.web.AgentController.AgentChoix.class
                 .getRecordComponents()).map(java.lang.reflect.RecordComponent::getName).toList();
         assertThat(composants).containsExactly("id", "nom", "etat", "suspendu");
+    }
+
+    private long lignesAudit(Long id, String action) {
+        String cible = "agent " + relire(id).getNom();
+        return audit.findAll().stream().filter(l -> cible.equals(l.getTarget()) && action.equals(l.getAction())).count();
+    }
+
+    @Test
+    void miseAJourBloqueeSeDebloqueParAbandon() {
+        Long id = agent(true);
+        supervision.demanderMiseAJour(id, paquet(), "op");
+        jdbcEtat(id, MajEtat.TELECHARGEMENT);
+        Agent bloquee = relire(id);
+        bloquee.setMajModifieLe(horloge.now());
+        agents.saveAndFlush(bloquee);
+        // le superviseur meurt : annuler, désactiver, désinstaller, nouvelle demande : tout est refusé
+        presence(id, horloge.now().minusSeconds(600));
+        assertThatThrownBy(() -> supervision.annulerMiseAJour(id, "op")).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> supervision.desactiver(id, false, "op")).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> supervision.demanderMiseAJour(id, paquet(), "op")).isInstanceOf(ConflictException.class);
+        long ordre = relire(id).getMajOrdreId();
+        String cible = relire(id).getVersionCible();
+
+        supervision.abandonnerMiseAJour(id, "alice");
+
+        Agent a = relire(id);
+        assertThat(a.getMajEtat()).isEqualTo(MajEtat.ECHEC);
+        assertThat(a.getMajMessage()).isEqualTo("abandonnée par alice");
+        assertThat(a.getMajOrdreId()).isEqualTo(ordre + 1);
+        assertThat(a.getVersionCible()).isEqualTo(cible);
+        assertThat(audit.findAll().stream().filter(l -> ("agent " + a.getNom()).equals(l.getTarget())
+                && "UPDATE_AGENT_VERSION".equals(l.getAction()))
+                .anyMatch(l -> l.getDetails().contains("abandonnée"))).isTrue();
+
+        // le superviseur revient : désactiver puis une nouvelle mise à jour sont de nouveau possibles
+        presence(id, horloge.now().minusSeconds(5));
+        supervision.desactiver(id, false, "op");
+        supervision.activer(id, "op");
+        supervision.demanderMiseAJour(id, paquet(), "op");
+        assertThat(relire(id).getMajEtat()).isEqualTo(MajEtat.DEMANDEE);
+    }
+
+    @Test
+    void abandonRefuseSiSuperviseurPresentEtRapportRecent() {
+        Long id = agent(true);
+        supervision.demanderMiseAJour(id, paquet(), "op");
+        // DEMANDEE : rien de commencé
+        assertThatThrownBy(() -> supervision.abandonnerMiseAJour(id, "op")).isInstanceOf(ConflictException.class);
+        Agent a = relire(id);
+        a.setMajEtat(MajEtat.INSTALLATION);
+        a.setMajModifieLe(horloge.now().minusSeconds(60));
+        agents.saveAndFlush(a);
+        long ordre = relire(id).getMajOrdreId();
+
+        assertThatThrownBy(() -> supervision.abandonnerMiseAJour(id, "op"))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("15 minutes");
+        assertThat(relire(id).getMajEtat()).isEqualTo(MajEtat.INSTALLATION);
+        assertThat(relire(id).getMajOrdreId()).isEqualTo(ordre);
+
+        // superviseur présent mais muet depuis plus de 15 minutes : permis
+        a = relire(id);
+        a.setMajModifieLe(horloge.now().minusSeconds(16 * 60));
+        agents.saveAndFlush(a);
+        supervision.abandonnerMiseAJour(id, "op");
+        assertThat(relire(id).getMajEtat()).isEqualTo(MajEtat.ECHEC);
+    }
+
+    @Test
+    void activerAnnuleUneDesinstallationSansSuperviseur() {
+        Long id = agent(true);
+        supervision.desinstaller(id, false, false, "op");
+        presence(id, horloge.now().minusSeconds(600));
+        long ordre = relire(id).getMajOrdreId();
+
+        supervision.activer(id, "op");
+
+        Agent a = relire(id);
+        assertThat(a.isDesinstallationDemandee()).isFalse();
+        assertThat(a.isActifSouhaite()).isTrue();
+        assertThat(a.isSuspendu()).isFalse();
+        assertThat(a.getMajOrdreId()).isEqualTo(ordre + 1);
+    }
+
+    @Test
+    void activerAnnuleUneDesactivationSansSuperviseurMaisPasUnAgentDesinstalle() {
+        Long id = agent(true);
+        supervision.desactiver(id, false, "op");
+        presence(id, horloge.now().minusSeconds(600));
+        supervision.activer(id, "op");
+        assertThat(relire(id).isActifSouhaite()).isTrue();
+
+        Agent a = relire(id);
+        a.setDesinstalle(true);
+        a.setActifSouhaite(false);
+        agents.saveAndFlush(a);
+        assertThatThrownBy(() -> supervision.activer(id, "op")).isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void activerPendantUneMiseAJour409SansBumper() {
+        Long id = agent(true);
+        supervision.demanderMiseAJour(id, paquet(), "op");
+        Agent a = relire(id);
+        a.setActifSouhaite(false); // cas anormal : état désactivé mais mise à jour en cours
+        agents.saveAndFlush(a);
+        long ordre = relire(id).getMajOrdreId();
+        assertThatThrownBy(() -> supervision.activer(id, "op")).isInstanceOf(ConflictException.class);
+        assertThat(relire(id).getMajOrdreId()).isEqualTo(ordre);
+        assertThat(relire(id).isActifSouhaite()).isFalse();
+    }
+
+    @Test
+    void activerSurUnAgentDejaActifNeChangeRien() {
+        Long id = agent(true);
+        long ordre = relire(id).getMajOrdreId();
+        supervision.activer(id, "op");
+        assertThat(relire(id).getMajOrdreId()).isEqualTo(ordre);
+        assertThat(lignesAudit(id, "ENABLE_AGENT")).isZero();
+    }
+
+    @Test
+    void desactiverDejaDesactiveNeChangeRien() {
+        Long id = agent(true);
+        supervision.desactiver(id, false, "op");
+        long ordre = relire(id).getMajOrdreId();
+        Agent retour = supervision.desactiver(id, false, "op");
+        assertThat(retour.isActifSouhaite()).isFalse();
+        assertThat(relire(id).getMajOrdreId()).isEqualTo(ordre);
+        assertThat(lignesAudit(id, "DISABLE_AGENT")).isEqualTo(1);
+    }
+
+    @Test
+    void desinstallerDeuxFoisEstIdempotentSiMemeOptionSinon409() {
+        Long id = agent(true);
+        supervision.desinstaller(id, false, true, "op");
+        long ordre = relire(id).getMajOrdreId();
+
+        supervision.desinstaller(id, false, true, "op");
+        assertThat(relire(id).getMajOrdreId()).isEqualTo(ordre);
+        assertThat(lignesAudit(id, "UNINSTALL_AGENT")).isEqualTo(1);
+
+        assertThatThrownBy(() -> supervision.desinstaller(id, false, false, "op")).isInstanceOf(ConflictException.class);
+        assertThat(relire(id).isSupprimerDonnees()).isTrue();
+        assertThat(relire(id).getMajOrdreId()).isEqualTo(ordre);
+    }
+
+    @Test
+    void superviseurAbsentRefuseDesactiverEtDesinstaller() {
+        Long id = agent(false);
+        assertThatThrownBy(() -> supervision.desactiver(id, false, "op")).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> supervision.desinstaller(id, false, false, "op")).isInstanceOf(ConflictException.class);
+        assertThat(relire(id).isActifSouhaite()).isTrue();
+        assertThat(relire(id).isDesinstallationDemandee()).isFalse();
+    }
+
+    @Test
+    void agentDesinstalleRefuseDesactiverEtDesinstaller() {
+        Long id = agent(true);
+        supervision.desinstaller(id, false, false, "op");
+        Agent a = relire(id);
+        a.setDesinstalle(true);
+        agents.saveAndFlush(a);
+        assertThatThrownBy(() -> supervision.desactiver(id, false, "op")).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> supervision.desinstaller(id, false, false, "op")).isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void miseAJourSurAgentDesactive409() {
+        Long id = agent(true);
+        supervision.desactiver(id, false, "op");
+        String v = paquet();
+        assertThatThrownBy(() -> supervision.demanderMiseAJour(id, v, "op"))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("activer");
+        assertThat(relire(id).getVersionCible()).isNull();
+    }
+
+    @Test
+    void reprendreUnAgentDesactiveOuEnCoursDeDesinstallation409() {
+        Long desactive = agent(true);
+        supervision.desactiver(desactive, false, "op");
+        assertThatThrownBy(() -> agentService.reprendre(desactive, "op")).isInstanceOf(ConflictException.class);
+        assertThat(relire(desactive).isSuspendu()).isTrue();
+
+        Long desinstalle = agent(true);
+        supervision.desinstaller(desinstalle, false, false, "op");
+        assertThatThrownBy(() -> agentService.reprendre(desinstalle, "op")).isInstanceOf(ConflictException.class);
+        assertThat(relire(desinstalle).isSuspendu()).isTrue();
+
+        supervision.activer(desactive, "op");
+        assertThat(relire(desactive).isSuspendu()).isFalse();
+    }
+
+    @Test
+    void regenererLeJetonReinitialiseUnAgentDesinstalle() {
+        Long id = agent(true);
+        supervision.desinstaller(id, false, true, "op");
+        Agent a = relire(id);
+        a.setDesinstalle(true);
+        a.setVersionCible("3.3.3");
+        a.setMajEtat(MajEtat.ECHEC);
+        a.setMajMessage("x");
+        agents.saveAndFlush(a);
+        long ordre = relire(id).getMajOrdreId();
+
+        AgentService.AgentCree c = agentService.regenererJeton(id, "op");
+
+        Agent n = relire(id);
+        assertThat(n.isDesinstalle()).isFalse();
+        assertThat(n.isDesinstallationDemandee()).isFalse();
+        assertThat(n.isSupprimerDonnees()).isFalse();
+        assertThat(n.isActifSouhaite()).isTrue();
+        assertThat(n.isSuspendu()).isFalse();
+        assertThat(n.getVersionCible()).isNull();
+        assertThat(n.getMajEtat()).isEqualTo(MajEtat.AUCUNE);
+        assertThat(n.getMajMessage()).isNull();
+        assertThat(n.getMajOrdreId()).isEqualTo(ordre + 1);
+        assertThat(c.agent().isDesinstalle()).isFalse();
+        var ligne = audit.findAll().stream().filter(l -> ("agent " + n.getNom()).equals(l.getTarget())
+                && "REGENERATE_AGENT_TOKEN".equals(l.getAction())).findFirst().orElseThrow();
+        assertThat(ligne.getDetails()).contains("supervision").doesNotContain(c.jeton());
+    }
+
+    @Test
+    void regenererLeJetonNeToucheAPasLaSupervisionDUnAgentOrdinaire() {
+        Long id = agent(true);
+        supervision.demanderMiseAJour(id, paquet(), "op");
+        long ordre = relire(id).getMajOrdreId();
+        agentService.regenererJeton(id, "op");
+        assertThat(relire(id).getMajEtat()).isEqualTo(MajEtat.DEMANDEE);
+        assertThat(relire(id).getMajOrdreId()).isEqualTo(ordre);
+    }
+
+    @Test
+    void laPlusHauteVersionIgnoreLesAgentsDesinstalles() {
+        Long id = agent(false);
+        Agent a = relire(id);
+        a.setVersion("9998.0.0");
+        agents.saveAndFlush(a);
+        try {
+            assertThat(agentService.plusHauteVersion()).isEqualTo("9998.0.0");
+            a = relire(id);
+            a.setDesinstalle(true);
+            agents.saveAndFlush(a);
+            assertThat(agentService.plusHauteVersion()).isNotEqualTo("9998.0.0");
+        } finally {
+            agentService.supprimer(id, "test");
+        }
     }
 }

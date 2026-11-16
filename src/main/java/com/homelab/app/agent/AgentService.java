@@ -105,8 +105,22 @@ public class AgentService {
         String jeton = Jetons.nouveau();
         a.setJetonEmpreinte(Jetons.empreinte(jeton));
         agents.saveAndFlush(a);
-        audit.record("REGENERATE_AGENT_TOKEN", cible(a), who, "jeton de l'agent « " + a.getNom() + " » régénéré");
+        boolean reinstallation = a.isDesinstalle() || a.isDesinstallationDemandee();
+        boolean etaitSuspendu = a.isSuspendu();
+        if (reinstallation) {
+            // réinstallation après désinstallation : l'état de supervision repart à neuf (même transaction verrouillée)
+            agents.reinitialiserSupervision(id, horloge.now());
+            a = agents.findById(id).orElseThrow();
+        }
+        audit.record("REGENERATE_AGENT_TOKEN", cible(a), who, "jeton de l'agent « " + a.getNom() + " » régénéré"
+                + (reinstallation ? " ; état de supervision réinitialisé (réinstallation)" : ""));
         evenements.publishEvent(new AgentJetonRegenere(a.getId()));
+        if (reinstallation) {
+            if (etaitSuspendu) {
+                evenements.publishEvent(new AgentSuspensionChangee(id, false));
+            }
+            tempsReel.publier(EvenementTempsReel.agent(id));
+        }
         return new AgentCree(a, jeton);
     }
 
@@ -124,6 +138,10 @@ public class AgentService {
 
     private Agent changerSuspension(Long id, boolean suspendu, String action, String verbe, String who) {
         Agent a = verrouiller(id);
+        if (!suspendu && (!a.isActifSouhaite() || a.isDesinstallationDemandee() || a.isDesinstalle())) {
+            throw new ConflictException("Agent désactivé ou désinstallation demandée : réactivez-le (activer) "
+                    + "plutôt que de le reprendre");
+        }
         if (a.isSuspendu() == suspendu) {
             return a;
         }

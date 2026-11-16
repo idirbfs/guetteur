@@ -41,4 +41,14 @@ class AgentSupervisionAdminAccesTest {
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
         assertThatThrownBy(() -> controleur.desinstaller(1L, null, null)).isInstanceOf(AccessDeniedException.class);
     }
+
+    @Test
+    void abandonnerExigeAgentWrite403() {
+        new DroitsDeTest(contexte).utilisateur("sup-agent-reader", "GLOBAL:AGENT:READ");
+        Jwt jwt = Jwt.withTokenValue("t").header("alg", "none").subject("sup-agent-reader")
+                .claim("preferred_username", "sup-agent-reader").issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(60)).build();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+        assertThatThrownBy(() -> controleur.abandonner(1L, null)).isInstanceOf(AccessDeniedException.class);
+    }
 }

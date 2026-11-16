@@ -34,7 +34,7 @@ public class SupervisionOrdre {
     public record PaquetOrdre(String version, String sha256, long taille, int javaMinimum) {
     }
 
-    public record OrdreVue(long ordreId, String versionCible, PaquetOrdre paquet, boolean actif, boolean desinstaller,
+    public record OrdreVue(long ordreId, String etat, String versionCible, PaquetOrdre paquet, boolean actif, boolean desinstaller,
                            boolean supprimerDonnees, boolean agentEnLigne, String versionAgentEnLigne) {
     }
 
@@ -73,10 +73,15 @@ public class SupervisionOrdre {
     }
 
     public OrdreVue etat(Agent a, String versionSuperviseur) {
+        boolean enLigne = agentService.enLigne(a);
+        if (a.isDesinstalle()) {
+            // enregistrement désinstallé : ordre inerte jusqu'à la régénération du jeton (réinstallation)
+            return new OrdreVue(a.getMajOrdreId(), MajEtat.AUCUNE.name(), null, null, false, false, false, enLigne,
+                    enLigne ? a.getVersion() : null);
+        }
         PaquetOrdre paquet = a.getVersionCible() == null ? null
                 : paquets.findByVersion(a.getVersionCible()).map(SupervisionOrdre::vue).orElse(null);
-        boolean enLigne = agentService.enLigne(a);
-        return new OrdreVue(a.getMajOrdreId(), a.getVersionCible(), paquet, a.isActifSouhaite(),
+        return new OrdreVue(a.getMajOrdreId(), a.getMajEtat().name(), a.getVersionCible(), paquet, a.isActifSouhaite(),
                 a.isDesinstallationDemandee(), a.isSupprimerDonnees(), enLigne, enLigne ? a.getVersion() : null);
     }
 

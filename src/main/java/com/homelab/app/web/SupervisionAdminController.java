@@ -67,6 +67,14 @@ public class SupervisionAdminController {
         return DemandeView.de(supervision.annulerMiseAJour(id, OperatorIdentity.resolve(who)));
     }
 
+    /** Échappatoire d'une mise à jour commencée dont le superviseur est absent ou muet depuis plus de 15 minutes. */
+    @PostMapping("/{id}/mise-a-jour/abandonner")
+    public DemandeView abandonner(@PathVariable Long id,
+                                  @RequestHeader(value = "X-Operator", required = false) String who) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
+        return DemandeView.de(supervision.abandonnerMiseAJour(id, OperatorIdentity.resolve(who)));
+    }
+
     /** Un résultat par agent : les agents sans superviseur présent (ou en erreur) sont sautés avec un motif. */
     @PostMapping("/mise-a-jour")
     public List<ResultatMiseAJour> miseAJourMultiple(@Valid @RequestBody MiseAJourMultipleRequest req,

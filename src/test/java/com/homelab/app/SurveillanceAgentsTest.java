@@ -184,6 +184,22 @@ class SurveillanceAgentsTest {
     }
 
     @Test
+    void pasDAlertePourUnAgentDesactiveOuDesinstalle() {
+        Long desactive = agentHorsLigne("desactive", 600);
+        Long desinstalle = agentHorsLigne("desinstalle", 600);
+        runSur(desactive, RunStatus.RUNNING);
+        runSur(desinstalle, RunStatus.RUNNING);
+        jdbc.update("update agent set actif_souhaite = false where id = ?", desactive);
+        jdbc.update("update agent set desinstalle = true where id = ?", desinstalle);
+
+        surveillance.surveiller();
+        attendreNotifications();
+        for (Long id : List.of(desactive, desinstalle)) {
+            assertThat(alertesPour(agents.findById(id).orElseThrow().getNom())).isEmpty();
+        }
+    }
+
+    @Test
     void pasDAlerteSansRunEnAttente() {
         Long sansRun = agentHorsLigne("sansrun", 600);
         Long runTermine = agentHorsLigne("termine", 600);
