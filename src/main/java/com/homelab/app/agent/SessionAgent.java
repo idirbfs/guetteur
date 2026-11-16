@@ -12,6 +12,7 @@ import org.springframework.web.socket.WebSocketSession;
 
 import java.io.IOException;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Connexion WebSocket d'un agent sur cette réplique. Les envois passent par une session décorée qui les sérialise
@@ -31,6 +32,8 @@ public final class SessionAgent {
     private final String empreinte;
     /** Sérialise l'accueil (BIENVENUE) et les messages poussés par un événement (SUSPENSION) : voir AgentRegistry. */
     private final Object verrou = new Object();
+    /** Capacités annoncées au BONJOUR de CETTE session (immuable une fois posée, avant l'inscription). */
+    private volatile Set<String> capacites = Set.of();
     private volatile boolean accueillie;
     private volatile boolean terminee;
     private volatile long dernierMessageNanos = System.nanoTime();
@@ -39,6 +42,15 @@ public final class SessionAgent {
         this.ws = Objects.requireNonNull(ws, "ws");
         this.agentId = Objects.requireNonNull(agentId, "agentId");
         this.empreinte = Objects.requireNonNull(empreinte, "empreinte");
+    }
+
+    void definirCapacites(Set<String> annoncees) {
+        this.capacites = Set.copyOf(annoncees);
+    }
+
+    /** Vrai si cette session a annoncé la capacité à son BONJOUR. */
+    public boolean aCapacite(String nom) {
+        return capacites.contains(nom);
     }
 
     /** Identifiant de la session WebSocket (celui écrit dans {@code agent.session_id}). */

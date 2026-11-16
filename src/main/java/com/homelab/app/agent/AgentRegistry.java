@@ -23,6 +23,8 @@ import org.springframework.web.socket.CloseStatus;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -66,6 +68,9 @@ public class AgentRegistry implements ClientsLocaux {
     private static final int HOTE_MAX = 255;
     private static final int OS_MAX = 128;
     private static final int JAVA_MAX = 64;
+    private static final int CAPACITES_MAX = 255;
+    /** Capacité annoncée par un superviseur capable de se mettre à jour lui-même. */
+    static final String CAPACITE_MAJ_SUPERVISEUR = "MAJ_SUPERVISEUR";
     private static final long BALAYAGE_MS = 1000;
 
     private final AgentRepository agents;
@@ -76,6 +81,8 @@ public class AgentRegistry implements ClientsLocaux {
     private final ObjectProvider<RemiseDesRuns> remise;
     /** Résultats rejoués dans le BONJOUR (fournisseur : {@link ResultatsAgent} dépend de ce registre). */
     private final ObjectProvider<ResultatsAgent> resultats;
+    /** Renvoi de l'ordre MAJ_SUPERVISEUR courant après le BIENVENUE (fournisseur : dépend de ce registre). */
+    private final ObjectProvider<LivraisonMajSuperviseur> livraison;
     /** Décalage d'horloge de chaque agent, mesuré au BONJOUR et à chaque BATTEMENT. */
     private final DecalageHorloge decalage;
     /** Événements {@code AGENT_UPDATED} vers les clients UI et les autres répliques (non bloquant, après commit). */
@@ -92,7 +99,8 @@ public class AgentRegistry implements ClientsLocaux {
     public AgentRegistry(AgentRepository agents, ClockService horloge, SchedulerProperties proprietes,
                          LeaseService lease, ObjectProvider<RemiseDesRuns> remise,
                          ObjectProvider<ResultatsAgent> resultats, DecalageHorloge decalage,
-                         PublicateurTempsReel tempsReel) {
+                         PublicateurTempsReel tempsReel, ObjectProvider<LivraisonMajSuperviseur> livraison) {
+        this.livraison = livraison;
         this.agents = agents;
         this.tempsReel = tempsReel;
         this.remise = remise;
@@ -122,6 +130,26 @@ public class AgentRegistry implements ClientsLocaux {
         }
         synchronized (s.verrou()) {
             return s.envoyer(message);
+        }
+    }
+
+    /**
+     * Envoie {@code MAJ_SUPERVISEUR} à l'agent. Refuse (faux, rien d'envoyé) si l'agent n'a pas de session accueillie
+     * ici, s'il est inconnu, ou s'il n'a pas annoncé la capacité {@code MAJ_SUPERVISEUR} : un ancien agent ne reçoit
+     * jamais ce message (type inconnu pour lui). Ne doit pas être appelé dans une transaction (envoi après commit).
+     */
+    public boolean envoyerMajSuperviseur(Long agentId, MessageAgent.MajSuperviseur m) {
+        SessionAgent s = parAgent.get(agentId);
+        if (s == null) {
+            return false;
+        }
+        // capacité de la session courante elle-même (même consultation que la session d'envoi : aucune fenêtre)
+        if (!s.aCapacite(CAPACITE_MAJ_SUPERVISEUR)) {
+            log.info("MAJ_SUPERVISEUR non envoyé à l'agent {} : capacité non annoncée", agentId);
+            return false;
+        }
+        synchronized (s.verrou()) {
+            return s.envoyer(m);
         }
     }
 
@@ -171,6 +199,10 @@ public class AgentRegistry implements ClientsLocaux {
             return;
         }
         tempsReel.clientLocalConnecte(); // l'outbox est lue dès maintenant (réveil de la remise entre répliques)
+        LivraisonMajSuperviseur maj = livraison.getIfAvailable();
+        if (maj != null) {
+            maj.livrerALaReconnexion(s.agentId()); // avant annoncer : l'événement qui suit ne le double pas ; sans effet si l'état n'est pas en cours ou sans capacité
+        }
         annoncer(s.agentId()); // connexion, version, hôte : les écrans relisent l'agent
         decalage.mesurer(s.agentId(), b.ts(), recuLe);
         ResultatsAgent res = resultats.getIfAvailable();
@@ -199,6 +231,19 @@ public class AgentRegistry implements ClientsLocaux {
     }
 
     /**
+     * L'agent revient à la version cible après INSTALLATION / VERIFICATION : mise à jour réussie (UPDATE ciblé). Pas
+     * d'événement ici : {@link #annoncer} suit dans {@link #accueillir}.
+     */
+    private void reussirMiseAJour(Long agentId, String version) {
+        try {
+            agents.reussirMiseAJour(agentId, tronquer(version, VERSION_MAX), horloge.now());
+        } catch (RuntimeException e) {
+            log.warn("Réussite de la mise à jour de l'agent {} non enregistrée ({})", agentId,
+                    e.getClass().getSimpleName());
+        }
+    }
+
+    /**
      * Inscription et {@code BIENVENUE} (voir {@link #accueillir}). Vrai si la session est accueillie et a reçu son
      * {@code BIENVENUE} ; faux pour un BONJOUR répété ou une session refusée / fermée entre-temps.
      */
@@ -214,9 +259,12 @@ public class AgentRegistry implements ClientsLocaux {
                 if (s.estTerminee()) {
                     return false; // fermée entre-temps : rien à inscrire
                 }
+                String capacites = capacitesAnnoncees(b.capacites());
+                s.definirCapacites(capacites == null ? Set.of() : Set.of(capacites.split(",")));
                 int lignes = agents.ouvrirSession(s.agentId(), s.empreinte(), tronquer(b.version(), VERSION_MAX),
                         b.protocole(), tronquer(b.hote(), HOTE_MAX), tronquer(b.os(), OS_MAX),
-                        tronquer(b.java(), JAVA_MAX), instance, s.id(), horloge.now());
+                        tronquer(b.java(), JAVA_MAX), instance, s.id(), horloge.now(),
+                        capacites);
                 if (lignes == 0) {
                     log.info("Connexion de l'agent {} refusée : agent supprimé ou jeton régénéré", s.agentId());
                     s.fermer(CloseStatus.POLICY_VIOLATION.withReason("agent inconnu ou jeton révoqué"));
@@ -232,6 +280,7 @@ public class AgentRegistry implements ClientsLocaux {
                 log.info("Agent {} : connexion {} remplacée par {}", s.agentId(), ancienne.id(), s.id());
                 ancienne.fermer(CloseStatus.POLICY_VIOLATION.withReason("connexion remplacée par une plus récente"));
             }
+            reussirMiseAJour(s.agentId(), b.version()); // avant le BIENVENUE : visible dès que l'agent est accueilli
             Optional<Agent> lu = agents.findById(s.agentId());
             if (lu.isEmpty()) {
                 s.fermer(CloseStatus.POLICY_VIOLATION.withReason("agent inconnu ou jeton révoqué"));
@@ -406,6 +455,33 @@ public class AgentRegistry implements ClientsLocaux {
         for (SessionAgent s : connexions.values()) {
             s.fermer(CloseStatus.GOING_AWAY.withReason("arrêt du serveur"));
         }
+    }
+
+    /**
+     * Capacités annoncées au BONJOUR : rognées, sans vide ni doublon ni virgule, jointes par des virgules. Les noms qui
+     * ne tiennent plus dans la colonne sont écartés en entier (jamais un nom coupé). Aucune capacité = {@code null}.
+     */
+    static String capacitesAnnoncees(List<String> annoncees) {
+        Set<String> noms = new LinkedHashSet<>();
+        if (annoncees != null) {
+            for (String c : annoncees) {
+                if (c != null && !c.isBlank() && c.indexOf(',') < 0) {
+                    noms.add(c.trim());
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String nom : noms) {
+            int longueur = sb.length() + (sb.length() == 0 ? 0 : 1) + nom.length();
+            if (longueur > CAPACITES_MAX) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(nom);
+        }
+        return sb.length() == 0 ? null : sb.toString();
     }
 
     private static String tronquer(String valeur, int max) {

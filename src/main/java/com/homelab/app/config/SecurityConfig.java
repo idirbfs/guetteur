@@ -1,6 +1,7 @@
 package com.homelab.app.config;
 
 import com.homelab.app.agent.AgentWebSocketConfig;
+import com.homelab.app.agent.AuthentificationSupervision;
 import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.web.WebhookController;
 import org.slf4j.Logger;
@@ -63,6 +64,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/config/securite", "/api/v1/config/securite").permitAll()
                         // connexion des agents : authentifiée par le jeton de l'agent (AuthentificationAgent), pas OIDC
                         .requestMatchers(AgentWebSocketConfig.CHEMINS).permitAll()
+                        // superviseur des agents : authentifié par le jeton de l'agent (AuthentificationSupervision)
+                        .requestMatchers(AuthentificationSupervision.CHEMINS).permitAll()
                         // webhook : authentifié par le jeton du déclencheur (X-Hook-Token), seule route d'écriture ouverte
                         .requestMatchers(org.springframework.http.HttpMethod.POST, WebhookController.CHEMINS).permitAll()
                         .requestMatchers("/api/**").authenticated()
@@ -83,7 +86,8 @@ public class SecurityConfig {
         return request -> {
             String contexte = request.getContextPath() == null ? "" : request.getContextPath();
             String chemin = request.getRequestURI().substring(contexte.length());
-            return connexionsAgent.contains(chemin) ? null : parDefaut.resolve(request);
+            return connexionsAgent.contains(chemin) || AuthentificationSupervision.ROUTES.matches(request) ? null
+                    : parDefaut.resolve(request);
         };
     }
 

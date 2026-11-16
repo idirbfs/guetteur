@@ -421,6 +421,38 @@ class AgentApiTest {
     }
 
     @Test
+    void vueExposeLEtatDuSuperviseur() throws Exception {
+        long id = creer(nom("srv-sup")).get("agent").get("id").asLong();
+        mockMvc.perform(get("/api/v1/agents/" + id))
+                .andExpect(jsonPath("$.agent.superviseurMajEtat").value("AUCUNE"))
+                .andExpect(jsonPath("$.agent.superviseurVersionCible").doesNotExist())
+                .andExpect(jsonPath("$.agent.superviseurMajMessage").doesNotExist())
+                .andExpect(jsonPath("$.agent.agentCapableMajSuperviseur").value(false));
+
+        Agent a = agentRepository.findById(id).orElseThrow();
+        a.setCapacites("MAJ_SUPERVISEUR");
+        a.setSuperviseurVersion("1.0.0");
+        a.setSuperviseurVersionCible("1.4.0");
+        a.setSuperviseurMajEtat(com.homelab.app.agent.MajEtat.INSTALLATION);
+        a.setSuperviseurMajMessage("installation en cours");
+        agentRepository.save(a);
+
+        mockMvc.perform(get("/api/v1/agents/" + id))
+                .andExpect(jsonPath("$.agent.superviseurMajEtat").value("INSTALLATION"))
+                .andExpect(jsonPath("$.agent.superviseurVersionCible").value("1.4.0"))
+                .andExpect(jsonPath("$.agent.superviseurMajMessage").value("installation en cours"))
+                .andExpect(jsonPath("$.agent.agentCapableMajSuperviseur").value(true))
+                .andExpect(jsonPath("$.agent.superviseurVersion").value("1.0.0"));
+    }
+
+    @Test
+    void projectionAgentChoixInchangee() {
+        var composants = java.util.Arrays.stream(com.homelab.app.web.AgentController.AgentChoix.class
+                .getRecordComponents()).map(java.lang.reflect.RecordComponent::getName).toList();
+        assertThat(composants).containsExactly("id", "nom", "etat", "suspendu");
+    }
+
+    @Test
     void unAgentConnuRecemmentEstEnLigneDansLaVue() throws Exception {
         long id = creer(nom("srv-vue")).get("agent").get("id").asLong();
         Agent a = agentRepository.findById(id).orElseThrow();

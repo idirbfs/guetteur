@@ -14,7 +14,10 @@ import com.homelab.app.agent.protocole.MessageAgent.Bienvenue;
 import com.homelab.app.agent.protocole.MessageAgent.Bonjour;
 import com.homelab.app.agent.protocole.MessageAgent.Demarre;
 import com.homelab.app.agent.protocole.MessageAgent.Fini;
+import com.homelab.app.agent.protocole.MessageAgent.EtapeMaj;
 import com.homelab.app.agent.protocole.MessageAgent.Lancer;
+import com.homelab.app.agent.protocole.MessageAgent.MajSuperviseur;
+import com.homelab.app.agent.protocole.MessageAgent.RapportMajSuperviseur;
 import com.homelab.app.agent.protocole.MessageAgent.Recu;
 import com.homelab.app.agent.protocole.MessageAgent.Refus;
 import com.homelab.app.agent.protocole.MessageAgent.Suspension;
@@ -108,6 +111,10 @@ public final class CodecMessages {
                 b.enCours().forEach(enCours::add);
                 ArrayNode resultats = n.putArray("resultats");
                 b.resultats().forEach(f -> resultats.add(noeud(f)));
+                if (!b.capacites().isEmpty()) { // facultatif : omis s'il est vide (format historique inchangé)
+                    ArrayNode capacites = n.putArray("capacites");
+                    b.capacites().forEach(capacites::add);
+                }
                 yield n;
             }
             case Bienvenue b -> {
@@ -166,6 +173,23 @@ public final class CodecMessages {
                 n.put("suspendu", s.suspendu());
                 yield n;
             }
+            case MajSuperviseur ms -> {
+                ObjectNode n = entete("MAJ_SUPERVISEUR");
+                n.put("ordreId", ms.ordreId());
+                n.put("version", ms.version());
+                n.put("sha256", ms.sha256());
+                n.put("taille", ms.taille());
+                n.put("javaMinimum", ms.javaMinimum());
+                yield n;
+            }
+            case RapportMajSuperviseur r -> {
+                ObjectNode n = entete("RAPPORT_MAJ_SUPERVISEUR");
+                n.put("ordreId", r.ordreId());
+                n.put("etape", r.etape().name());
+                n.put("message", r.message());
+                n.put("versionInstallee", r.versionInstallee());
+                yield n;
+            }
         };
     }
 
@@ -220,7 +244,7 @@ public final class CodecMessages {
             case "BONJOUR" -> new Bonjour(
                     c.texte("nom"), c.texte("version"), c.entier("protocole"),
                     c.texteOuNull("java"), c.texteOuNull("os"), c.texteOuNull("hote"), c.instantOuNull("ts"),
-                    c.listeTextes("enCours"), c.resultats("resultats"));
+                    c.listeTextes("enCours"), c.resultats("resultats"), c.listeTextes("capacites"));
             case "BIENVENUE" -> new Bienvenue(c.entier("runsMax"), c.booleen("suspendu"), c.entier("battementSecondes"));
             case "REFUS" -> new Refus(c.texte("raison"));
             case "BATTEMENT" -> new Battement(c.instantOuNull("ts"), c.entier("runsEnCours"));
@@ -233,6 +257,10 @@ public final class CodecMessages {
             case "ACQUITTE" -> new Acquitte(c.texte("lancementId"));
             case "ARRETER" -> new Arreter(c.texte("lancementId"));
             case "SUSPENSION" -> new Suspension(c.booleen("suspendu"));
+            case "MAJ_SUPERVISEUR" -> new MajSuperviseur(c.entierLong("ordreId"), c.texte("version"),
+                    c.texte("sha256"), c.entierLong("taille"), c.entier("javaMinimum"));
+            case "RAPPORT_MAJ_SUPERVISEUR" -> new RapportMajSuperviseur(c.entierLong("ordreId"), c.etapeMaj("etape"),
+                    c.texteTolerantOuNull("message"), c.texteTolerantOuNull("versionInstallee"));
             default -> throw new MessageInvalide("Type de message inconnu : " + afficher(type));
         };
     }
@@ -346,6 +374,16 @@ public final class CodecMessages {
                 return Fini.Motif.valueOf(t);
             } catch (IllegalArgumentException e) {
                 return null;
+            }
+        }
+
+        /** Étape obligatoire : absente, non texte ou inconnue => message invalide. */
+        EtapeMaj etapeMaj(String champ) {
+            String t = texte(champ);
+            try {
+                return EtapeMaj.valueOf(t);
+            } catch (IllegalArgumentException e) {
+                throw invalide(champ);
             }
         }
 

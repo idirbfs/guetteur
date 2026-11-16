@@ -98,6 +98,9 @@ public class SurveillanceAgents {
                 Instant depuis = a.getDernierContact();
                 long running = enCours.getOrDefault(a.getId(), 0L);
                 long pending = enAttente.getOrDefault(a.getId(), 0L);
+                if (!a.isActifSouhaite() || a.isDesinstalle()) {
+                    continue; // arrêt voulu : pas d'alerte de coupure
+                }
                 if (depuis == null || alertes.contains(a.getId()) || running + pending == 0
                         || depuis.plusSeconds(delai).isAfter(maintenant)) {
                     continue;

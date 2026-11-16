@@ -1,6 +1,7 @@
 package com.homelab.app.domain;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.homelab.app.agent.MajEtat;
 import jakarta.persistence.*;
 
 import java.time.Instant;
@@ -62,6 +63,67 @@ public class Agent {
     @Column(name = "dernier_contact")
     private Instant dernierContact;
 
+    /** Version cible du superviseur (mise à jour pilotée par l'agent) ; nulle = aucune. */
+    @Column(name = "superviseur_version_cible", length = 32)
+    private String superviseurVersionCible;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "superviseur_maj_etat", nullable = false, length = 16)
+    private MajEtat superviseurMajEtat = MajEtat.AUCUNE;
+
+    @Column(name = "superviseur_maj_message", length = 512)
+    private String superviseurMajMessage;
+
+    @Column(name = "superviseur_maj_ordre_id", nullable = false)
+    private long superviseurMajOrdreId = 0;
+
+    @Column(name = "superviseur_maj_modifie_le")
+    private Instant superviseurMajModifieLe;
+
+    /** Capacités déclarées par l'agent, séparées par des virgules ; nul = aucune. */
+    @Column(name = "capacites", length = 255)
+    private String capacites;
+
+    /** Version cible demandée par l'opérateur (supervision) ; nulle = aucune. */
+    @Column(name = "version_cible", length = 32)
+    private String versionCible;
+
+    @Column(name = "actif_souhaite", nullable = false)
+    private boolean actifSouhaite = true;
+
+    @Column(name = "desinstallation_demandee", nullable = false)
+    private boolean desinstallationDemandee = false;
+
+    /** Désinstallation demandée avec suppression des données (journal, configuration). */
+    @Column(name = "desinstallation_supprimer_donnees", nullable = false)
+    private boolean supprimerDonnees = false;
+
+    @Column(nullable = false)
+    private boolean desinstalle = false;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "maj_etat", nullable = false, length = 16)
+    private MajEtat majEtat = MajEtat.AUCUNE;
+
+    @Column(name = "maj_message", length = 512)
+    private String majMessage;
+
+    @Column(name = "maj_ordre_id", nullable = false)
+    private long majOrdreId = 0;
+
+    @Column(name = "maj_modifie_le")
+    private Instant majModifieLe;
+
+    @Column(name = "superviseur_version", length = 32)
+    private String superviseurVersion;
+
+    @Column(name = "superviseur_dernier_contact")
+    private Instant superviseurDernierContact;
+
+    /** Dernier état du service de l'agent rapporté par le superviseur ; nul = jamais rapporté. */
+    @Column(name = "superviseur_service_actif")
+    private Boolean superviseurServiceActif;
+
     @Column(name = "cree_le", nullable = false)
     private Instant creeLe;
 
@@ -105,6 +167,51 @@ public class Agent {
     public void setConnecteDepuis(Instant connecteDepuis) { this.connecteDepuis = connecteDepuis; }
     public Instant getDernierContact() { return dernierContact; }
     public void setDernierContact(Instant dernierContact) { this.dernierContact = dernierContact; }
+    public String getVersionCible() { return versionCible; }
+    public void setVersionCible(String versionCible) { this.versionCible = versionCible; }
+    public boolean isActifSouhaite() { return actifSouhaite; }
+    public void setActifSouhaite(boolean actifSouhaite) { this.actifSouhaite = actifSouhaite; }
+    public boolean isDesinstallationDemandee() { return desinstallationDemandee; }
+    public void setDesinstallationDemandee(boolean v) { this.desinstallationDemandee = v; }
+    public boolean isSupprimerDonnees() { return supprimerDonnees; }
+    public void setSupprimerDonnees(boolean v) { this.supprimerDonnees = v; }
+    public boolean isDesinstalle() { return desinstalle; }
+    public void setDesinstalle(boolean desinstalle) { this.desinstalle = desinstalle; }
+    public String getSuperviseurVersionCible() { return superviseurVersionCible; }
+    public void setSuperviseurVersionCible(String v) { this.superviseurVersionCible = v; }
+    public MajEtat getSuperviseurMajEtat() { return superviseurMajEtat; }
+    public void setSuperviseurMajEtat(MajEtat v) { this.superviseurMajEtat = v; }
+    public String getSuperviseurMajMessage() { return superviseurMajMessage; }
+    public void setSuperviseurMajMessage(String v) { this.superviseurMajMessage = v; }
+    public long getSuperviseurMajOrdreId() { return superviseurMajOrdreId; }
+    public void setSuperviseurMajOrdreId(long v) { this.superviseurMajOrdreId = v; }
+    public Instant getSuperviseurMajModifieLe() { return superviseurMajModifieLe; }
+    public void setSuperviseurMajModifieLe(Instant v) { this.superviseurMajModifieLe = v; }
+    public String getCapacites() { return capacites; }
+    public void setCapacites(String capacites) { this.capacites = capacites; }
+
+    /** Vrai si la liste de capacités (séparées par des virgules, éléments rognés) contient exactement ce nom. */
+    public boolean aCapacite(String nom) {
+        if (nom == null || capacites == null || capacites.isBlank()) return false;
+        for (String c : capacites.split(",")) {
+            if (c.trim().equals(nom)) return true;
+        }
+        return false;
+    }
+    public MajEtat getMajEtat() { return majEtat; }
+    public void setMajEtat(MajEtat majEtat) { this.majEtat = majEtat; }
+    public String getMajMessage() { return majMessage; }
+    public void setMajMessage(String majMessage) { this.majMessage = majMessage; }
+    public long getMajOrdreId() { return majOrdreId; }
+    public void setMajOrdreId(long majOrdreId) { this.majOrdreId = majOrdreId; }
+    public Instant getMajModifieLe() { return majModifieLe; }
+    public void setMajModifieLe(Instant majModifieLe) { this.majModifieLe = majModifieLe; }
+    public String getSuperviseurVersion() { return superviseurVersion; }
+    public void setSuperviseurVersion(String superviseurVersion) { this.superviseurVersion = superviseurVersion; }
+    public Instant getSuperviseurDernierContact() { return superviseurDernierContact; }
+    public void setSuperviseurDernierContact(Instant v) { this.superviseurDernierContact = v; }
+    public Boolean getSuperviseurServiceActif() { return superviseurServiceActif; }
+    public void setSuperviseurServiceActif(Boolean v) { this.superviseurServiceActif = v; }
     public Instant getCreeLe() { return creeLe; }
     public void setCreeLe(Instant creeLe) { this.creeLe = creeLe; }
 
