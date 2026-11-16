@@ -84,6 +84,10 @@ public class SupervisionAgents {
         if (COMMENCEE.contains(a.getMajEtat())) {
             throw new ConflictException("Une mise à jour est déjà en cours (" + a.getMajEtat() + ")");
         }
+        if (COMMENCEE.contains(a.getSuperviseurMajEtat())) {
+            throw new ConflictException("Une mise à jour de l'autre service est en cours (superviseur : "
+                    + a.getSuperviseurMajEtat() + ") : jamais deux services remplacés en même temps");
+        }
         agents.demanderMiseAJour(agentId, version, horloge.now());
         audit.record("UPDATE_AGENT_VERSION", cible(a), who,
                 "mise à jour de l'agent « " + a.getNom() + " » demandée vers la version " + version);
@@ -164,6 +168,9 @@ public class SupervisionAgents {
         if (EN_COURS.contains(a.getMajEtat())) {
             throw new ConflictException("Une mise à jour est en cours (" + a.getMajEtat() + ")");
         }
+        if (EN_COURS.contains(a.getSuperviseurMajEtat())) {
+            throw new ConflictException("Une mise à jour du superviseur est en cours (" + a.getSuperviseurMajEtat() + ")");
+        }
         boolean etaitSuspendu = a.isSuspendu();
         // 1. plus aucune remise ; 2. runs encore actifs côté agent. Un 409 annule la transaction : suspension levée.
         agents.poserSuspension(agentId, true);
@@ -201,6 +208,9 @@ public class SupervisionAgents {
         }
         if (EN_COURS.contains(a.getMajEtat())) {
             throw new ConflictException("Une mise à jour est en cours (" + a.getMajEtat() + ")");
+        }
+        if (EN_COURS.contains(a.getSuperviseurMajEtat())) {
+            throw new ConflictException("Une mise à jour du superviseur est en cours (" + a.getSuperviseurMajEtat() + ")");
         }
         if (a.isActifSouhaite() && !a.isDesinstallationDemandee()) {
             return a; // déjà actif : rien à changer

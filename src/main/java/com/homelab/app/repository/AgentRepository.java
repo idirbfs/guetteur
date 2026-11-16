@@ -160,7 +160,10 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     @Query("update Agent a set a.desinstalle = false, a.desinstallationDemandee = false, a.supprimerDonnees = false,"
            + " a.actifSouhaite = true, a.suspendu = false, a.versionCible = null,"
            + " a.majEtat = com.homelab.app.agent.MajEtat.AUCUNE, a.majMessage = null,"
-           + " a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant where a.id = :id")
+           + " a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant,"
+           + " a.superviseurVersionCible = null, a.superviseurMajEtat = com.homelab.app.agent.MajEtat.AUCUNE,"
+           + " a.superviseurMajMessage = null, a.superviseurMajOrdreId = a.superviseurMajOrdreId + 1"
+           + " where a.id = :id")
     int reinitialiserSupervision(@Param("id") Long id, @Param("maintenant") Instant maintenant);
 
     /** Pose la suspension seule (sans toucher aux autres colonnes). */

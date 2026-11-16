@@ -97,13 +97,16 @@ public class LivraisonMajSuperviseur implements AbonneEvenements {
     }
 
     /** Vrai si un ordre a été envoyé. {@code reconnexion} : états en cours et sans tenir compte du dernier ordre envoyé. */
-    synchronized boolean livrer(Long agentId, boolean reconnexion) {
+    public synchronized boolean livrer(Long agentId, boolean reconnexion) {
         if (!registre.estConnecteIci(agentId)) {
             return false;
         }
         Agent a = agents.findById(agentId).orElse(null);
         if (a == null) {
             return false;
+        }
+        if (a.isDesinstallationDemandee() || a.isDesinstalle() || !a.isActifSouhaite()) {
+            return false; // plus d'ordre à un agent à retirer ou désactivé
         }
         MajEtat etat = a.getSuperviseurMajEtat();
         if (reconnexion ? !A_RENVOYER.contains(etat) : etat != MajEtat.DEMANDEE) {

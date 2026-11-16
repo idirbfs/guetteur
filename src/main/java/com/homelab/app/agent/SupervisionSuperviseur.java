@@ -68,7 +68,17 @@ public class SupervisionSuperviseur {
             throw new ConflictException("L'agent « " + a.getNom() + " » ne sait pas mettre à jour son superviseur : "
                     + "mettre d'abord l'agent à jour");
         }
+        if (a.isDesinstallationDemandee() || a.isDesinstalle()) {
+            throw new ConflictException("Désinstallation demandée : mise à jour impossible");
+        }
+        if (!a.isActifSouhaite()) {
+            throw new ConflictException("Agent désactivé : réactivez-le (activer) avant de demander une mise à jour");
+        }
         MajEtat etat = a.getSuperviseurMajEtat();
+        if (COMMENCEE.contains(a.getMajEtat())) {
+            throw new ConflictException("Une mise à jour de l'autre service est en cours (agent : " + a.getMajEtat()
+                    + ") : jamais deux services remplacés en même temps");
+        }
         if (COMMENCEE.contains(etat)) {
             throw new ConflictException("Une mise à jour du superviseur est déjà en cours (" + etat + ")");
         }
@@ -170,7 +180,7 @@ public class SupervisionSuperviseur {
             return;
         }
         String nom = agents.findById(agentId).map(Agent::getNom).orElse(String.valueOf(agentId));
-        audit.record("UPDATE_SUPERVISOR_REPORT", "agent " + nom, "superviseur:" + nom,
+        audit.record("UPDATE_SUPERVISOR_REPORT", "agent " + nom, "agent:" + nom,
                 "étape " + r.etape() + " (ordre " + ordre + ")");
         tempsReel.publier(EvenementTempsReel.agent(agentId));
     }

@@ -51,6 +51,7 @@ class AgentSuperviseurAdminTest {
 
     @LocalServerPort int port;
     @Autowired SupervisionSuperviseur superviseur;
+    @Autowired com.homelab.app.agent.LivraisonMajSuperviseur livraison;
     @Autowired SupervisionAgents agentCible;
     @Autowired SupervisionAdminController controleur;
     @Autowired AgentService agentService;
@@ -273,20 +274,97 @@ class AgentSuperviseurAdminTest {
     }
 
     @Test
-    void lesDeuxCiblesSontIndependantes() {
+    void lesDeuxCiblesSontIndependantesEnDonneesMaisJamaisEnMemeTemps() {
+        // DEMANDEE d'une cible ne bloque pas l'autre, et chaque demande ne touche que ses colonnes
         Long id = agentEnLigne(CAPACITE);
-        etat(id, "maj_etat", "INSTALLATION"); // mise à jour de l'agent commencée
-        jdbc.update("update agent set superviseur_dernier_contact = ? where id = ?", Timestamp.from(horloge.now()), id);
-        assertThat(superviseur.demanderMiseAJour(id, paquet(), "alice").getSuperviseurMajEtat())
-                .isEqualTo(MajEtat.DEMANDEE);
-
-        Long autre = agentEnLigne(CAPACITE);
-        jdbc.update("update agent set superviseur_dernier_contact = ?, superviseur_version = '1.0.0' where id = ?",
-                Timestamp.from(horloge.now()), autre);
-        etat(autre, "superviseur_maj_etat", "INSTALLATION"); // mise à jour du superviseur commencée
-        Agent a = agentCible.demanderMiseAJour(autre, paquet(), "alice");
+        presence(id);
+        agentCible.demanderMiseAJour(id, paquet(), "alice");
+        Agent a = superviseur.demanderMiseAJour(id, paquet(), "alice");
         assertThat(a.getMajEtat()).isEqualTo(MajEtat.DEMANDEE);
-        assertThat(a.getSuperviseurMajEtat()).isEqualTo(MajEtat.INSTALLATION);
+        assertThat(a.getSuperviseurMajEtat()).isEqualTo(MajEtat.DEMANDEE);
+        assertThat(a.getVersionCible()).isNotEqualTo(a.getSuperviseurVersionCible());
+
+        // une mise à jour commencée d'une cible refuse l'autre (symétrique)
+        Long x = agentEnLigne(CAPACITE);
+        presence(x);
+        etat(x, "maj_etat", "INSTALLATION");
+        assertThatThrownBy(() -> superviseur.demanderMiseAJour(x, paquet(), "alice"))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("l'autre service est en cours");
+        assertThat(relire(x).getSuperviseurMajEtat()).isEqualTo(MajEtat.AUCUNE);
+
+        Long y = agentEnLigne(CAPACITE);
+        presence(y);
+        etat(y, "superviseur_maj_etat", "VERIFICATION");
+        assertThatThrownBy(() -> agentCible.demanderMiseAJour(y, paquet(), "alice"))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("l'autre service est en cours");
+        assertThat(relire(y).getMajEtat()).isEqualTo(MajEtat.AUCUNE);
+    }
+
+    private void presence(Long id) {
+        jdbc.update("update agent set superviseur_dernier_contact = ?, superviseur_version = '1.0.0' where id = ?",
+                Timestamp.from(horloge.now()), id);
+    }
+
+    @Test
+    void actionsAdminRefuseesPendantUneMiseAJourDuSuperviseur() {
+        for (MajEtat etat : List.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION)) {
+            Long id = agentEnLigne(CAPACITE);
+            presence(id);
+            etat(id, "superviseur_maj_etat", etat.name());
+            assertThatThrownBy(() -> agentCible.desactiver(id, false, "alice")).isInstanceOf(ConflictException.class);
+            assertThatThrownBy(() -> agentCible.desinstaller(id, false, false, "alice"))
+                    .isInstanceOf(ConflictException.class);
+            assertThatThrownBy(() -> agentCible.activer(id, "alice")).isInstanceOf(ConflictException.class);
+            assertThat(relire(id).isActifSouhaite()).isTrue();
+            assertThat(relire(id).isDesinstallationDemandee()).isFalse();
+        }
+    }
+
+    @Test
+    void demandeSuperviseurRefuseeApresDesinstallationOuSiDesactive() {
+        Long id = agentEnLigne(CAPACITE);
+        presence(id);
+        agentCible.desinstaller(id, false, false, "alice");
+        assertThatThrownBy(() -> superviseur.demanderMiseAJour(id, paquet(), "alice"))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("Désinstallation demandée");
+        Long d = agentEnLigne(CAPACITE);
+        presence(d);
+        agentCible.desactiver(d, false, "alice");
+        assertThatThrownBy(() -> superviseur.demanderMiseAJour(d, paquet(), "alice"))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("désactivé");
+    }
+
+    @Test
+    void livrerNEnvoieRienAUnAgentDesactiveOuADesinstaller() throws Exception {
+        for (String colonne : List.of("actif_souhaite = false", "desinstallation_demandee = true")) {
+            Long id = agentConnectable();
+            FauxAgent fa = connecter(id, true);
+            String v = paquet();
+            jdbc.update("update agent set superviseur_maj_etat = 'DEMANDEE', superviseur_version_cible = ?,"
+                    + " superviseur_maj_ordre_id = 4, " + colonne + " where id = ?", v, id);
+            assertThat(livraison.livrer(id, false)).isFalse();
+            assertThat(livraison.livrer(id, true)).isFalse();
+            assertThat(fa.recus()).noneMatch(x -> x instanceof MessageAgent.MajSuperviseur);
+        }
+    }
+
+    @Test
+    void reinstallationReinitialiseLaCibleSuperviseur() throws Exception {
+        Long id = agentConnectable();
+        jdbc.update("update agent set desinstalle = true, actif_souhaite = false, superviseur_maj_etat = 'INSTALLATION',"
+                + " superviseur_version_cible = ?, superviseur_maj_ordre_id = 9 where id = ?", paquet(), id);
+
+        AgentService.AgentCree c = agentService.regenererJeton(id, "alice");
+        Agent a = relire(id);
+        assertThat(a.getSuperviseurMajEtat()).isEqualTo(MajEtat.AUCUNE);
+        assertThat(a.getSuperviseurVersionCible()).isNull();
+        assertThat(a.getSuperviseurMajMessage()).isNull();
+        assertThat(a.getSuperviseurMajOrdreId()).isEqualTo(10);
+
+        jetons.put(id, c.jeton());
+        FauxAgent fa = connecter(id, true);
+        TimeUnit.MILLISECONDS.sleep(500);
+        assertThat(fa.recus()).noneMatch(x -> x instanceof MessageAgent.MajSuperviseur);
     }
 
     @Test
@@ -310,8 +388,11 @@ class AgentSuperviseurAdminTest {
 
     @Test
     void auditSansJeton() {
-        Long id = agentEnLigne(CAPACITE);
-        String jeton = "jeton-secret-" + SEQ.incrementAndGet();
+        Long id = agentConnectable();
+        jdbc.update("update agent set replique_connectee = ?, dernier_contact = ?, capacites = ? where id = ?",
+                AUTRE_REPLIQUE, Timestamp.from(horloge.now()), CAPACITE, id);
+        String jeton = jetons.get(id);
+        assertThat(jeton).isNotBlank();
         String v = paquet();
         superviseur.demanderMiseAJour(id, v, "alice");
         superviseur.annuler(id, "alice");
@@ -324,7 +405,8 @@ class AgentSuperviseurAdminTest {
         assertThat(entrees.get(0).getDetails()).contains(v);
         assertThat(entrees).allSatisfy(e -> {
             assertThat(e.getWho()).isEqualTo("alice");
-            assertThat(String.valueOf(e.getDetails())).doesNotContain(jeton).doesNotContainIgnoringCase("jeton");
+            assertThat(String.valueOf(e.getDetails())).doesNotContain(jeton);
+            assertThat(String.valueOf(e.getTarget())).doesNotContain(jeton);
         });
     }
 
