@@ -73,6 +73,10 @@ public class Agent {
     @Column(name = "desinstallation_demandee", nullable = false)
     private boolean desinstallationDemandee = false;
 
+    /** Désinstallation demandée avec suppression des données (journal, configuration). */
+    @Column(name = "desinstallation_supprimer_donnees", nullable = false)
+    private boolean supprimerDonnees = false;
+
     @Column(nullable = false)
     private boolean desinstalle = false;
 
@@ -144,6 +148,8 @@ public class Agent {
     public void setActifSouhaite(boolean actifSouhaite) { this.actifSouhaite = actifSouhaite; }
     public boolean isDesinstallationDemandee() { return desinstallationDemandee; }
     public void setDesinstallationDemandee(boolean v) { this.desinstallationDemandee = v; }
+    public boolean isSupprimerDonnees() { return supprimerDonnees; }
+    public void setSupprimerDonnees(boolean v) { this.supprimerDonnees = v; }
     public boolean isDesinstalle() { return desinstalle; }
     public void setDesinstalle(boolean desinstalle) { this.desinstalle = desinstalle; }
     public MajEtat getMajEtat() { return majEtat; }

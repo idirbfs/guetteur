@@ -93,18 +93,27 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     @Query("update Agent a set a.suspendu = :suspendu where a.id = :id")
     int poserSuspension(@Param("id") Long id, @Param("suspendu") boolean suspendu);
 
-    /** Désactivation ou désinstallation voulue ; incrémente l'ordre. */
+    /** Désactivation voulue (ne touche pas à une désinstallation) ; incrémente l'ordre. */
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update Agent a set a.actifSouhaite = false, a.desinstallationDemandee = :desinstaller,"
+    @Query("update Agent a set a.actifSouhaite = false,"
            + " a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant where a.id = :id")
-    int desactiver(@Param("id") Long id, @Param("desinstaller") boolean desinstaller,
-                   @Param("maintenant") Instant maintenant);
+    int desactiver(@Param("id") Long id, @Param("maintenant") Instant maintenant);
+
+    /** Désinstallation voulue, avec ou sans suppression des données ; incrémente l'ordre. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.actifSouhaite = false, a.desinstallationDemandee = true,"
+           + " a.supprimerDonnees = :donnees, a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant"
+           + " where a.id = :id")
+    int desinstaller(@Param("id") Long id, @Param("donnees") boolean donnees, @Param("maintenant") Instant maintenant);
 
     /** Réactivation : rétablit l'activité voulue et annule une désinstallation demandée ; incrémente l'ordre. */
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update Agent a set a.actifSouhaite = true, a.desinstallationDemandee = false, a.suspendu = false,"
+    @Query("update Agent a set a.actifSouhaite = true, a.desinstallationDemandee = false,"
+           + " a.supprimerDonnees = false, a.suspendu = case when :leverSuspension = true then false else a.suspendu end,"
            + " a.majOrdreId = a.majOrdreId + 1, a.majModifieLe = :maintenant where a.id = :id")
-    int activer(@Param("id") Long id, @Param("maintenant") Instant maintenant);
+    int activer(@Param("id") Long id, @Param("leverSuspension") boolean leverSuspension,
+                @Param("maintenant") Instant maintenant);
 }

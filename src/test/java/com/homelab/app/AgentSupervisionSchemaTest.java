@@ -33,6 +33,7 @@ class AgentSupervisionSchemaTest {
         assertThat(relu.getVersionCible()).isNull();
         assertThat(relu.isDesinstalle()).isFalse();
         assertThat(relu.isDesinstallationDemandee()).isFalse();
+        assertThat(relu.isSupprimerDonnees()).isFalse();
         assertThat(relu.getMajOrdreId()).isZero();
     }
 

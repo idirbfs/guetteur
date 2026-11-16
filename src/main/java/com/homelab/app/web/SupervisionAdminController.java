@@ -29,7 +29,7 @@ public class SupervisionAdminController {
     public record MiseAJourMultipleRequest(@NotEmpty List<Long> ids, @NotBlank String version) {
     }
 
-    public record ForcerRequest(Boolean forcer) {
+    public record ForcerRequest(Boolean forcer, Boolean supprimerDonnees) {
     }
 
     public record ResultatMiseAJour(Long id, boolean ok, String motif) {
@@ -37,10 +37,11 @@ public class SupervisionAdminController {
 
     /** État de supervision rendu : jamais de jeton ni d'empreinte. */
     public record DemandeView(Long id, String versionCible, MajEtat majEtat, long majOrdreId, boolean actifSouhaite,
-                              boolean desinstallationDemandee, boolean desinstalle, boolean suspendu) {
+                              boolean desinstallationDemandee, boolean supprimerDonnees, boolean desinstalle,
+                              boolean suspendu) {
         static DemandeView de(Agent a) {
             return new DemandeView(a.getId(), a.getVersionCible(), a.getMajEtat(), a.getMajOrdreId(),
-                    a.isActifSouhaite(), a.isDesinstallationDemandee(), a.isDesinstalle(), a.isSuspendu());
+                    a.isActifSouhaite(), a.isDesinstallationDemandee(), a.isSupprimerDonnees(), a.isDesinstalle(), a.isSuspendu());
         }
     }
 
@@ -102,7 +103,8 @@ public class SupervisionAdminController {
     public DemandeView desinstaller(@PathVariable Long id, @RequestBody(required = false) ForcerRequest req,
                                     @RequestHeader(value = "X-Operator", required = false) String who) {
         auth.assertDroitGlobal(TypeDroit.ADMINISTRATION, ActionDroit.WRITE);
-        return DemandeView.de(supervision.desinstaller(id, forcer(req), OperatorIdentity.resolve(who)));
+        return DemandeView.de(supervision.desinstaller(id, forcer(req),
+                req != null && Boolean.TRUE.equals(req.supprimerDonnees()), OperatorIdentity.resolve(who)));
     }
 
     private static boolean forcer(ForcerRequest req) {

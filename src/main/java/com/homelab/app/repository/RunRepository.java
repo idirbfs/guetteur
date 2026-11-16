@@ -397,10 +397,10 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     int resetErreursApplicationForResume(@Param("productionId") Long productionId, @Param("waiting") RunStatus waiting);
 
     /**
-     * Runs remis à cet agent (agent figé et remise datée) qui ne sont pas terminés : ils tournent encore côté agent.
-     * Un run PENDING pas encore remis (sans {@code remis_le}) n'est pas compté.
+     * Runs en cours d'exécution côté agent : remis (PENDING -> RUNNING) et toujours RUNNING. Un run PENDING en attente
+     * d'un nouvel essai garde {@code agent_id} et {@code remis_le} mais ne tourne plus : il n'est pas compté.
      */
-    @Query("select count(r) from Run r where r.agent.id = :agentId and r.remisLe is not null"
-           + " and r.status in (com.homelab.app.domain.RunStatus.PENDING, com.homelab.app.domain.RunStatus.RUNNING)")
+    @Query("select count(r) from Run r where r.agent.id = :agentId"
+           + " and r.status = com.homelab.app.domain.RunStatus.RUNNING")
     long compterRemisNonTermines(@Param("agentId") Long agentId);
 }

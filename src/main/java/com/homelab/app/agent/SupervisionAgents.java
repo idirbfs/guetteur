@@ -102,15 +102,17 @@ public class SupervisionAgents {
 
     @Transactional
     public Agent desactiver(Long agentId, boolean forcer, String who) {
-        return retirer(agentId, forcer, false, "DISABLE_AGENT", "désactivé", who);
+        return retirer(agentId, forcer, false, false, "DISABLE_AGENT", "désactivé", who);
     }
 
     @Transactional
-    public Agent desinstaller(Long agentId, boolean forcer, String who) {
-        return retirer(agentId, forcer, true, "UNINSTALL_AGENT", "désinstallation demandée", who);
+    public Agent desinstaller(Long agentId, boolean forcer, boolean supprimerDonnees, String who) {
+        return retirer(agentId, forcer, true, supprimerDonnees, "UNINSTALL_AGENT", "désinstallation demandée"
+                + (supprimerDonnees ? " avec suppression des données" : ""), who);
     }
 
-    private Agent retirer(Long agentId, boolean forcer, boolean desinstaller, String action, String verbe, String who) {
+    private Agent retirer(Long agentId, boolean forcer, boolean desinstaller, boolean supprimerDonnees,
+                          String action, String verbe, String who) {
         Agent a = agentService.verrouiller(agentId);
         exigerSuperviseur(a);
         if (EN_COURS.contains(a.getMajEtat())) {
@@ -118,6 +120,9 @@ public class SupervisionAgents {
         }
         if (a.isDesinstalle()) {
             throw new ConflictException("Agent déjà désinstallé");
+        }
+        if (!desinstaller && a.isDesinstallationDemandee()) {
+            throw new ConflictException("Une désinstallation est demandée : réactivez l'agent avant de le désactiver");
         }
         boolean etaitSuspendu = a.isSuspendu();
         // 1. plus aucune remise ; 2. runs encore actifs côté agent. Un 409 annule la transaction : suspension levée.
@@ -127,7 +132,11 @@ public class SupervisionAgents {
             throw new ConflictException(actifs + " run(s) en cours sur l'agent « " + a.getNom()
                     + " » (forcer pour continuer)");
         }
-        agents.desactiver(agentId, desinstaller, horloge.now());
+        if (desinstaller) {
+            agents.desinstaller(agentId, supprimerDonnees, horloge.now());
+        } else {
+            agents.desactiver(agentId, horloge.now());
+        }
         audit.record(action, cible(a), who, "agent « " + a.getNom() + " » " + verbe
                 + (actifs > 0 ? " (forcé, " + actifs + " run(s) en cours)" : ""));
         if (!etaitSuspendu) {
@@ -139,7 +148,9 @@ public class SupervisionAgents {
 
     /**
      * Rétablit l'activité voulue, lève la suspension et annule une désinstallation demandée tant que le superviseur
-     * ne l'a pas exécutée ({@code desinstalle} faux).
+     * ne l'a pas exécutée ({@code desinstalle} faux). La suspension n'est levée que si ce flux l'avait posée (agent
+     * désactivé ou désinstallation demandée) : une suspension manuelle reste. Cas limite accepté : suspension manuelle,
+     * puis désactivation, puis activation : la suspension manuelle est perdue.
      */
     @Transactional
     public Agent activer(Long agentId, String who) {
@@ -149,9 +160,10 @@ public class SupervisionAgents {
             throw new ConflictException("Agent déjà désinstallé : réactivation impossible");
         }
         boolean etaitSuspendu = a.isSuspendu();
-        agents.activer(agentId, horloge.now());
+        boolean lever = !a.isActifSouhaite() || a.isDesinstallationDemandee();
+        agents.activer(agentId, lever, horloge.now());
         audit.record("ENABLE_AGENT", cible(a), who, "agent « " + a.getNom() + " » réactivé");
-        if (etaitSuspendu) {
+        if (lever && etaitSuspendu) {
             evenements.publishEvent(new AgentSuspensionChangee(agentId, false));
         }
         tempsReel.publier(EvenementTempsReel.agent(agentId));

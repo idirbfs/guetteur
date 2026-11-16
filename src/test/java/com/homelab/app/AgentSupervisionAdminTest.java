@@ -93,6 +93,10 @@ class AgentSupervisionAdminTest {
     }
 
     private void runRemis(Long agentId) {
+        runRemis(agentId, RunStatus.RUNNING);
+    }
+
+    private void runRemis(Long agentId, RunStatus statut) {
         Application app = new Application();
         app.setCode("SUP" + SEQ.incrementAndGet() + "_" + System.nanoTime());
         app.setName("App supervision");
@@ -123,7 +127,7 @@ class AgentSupervisionAdminTest {
         r.setProduction(p);
         r.setChainStep(s);
         r.setJob(job);
-        r.setStatus(RunStatus.RUNNING);
+        r.setStatus(statut);
         r.setAttempt(0);
         r.setAgent(relire(agentId));
         r.setLancementId(UUID.randomUUID().toString());
@@ -191,7 +195,7 @@ class AgentSupervisionAdminTest {
         Long id = agent(true);
         supervision.demanderMiseAJour(id, paquet(), "op");
         assertThatThrownBy(() -> supervision.desactiver(id, false, "op")).isInstanceOf(ConflictException.class);
-        assertThatThrownBy(() -> supervision.desinstaller(id, true, "op")).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> supervision.desinstaller(id, true, false, "op")).isInstanceOf(ConflictException.class);
         assertThat(relire(id).isActifSouhaite()).isTrue();
         assertThat(relire(id).isSuspendu()).isFalse();
     }
@@ -227,7 +231,7 @@ class AgentSupervisionAdminTest {
     @Test
     void activerRetabliEtAnnuleUneDesinstallation() {
         Long id = agent(true);
-        supervision.desinstaller(id, false, "op");
+        supervision.desinstaller(id, false, false, "op");
         Agent a = relire(id);
         assertThat(a.isDesinstallationDemandee()).isTrue();
         assertThat(a.isActifSouhaite()).isFalse();
@@ -269,7 +273,7 @@ class AgentSupervisionAdminTest {
         supervision.annulerMiseAJour(id, "op");
         supervision.desactiver(id, false, "op");
         supervision.activer(id, "op");
-        supervision.desinstaller(id, false, "op");
+        supervision.desinstaller(id, false, false, "op");
 
         var lignes = audit.findAll().stream().filter(l -> ("agent " + a.getNom()).equals(l.getTarget())).toList();
         assertThat(lignes.stream().map(l -> l.getAction()).toList()).contains("UPDATE_AGENT_VERSION",
@@ -278,5 +282,42 @@ class AgentSupervisionAdminTest {
             assertThat(String.valueOf(l.getDetails())).doesNotContain(a.getJetonEmpreinte());
             assertThat(String.valueOf(l.getDetails()).toLowerCase()).doesNotContain("jeton ").doesNotContain("token");
         }
+    }
+
+    @Test
+    void runEnAttenteDeNouvelEssaiNeBloquePasLaDesactivation() {
+        Long id = agent(true);
+        runRemis(id, RunStatus.PENDING); // remis puis replacé PENDING pour un nouvel essai
+        supervision.desactiver(id, false, "op");
+        assertThat(relire(id).isActifSouhaite()).isFalse();
+    }
+
+    @Test
+    void activerLaisseUneSuspensionManuelle() {
+        Long id = agent(true);
+        agentService.suspendre(id, "op");
+        supervision.activer(id, "op");
+        assertThat(relire(id).isSuspendu()).isTrue();
+        assertThat(relire(id).isActifSouhaite()).isTrue();
+    }
+
+    @Test
+    void desactiverAvecDesinstallationDemandee409() {
+        Long id = agent(true);
+        supervision.desinstaller(id, false, false, "op");
+        assertThatThrownBy(() -> supervision.desactiver(id, false, "op")).isInstanceOf(ConflictException.class);
+        assertThat(relire(id).isDesinstallationDemandee()).isTrue();
+    }
+
+    @Test
+    void desinstallerAvecSuppressionDesDonneesPuisActiverRemetAFaux() {
+        Long id = agent(true);
+        supervision.desinstaller(id, false, true, "op");
+        assertThat(relire(id).isSupprimerDonnees()).isTrue();
+        var l = audit.findAll().stream().filter(x -> ("agent " + relire(id).getNom()).equals(x.getTarget())
+                && "UNINSTALL_AGENT".equals(x.getAction())).findFirst().orElseThrow();
+        assertThat(l.getDetails()).contains("suppression des données");
+        supervision.activer(id, "op");
+        assertThat(relire(id).isSupprimerDonnees()).isFalse();
     }
 }
