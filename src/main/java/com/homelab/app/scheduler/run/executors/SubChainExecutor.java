@@ -10,6 +10,8 @@ import com.homelab.app.repository.RunRepository;
 import com.homelab.app.scheduler.OperatorService;
 import com.homelab.app.scheduler.SousChaineLanceur;
 import com.homelab.app.scheduler.SousChaineLanceur.Resultat;
+import com.homelab.app.scheduler.SousChaineCible;
+import com.homelab.app.scheduler.SousChaineInvalide;
 import com.homelab.app.scheduler.SousChaineService;
 import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
@@ -20,6 +22,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -36,6 +40,7 @@ public class SubChainExecutor extends ExecutorSupport implements RunExecutor {
     private static final Logger LOG = LoggerFactory.getLogger(SubChainExecutor.class);
 
     private final RunStateService runState;
+    private final VariableService variableService;
     private final SousChaineLanceur lanceur;
     private final ProductionRepository productionRepository;
     private final RunRepository runRepository;
@@ -46,6 +51,7 @@ public class SubChainExecutor extends ExecutorSupport implements RunExecutor {
                             ProductionRepository productionRepository, RunRepository runRepository,
                             ObjectProvider<OperatorService> operatorService) {
         super(runState, variableService);
+        this.variableService = variableService;
         this.runState = runState;
         this.lanceur = lanceur;
         this.productionRepository = productionRepository;
@@ -96,7 +102,7 @@ public class SubChainExecutor extends ExecutorSupport implements RunExecutor {
         }
         switch (statut.get()) {
             case DONE_OK:
-                succeed(run, 0, ref, "Production fille " + filleId + " terminée OK");
+                terminerOk(run, ref, filleId, "Production fille " + filleId + " terminée OK");
                 return true;
             case DONE_KO:
                 // retries du job possibles : une nouvelle tentative reprend la fille (voir SousChaineLanceur)
@@ -147,7 +153,8 @@ public class SubChainExecutor extends ExecutorSupport implements RunExecutor {
         }
         switch (resultat.issue()) {
             case TERMINE_OK:
-                succeed(run, 0, SousChaineService.PREFIXE_REF + resultat.productionId(), resultat.message());
+                terminerOk(run, SousChaineService.PREFIXE_REF + resultat.productionId(), resultat.productionId(),
+                        resultat.message());
                 return true;
             case ECHEC:
                 fail(run, 1, resultat.message());
@@ -160,6 +167,34 @@ public class SubChainExecutor extends ExecutorSupport implements RunExecutor {
             default:
                 return false;
         }
+    }
+
+    /**
+     * Fin OK de la fille : ses variables déclarées dans {@code sorties} du payload deviennent des sorties de l'étape
+     * parente (visibles des étapes aval). Source absente : étape KO sans nouvelle tentative (la fille OK serait
+     * simplement adoptée à nouveau).
+     */
+    private void terminerOk(Run run, String ref, Long filleId, String details) {
+        Map<String, String> sorties = new LinkedHashMap<>();
+        try {
+            Map<String, String> declarees = SousChaineCible.analyser(run.getJob().getTaskPayload()).sorties();
+            if (!declarees.isEmpty()) {
+                Map<String, String> deLaFille = variableService.variablesDeProduction(filleId);
+                for (Map.Entry<String, String> e : declarees.entrySet()) {
+                    String valeur = deLaFille.get(e.getValue());
+                    if (valeur == null) {
+                        runState.markTerminal(run, RunStatus.DONE_KO, 400, ref, "Sortie « " + e.getKey()
+                                + " » : variable « " + e.getValue() + " » absente de la production fille " + filleId);
+                        return;
+                    }
+                    sorties.put(e.getKey(), valeur);
+                }
+            }
+        } catch (SousChaineInvalide e) {
+            runState.markTerminal(run, RunStatus.DONE_KO, 400, ref, e.getMessage());
+            return;
+        }
+        succeed(run, 0, ref, details, Integer.MAX_VALUE, false, sorties);
     }
 
     private static Long identifiant(String ref) {

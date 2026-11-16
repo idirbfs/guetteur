@@ -70,7 +70,19 @@ public class Job {
         this.priorite = priorite == null ? 0 : priorite;
     }
 
+    /** Sorties déclarées (HTTP : « NOM=chemin.json » ; SQL_SCRIPT : « NOM=colonne »), une par ligne ; nul si aucune. */
+    @Column(columnDefinition = "text")
+    private String sorties;
+
     public Job() {
+    }
+
+    public String getSorties() {
+        return sorties;
+    }
+
+    public void setSorties(String sorties) {
+        this.sorties = sorties;
     }
 
     public Long getChainId() {

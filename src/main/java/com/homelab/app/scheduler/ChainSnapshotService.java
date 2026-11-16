@@ -122,6 +122,7 @@ public class ChainSnapshotService {
         m.put("priorite", j.getPriorite());
         // ressources par NOM (un retour arrière les retrouve par nom dans l'environnement de la chaîne)
         m.put("ressources", liensRessources.pourInstantane(j.getId()));
+        m.put("sorties", j.getSorties());
         // le NOM de l'agent (ni son id, ni son jeton, ni son empreinte) : un retour arrière le retrouve par son nom
         m.put("agent", j.getAgent() == null ? null : j.getAgent().getNom());
         return m;
@@ -139,6 +140,7 @@ public class ChainSnapshotService {
         m.put("catchUpPolicy", t.getCatchUpPolicy() == null ? null : t.getCatchUpPolicy().name());
         m.put("productionDateOffset", t.getProductionDateOffset());
         m.put("enabled", t.getEnabled());
+        m.put("webhookMapping", t.getWebhookMapping()); // ni jeton ni son hachage
         return m;
     }
 

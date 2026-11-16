@@ -64,10 +64,13 @@ public class SousChaineLanceur {
     private final SousChaineService sousChaines;
     private final AuditService audit;
     private final ClockService clock;
+    private final VariableService variables;
 
     public SousChaineLanceur(RunRepository runRepository, ProductionRepository productionRepository,
                              ChainRepository chainRepository, ChainStepRepository stepRepository,
-                             SousChaineService sousChaines, AuditService audit, ClockService clock) {
+                             SousChaineService sousChaines, AuditService audit, ClockService clock,
+                             VariableService variables) {
+        this.variables = variables;
         this.runRepository = runRepository;
         this.productionRepository = productionRepository;
         this.chainRepository = chainRepository;
@@ -118,7 +121,20 @@ public class SousChaineLanceur {
                 return new Resultat(Issue.ECHEC_DEFINITIF, null,
                         "La chaîne cible « " + chain.getName() + " » n'a aucune étape active : rien à lancer");
             }
+            // variables du parent transmises à la fille (à sa création seulement) : source absente ou secrète = échec définitif
+            java.util.Map<String, String> entrees = new java.util.LinkedHashMap<>();
+            if (!cible.variables().isEmpty()) {
+                java.util.Map<String, String> disponibles = variables.transmissibles(run);
+                for (java.util.Map.Entry<String, String> e : cible.variables().entrySet()) {
+                    if (!disponibles.containsKey(e.getValue())) {
+                        return new Resultat(Issue.ECHEC_DEFINITIF, null, "Variable « " + e.getValue()
+                                + " » introuvable (ou secrète) : transmission à « " + e.getKey() + " » impossible");
+                    }
+                    entrees.put(e.getKey(), disponibles.get(e.getValue()));
+                }
+            }
             fille = creer(chain, date, run, etapes);
+            variables.enregistrerEntrees(fille.getId(), entrees);
             message = "Production fille " + fille.getId() + " créée (" + libelleFille + ")";
         } else {
             fille = existante.get();

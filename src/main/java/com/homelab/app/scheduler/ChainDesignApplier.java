@@ -202,6 +202,7 @@ class ChainDesignApplier {
         copie.setEnabled(origine.getEnabled());
         copie.setPropagerErreur(origine.getPropagerErreur());
         copie.setPriorite(origine.getPriorite());
+        copie.setSorties(origine.getSorties());
         copie.setAgent(origine.getAgent());
         return copie;
     }

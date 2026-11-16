@@ -187,6 +187,7 @@ public class RechercheService {
             case "CRON" -> "cron " + cron;
             case "CYCLIC" -> "toutes les " + cycle + " s";
             case "MANUAL" -> "manuel";
+            case "WEBHOOK" -> "webhook";
             default -> String.valueOf(type).toLowerCase();
         };
         return chaine + " · " + quand;

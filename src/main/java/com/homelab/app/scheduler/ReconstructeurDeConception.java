@@ -221,7 +221,9 @@ class ReconstructeurDeConception {
                 // instantanés antérieurs à V18 : pas de champ, donc comportement historique (vrai)
                 j.hasNonNull("propagerErreur") ? j.get("propagerErreur").asBoolean() : Boolean.TRUE,
                 j.hasNonNull("priorite") ? j.get("priorite").asInt() : null,
-                ressourcesDeLInstantane(chain, ref, j, numeroSource, problemes));
+                ressourcesDeLInstantane(chain, ref, j, numeroSource, problemes),
+                // instantanés antérieurs à V27 : pas de champ ; vide = effacer (l'instantané est l'état voulu)
+                j.hasNonNull("sorties") ? j.get("sorties").asText() : "");
         signalerConnexionAbsente(application, jobId, champs, jobsSignales, avertissements);
         if (courant == null) {
             return new JobDesign(null, champs, null, null);
@@ -295,7 +297,7 @@ class ReconstructeurDeConception {
             TriggerRequest champs = new TriggerRequest(chain.getId(), longue(t, "calendarId"),
                     entier(t, "productionDateOffset"), type, t.path("cronExpression").asText(null),
                     entier(t, "cycleSeconds"), heure(t, "windowStartTime"), heure(t, "windowEndTime"), rattrapage,
-                    t.hasNonNull("enabled") ? t.get("enabled").asBoolean() : null);
+                    t.hasNonNull("enabled") ? t.get("enabled").asBoolean() : null, t.path("webhookMapping").asText(null));
             long id = t.path("id").asLong();
             resultat.add(new TriggerDesign(presents.contains(id) ? id : null, champs));
         }
