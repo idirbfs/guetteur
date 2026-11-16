@@ -282,7 +282,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
 
     @Test
     void ecritureDonneLaLecture() throws Exception {
-        RequestPostProcessor jeton = droits.utilisateur("redacteurA-" + suffixe, a.getCode() + ":JOB:WRITE");
+        RequestPostProcessor jeton = droits.utilisateur("redacteurA-" + suffixe, a.getCode() + ":JOB:WRITE", a.getCode() + ":JOB:EXECUTE_CODE");
         mvc.perform(get("/api/jobs/" + da.job().getId()).with(jeton)).andExpect(status().isOk());
         mvc.perform(post("/api/jobs").with(jeton).contentType(JSON)
                         .content("{\"applicationId\":" + a.getId() + ",\"name\":\"ecrit" + suffixe + "\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
@@ -323,7 +323,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
                 .doesNotContain("job-neuf");
 
         RequestPostProcessor complet = droits.utilisateur("concepteur2-" + suffixe, a.getCode() + ":CHAINE:WRITE", a.getCode() + ":MEP:EXECUTE",
-                a.getCode() + ":JOB:WRITE");
+                a.getCode() + ":JOB:WRITE", a.getCode() + ":JOB:EXECUTE_CODE");
         mvc.perform(put(url).with(complet).contentType(JSON).content(avecJob)).andExpect(status().isOk());
     }
 

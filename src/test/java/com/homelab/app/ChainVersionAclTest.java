@@ -78,7 +78,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
     /** Peut restaurer une version (modifie chaîne et jobs). */
     private RequestPostProcessor concepteur(String codeApp) {
         return new DroitsDeTest(contexte).utilisateur("concepteur-" + codeApp, codeApp + ":CHAINE:WRITE", codeApp + ":MEP:EXECUTE",
-                codeApp + ":JOB:WRITE");
+                codeApp + ":JOB:WRITE", codeApp + ":JOB:EXECUTE_CODE");
     }
 
     private RequestPostProcessor sansDroit(String sujet) {

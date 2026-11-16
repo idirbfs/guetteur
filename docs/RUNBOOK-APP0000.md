@@ -65,12 +65,20 @@ Kubernetes) doit commencer par le **code de l'application** suivi de `-` ou `_` 
 connexion de l'application `FIN` ne peut référencer que `fin-…` / `FIN_…` : un opérateur ne peut pas lire le
 secret d'une autre application. Contrôlé à la création, et refait à chaque run et test.
 
-Créer un secret (commande à exécuter par l'exploitant, la valeur n'entre jamais dans le dépôt) :
+**Créer un secret de connexion** (commande à exécuter par l'exploitant, la valeur n'entre jamais dans le dépôt) :
 
 ```bash
 kubectl create secret generic fin-db-prod -n app0000 --from-literal=pwd='<mot de passe>'
 # connexion de l'application FIN : "secretRef": "fin-db-prod/pwd"
 ```
+
+Puis, avec le provider `k8s` : **ajouter le nom du secret** (`fin-db-prod`) dans `resourceNames` du `Role` `scheduler-secrets`
+(`k8s/rbac.yaml`), par une PR : le `Role` ne donne accès qu'aux secrets listés, pas aux autres Secrets du namespace
+(`scheduler-db`, `app0000-tls`…), et ArgoCD rétablit la liste du dépôt (`selfHeal`). Ne jamais vider `resourceNames` (vide = tous
+les Secrets). Avec le provider `env` (production actuelle), le Secret est injecté en variable d'environnement dans
+`k8s/deployment.yaml` (`secretKeyRef`) et le `Role` n'est pas utilisé. Une référence `env` ne peut jamais désigner une variable de
+l'ordonnanceur (préfixes `DB_`, `SPRING_`, `SCHEDULER_`, `KUBERNETES_`, `JAVA_`, `JDK_`, `AWS_`, `KEYCLOAK_`), même si le code
+de l'application y ressemble.
 
 Les options ne doivent contenir aucun secret (champ `password`, `?password=`, `user:mdp@hôte` refusés) ni option de pilote
 dangereuse (`allowLoadLocalInfile`, `autoDeserialize`, `socketFactory`, `sslFactory`, intercepteurs, `INIT`…) ; seules les
@@ -369,6 +377,48 @@ retrouve le profil `ADMIN`. Retirer la propriété ensuite si ce n'est plus voul
   administrateur initial devient administrateur).
 - Les droits sont mis en cache par version de sécurité (`securite_version`, relue à chaque contrôle) : un changement est
   vu par les deux répliques immédiatement, et ferme au battement suivant les sessions temps réel des utilisateurs dont les droits ont changé.
+
+## Durcissement des exécuteurs (SHELL, HTTP, droit de code)
+
+### Jobs SHELL : environnement et répertoire de travail
+Le shell n'hérite **pas** de l'environnement du pod (qui porte `DB_PASSWORD`, les Secrets injectés, `KUBERNETES_*`, les jetons).
+Il reçoit : la liste blanche `scheduler.shell.variables-heritees` (défaut `PATH,LANG,LC_ALL,TZ` ; `PATH` a une valeur par défaut
+s'il manque), `HOME` et `PWD` = répertoire de travail du run, puis les variables de l'application et de la chaîne
+(`DATE_PRODUCTION`, `CHAINE`, `RUN_ID`, variables définies). Le répertoire de travail est un sous-répertoire propre au run sous
+`scheduler.shell.work-dir` (défaut : répertoire temporaire de la JVM), supprimé à la fin ; ce n'est **pas une prison** : le
+shell garde les droits de l'utilisateur du pod. Un script qui avait besoin d'une variable du pod doit la recevoir comme
+variable d'application ou d'être ajoutée à `variables-heritees`. Le timeout du job (`timeoutSeconds`, 3600 s par défaut) tue le
+shell et ses descendants (code 124).
+
+### Jobs HTTP : filtre anti-SSRF (`scheduler.http.*`)
+Refusés par défaut (échec du run, code 403, message « Destination refusée (…) ») : schémas autres que http/https, bouclage
+(127/8, ::1, `localhost`), adresse nulle, link-local (169.254/16 dont `169.254.169.254`, fe80::/10), multicast, plages de services
+Kubernetes (`scheduler.http.reseaux-refuses`, défaut `10.96.0.0/12,10.43.0.0/16,fc00::/7,0.0.0.0/8`) et noms internes
+(`scheduler.http.suffixes-refuses`, défaut `.svc,.cluster.local,.internal,localhost`). Les réseaux privés ordinaires (192.168/16,
+172.16/12, autres 10/8, dont l'ingress du homelab) restent joignables. Le nom est résolu **au moment de l'appel** et toutes les
+adresses obtenues sont contrôlées (un nom qui pointe, même en partie, vers une adresse refusée est refusé ; la JVM met en cache
+30 s les résolutions, ce qui limite le « DNS rebinding » sans l'éliminer pour un DNS à TTL nul). Les redirections ne sont plus
+suivies automatiquement : chacune est revérifiée (5 au maximum, `scheduler.http.max-redirections`).
+
+Exceptions : `scheduler.http.hotes-autorises` (variable `SCHEDULER_HTTP_HOTES_AUTORISES`, liste séparée par des virgules) :
+motifs de noms (`*.monitoring.svc.cluster.local`, `vault.vault.svc.cluster.local`) ou réseaux CIDR (`10.43.0.0/16`,
+`192.168.20.5`). `scheduler.http.mode-strict=true` : **seuls** les hôtes de cette liste sont joignables. Le manifeste
+`k8s/deployment.yaml` autorise les services de vérification de santé du homelab (voir `docs/INFRA-HOMELAB.md`) : à compléter
+si un job HTTP échoue en 403 sur un service interne légitime. Ne touche que le type HTTP (pas les webhooks d'alerte).
+
+### Droit `JOB:EXECUTE_CODE`
+Créer ou modifier (ou transformer en) un job **SHELL, SSH, SQL_SCRIPT, AGENT ou K8S_JOB** exige `JOB:EXECUTE_CODE` en plus de
+`JOB:WRITE`, au catalogue de jobs (`POST/PUT /jobs`) comme dans la publication de conception (`PUT /chains/{id}/design`, y compris
+publication d'une proposition et restauration d'une version : 403 « Droit manquant : <portée>:JOB:EXECUTE_CODE », rien n'est
+écrit). Un job renvoyé tel quel (déplacement de boîtes) n'exige rien. HTTP, MESSAGE, EMAIL, SFTP, FILE_WATCH, SUB_CHAIN, GATE
+et ERREUR_APPLICATION ne l'exigent pas. La migration V25 donne le droit au profil `ADMIN` (et aux profils à inclusion `TOUT`) ;
+aucun autre profil, même avec `JOB:WRITE`, ne l'a : pour l'attribuer, Administration > Profils > cocher « Écriture de code
+exécutable » sur la portée voulue (environnement, application), ou le code `<portée>:JOB:EXECUTE_CODE` par l'API
+`PUT /admin/profils/{id}/droits` (champ `droits`). Sécurité désactivée : aucun contrôle (inchangé).
+
+**Secrets** : `JOB:WRITE` ne permet pas de lire une valeur de secret (variables secrètes renvoyées en `***`, `secretRef` = simple
+référence, jamais de valeur dans l'audit ni les logs). Un job de code, lui, peut lire les variables de son application : c'est
+pourquoi son écriture est réservée par `JOB:EXECUTE_CODE`.
 
 ## Déploiement : migrations longues et sondes de démarrage
 

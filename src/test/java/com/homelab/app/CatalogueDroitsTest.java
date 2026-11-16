@@ -60,12 +60,12 @@ class CatalogueDroitsTest {
 
         catalogue.reconcilier();
 
-        assertThat(droitsDe("CDFIN")).hasSize(19);
+        assertThat(droitsDe("CDFIN")).hasSize(20);
         assertThat(droitsDe("CDFIN").stream().map(d -> d.codeDroit().code()))
                 .contains("CDFIN:CHAINE:READ", "CDFIN:CHAINE:WRITE", "CDFIN:PRODUCTION:EXECUTE", "CDFIN:PLANNING:READ", "CDFIN:AUDIT:READ")
                 .doesNotContain("CDFIN:PLANNING:WRITE", "CDFIN:AUDIT:WRITE", "CDFIN:PRODUCTION:WRITE");
         assertThat(droitsDe("GLOBAL")).hasSize(8);
-        assertThat(codesDuProfil("ADMIN", "CDFIN")).hasSize(19);
+        assertThat(codesDuProfil("ADMIN", "CDFIN")).hasSize(20);
         assertThat(codesDuProfil("LECTURE_GLOBALE", "CDFIN")).hasSize(10).allMatch(c -> c.endsWith(":READ"));
         assertThat(codesDuProfil("ADMIN", "GLOBAL")).hasSize(8);
         assertThat(codesDuProfil("LECTURE_GLOBALE", "GLOBAL")).hasSize(4);
@@ -104,7 +104,7 @@ class CatalogueDroitsTest {
                         .content("{\"code\":\"NEW\",\"name\":\"Nouvelle\"}"))
                 .andExpect(status().isOk());
 
-        assertThat(codesDuProfil("ADMIN", "NEW")).contains("NEW:JOB:WRITE", "NEW:PRODUCTION:EXECUTE").hasSize(19);
+        assertThat(codesDuProfil("ADMIN", "NEW")).contains("NEW:JOB:WRITE", "NEW:PRODUCTION:EXECUTE").hasSize(20);
         assertThat(codesDuProfil("LECTURE_GLOBALE", "NEW")).contains("NEW:JOB:READ").doesNotContain("NEW:JOB:WRITE");
     }
 
@@ -114,7 +114,7 @@ class CatalogueDroitsTest {
                         .content("{\"code\":\"TMPDEL\",\"name\":\"A supprimer\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").exists())
                 .andReturn().getResponse().getContentAsString().replaceAll(".*\"id\":(\\d+).*", "$1");
-        assertThat(droitsDe("TMPDEL")).hasSize(19);
+        assertThat(droitsDe("TMPDEL")).hasSize(20);
         long avant = versionRepository.lire();
 
         mockMvc.perform(delete("/api/applications/" + id)).andExpect(status().isOk());

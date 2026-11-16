@@ -34,9 +34,11 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
     private final Map<Long, Process> processes = new ConcurrentHashMap<>();
 
     private final ExecutorService workers;
+    private final SchedulerProperties properties;
 
     public ShellExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService) {
         super(runState, variableService);
+        this.properties = properties;
         this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
             Thread t = new Thread(r, "shell-executor");
             t.setDaemon(true);
@@ -60,12 +62,18 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
                 ? run.getJob().getTimeoutSeconds() : 3600;
 
         workers.submit(() -> {
+            java.nio.file.Path repertoire = null;
             try {
                 // Variables passées en ENVIRONNEMENT, jamais substituées dans le texte de la commande
                 // (risque d'injection) : $NOM / ${NOM} sont développés par le shell lui-même.
                 Map<String, String> vars = variables(run);
                 ProcessBuilder pb = new ProcessBuilder("/bin/sh", "-c", payload == null ? "" : payload);
-                pb.environment().putAll(vars);
+                repertoire = ShellEnvironnement.creerRepertoire(properties.getShell().getWorkDir(), run.getId());
+                pb.directory(repertoire.toFile());
+                // environnement maîtrisé : rien n'est hérité du pod hors liste blanche (DB_PASSWORD, Secrets injectés…)
+                pb.environment().clear();
+                pb.environment().putAll(ShellEnvironnement.construire(System.getenv(),
+                        properties.getShell().getVariablesHeritees(), repertoire, vars));
                 pb.redirectErrorStream(true);
                 Process process = pb.start();
                 if (run.getId() != null) {
@@ -114,6 +122,7 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
             } catch (Exception e) {
                 fail(run, null, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             } finally {
+                ShellEnvironnement.supprimer(repertoire);
                 if (run.getId() != null) {
                     processes.remove(run.getId());
                 }

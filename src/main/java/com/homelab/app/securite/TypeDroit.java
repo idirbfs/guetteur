@@ -3,13 +3,14 @@ package com.homelab.app.securite;
 import java.util.Set;
 
 import static com.homelab.app.securite.ActionDroit.EXECUTE;
+import static com.homelab.app.securite.ActionDroit.EXECUTE_CODE;
 import static com.homelab.app.securite.ActionDroit.READ;
 import static com.homelab.app.securite.ActionDroit.WRITE;
 
 /** Catalogue des types de droits : par application, ou globaux. */
 public enum TypeDroit {
     CHAINE("des chaînes", false, Set.of(READ, WRITE)),
-    JOB("des jobs", false, Set.of(READ, WRITE)),
+    JOB("des jobs", false, Set.of(READ, WRITE, EXECUTE_CODE)),
     VARIABLE("des variables", false, Set.of(READ, WRITE)),
     CONNEXION("des connexions", false, Set.of(READ, WRITE)),
     CALENDRIER("des calendriers", false, Set.of(READ, WRITE)),
