@@ -700,4 +700,45 @@ public class SchedulerProperties {
     public Publication getPublication() {
         return publication;
     }
+
+    private final Retention retention = new Retention();
+
+    public Retention getRetention() {
+        return retention;
+    }
+
+    /** Rétention des données (voir {@code PurgeRetention}) : durées en jours, une valeur <= 0 conserve sans limite. */
+    public static class Retention {
+        /** Passage automatique (sur la réplique porteuse du lease) ; le passage manuel reste possible. */
+        private boolean enabled = true;
+        private int productionsJours = 90;
+        private int logsJours = 30;
+        private int auditJours = 365;
+        private int propositionsJours = 180;
+        /** Lignes (productions, runs…) supprimées par transaction. */
+        private int lotTaille = 500;
+        /** Lots maximum par catégorie et par passage ; le passage suivant reprend. */
+        private int maxLotsParPassage = 200;
+        private long pauseEntreLotsMs = 50;
+        private long intervalleMinutes = 60;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public int getProductionsJours() { return productionsJours; }
+        public void setProductionsJours(int v) { this.productionsJours = v; }
+        public int getLogsJours() { return logsJours; }
+        public void setLogsJours(int v) { this.logsJours = v; }
+        public int getAuditJours() { return auditJours; }
+        public void setAuditJours(int v) { this.auditJours = v; }
+        public int getPropositionsJours() { return propositionsJours; }
+        public void setPropositionsJours(int v) { this.propositionsJours = v; }
+        public int getLotTaille() { return lotTaille; }
+        public void setLotTaille(int v) { this.lotTaille = v; }
+        public int getMaxLotsParPassage() { return maxLotsParPassage; }
+        public void setMaxLotsParPassage(int v) { this.maxLotsParPassage = v; }
+        public long getPauseEntreLotsMs() { return pauseEntreLotsMs; }
+        public void setPauseEntreLotsMs(long v) { this.pauseEntreLotsMs = v; }
+        public long getIntervalleMinutes() { return intervalleMinutes; }
+        public void setIntervalleMinutes(long v) { this.intervalleMinutes = v; }
+    }
 }
