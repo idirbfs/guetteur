@@ -462,6 +462,15 @@ pourquoi son écriture est réservée par `JOB:EXECUTE_CODE`.
 
 La migration Java `V24__index_recherche_trigramme` crée l'extension `pg_trgm` (rôle propriétaire de la base suffisant, l'extension est « trusted » depuis PostgreSQL 13) puis des index GIN sur `job`, `connexion`, `calendar`, `variable`. `CREATE INDEX` non concurrent : les écritures sur ces tables attendent la fin de la construction (secondes à quelques minutes selon la volumétrie ; chronométrer sur une copie, voir l'incident V21). Si l'extension ne peut pas être créée, la migration passe quand même (message `[V24]` dans les journaux) et la recherche fonctionne sans index ; pour les créer plus tard : `CREATE EXTENSION pg_trgm;` par un administrateur, puis rejouer les `CREATE INDEX` de la classe.
 
+## Export/import et promotion (`schedctl`)
+
+`scripts/schedctl` (export YAML, import, promotion d'un environnement à l'autre). Avec `scheduler.publication.proposition-obligatoire=true`
+(défaut), **import et promotion ne publient pas** : chaque chaîne reçoit une proposition (action `PROPOSEE`, `propositionId`) à
+vérifier puis publier depuis l'écran des MEPs par un titulaire du droit MEP ; une chaîne absente de la cible est créée vide.
+`--secret` est refusé dans ce mode (400) : un secret déjà présent dans la cible est conservé, sinon le créer d'abord dans la cible.
+`--dry-run` ne crée ni chaîne, ni proposition, ni trace d'audit. Avec `false`, publication directe (`CREEE` / `MISE_A_JOUR`).
+Détails : `docs/superpowers/specs/2026-11-16-export-import-promotion-design.md`.
+
 ## Rétention des données
 
 Une tâche `PurgeRetention` (thread `retention`, hors pool `@Scheduled`) supprime par lots bornés (500 lignes, une transaction par lot, au plus 200 lots par catégorie et par passage) : productions terminées (runs compris, jamais `PENDING`/`RUNNING`), sorties de runs, audit, propositions décidées. Elle ne tourne que sur la réplique qui détient le lease moteur ; le passage suivant reprend où le précédent s'est arrêté.

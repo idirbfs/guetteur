@@ -3,6 +3,8 @@ package com.homelab.app.scheduler;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
 import com.homelab.app.domain.Agent;
@@ -61,6 +63,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -83,6 +86,11 @@ import static com.homelab.app.web.PortabiliteDto.FORMAT;
  * {@link ChainDesignService#publierViaProposition} (verrou de chaîne, version, validation complète avant écriture,
  * instantané, audit {@code PUBLISH_CHAIN_DESIGN}). Tout le document est appliqué dans une seule transaction.
  * Spec : {@code docs/superpowers/specs/2026-11-16-export-import-promotion-design.md}.
+ * Quand {@code scheduler.publication.proposition-obligatoire} est vrai (défaut), l'import et la promotion ne publient pas :
+ * pour chaque chaîne (créée vide si elle n'existe pas) ils valident la conception puis déposent une PROPOSITION
+ * ({@link ChainProposalService#proposer}) que le titulaire du droit MEP vérifie et publie depuis l'écran des MEPs.
+ * L'instantané de la proposition est au format du brouillon du front ({@link #etatDeBrouillon}). Jamais de valeur de secret
+ * dans une proposition : les {@code secretValues} y sont refusées (400).
  * Jamais de valeur de secret, de {@code taskPayload} ni d'URL de webhook dans l'audit.
  */
 @Service
@@ -109,13 +117,17 @@ public class PortabiliteService {
     private final ChainController chainController;
     private final AppAuth auth;
     private final AuditService audit;
+    private final SchedulerProperties properties;
+    private final ChainProposalService propositions;
+    private final ObjectMapper json;
 
     public PortabiliteService(ChainRepository chainRepository, ChainStepRepository stepRepository,
                               ChainDependencyRepository dependencyRepository, JobTriggerRepository triggerRepository,
                               VariableRepository variableRepository, AlertRuleRepository alertRuleRepository,
                               EnvironmentRepository environmentRepository, CalendarRepository calendarRepository,
                               AgentRepository agentRepository, ChainDesignService design,
-                              ChainController chainController, AppAuth auth, AuditService audit) {
+                              ChainController chainController, AppAuth auth, AuditService audit,
+                              SchedulerProperties properties, ChainProposalService propositions, ObjectMapper json) {
         this.chainRepository = chainRepository;
         this.stepRepository = stepRepository;
         this.dependencyRepository = dependencyRepository;
@@ -129,6 +141,9 @@ public class PortabiliteService {
         this.chainController = chainController;
         this.auth = auth;
         this.audit = audit;
+        this.properties = properties;
+        this.propositions = propositions;
+        this.json = json;
     }
 
     // ---- Export ----
@@ -240,6 +255,12 @@ public class PortabiliteService {
     public Rapport importer(String code, Document doc, boolean dryRun, String commentaire,
                             Map<String, String> secretValues, String who, String action) {
         Environment env = environnement(code);
+        boolean proposition = properties.getPublication().isPropositionObligatoire();
+        if (proposition && secretValues != null && !secretValues.isEmpty()) {
+            throw new IllegalArgumentException("Proposition obligatoire : une valeur de secret ne peut pas être transmise "
+                    + "(l'instantané d'une proposition est lisible des titulaires de MEP). Retirez « secretValues » : un "
+                    + "secret déjà présent dans la cible est conservé, sinon créez-le d'abord dans l'environnement cible");
+        }
         Set<String> noms = new HashSet<>();
         for (ChaineDoc c : doc.chains()) {
             if (c == null || c.name() == null || c.name().isBlank()) {
@@ -252,7 +273,7 @@ public class PortabiliteService {
         List<LigneRapport> lignes = new ArrayList<>();
         for (ChaineDoc c : doc.chains()) {
             try {
-                lignes.add(importerChaine(env, c, commentaire, secretValues, who, action, doc.environment(), dryRun));
+                lignes.add(importerChaine(env, c, commentaire, secretValues, who, action, doc.environment(), dryRun, proposition));
             } catch (DesignValidationException e) {
                 if (doc.chains().size() == 1) {
                     throw e;
@@ -269,7 +290,7 @@ public class PortabiliteService {
 
     private LigneRapport importerChaine(Environment env, ChaineDoc doc, String commentaire,
                                         Map<String, String> secretValues, String who, String action, String source,
-                                        boolean dryRun) {
+                                        boolean dryRun, boolean proposition) {
         Chain existante = chainRepository.findByEnvironmentIdOrderByName(env.getId()).stream()
                 .filter(c -> c.getName().equals(doc.name()))
                 .filter(c -> !ChainRepositoryParDefautImpl.ENVIRONNEMENT_ANCIEN.equals(env.getCode())
@@ -282,19 +303,184 @@ public class PortabiliteService {
                 : existante;
         // verrou et version sont pris par la publication ; la version lue ici n'est qu'un point de départ sous la même transaction
         long version = chainRepository.currentVersion(chain.getId());
-        DesignRequest req = requete(chain, env, doc, version, commentaire, secretValues, !creation);
+        DesignRequest req = requete(chain, env, doc, version, commentaire, secretValues, !creation, proposition);
+        String origine = source == null ? "" : " depuis l'environnement " + source;
+        if (proposition) {
+            // pas de publication : validation complète sans écriture, puis dépôt d'une proposition (sauf dry-run)
+            design.validerSansEcrire(chain.getId(), req);
+            Long idProposition = null;
+            if (!dryRun) {
+                idProposition = propositions.proposer(chain.getId(), version, etatDeBrouillon(chain, req), commentaire, who).id();
+            }
+            audit.record(action, "chain " + chain.getId(), who,
+                    "chaîne « " + doc.name() + " » " + (creation ? "créée (vide)" : "inchangée") + ", proposition "
+                            + (idProposition == null ? "simulée" : idProposition + " déposée") + origine + " ("
+                            + nonNul(doc.steps()).size() + " étape(s), version de départ " + version + ")",
+                    chain.getApplication().getCode());
+            return new LigneRapport(doc.name(), "PROPOSEE", dryRun ? null : chain.getId(), version,
+                    nonNul(doc.steps()).size(), idProposition);
+        }
         var resultat = design.publierViaProposition(chain.getId(), req, who);
         audit.record(action, "chain " + chain.getId(), who,
                 "chaîne « " + doc.name() + " » " + (creation ? "créée" : "mise à jour")
-                        + (source == null ? "" : " depuis l'environnement " + source) + " (" + nonNul(doc.steps()).size()
-                        + " étape(s), version " + resultat.version() + ")",
+                        + origine + " (" + nonNul(doc.steps()).size() + " étape(s), version " + resultat.version() + ")",
                 chain.getApplication().getCode());
         return new LigneRapport(doc.name(), creation ? "CREEE" : "MISE_A_JOUR", dryRun ? null : chain.getId(),
                 resultat.version(), nonNul(doc.steps()).size());
     }
 
+    // ---- Instantané de proposition (format du brouillon du front) ----
+
+    private static final DateTimeFormatter HEURE = DateTimeFormatter.ISO_LOCAL_TIME;
+
+    /**
+     * Instantané d'une proposition au format {@code DraftJSON} du front (format 2), celui que l'écran des MEPs relit par
+     * {@code Draft.fromJSON} avant de publier par {@code toRequest} : étapes (ref {@code s<id>} pour une étape existante,
+     * {@code n<k>} pour une nouvelle ; job = id et/ou champs), liens, puis les trois sections toujours présentes (celles que le
+     * document ne décrit pas reprennent l'état publié de la chaîne, donc ne changent pas). Champs nullables écrits en
+     * {@code null} explicite (le contrôle de forme du front l'exige). Aucune valeur de secret (valeur absente = « garder »)
+     * ni URL de webhook ({@code webhook: "publiee"} = celle de la chaîne).
+     */
+    ObjectNode etatDeBrouillon(Chain chain, DesignRequest req) {
+        ObjectNode etat = json.createObjectNode();
+        etat.put("format", 2);
+        Map<String, String> refs = new HashMap<>();
+        ArrayNode etapes = etat.putArray("steps");
+        int n = 0;
+        for (StepDesign s : req.steps()) {
+            String ref = s.id() != null ? "s" + s.id() : "n" + (++n);
+            refs.put(s.ref(), ref);
+            ObjectNode e = etapes.addObject();
+            e.put("ref", ref);
+            if (s.id() != null) {
+                e.put("id", s.id());
+            }
+            e.put("name", s.name());
+            JobDesign jd = s.job();
+            ObjectNode job = e.putObject("job");
+            if (jd.id() != null) {
+                job.put("id", jd.id());
+            }
+            JobRequest f = jd.fields();
+            ObjectNode champs = job.putObject("fields");
+            champs.put("applicationId", f.applicationId() != null ? f.applicationId() : chain.getApplication().getId());
+            champs.put("name", f.name());
+            ecrire(champs, "description", f.description());
+            champs.put("type", f.type() == null ? null : f.type().name());
+            ecrire(champs, "taskPayload", f.taskPayload());
+            ecrire(champs, "timeoutSeconds", f.timeoutSeconds());
+            ecrire(champs, "retryCount", f.retryCount());
+            ecrire(champs, "retryDelaySeconds", f.retryDelaySeconds());
+            ecrire(champs, "enabled", f.enabled());
+            ecrire(champs, "propagerErreur", f.propagerErreur());
+            if (f.agentId() != null) {
+                champs.put("agentId", f.agentId());
+            }
+            if (s.x() != null && s.y() != null) {
+                e.put("x", s.x());
+                e.put("y", s.y());
+            }
+        }
+        ArrayNode liens = etat.putArray("edges");
+        for (DependencyDesign d : req.dependencies()) {
+            ObjectNode l = liens.addObject();
+            l.put("fromRef", refs.getOrDefault(d.fromRef(), d.fromRef()));
+            l.put("toRef", refs.getOrDefault(d.toRef(), d.toRef()));
+            l.put("condition", d.condition() == null ? DependencyCondition.ON_SUCCESS.name() : d.condition().name());
+        }
+        etat.put("nextNew", n + 1);
+
+        ArrayNode declencheurs = etat.putArray("triggers");
+        if (req.triggers() != null) {
+            int i = 0;
+            for (TriggerDesign t : req.triggers()) {
+                TriggerRequest f = t.fields();
+                declencheur(declencheurs, t.id() != null ? "t" + t.id() : "tn" + (++i), t.id(), f.calendarId(),
+                        f.productionDateOffset(), f.scheduleType(), f.cronExpression(), f.cycleSeconds(),
+                        f.windowStartTime(), f.windowEndTime(), f.catchUpPolicy(), f.enabled());
+            }
+        } else {
+            for (JobTrigger t : triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, chain.getId()).stream()
+                    .sorted(Comparator.comparing(JobTrigger::getId)).toList()) {
+                declencheur(declencheurs, "t" + t.getId(), t.getId(), t.getCalendar() == null ? null : t.getCalendar().getId(),
+                        t.getProductionDateOffset(), t.getScheduleType(), t.getCronExpression(), t.getCycleSeconds(),
+                        t.getWindowStartTime(), t.getWindowEndTime(), t.getCatchUpPolicy(), t.getEnabled());
+            }
+        }
+        ArrayNode variables = etat.putArray("variables");
+        if (req.variables() != null) {
+            int i = 0;
+            for (VariableDesign v : req.variables()) {
+                boolean secret = Boolean.TRUE.equals(v.secret());
+                variable(variables, v.id() != null ? "v" + v.id() : "vn" + (++i), v.id(), v.name(),
+                        secret ? null : v.value(), secret);
+            }
+        } else {
+            for (Variable v : variableRepository.findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, chain.getId())) {
+                variable(variables, "v" + v.getId(), v.getId(), v.getName(), v.isSecret() ? null : v.getValue(), v.isSecret());
+            }
+        }
+        ObjectNode alerte = etat.putObject("alertRule");
+        if (req.alertRule() != null) {
+            alerte.put("onFailure", Boolean.TRUE.equals(req.alertRule().onFailure()));
+            alerte.put("onOverrun", Boolean.TRUE.equals(req.alertRule().onOverrun()));
+            alerte.put("overrunFactor", req.alertRule().overrunFactor());
+        } else {
+            AlertRule r = alertRuleRepository.findById(chain.getId()).orElse(null);
+            alerte.put("onFailure", r != null && r.isOnFailure());
+            alerte.put("onOverrun", r != null && r.isOnOverrun());
+            alerte.put("overrunFactor", r == null ? java.math.BigDecimal.valueOf(2) : r.getOverrunFactor());
+        }
+        alerte.putNull("webhookUrl");
+        etat.put("webhook", "publiee");
+        return etat;
+    }
+
+    private static void ecrire(ObjectNode o, String champ, Object valeur) {
+        if (valeur == null) {
+            return;
+        }
+        switch (valeur) {
+            case String t -> o.put(champ, t);
+            case Integer i -> o.put(champ, i);
+            case Boolean b -> o.put(champ, b);
+            default -> throw new IllegalArgumentException("Type de champ inattendu : " + champ);
+        }
+    }
+
+    private static void declencheur(ArrayNode out, String cle, Long id, Long calendrier, Integer decalage,
+                                    ScheduleType type, String cron, Integer cycle, LocalTime debut, LocalTime fin,
+                                    CatchUpPolicy rattrapage, Boolean actif) {
+        ObjectNode t = out.addObject();
+        t.put("key", cle);
+        if (id != null) {
+            t.put("id", id);
+        }
+        ObjectNode f = t.putObject("fields");
+        if (calendrier == null) { f.putNull("calendarId"); } else { f.put("calendarId", calendrier); }
+        if (decalage == null) { f.putNull("productionDateOffset"); } else { f.put("productionDateOffset", decalage); }
+        f.put("scheduleType", type == null ? null : type.name());
+        if (cron == null) { f.putNull("cronExpression"); } else { f.put("cronExpression", cron); }
+        if (cycle == null) { f.putNull("cycleSeconds"); } else { f.put("cycleSeconds", cycle); }
+        if (debut == null) { f.putNull("windowStartTime"); } else { f.put("windowStartTime", debut.withNano(0).format(HEURE)); }
+        if (fin == null) { f.putNull("windowEndTime"); } else { f.put("windowEndTime", fin.withNano(0).format(HEURE)); }
+        f.put("catchUpPolicy", (rattrapage == null ? CatchUpPolicy.NONE : rattrapage).name());
+        f.put("enabled", actif == null || actif);
+    }
+
+    private static void variable(ArrayNode out, String cle, Long id, String nom, String valeur, boolean secret) {
+        ObjectNode v = out.addObject();
+        v.put("key", cle);
+        if (id != null) {
+            v.put("id", id);
+        }
+        v.put("name", nom);
+        if (valeur == null) { v.putNull("value"); } else { v.put("value", valeur); }
+        v.put("secret", secret);
+    }
+
     private DesignRequest requete(Chain chain, Environment env, ChaineDoc doc, long version, String commentaire,
-                                  Map<String, String> secretValues, boolean miseAJour) {
+                                  Map<String, String> secretValues, boolean miseAJour, boolean proposition) {
         List<Problem> problemes = new ArrayList<>();
         List<ChainStep> toutes = stepRepository.findByChainIdOrderByOrderHintAscNameAsc(chain.getId());
         Map<String, ChainStep> etapesActives = toutes.stream().filter(s -> !s.isRetired())
@@ -358,12 +544,26 @@ public class PortabiliteService {
                     .findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, chain.getId()).stream()
                     .collect(Collectors.toMap(Variable::getName, Function.identity(), (a, b) -> a));
             variables = new ArrayList<>();
+            int rang = 0;
             for (VariableDoc v : doc.variables()) {
+                String refVariable = "variable:" + rang++;
                 Variable ex = existantes.get(v.name());
                 boolean secret = Boolean.TRUE.equals(v.secret());
                 String valeur = v.value();
                 if (valeur == null && secret && ex == null && secretValues != null) {
                     valeur = secretValues.get(v.name());
+                }
+                if (proposition && secret) {
+                    // l'instantané d'une proposition est lisible : jamais de valeur de secret dedans
+                    if (valeur != null) {
+                        problemes.add(new Problem(refVariable, "value", "Variable secrète « " + v.name() + " » : une valeur de "
+                                + "secret ne peut pas figurer dans une proposition (retirez-la du document)"));
+                        valeur = null;
+                    } else if (ex == null) {
+                        problemes.add(new Problem(refVariable, "value", "Variable secrète « " + v.name() + " » absente de la "
+                                + "cible : créez-la d'abord dans l'environnement cible (sa valeur ne peut pas figurer dans une "
+                                + "proposition), puis relancez"));
+                    }
                 }
                 variables.add(new VariableDesign(ex == null ? null : ex.getId(), v.name(), valeur, secret));
             }

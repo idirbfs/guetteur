@@ -12,6 +12,9 @@ import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobTriggerRepository;
 import com.homelab.app.repository.VariableRepository;
+import com.homelab.app.repository.ChainProposalRepository;
+import com.homelab.app.scheduler.SchedulerProperties;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -43,6 +46,14 @@ class PortabiliteTest {
     @Autowired JobTriggerRepository triggerRepository;
     @Autowired VariableRepository variableRepository;
     @Autowired AuditLogRepository auditRepository;
+    @Autowired ChainProposalRepository propositionRepository;
+    @Autowired SchedulerProperties proprietes;
+
+    /** Le profil de test publie en direct ; chaque test qui bascule en « proposition obligatoire » le rétablit. */
+    @AfterEach
+    void retablirPublicationDirecte() {
+        proprietes.getPublication().setPropositionObligatoire(false);
+    }
 
     // ---- outils ----
 
@@ -270,5 +281,189 @@ class PortabiliteTest {
         mvc.perform(post("/api/v1/chains/" + chain + "/promote").contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(Map.of("to", "SRC" + s))))
                 .andExpect(status().isBadRequest());
+    }
+
+    // ---- proposition obligatoire : l'import propose, il ne publie pas ----
+
+    private JsonNode proposition(long id) throws Exception {
+        return lire(mvc.perform(get("/api/v1/proposals/" + id)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+    }
+
+    @Test
+    void propositionObligatoireImportProposeSansPublier() throws Exception {
+        String s = suffixe();
+        long src = environnement("SRC" + s);
+        long cible = environnement("CIB" + s);
+        long chain = chaine(src, "facturation");
+        concevoir(chain);
+        long cibleChain = chaine(cible, "facturation");
+        concevoir(cibleChain);
+        long versionAvant = chainRepository.currentVersion(cibleChain);
+        String yaml = exporter(chain).replace("echo extraire", "echo extraire v2");
+        long auditAvant = auditRepository.count();
+
+        proprietes.getPublication().setPropositionObligatoire(true);
+        String reponse = importer("CIB" + s, yaml, false).andExpect(status().isOk())
+                .andExpect(jsonPath("$.chains[0].action").value("PROPOSEE"))
+                .andExpect(jsonPath("$.chains[0].chainId").value(cibleChain))
+                .andExpect(jsonPath("$.chains[0].propositionId").isNumber())
+                .andReturn().getResponse().getContentAsString();
+
+        // rien n'est publié : version, payload et audit de publication inchangés
+        assertThat(chainRepository.currentVersion(cibleChain)).isEqualTo(versionAvant);
+        assertThat(stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(cibleChain).stream()
+                .filter(st -> st.getName().equals("extraire")).findFirst().orElseThrow().getJob().getTaskPayload())
+                .isEqualTo("echo extraire");
+        assertThat(auditRepository.findAll().stream().skip(auditAvant)).noneMatch(a -> "PUBLISH_CHAIN_DESIGN".equals(a.getAction()));
+
+        // l'instantané est au format du brouillon du front (ref s<id> des étapes existantes, sections complètes)
+        long idProp = lire(reponse).get("chains").get(0).get("propositionId").asLong();
+        JsonNode p = proposition(idProp);
+        assertThat(p.get("status").asText()).isEqualTo("PROPOSED");
+        JsonNode etat = p.get("state");
+        assertThat(etat.get("format").asInt()).isEqualTo(2);
+        assertThat(etat.get("nextNew").asInt()).isGreaterThanOrEqualTo(1);
+        long idExtraire = stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(cibleChain).stream()
+                .filter(st -> st.getName().equals("extraire")).findFirst().orElseThrow().getId();
+        JsonNode etape = null;
+        for (JsonNode e : etat.get("steps")) {
+            if (e.get("ref").asText().equals("s" + idExtraire)) { etape = e; }
+        }
+        assertThat(etape).isNotNull();
+        assertThat(etape.get("id").asLong()).isEqualTo(idExtraire);
+        assertThat(etape.get("name").asText()).isEqualTo("extraire");
+        assertThat(etape.get("job").get("fields").get("taskPayload").asText()).isEqualTo("echo extraire v2");
+        assertThat(etape.get("job").get("fields").get("type").asText()).isEqualTo("SHELL");
+        assertThat(etape.get("job").get("fields").get("applicationId").isNumber()).isTrue();
+        assertThat(etat.get("edges").get(0).get("condition").asText()).isEqualTo("ON_SUCCESS");
+        assertThat(etat.get("edges").get(0).get("fromRef").asText()).isEqualTo("s" + idExtraire);
+        // sections : champs nullables explicitement présents ; secret sans valeur ; webhook jamais dans l'instantané
+        assertThat(etat.get("triggers").get(0).get("fields").has("calendarId")).isTrue();
+        assertThat(etat.get("triggers").get(0).get("fields").get("scheduleType").asText()).isEqualTo("CRON");
+        JsonNode token = null;
+        for (JsonNode v : etat.get("variables")) {
+            if (v.get("name").asText().equals("TOKEN")) { token = v; }
+        }
+        assertThat(token).isNotNull();
+        assertThat(token.get("secret").asBoolean()).isTrue();
+        assertThat(token.has("value") && token.get("value").isNull()).isTrue();
+        assertThat(etat.get("alertRule").get("webhookUrl").isNull()).isTrue();
+        assertThat(etat.get("webhook").asText()).isEqualTo("publiee");
+        assertThat(p.toString()).doesNotContain("SECRET-WEBHOOK", "S3CRET-VALEUR");
+        assertThat(auditRepository.findAll()).anyMatch(a -> "IMPORT_CHAIN".equals(a.getAction())
+                && a.getDetails() != null && a.getDetails().contains("proposition"));
+        assertThat(auditRepository.findAll()).noneMatch(a -> a.getDetails() != null
+                && (a.getDetails().contains("SECRET-WEBHOOK") || a.getDetails().contains("S3CRET-VALEUR")));
+    }
+
+    @Test
+    void propositionObligatoireImportCreeLaChaineVideEtPropose() throws Exception {
+        String s = suffixe();
+        long src = environnement("SRC" + s);
+        long cible = environnement("CIB" + s);
+        long chain = chaine(src, "facturation");
+        concevoir(chain);
+        String yaml = secretEnClair(exporter(chain));
+
+        proprietes.getPublication().setPropositionObligatoire(true);
+        importer("CIB" + s, yaml, false).andExpect(status().isOk())
+                .andExpect(jsonPath("$.chains[0].action").value("PROPOSEE"))
+                .andExpect(jsonPath("$.chains[0].steps").value(2));
+
+        var creees = chainRepository.findByEnvironmentIdOrderByName(cible);
+        assertThat(creees).hasSize(1);
+        long id = creees.get(0).getId();
+        assertThat(stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(id)).isEmpty(); // chaîne vide
+        assertThat(triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, id)).isEmpty();
+        JsonNode liste = lire(mvc.perform(get("/api/v1/chains/" + id + "/proposals")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        assertThat(liste).hasSize(1);
+        JsonNode etat = proposition(liste.get(0).get("id").asLong()).get("state");
+        assertThat(etat.get("steps")).hasSize(2);
+        assertThat(etat.get("steps").get(0).get("ref").asText()).startsWith("n"); // étapes nouvelles : refs n<k>
+        assertThat(etat.get("steps").get(0).has("id")).isFalse();
+        assertThat(etat.get("triggers").get(0).get("key").asText()).startsWith("tn");
+    }
+
+    @Test
+    void propositionObligatoireRefuseLesValeursDeSecret() throws Exception {
+        String s = suffixe();
+        long src = environnement("SRC" + s);
+        long cible = environnement("CIB" + s);
+        long chain = chaine(src, "facturation");
+        concevoir(chain);
+        long auditAvant = auditRepository.count();
+        long propsAvant = propositionRepository.count();
+
+        proprietes.getPublication().setPropositionObligatoire(true);
+        mvc.perform(post("/api/v1/chains/" + chain + "/promote").header("X-Operator", "alice")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("to", "CIB" + s, "secretValues", Map.of("TOKEN", "valeur-prod")))))
+                .andExpect(status().isBadRequest());
+        // un secret écrit en clair dans le document (variable secrète avec valeur) est refusé de la même façon
+        importer("CIB" + s, exporter(chain).replaceAll("(?m)^(\\s*)secret: true", "$1secret: true\n$1value: en-clair"), false)
+                .andExpect(status().isBadRequest());
+        // et un secret absent de la cible, sans valeur possible, est signalé
+        importer("CIB" + s, exporter(chain), false).andExpect(status().isBadRequest());
+
+        assertThat(chainRepository.findByEnvironmentIdOrderByName(cible)).isEmpty();
+        assertThat(propositionRepository.count()).isEqualTo(propsAvant);
+        assertThat(auditRepository.count()).isEqualTo(auditAvant);
+    }
+
+    @Test
+    void propositionObligatoireDryRunNEcritRien() throws Exception {
+        String s = suffixe();
+        long src = environnement("SRC" + s);
+        long cible = environnement("CIB" + s);
+        long chain = chaine(src, "facturation");
+        concevoir(chain);
+        long cibleChain = chaine(cible, "facturation");
+        concevoir(cibleChain);
+        long nouvelle = chaine(cible, "autre");
+        String yaml = exporter(chain);
+        long auditAvant = auditRepository.count();
+        long propsAvant = propositionRepository.count();
+        long versionAvant = chainRepository.currentVersion(cibleChain);
+
+        proprietes.getPublication().setPropositionObligatoire(true);
+        importer("CIB" + s, yaml, true).andExpect(status().isOk())
+                .andExpect(jsonPath("$.dryRun").value(true))
+                .andExpect(jsonPath("$.chains[0].action").value("PROPOSEE"))
+                .andExpect(jsonPath("$.chains[0].propositionId").doesNotExist());
+        // création simulée : le document nomme une chaîne absente de la cible
+        importer("CIB" + s, secretEnClair(yaml).replace("name: facturation", "name: inconnue" + s), true)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.chains[0].action").value("PROPOSEE"));
+
+        assertThat(propositionRepository.count()).isEqualTo(propsAvant);
+        assertThat(auditRepository.count()).isEqualTo(auditAvant);
+        assertThat(chainRepository.currentVersion(cibleChain)).isEqualTo(versionAvant);
+        assertThat(chainRepository.findByEnvironmentIdOrderByName(cible)).hasSize(2); // aucune chaîne créée
+        assertThat(nouvelle).isPositive();
+    }
+
+    @Test
+    void propositionObligatoirePromotionPropose() throws Exception {
+        String s = suffixe();
+        long src = environnement("SRC" + s);
+        long cible = environnement("CIB" + s);
+        long chain = chaine(src, "facturation");
+        concevoir(chain);
+        long cibleChain = chaine(cible, "facturation");
+        concevoir(cibleChain);
+        long versionAvant = chainRepository.currentVersion(cibleChain);
+
+        proprietes.getPublication().setPropositionObligatoire(true);
+        mvc.perform(post("/api/v1/chains/" + chain + "/promote").header("X-Operator", "alice")
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("to", "CIB" + s))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.chains[0].action").value("PROPOSEE"))
+                .andExpect(jsonPath("$.chains[0].propositionId").isNumber());
+
+        assertThat(chainRepository.currentVersion(cibleChain)).isEqualTo(versionAvant);
+        assertThat(auditRepository.findAll()).anyMatch(a -> "PROMOTE_CHAIN".equals(a.getAction())
+                && a.getDetails() != null && a.getDetails().contains("proposition"));
     }
 }
