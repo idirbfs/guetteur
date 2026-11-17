@@ -260,6 +260,64 @@ class AgentSupervisionOrdreTest {
         assertThat(relire(m).getMajMessage()).isEqualTo("retour arrière");
     }
 
+    private void enLigne(Machine m, String version) {
+        Agent a = relire(m);
+        a.setVersion(version);
+        a.setRepliqueConnectee("test");
+        a.setDernierContact(horloge.now());
+        agents.saveAndFlush(a);
+    }
+
+    @Test
+    void rapportInstallationApresBonjourPendantTelechargementPasseReussie() throws Exception {
+        for (String etape : new String[] {"INSTALLATION", "VERIFICATION"}) {
+            Machine m = machine();
+            etat(m, "3.1.0", MajEtat.TELECHARGEMENT, 5);
+            try (FauxAgent faux = FauxAgent.connecter(port, m.jeton())) {
+                faux.direBonjour(m.nom(), "3.1.0");
+                assertThat(relire(m).getMajEtat()).isEqualTo(MajEtat.TELECHARGEMENT);
+                rapport(m, 5, etape, null, null, 204);
+                assertThat(relire(m).getMajEtat()).isEqualTo(MajEtat.REUSSIE);
+                if (etape.equals("INSTALLATION")) {
+                    rapport(m, 5, "VERIFICATION", null, null, 204); // idempotent
+                    assertThat(relire(m).getMajEtat()).isEqualTo(MajEtat.REUSSIE);
+                }
+            }
+        }
+    }
+
+    @Test
+    void rapportAgentHorsLigneResteEnVerification() throws Exception {
+        Machine m = machine();
+        etat(m, "3.1.0", MajEtat.TELECHARGEMENT, 5);
+        Agent a = relire(m);
+        a.setVersion("3.1.0");
+        agents.saveAndFlush(a); // version connue mais jamais connecté
+        rapport(m, 5, "VERIFICATION", null, null, 204);
+        assertThat(relire(m).getMajEtat()).isEqualTo(MajEtat.VERIFICATION);
+    }
+
+    @Test
+    void rapportAgentEnLigneAUneAutreVersionResteEnVerification() throws Exception {
+        Machine m = machine();
+        etat(m, "3.1.0", MajEtat.TELECHARGEMENT, 5);
+        enLigne(m, "3.0.0");
+        rapport(m, 5, "INSTALLATION", null, null, 204);
+        rapport(m, 5, "VERIFICATION", null, null, 204);
+        assertThat(relire(m).getMajEtat()).isEqualTo(MajEtat.VERIFICATION);
+    }
+
+    @Test
+    void echecApresReussieSurvenueParRapportLEmporte() throws Exception {
+        Machine m = machine();
+        etat(m, "3.1.0", MajEtat.TELECHARGEMENT, 5);
+        enLigne(m, "3.1.0");
+        rapport(m, 5, "INSTALLATION", null, null, 204);
+        assertThat(relire(m).getMajEtat()).isEqualTo(MajEtat.REUSSIE);
+        rapport(m, 5, "ECHEC", "retour arrière", null, 204);
+        assertThat(relire(m).getMajEtat()).isEqualTo(MajEtat.ECHEC);
+    }
+
     @Test
     void verificationApresReussieEstIdempotente() throws Exception {
         Machine m = machine();

@@ -149,10 +149,27 @@ public class SupervisionOrdre {
                 && r.etape() != EtapeSupervision.SERVICE_DEMARRE) {
             agents.poserServiceActif(agentId, ordre, r.serviceActif());
         }
+        if (r.etape() == EtapeSupervision.INSTALLATION || r.etape() == EtapeSupervision.VERIFICATION) {
+            reussirSiDejaReconnecte(agentId, ordre);
+        }
         String nom = agents.findById(agentId).map(Agent::getNom).orElse(String.valueOf(agentId));
         audit.record("SUPERVISION_REPORT", "agent " + nom, "superviseur:" + nom,
                 "étape " + r.etape() + " (ordre " + ordre + ")");
         tempsReel.publier(EvenementTempsReel.agent(agentId));
+    }
+
+    /**
+     * Le superviseur rapporte INSTALLATION / VERIFICATION après le démarrage du nouvel agent : son BONJOUR est alors
+     * déjà passé (état encore TELECHARGEMENT, donc sans effet) et aucun autre ne suivra. Si l'agent est connecté à la
+     * version cible, la mise à jour est réussie ; le WHERE de {@code reussirMiseAJour} garantit version cible et état.
+     * Un ECHEC rapporté ensuite l'emporte toujours.
+     */
+    private void reussirSiDejaReconnecte(Long agentId, long ordre) {
+        agents.findById(agentId).ifPresent(a -> {
+            if (a.getMajOrdreId() == ordre && a.getVersion() != null && agentService.enLigne(a)) {
+                agents.reussirMiseAJour(agentId, tronquer(a.getVersion(), VERSION_MAX), horloge.now());
+            }
+        });
     }
 
     /** VERIFICATION rapportée alors que le BONJOUR a déjà posé REUSSIE (même ordre) : acceptée sans rien changer. */
