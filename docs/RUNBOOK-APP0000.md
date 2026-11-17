@@ -499,6 +499,12 @@ Une tâche `PurgeRetention` (thread `retention`, hors pool `@Scheduled`) supprim
 
 Valeur <= 0 : catégorie conservée sans limite. API (droit ADMINISTRATION) : `GET /api/admin/retention` (réglages et dernier passage, quelle que soit la réplique), `POST /api/admin/retention/run` (passage immédiat ; 409 si déjà en cours sur cette réplique ; audit `PURGE_RETENTION`, compteurs seulement). Métriques : `scheduler_retention_purged_total{categorie}`, `scheduler_retention_errors_total`, `scheduler_retention_duration_seconds`. Un lot en échec est annulé et compté en erreur : surveiller `scheduler_retention_errors_total`.
 
+## Exécution cyclique (occurrences de production)
+
+Un déclencheur `CYCLIC` (ex. `cycleSeconds=60`) crée une production par cycle : `production.occurrence` vaut 0 pour la première de la date de production, puis 1, 2, ... (unicité `chain_id, date_production, occurrence`, migration V33). Comme VTOM, un cycle ne chevauche jamais le précédent : si une production de la chaîne est encore `PENDING`/`RUNNING` au créneau suivant, le créneau est ignoré (log debug, compteur `scheduler_cycles_sautes_total{application,chaine}`) ; un compteur qui monte signifie que la chaîne dure plus que son cycle. Le lancement manuel (`fire`), CRON et webhook restent idempotents par chaîne et date.
+
+Volume : 400 chaînes cycliques à 60 s produisent environ 576 000 productions (et autant de runs par étape) par jour. Régler `scheduler.retention.productions-jours` en conséquence (la valeur par défaut conserve ces lignes longtemps : la table `production` et surtout `run` grossissent vite) ; la purge traite 500 productions par lot et 200 lots par passage au plus, soit 100 000 par passage : vérifier qu'elle suit le rythme (`scheduler_retention_purged_total`). Les lectures du tick portent sur les statuts actifs (`idx_production_status`) et sur l'index unique `(chain_id, date_production, occurrence)`.
+
 ## Haute disponibilité : deux répliques et reprise après crash
 
 - **Une seule réplique pilote** : le tick, le tick rapide, les dépassements de durée, la réconciliation, la surveillance des agents et la purge exigent le lease moteur (`EngineLease`, token de fencing `epoch`). Si la réplique porteuse meurt, l'autre prend le lease à l'expiration (`scheduler.lease-ttl-ms`) et reprend le tick ; `reconcileOrphans` traite les runs SHELL/HTTP laissés orphelins. Une réplique qui a perdu le lease est écartée par l'`epoch` (ses écritures de fencing échouent).

@@ -36,7 +36,32 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
 
     List<Production> findByChainIdAndStatusIn(Long chainId, java.util.Collection<ProductionStatus> statuses);
 
-    Optional<Production> findByChainIdAndDateProduction(Long chainId, LocalDate dateProduction);
+    /** Dernière occurrence (la plus élevée) de la chaîne pour la date de production. */
+    Optional<Production> findFirstByChainIdAndDateProductionOrderByOccurrenceDesc(Long chainId, LocalDate dateProduction);
+
+    /**
+     * Production de la chaîne pour la date : la dernière occurrence. Avec les occurrences cycliques il n'y a plus
+     * une production unique par (chaîne, date) ; les appelants qui supposaient l'unicité obtiennent la plus récente.
+     */
+    default Optional<Production> findByChainIdAndDateProduction(Long chainId, LocalDate dateProduction) {
+        return findFirstByChainIdAndDateProductionOrderByOccurrenceDesc(chainId, dateProduction);
+    }
+
+    /** Occurrence exacte (liens entre applications : la fille reprend le rang de la production source). */
+    Optional<Production> findByChainIdAndDateProductionAndOccurrence(Long chainId, LocalDate dateProduction, int occurrence);
+
+    /** Production de la chaîne et de la date dont l'occurrence est la plus haute parmi celles de rang au plus {@code occurrence}. */
+    Optional<Production> findFirstByChainIdAndDateProductionAndOccurrenceLessThanEqualOrderByOccurrenceDesc(
+            Long chainId, LocalDate dateProduction, int occurrence);
+
+    /** Une production de la chaîne est-elle encore dans un de ces statuts (PENDING/RUNNING : cycle en cours) ? */
+    boolean existsByChainIdAndStatusIn(Long chainId, java.util.Collection<ProductionStatus> statuses);
+
+    /** Dernière occurrence de chaque (chaîne, date) dans la fenêtre de dates : sert au planning. */
+    @Query("select p from Production p where p.dateProduction >= :debut and p.dateProduction <= :fin "
+            + "and p.occurrence = (select max(p2.occurrence) from Production p2 "
+            + "where p2.chain.id = p.chain.id and p2.dateProduction = p.dateProduction)")
+    List<Production> dernieresOccurrences(@Param("debut") LocalDate debut, @Param("fin") LocalDate fin);
 
     /** Statut d'une production, lu en base (projection scalaire : jamais servie par le cache de premier niveau). */
     @Query("select p.status from Production p where p.id = :id")
@@ -105,7 +130,8 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
 
     /** Statut de la dernière production (date de production la plus récente) de chacune de ces chaînes : lignes {chaîne, statut}. */
     @Query("select p.chain.id, p.status from Production p where p.chain.id in :chaines and p.dateProduction = "
-            + "(select max(p2.dateProduction) from Production p2 where p2.chain.id = p.chain.id)")
+            + "(select max(p2.dateProduction) from Production p2 where p2.chain.id = p.chain.id) and p.occurrence = "
+            + "(select max(p3.occurrence) from Production p3 where p3.chain.id = p.chain.id and p3.dateProduction = p.dateProduction)")
     List<Object[]> dernierStatutParChaine(@Param("chaines") java.util.Collection<Long> chaines);
 
     /**

@@ -44,6 +44,7 @@ public class TriggerScheduler {
     private final PublicateurTempsReel temps;
     private final ChainLinkRepository linkRepository;
     private final com.homelab.app.repository.SautEtapePrevuRepository sautsPrevus;
+    private final SchedulerMetrics metrics;
     /** Une transaction indépendante par déclencheur : l'échec de l'un n'annule pas les autres. */
     private final TransactionTemplate perTriggerTx;
 
@@ -53,7 +54,9 @@ public class TriggerScheduler {
                             CalendarService calendarService, ProductionDateResolver dateResolver,
                             SchedulerProperties properties, PlatformTransactionManager txManager,
                             PublicateurTempsReel temps, ChainLinkRepository linkRepository,
-                            com.homelab.app.repository.SautEtapePrevuRepository sautsPrevus) {
+                            com.homelab.app.repository.SautEtapePrevuRepository sautsPrevus,
+                            SchedulerMetrics metrics) {
+        this.metrics = metrics;
         this.sautsPrevus = sautsPrevus;
         this.linkRepository = linkRepository;
         this.triggerRepository = triggerRepository;
@@ -92,7 +95,8 @@ public class TriggerScheduler {
     @Transactional
     public Production fireNow(JobTrigger trigger, Instant now) {
         LocalDate fireDate = LocalDateTime.ofInstant(now, ZoneId.of(properties.getTimezone())).toLocalDate();
-        return createProductionIfAbsent(trigger, fireDate, now);
+        // lancement manuel : toujours idempotent par (chaîne, date), même sur un déclencheur CYCLIC
+        return createProductionIfAbsent(trigger, fireDate, now, false);
     }
 
     /**
@@ -100,8 +104,8 @@ public class TriggerScheduler {
      * {@link #fireNow}. L'appelant a verrouillé la chaîne et vérifié qu'aucune production n'existe pour cette date.
      */
     public Production creerPourWebhook(Chain chain, LocalDate productionDate, Instant now) {
-        Production production = creerProduction(chain, productionDate, now);
-        creerProductionsDesSuccesseurs(chain.getId(), productionDate, now,
+        Production production = creerProduction(chain, productionDate, 0, now);
+        creerProductionsDesSuccesseurs(chain.getId(), productionDate, 0, now,
                 new java.util.HashSet<>(java.util.Set.of(chain.getId())));
         return production;
     }
@@ -133,7 +137,7 @@ public class TriggerScheduler {
                         trigger.getId(), fireDate, trigger.getCalendar().getName());
                 continue;
             }
-            createProductionIfAbsent(trigger, fireDate, slot);
+            createProductionIfAbsent(trigger, fireDate, slot, trigger.getScheduleType() == ScheduleType.CYCLIC);
         }
         markFired(trigger, now);
     }
@@ -233,7 +237,11 @@ public class TriggerScheduler {
         return slots;
     }
 
-    private Production createProductionIfAbsent(JobTrigger trigger, LocalDate fireDate, Instant slot) {
+    /**
+     * @param cycle créneau d'un déclencheur CYCLIC : une nouvelle occurrence par cycle (sauf cycle précédent actif,
+     *              auquel cas rien n'est créé et le résultat est nul) ; sinon idempotent par (chaîne, date de production)
+     */
+    private Production createProductionIfAbsent(JobTrigger trigger, LocalDate fireDate, Instant slot, boolean cycle) {
         if (trigger.getTargetType() != TargetType.CHAIN) {
             return null;
         }
@@ -246,21 +254,37 @@ public class TriggerScheduler {
             return inconnue;
         });
         LocalDate productionDate = dateResolver.resolve(fireDate, trigger);
-        Optional<Production> existing = productionRepository.findByChainIdAndDateProduction(trigger.getTargetId(), productionDate);
+        Optional<Production> existing = productionRepository.findFirstByChainIdAndDateProductionOrderByOccurrenceDesc(
+                trigger.getTargetId(), productionDate);
+        int occurrence = 0;
         if (existing.isPresent()) {
-            return existing.get(); // idempotent : une production par (chaîne, date de production)
+            if (!cycle) {
+                return existing.get(); // idempotent : CRON, manuel, webhook = une production par (chaîne, date)
+            }
+            // CYCLIC : un cycle ne chevauche jamais le précédent (comme VTOM, on attend la fin) ; sinon nouvelle occurrence
+            if (productionRepository.existsByChainIdAndStatusIn(chain.getId(),
+                    List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING))) {
+                log.debug("Déclencheur {} : cycle de {} ignoré, la chaîne {} a encore une production active",
+                        trigger.getId(), slot, chain.getId());
+                metrics.cycleSaute(chain.getApplication() != null && chain.getApplication().getCode() != null
+                        ? chain.getApplication().getCode() : "?", String.valueOf(chain.getName()));
+                return null;
+            }
+            occurrence = existing.get().getOccurrence() + 1;
         }
 
-        Production production = creerProduction(chain, productionDate, slot);
-        creerProductionsDesSuccesseurs(chain.getId(), productionDate, slot, new java.util.HashSet<>(java.util.Set.of(chain.getId())));
+        Production production = creerProduction(chain, productionDate, occurrence, slot);
+        creerProductionsDesSuccesseurs(chain.getId(), productionDate, occurrence, slot,
+                new java.util.HashSet<>(java.util.Set.of(chain.getId())));
         return production;
     }
 
     /** Crée la production (une par chaîne et date, l'appelant a vérifié l'absence) et ses runs WAITING, un par étape active. */
-    private Production creerProduction(Chain chain, LocalDate productionDate, Instant slot) {
+    private Production creerProduction(Chain chain, LocalDate productionDate, int occurrence, Instant slot) {
         Production production = new Production();
         production.setChain(chain);
         production.setDateProduction(productionDate);
+        production.setOccurrence(occurrence);
         production.setStatus(ProductionStatus.PENDING);
         production.setStartedAt(null);
         production = productionRepository.save(production);
@@ -274,7 +298,8 @@ public class TriggerScheduler {
             run.setScheduledAt(slot);
             run.setStatus(RunStatus.WAITING);
             run.setAttempt(0);
-            if (sautsPrevus.consommer(step.getId(), productionDate) > 0) {
+            // un saut prévu vaut pour la date de production : il n'est consommé que par la première occurrence (rang 0)
+            if (occurrence == 0 && sautsPrevus.consommer(step.getId(), productionDate) > 0) {
                 // saut prévu par un opérateur pour cette date : le run naît sauté (compté comme terminé pour l'aval)
                 run.setStatus(RunStatus.SKIPPED);
                 run.setSkippedByOperator(true);
@@ -283,8 +308,8 @@ public class TriggerScheduler {
             }
             runRepository.save(run);
         }
-        log.info("Production {} créée pour la chaîne {} (date de production {})",
-                production.getId(), chain.getId(), productionDate);
+        log.info("Production {} créée pour la chaîne {} (date de production {}, occurrence {})",
+                production.getId(), chain.getId(), productionDate, occurrence);
         // un seul événement pour la production et ses runs WAITING (le client relit les runs), après le commit
         temps.publier(EvenementTempsReel.production(chain.getId(), production.getId(),
                 ProductionStatus.PENDING.name(), null));
@@ -299,7 +324,7 @@ public class TriggerScheduler {
      * La barrière d'exécution est dans {@code RunScheduler}. Verrou : la chaîne de départ est déjà verrouillée, les
      * suivantes le sont l'une après l'autre en parcourant le graphe (acyclique) du départ vers l'arrivée.
      */
-    private void creerProductionsDesSuccesseurs(Long chaineId, LocalDate date, Instant slot, java.util.Set<Long> visitees) {
+    private void creerProductionsDesSuccesseurs(Long chaineId, LocalDate date, int occurrence, Instant slot, java.util.Set<Long> visitees) {
         for (ChainLink lien : linkRepository.findByFromChainId(chaineId)) {
             Long cibleId = lien.getToChainId();
             if (!visitees.add(cibleId)) {
@@ -312,12 +337,14 @@ public class TriggerScheduler {
                 continue;
             }
             Optional<Chain> cible = chainRepository.lockById(cibleId);
-            if (cible.isEmpty() || productionRepository.findByChainIdAndDateProduction(cibleId, date).isPresent()) {
+            // la fille d'un lien reprend l'occurrence de sa source (un cycle de A déclenche un cycle de B)
+            if (cible.isEmpty() || productionRepository.findByChainIdAndDateProductionAndOccurrence(cibleId, date, occurrence).isPresent()) {
                 continue;
             }
-            creerProduction(cible.get(), date, slot);
-            log.info("Production de la chaîne {} créée par le lien depuis la chaîne {} (date {})", cibleId, chaineId, date);
-            creerProductionsDesSuccesseurs(cibleId, date, slot, visitees);
+            creerProduction(cible.get(), date, occurrence, slot);
+            log.info("Production de la chaîne {} créée par le lien depuis la chaîne {} (date {}, occurrence {})",
+                    cibleId, chaineId, date, occurrence);
+            creerProductionsDesSuccesseurs(cibleId, date, occurrence, slot, visitees);
         }
     }
 }

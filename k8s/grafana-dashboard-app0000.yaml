@@ -1204,7 +1204,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum(scheduler_runs_en_cours{statut=\"RUNNING\"})"
+              "expr": "sum(max without (pod, instance) (scheduler_runs_en_cours{statut=\"RUNNING\"}))"
             }
           ],
           "gridPos": {
@@ -1240,7 +1240,7 @@ data:
           },
           "targets": [
             {
-              "expr": "max_over_time(sum(scheduler_runs_en_cours{statut=\"RUNNING\"})[$__range:30s])"
+              "expr": "max_over_time(sum(max without (pod, instance) (scheduler_runs_en_cours{statut=\"RUNNING\"}))[$__range:30s])"
             }
           ],
           "gridPos": {
@@ -1276,11 +1276,11 @@ data:
           },
           "targets": [
             {
-              "expr": "sum by (type) (scheduler_runs_en_cours{statut=\"RUNNING\"})",
+              "expr": "sum by (type) (max without (pod, instance) (scheduler_runs_en_cours{statut=\"RUNNING\"}))",
               "legendFormat": "{{type}}"
             },
             {
-              "expr": "sum(scheduler_runs_en_cours{statut=\"RUNNING\"})",
+              "expr": "sum(max without (pod, instance) (scheduler_runs_en_cours{statut=\"RUNNING\"}))",
               "legendFormat": "total"
             }
           ],
@@ -1363,7 +1363,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum by (statut) (scheduler_runs_en_cours)",
+              "expr": "sum by (statut) (max without (pod, instance) (scheduler_runs_en_cours))",
               "legendFormat": "{{statut}}"
             }
           ],
@@ -1467,7 +1467,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum by (statut) (scheduler_productions_en_cours)",
+              "expr": "sum by (statut) (max without (pod, instance) (scheduler_productions_en_cours))",
               "legendFormat": "{{statut}}"
             }
           ],
@@ -1588,7 +1588,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum by (etat) (scheduler_agents)",
+              "expr": "sum by (etat) (max without (pod, instance) (scheduler_agents))",
               "legendFormat": "{{etat}}"
             }
           ],
@@ -1625,7 +1625,7 @@ data:
           },
           "targets": [
             {
-              "expr": "scheduler_agent_runs_en_cours",
+              "expr": "max without (pod, instance) (scheduler_agent_runs_en_cours)",
               "legendFormat": "{{agent}}"
             }
           ],
@@ -1724,7 +1724,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum(scheduler_ressource_attente_runs)",
+              "expr": "sum(max without (pod, instance) (scheduler_ressource_attente_runs))",
               "legendFormat": "runs en attente",
               "refId": "A",
               "datasource": {
@@ -1733,7 +1733,7 @@ data:
               }
             },
             {
-              "expr": "sum by (ressource) (scheduler_ressource_jetons_utilises)",
+              "expr": "sum by (ressource) (max without (pod, instance) (scheduler_ressource_jetons_utilises))",
               "legendFormat": "jetons {{ressource}}",
               "refId": "B",
               "datasource": {
