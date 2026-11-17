@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -252,6 +253,54 @@ public class RunStateService {
             sla.demarrage(runId);
         }
         return true;
+    }
+
+    /**
+     * Remise par lot à un agent : comme {@link #remettreAgent} pour chaque run, mais en UNE transaction (un seul commit,
+     * donc un seul fsync, au lieu d'un par run). L'agent est verrouillé une fois ; suspension et {@code runs_max} sont
+     * relus sous ce verrou et les places se décomptent au fil du lot. Chaque CAS reste conditionnel à {@code PENDING} :
+     * un run perdu (annulé, déjà pris, retry non échu, ressources non acquises, plus de place) est absent du résultat et
+     * rien ne doit être envoyé pour lui. Mêmes effets que le chemin unitaire (lancement, agent figé, {@code startedAt},
+     * {@code attempt}, métrique de dispatch, mesure de SLA). Commité avant tout envoi de {@code LANCER}.
+     *
+     * @param lancements {@code lancementId} neuf par identifiant de run, dans l'ordre de remise voulu
+     * @return identifiants des runs effectivement remis par ce lot
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public java.util.Set<Long> remettreAgentLot(Long agentId, Map<Long, String> lancements) {
+        java.util.Set<Long> pris = new java.util.LinkedHashSet<>();
+        Optional<Agent> verrou = agentRepository.lockById(agentId);
+        if (verrou.isEmpty() || lancements.isEmpty()) {
+            return pris;
+        }
+        Agent agent = verrou.get();
+        if (agent.isSuspendu()) {
+            return pris;
+        }
+        long places = agent.getRunsMax() - runRepository.compterRunningDeLAgent(agentId);
+        Instant now = clock.now();
+        for (Map.Entry<Long, String> e : lancements.entrySet()) {
+            if (places <= 0) {
+                break;
+            }
+            Long runId = e.getKey();
+            if (ressourceService != null) {
+                Run candidat = runRepository.findById(runId).orElse(null);
+                if (candidat != null && !ressourceService.pretPourRemise(candidat)) {
+                    continue;
+                }
+            }
+            if (runRepository.remettreAgent(runId, agent, e.getValue(), now) != 1) {
+                continue;
+            }
+            places--;
+            metrics.runDispatched();
+            if (sla != null) {
+                sla.demarrage(runId);
+            }
+            pris.add(runId);
+        }
+        return pris;
     }
 
     /**

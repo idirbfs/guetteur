@@ -69,6 +69,9 @@ public class RemiseDesRuns {
     /** Délai par défaut d'un job sans {@code timeoutSeconds} (s). */
     static final int TIMEOUT_PAR_DEFAUT = 3600;
 
+    /** Taille d'un paquet de remise (un CAS groupé, un commit). */
+    static final int TAILLE_LOT = 50;
+
     /** Variables prédéfinies ajoutées au {@code LANCER} (en plus de celles de {@link VariableService#resolve}). */
     public static final String VAR_RUN_ID = "APP0000_RUN_ID";
     public static final String VAR_JOB = "APP0000_JOB";
@@ -191,38 +194,64 @@ public class RemiseDesRuns {
         if (places <= 0) {
             return 0;
         }
-        int envoyes = 0;
+        // 1) LANCER construits dans la limite des places (payload invalide : run en échec ; autre erreur : laissé PENDING)
+        Map<Long, String> lancements = new LinkedHashMap<>();
+        Map<Long, MessageAgent.Lancer> messages = new LinkedHashMap<>();
         for (Run run : runs.pendingsPourAgent(agentId, horloge.now())) {
-            if (places <= 0 || !registre.estConnecteIci(agentId)) {
-                break; // plus de place, ou session perdue : les runs restants attendent PENDING
+            if (messages.size() >= places) {
+                break;
             }
             String lancementId = UUID.randomUUID().toString();
-            MessageAgent.Lancer lancer;
             try {
-                lancer = lancer(run, lancementId);
+                messages.put(run.getId(), lancer(run, lancementId));
+                lancements.put(run.getId(), lancementId);
             } catch (PayloadInvalide e) {
                 // le payload est validé à l'enregistrement du job : ne devrait pas arriver ; CAS sur PENDING
                 log.error("Run {} : {} ; run en échec sans remise", run.getId(), e.getMessage());
                 runState.echecAvantRemise(run.getId(), e.getMessage());
-                continue;
             } catch (RuntimeException e) {
                 // un run en erreur (variables illisibles…) ne bloque pas les suivants ; ni message ni valeur (secrets)
                 log.error("Run {} : préparation du LANCER impossible ({}) ; run laissé PENDING, suivant", run.getId(),
                         e.getClass().getSimpleName());
-                continue;
             }
-            // CAS PENDING -> RUNNING commité : seul passage avant l'envoi
-            if (!runState.remettreAgent(run.getId(), agentId, lancementId)) {
-                log.debug("Run {} : remise à l'agent {} perdue (CAS), rien n'est envoyé", run.getId(), agentId);
-                continue;
+        }
+        // 2) CAS par paquets (une transaction, un fsync par paquet), puis envoi des seuls runs pris
+        int envoyes = 0;
+        List<Long> ids = new ArrayList<>(lancements.keySet());
+        for (int debut = 0; debut < ids.size(); debut += TAILLE_LOT) {
+            if (!registre.estConnecteIci(agentId)) {
+                break; // session perdue : les runs restants attendent PENDING
             }
-            places--;
-            if (registre.envoyer(agentId, lancer)) {
-                envoyes++;
-                log.info("Run {} remis à l'agent {} (lancement {})", run.getId(), agentId, lancementId);
-            } else {
-                log.warn("Run {} : envoi du LANCER {} à l'agent {} impossible ; le run reste RUNNING, renvoi après {} s"
-                        + " sans RECU", run.getId(), lancementId, agentId, proprietes.getRenvoiSecondes());
+            Map<Long, String> paquet = new LinkedHashMap<>();
+            for (Long id : ids.subList(debut, Math.min(ids.size(), debut + TAILLE_LOT))) {
+                paquet.put(id, lancements.get(id));
+            }
+            Set<Long> pris;
+            try {
+                pris = runState.remettreAgentLot(agentId, paquet);
+            } catch (RuntimeException e) {
+                log.warn("Remise par lot à l'agent {} en échec ({}) : repli sur la remise unitaire", agentId,
+                        e.getClass().getSimpleName());
+                pris = new java.util.LinkedHashSet<>();
+                for (Map.Entry<Long, String> en : paquet.entrySet()) {
+                    if (runState.remettreAgent(en.getKey(), agentId, en.getValue())) {
+                        pris.add(en.getKey());
+                    }
+                }
+            }
+            for (Long id : paquet.keySet()) {
+                if (!pris.contains(id)) {
+                    log.debug("Run {} : remise à l'agent {} perdue (CAS), rien n'est envoyé", id, agentId);
+                    continue;
+                }
+                String lancementId = paquet.get(id);
+                if (registre.envoyer(agentId, messages.get(id))) {
+                    envoyes++;
+                    log.info("Run {} remis à l'agent {} (lancement {})", id, agentId, lancementId);
+                } else {
+                    log.warn("Run {} : envoi du LANCER {} à l'agent {} impossible ; le run reste RUNNING, renvoi après {}"
+                            + " s sans RECU", id, lancementId, agentId, proprietes.getRenvoiSecondes());
+                }
             }
         }
         return envoyes;

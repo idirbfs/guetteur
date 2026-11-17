@@ -254,6 +254,66 @@ class AgentRemiseTest {
     }
 
     @Test
+    void remiseParLotPrendTousLesRunsSaufLAnnuleEtRespecteRunsMax() throws Exception {
+        Declare a = declarer(8);
+        FauxAgent fa = connecter(a);
+        Job job = jobAgent(a.id(), PAYLOAD, 60);
+        List<Run> prets = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            prets.add(runPending(job));
+        }
+        // un run annulé entre-temps : jamais pris, jamais envoyé
+        jdbc.update("update run set status = 'ABORTED' where id = ?", prets.get(1).getId());
+
+        int envoyes = remise.remettre(a.id());
+
+        assertThat(envoyes).as("8 places, 9 runs PENDING").isEqualTo(8);
+        List<MessageAgent.Lancer> recus = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            recus.add(fa.attendre(MessageAgent.Lancer.class, DELAI));
+        }
+        assertThat(recus.stream().map(MessageAgent.Lancer::lancementId).distinct()).hasSize(8);
+        assertThat(recus.stream().map(MessageAgent.Lancer::runId))
+                .doesNotContain(prets.get(1).getId())
+                .containsExactlyInAnyOrderElementsOf(
+                        prets.stream().filter(r -> !r.getId().equals(prets.get(1).getId())).limit(8)
+                                .map(Run::getId).toList());
+        assertThat(statut(prets.get(1))).isEqualTo(RunStatus.ABORTED);
+        assertThat(runs.compterRunningDeLAgent(a.id())).isEqualTo(8);
+        for (MessageAgent.Lancer l : recus) {
+            Run lu = runs.findById(l.runId()).orElseThrow();
+            assertThat(lu.getStatus()).isEqualTo(RunStatus.RUNNING);
+            assertThat(lu.getLancementId()).isEqualTo(l.lancementId());
+            assertThat(lu.getAttempt()).isEqualTo(1);
+            assertThat(lu.getStartedAt()).isNotNull();
+            assertThat(lu.getRemisLe()).isNotNull();
+        }
+        assertThat(statut(prets.get(9))).isEqualTo(RunStatus.PENDING);
+    }
+
+    @Test
+    void remettreAgentLotNeRetientQueLesRunsEncorePending() {
+        Declare a = declarer(null);
+        Job job = jobAgent(a.id(), PAYLOAD, 60);
+        Run r1 = runPending(job);
+        Run r2 = runPending(job);
+        Run r3 = runPending(job);
+        jdbc.update("update run set status = 'ABORTED' where id = ?", r2.getId());
+        java.util.Map<Long, String> lot = new java.util.LinkedHashMap<>();
+        for (Run r : List.of(r1, r2, r3)) {
+            lot.put(r.getId(), UUID.randomUUID().toString());
+        }
+
+        Set<Long> pris = runState.remettreAgentLot(a.id(), lot);
+
+        assertThat(pris).containsExactly(r1.getId(), r3.getId());
+        assertThat(lancementDuRun(r1)).isEqualTo(lot.get(r1.getId()));
+        assertThat(lancementDuRun(r3)).isEqualTo(lot.get(r3.getId()));
+        assertThat(statut(r2)).isEqualTo(RunStatus.ABORTED);
+        assertThat(runState.remettreAgentLot(a.id(), lot)).as("déjà pris : rien").isEmpty();
+    }
+
+    @Test
     void agentSuspenduNeRecoitRienPuisRecoitALaReprise() throws Exception {
         Declare a = declarer(null);
         agentService.suspendre(a.id(), "test");
