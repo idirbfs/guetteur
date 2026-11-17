@@ -34,6 +34,35 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
     @Query("select p from Production p where p.status in :statuts")
     List<Production> chargerParStatut(@org.springframework.data.repository.query.Param("statuts") List<ProductionStatus> statuts);
 
+    /**
+     * Productions à faire avancer : RUNNING, et PENDING dont le créneau est arrivé. Une production anticipée (créée avant
+     * l'instant de son créneau, {@code scheduledAt} dans le futur) n'en fait pas partie : aucun run ne peut démarrer avant l'heure.
+     */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"chain"})
+    @Query("select p from Production p where p.status = com.homelab.app.domain.ProductionStatus.RUNNING"
+            + " or (p.status = com.homelab.app.domain.ProductionStatus.PENDING and (p.scheduledAt is null or p.scheduledAt <= :now))")
+    List<Production> chargerDues(@Param("now") java.time.Instant now);
+
+    /** Identifiants des productions à faire avancer (même critère que {@link #chargerDues}), au plus {@code page.getPageSize()}. */
+    @Query("select p.id from Production p where p.status = com.homelab.app.domain.ProductionStatus.RUNNING"
+            + " or (p.status = com.homelab.app.domain.ProductionStatus.PENDING and (p.scheduledAt is null or p.scheduledAt <= :now))")
+    List<Long> idsDues(@Param("now") java.time.Instant now, org.springframework.data.domain.Pageable page);
+
+    /** Productions anticipées de la chaîne : PENDING dont le créneau est encore dans le futur. */
+    @Query("select p from Production p where p.chain.id = :chaineId"
+            + " and p.status = com.homelab.app.domain.ProductionStatus.PENDING and p.scheduledAt > :now order by p.id")
+    List<Production> anticipeesDeLaChaine(@Param("chaineId") Long chaineId, @Param("now") java.time.Instant now);
+
+    /** Nombre de productions anticipées (jauge). */
+    @Query("select count(p) from Production p where p.status = com.homelab.app.domain.ProductionStatus.PENDING"
+            + " and p.scheduledAt > :now")
+    long compterAnticipees(@Param("now") java.time.Instant now);
+
+    /** Suppression ciblée d'une production restée PENDING (0 : elle a démarré ou n'existe plus). */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("delete from Production p where p.id = :id and p.status = com.homelab.app.domain.ProductionStatus.PENDING")
+    int supprimerSiEnAttente(@Param("id") Long id);
+
     List<Production> findByChainIdAndStatusIn(Long chainId, java.util.Collection<ProductionStatus> statuses);
 
     /** Dernière occurrence (la plus élevée) de la chaîne pour la date de production. */

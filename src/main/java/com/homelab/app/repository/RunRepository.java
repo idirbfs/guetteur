@@ -216,8 +216,10 @@ public interface RunRepository extends JpaRepository<Run, Long> {
      * quelles productions ont du travail, sans les lire une à une.
      */
     @Query("select r.production.id, r.status, r.job.type from Run r where r.production.status in :statuts "
+            + "and (r.production.scheduledAt is null or r.production.scheduledAt <= :now) "
             + "group by r.production.id, r.status, r.job.type")
-    List<Object[]> statutsParProduction(@Param("statuts") List<com.homelab.app.domain.ProductionStatus> statuts);
+    List<Object[]> statutsParProduction(@Param("statuts") List<com.homelab.app.domain.ProductionStatus> statuts,
+                                        @Param("now") Instant now);
 
     /** Runs d'une production avec leur job, l'application du job et leur étape (une seule requête, sans lectures une à une). */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "job.application", "chainStep", "production", "production.chain"})
@@ -429,4 +431,9 @@ public interface RunRepository extends JpaRepository<Run, Long> {
             + "and r.production.status <> :sautee group by r.production.chain.id")
     List<Object[]> echecsParChaine(@Param("echecs") java.util.Collection<RunStatus> echecs,
                                    @Param("sautee") com.homelab.app.domain.ProductionStatus sautee);
+
+    /** Supprime les runs de la production qui n'ont pas démarré (WAITING, ou SKIPPED par saut prévu) ; retourne leur nombre. */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("delete from Run r where r.production.id = :productionId and r.status in :statuts")
+    int supprimerNonDemarres(@Param("productionId") Long productionId, @Param("statuts") java.util.Collection<RunStatus> statuts);
 }

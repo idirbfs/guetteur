@@ -86,6 +86,7 @@ public class TriggerScheduler {
      * toujours (unicité chaîne/date/occurrence, {@code lastFiredAt}) et le passage reste exclusif (lease + verrou du tick).
      */
     public void computeProductions(Instant now) {
+        creneauxBloques.set(false);
         ZoneId zone = ZoneId.of(properties.getTimezone());
         List<JobTrigger> actifs = new ArrayList<>(triggerRepository.findByEnabledTrue());
         // composantes connexes du graphe des liens : une production créée sur une chaîne crée aussi celles de ses successeurs
@@ -118,6 +119,7 @@ public class TriggerScheduler {
         java.util.concurrent.ExecutorService pool = pools != null ? pools.creation() : null;
         if (pool == null || lots.size() < 2) {
             lots.forEach(lot -> traiterLot(lot, now, zone));
+            couvertJusqua = now.plusMillis(properties.getCreneaux().getAnticipationMs());
             return;
         }
         List<java.util.concurrent.Future<?>> futurs = new ArrayList<>();
@@ -134,6 +136,22 @@ public class TriggerScheduler {
                 log.error("Création des productions en échec", e.getCause());
             }
         }
+        couvertJusqua = now.plusMillis(properties.getCreneaux().getAnticipationMs());
+    }
+
+    /** Horizon des créneaux évalués par le dernier passage complet de {@link #computeProductions} (maintenant + anticipation). */
+    private volatile Instant couvertJusqua = Instant.EPOCH;
+    /** Vrai si le dernier passage a laissé un créneau à venir non créé (cycle précédent encore actif) : à réévaluer à l'heure. */
+    private final java.util.concurrent.atomic.AtomicBoolean creneauxBloques = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Horizon (inclus) jusqu'où le dernier passage a créé les créneaux : sert au réveil à l'heure à savoir si la création est faite. */
+    public Instant couvertJusqua() {
+        return couvertJusqua;
+    }
+
+    /** Un créneau à venir n'a pas pu être anticipé au dernier passage : le réveil doit le réévaluer à son heure. */
+    public boolean creneauxBloques() {
+        return creneauxBloques.get();
     }
 
     /** Chaîne -> plus petit id de sa composante connexe (liens non orientés) ; les chaînes sans lien en sont absentes. */
@@ -253,7 +271,7 @@ public class TriggerScheduler {
     public Production fireNow(JobTrigger trigger, Instant now) {
         LocalDate fireDate = LocalDateTime.ofInstant(now, ZoneId.of(properties.getTimezone())).toLocalDate();
         // lancement manuel : toujours idempotent par (chaîne, date), même sur un déclencheur CYCLIC
-        return createProductionIfAbsent(trigger, fireDate, now, false);
+        return createProductionIfAbsent(trigger, fireDate, now, false, now);
     }
 
     /**
@@ -261,8 +279,8 @@ public class TriggerScheduler {
      * {@link #fireNow}. L'appelant a verrouillé la chaîne et vérifié qu'aucune production n'existe pour cette date.
      */
     public Production creerPourWebhook(Chain chain, LocalDate productionDate, Instant now) {
-        Production production = creerProduction(chain, productionDate, 0, now);
-        creerProductionsDesSuccesseurs(chain.getId(), productionDate, 0, now,
+        Production production = creerProduction(chain, productionDate, 0, now, now);
+        creerProductionsDesSuccesseurs(chain.getId(), productionDate, 0, now, now,
                 new java.util.HashSet<>(java.util.Set.of(chain.getId())));
         return production;
     }
@@ -284,19 +302,46 @@ public class TriggerScheduler {
                 : now.minus(Duration.ofHours(properties.getCatchupLookbackHours()));
         boolean firstRun = trigger.getLastFiredAt() == null;
 
-        List<Instant> slots = computeSlots(trigger, from, now, zone, firstRun);
-        slots = applyCatchUp(trigger, slots, zone, now);
+        // créneaux de ]dernière marque ; maintenant + anticipation] : les passés suivent la politique de rattrapage comme
+        // toujours, les futurs (créneaux anticipés) sont matérialisés d'avance, sans rattrapage (rien n'est manqué)
+        Instant horizon = now.plusMillis(properties.getCreneaux().getAnticipationMs());
+        List<Instant> tous = computeSlots(trigger, from, horizon, zone, firstRun);
+        boolean tronque = tous.size() >= properties.getMaxSlotsPerTick();
+        List<Instant> passes = new ArrayList<>();
+        List<Instant> futurs = new ArrayList<>();
+        for (Instant slot : tous) {
+            (slot.isAfter(now) ? futurs : passes).add(slot);
+        }
+        if (tronque) {
+            futurs.clear(); // marque posée à maintenant (comme avant) : les suivants sont évalués au passage suivant
+        }
+        passes = applyCatchUp(trigger, passes, zone, now);
 
-        for (Instant slot : slots) {
+        for (Instant slot : passes) {
             LocalDate fireDate = LocalDateTime.ofInstant(slot, zone).toLocalDate();
             if (trigger.getCalendar() != null && !calendarService.isOpen(trigger.getCalendar(), fireDate)) {
                 log.info("Déclencheur {} : {} fermé au calendrier {}, créneau ignoré",
                         trigger.getId(), fireDate, trigger.getCalendar().getName());
                 continue;
             }
-            createProductionIfAbsent(trigger, fireDate, slot, trigger.getScheduleType() == ScheduleType.CYCLIC);
+            createProductionIfAbsent(trigger, fireDate, slot, trigger.getScheduleType() == ScheduleType.CYCLIC, now);
         }
-        markFired(trigger, now);
+        Instant marque = tronque ? now : horizon;
+        for (Instant slot : futurs) {
+            LocalDate fireDate = LocalDateTime.ofInstant(slot, zone).toLocalDate();
+            if (trigger.getCalendar() != null && !calendarService.isOpen(trigger.getCalendar(), fireDate)) {
+                continue; // jour fermé : même décision qu'à l'heure du créneau, rien n'est créé
+            }
+            boolean cycle = trigger.getScheduleType() == ScheduleType.CYCLIC;
+            if (createProductionIfAbsent(trigger, fireDate, slot, cycle, now) == null && cycle) {
+                // cycle précédent encore actif : la décision se prend à l'heure du créneau (il peut finir d'ici là). La marque
+                // s'arrête juste avant, le créneau reste donc dû et sera réévalué (comme avant l'anticipation)
+                marque = slot.minusMillis(1);
+                creneauxBloques.set(true);
+                break;
+            }
+        }
+        markFired(trigger, marque);
     }
 
     /**
@@ -398,7 +443,7 @@ public class TriggerScheduler {
      * @param cycle créneau d'un déclencheur CYCLIC : une nouvelle occurrence par cycle (sauf cycle précédent actif,
      *              auquel cas rien n'est créé et le résultat est nul) ; sinon idempotent par (chaîne, date de production)
      */
-    private Production createProductionIfAbsent(JobTrigger trigger, LocalDate fireDate, Instant slot, boolean cycle) {
+    private Production createProductionIfAbsent(JobTrigger trigger, LocalDate fireDate, Instant slot, boolean cycle, Instant now) {
         if (trigger.getTargetType() != TargetType.CHAIN) {
             return null;
         }
@@ -423,6 +468,9 @@ public class TriggerScheduler {
                     List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING))) {
                 log.debug("Déclencheur {} : cycle de {} ignoré, la chaîne {} a encore une production active",
                         trigger.getId(), slot, chain.getId());
+                if (slot.isAfter(now)) {
+                    return null; // créneau à venir : pas encore perdu, réévalué à son heure (voir processTrigger)
+                }
                 metrics.cycleSaute(chain.getApplication() != null && chain.getApplication().getCode() != null
                         ? chain.getApplication().getCode() : "?", String.valueOf(chain.getName()));
                 return null;
@@ -430,15 +478,21 @@ public class TriggerScheduler {
             occurrence = existing.get().getOccurrence() + 1;
         }
 
-        Production production = creerProduction(chain, productionDate, occurrence, slot);
-        creerProductionsDesSuccesseurs(chain.getId(), productionDate, occurrence, slot,
+        Production production = creerProduction(chain, productionDate, occurrence, slot, now);
+        creerProductionsDesSuccesseurs(chain.getId(), productionDate, occurrence, slot, now,
                 new java.util.HashSet<>(java.util.Set.of(chain.getId())));
         return production;
     }
 
     /** Crée la production (une par chaîne et date, l'appelant a vérifié l'absence) et ses runs WAITING, un par étape active. */
-    private Production creerProduction(Chain chain, LocalDate productionDate, int occurrence, Instant slot) {
+    private Production creerProduction(Chain chain, LocalDate productionDate, int occurrence, Instant slot, Instant now) {
         Production production = new Production();
+        if (slot.isAfter(now)) {
+            production.setScheduledAt(slot); // création anticipée : aucun run ne démarre avant cet instant
+            if (metrics != null) {
+                metrics.productionAnticipee();
+            }
+        }
         production.setChain(chain);
         production.setDateProduction(productionDate);
         production.setOccurrence(occurrence);
@@ -481,7 +535,8 @@ public class TriggerScheduler {
      * La barrière d'exécution est dans {@code RunScheduler}. Verrou : la chaîne de départ est déjà verrouillée, les
      * suivantes le sont l'une après l'autre en parcourant le graphe (acyclique) du départ vers l'arrivée.
      */
-    private void creerProductionsDesSuccesseurs(Long chaineId, LocalDate date, int occurrence, Instant slot, java.util.Set<Long> visitees) {
+    private void creerProductionsDesSuccesseurs(Long chaineId, LocalDate date, int occurrence, Instant slot, Instant now,
+                                                java.util.Set<Long> visitees) {
         for (ChainLink lien : linkRepository.findByFromChainId(chaineId)) {
             Long cibleId = lien.getToChainId();
             if (!visitees.add(cibleId)) {
@@ -498,10 +553,10 @@ public class TriggerScheduler {
             if (cible.isEmpty() || productionRepository.findByChainIdAndDateProductionAndOccurrence(cibleId, date, occurrence).isPresent()) {
                 continue;
             }
-            creerProduction(cible.get(), date, occurrence, slot);
+            creerProduction(cible.get(), date, occurrence, slot, now);
             log.info("Production de la chaîne {} créée par le lien depuis la chaîne {} (date {}, occurrence {})",
                     cibleId, chaineId, date, occurrence);
-            creerProductionsDesSuccesseurs(cibleId, date, occurrence, slot, visitees);
+            creerProductionsDesSuccesseurs(cibleId, date, occurrence, slot, now, visitees);
         }
     }
 }

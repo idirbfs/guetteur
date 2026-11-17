@@ -752,6 +752,30 @@ public class SchedulerProperties {
         return publication;
     }
 
+    private final Creneaux creneaux = new Creneaux();
+
+    public Creneaux getCreneaux() {
+        return creneaux;
+    }
+
+    /** Création anticipée des productions (voir {@code TriggerScheduler}, {@code ReveilCreneaux}). */
+    public static class Creneaux {
+        /**
+         * Les créneaux CRON / CYCLIC qui tombent dans {@code ]maintenant ; maintenant + anticipation]} sont matérialisés dès
+         * maintenant (production et runs WAITING, {@code production.scheduled_at} = instant du créneau) ; les runs partent
+         * à l'instant du créneau. 0 : création à l'heure du créneau (comportement historique).
+         */
+        private long anticipationMs = 10000;
+
+        public long getAnticipationMs() {
+            return anticipationMs;
+        }
+
+        public void setAnticipationMs(long anticipationMs) {
+            this.anticipationMs = Math.max(0, anticipationMs);
+        }
+    }
+
     private final Retention retention = new Retention();
 
     public Retention getRetention() {

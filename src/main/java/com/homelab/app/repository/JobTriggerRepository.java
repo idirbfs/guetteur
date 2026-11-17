@@ -42,6 +42,15 @@ public interface JobTriggerRepository extends JpaRepository<JobTrigger, Long> {
             + " and (t.lastFiredAt is null or t.lastFiredAt < :now)")
     int markFired(@Param("id") Long id, @Param("now") Instant now);
 
+    /**
+     * Ramène à {@code maintenant} la marque des déclencheurs de la cible qui l'ont dépassée (créneaux anticipés, annulés par une
+     * publication) : les créneaux futurs seront réévalués avec la conception publiée. Ne touche que {@code last_fired_at}.
+     */
+    @Modifying
+    @Query("update JobTrigger t set t.lastFiredAt = :maintenant where t.targetType = :type and t.targetId = :targetId"
+            + " and t.lastFiredAt > :maintenant")
+    int reculerMarque(@Param("type") TargetType type, @Param("targetId") Long targetId, @Param("maintenant") Instant maintenant);
+
     /** Cible d'un déclencheur, lue sans charger l'entité (avant de verrouiller la chaîne concernée). */
     interface Cible {
         TargetType getTargetType();

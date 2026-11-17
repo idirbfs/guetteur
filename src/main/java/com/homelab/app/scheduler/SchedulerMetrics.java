@@ -61,6 +61,20 @@ public class SchedulerMetrics {
                 .register(registry).increment();
     }
 
+    /** Production créée en avance de son créneau (création anticipée). */
+    public void productionAnticipee() {
+        Counter.builder("scheduler_productions_anticipees_total")
+                .description("Productions créées avant l'instant de leur créneau (scheduler.creneaux.anticipation-ms)")
+                .register(registry).increment();
+    }
+
+    /** Productions anticipées supprimées parce que la conception de leur chaîne a changé avant leur créneau. */
+    public void anticipeesAnnulees(int nombre) {
+        Counter.builder("scheduler_productions_anticipees_annulees_total")
+                .description("Productions anticipées annulées (conception de la chaîne modifiée avant le créneau)")
+                .register(registry).increment(nombre);
+    }
+
     /** Durée d'un passage du moteur : type = complet (tick), rapide (avancement seul) ou creneaux (réveil à l'heure d'un créneau). */
     public void tickDuree(String type, long nanos) {
         io.micrometer.core.instrument.Timer.builder("scheduler_tick_duree")
