@@ -39,7 +39,7 @@ spec:
         # magasin de confiance de la JVM = cacerts du JRE + CA mkcert du homelab (pour joindre Keycloak en HTTPS).
         # ConfigMap `mkcert-ca` (clé ca.crt) à créer dans le namespace, hors dépôt : voir le RUNBOOK.
         - name: truststore
-          image: registry.homelab.local/spring-boot/app0000:0552a013
+          image: registry.homelab.local/spring-boot/app0000:d0fb2f23
           command: ["sh", "-c"]
           args:
             - >-
@@ -53,7 +53,7 @@ spec:
               mountPath: /trust
       containers:
         - name: app
-          image: registry.homelab.local/spring-boot/app0000:0552a013
+          image: registry.homelab.local/spring-boot/app0000:d0fb2f23
           ports:
             - containerPort: 8080
           envFrom:
