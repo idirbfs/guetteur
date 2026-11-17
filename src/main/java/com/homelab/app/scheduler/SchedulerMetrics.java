@@ -70,6 +70,13 @@ public class SchedulerMetrics {
                 .register(registry).record(nanos, java.util.concurrent.TimeUnit.NANOSECONDS);
     }
 
+    /** Un lot de création de productions annulé (interblocage, contrainte...) puis rejoué déclencheur par déclencheur. */
+    public void creationLotRejoue() {
+        Counter.builder("scheduler_creation_lot_rejoue_total")
+                .description("Lots de création de productions annulés puis rejoués un par un")
+                .register(registry).increment();
+    }
+
     public void runDispatched() {
         runsDispatched.increment();
     }

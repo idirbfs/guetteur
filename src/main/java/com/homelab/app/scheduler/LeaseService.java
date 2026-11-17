@@ -1,6 +1,5 @@
 package com.homelab.app.scheduler;
 
-import com.homelab.app.domain.EngineLease;
 import com.homelab.app.repository.EngineLeaseRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,15 +71,13 @@ public class LeaseService {
             // 1) prise/reprise atomique si le lease est périmé ou déjà à nous
             int rows = repository.acquireOrRenew(ENGINE_TICK, instanceId, expiresAt, now);
             if (rows == 0) {
-                // 2) création initiale (première instance du cluster) — peut perdre en course
-                EngineLease depart = new EngineLease();
-                depart.setLeaseName(ENGINE_TICK);
-                depart.setHolder(instanceId);
-                depart.setEpoch(1L);
-                depart.setExpiresAt(expiresAt);
-                depart.setUpdatedAt(now);
+                // 2) aucune ligne prise : soit le lease est détenu (et valide) par une autre instance, soit il n'existe pas
+                // encore. Seul ce second cas crée la ligne ; jamais de save() ici, qui écraserait le porteur en place
+                // (merge = UPDATE inconditionnel) et ferait tourner le moteur sur les deux répliques à la fois.
                 try {
-                    repository.save(depart);
+                    if (repository.creerSiAbsent(ENGINE_TICK, instanceId, expiresAt, now) == 0) {
+                        return false;
+                    }
                 } catch (org.springframework.dao.DataIntegrityViolationException dupe) {
                     log.info("Lease #{}, déjà pris par une autre instance", ENGINE_TICK);
                     return false;

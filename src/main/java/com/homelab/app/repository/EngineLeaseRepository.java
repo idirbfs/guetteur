@@ -23,5 +23,17 @@ public interface EngineLeaseRepository extends JpaRepository<EngineLease, String
     int acquireOrRenew(@Param("name") String name, @Param("holder") String holder,
                        @Param("expiresAt") Instant expiresAt, @Param("now") Instant now);
 
+    /**
+     * Création initiale du lease, seulement si la ligne n'existe pas encore : jamais d'écrasement d'un porteur en place
+     * (un {@code save} sur une ligne existante est un merge, donc un UPDATE inconditionnel). Une course entre deux
+     * instances au tout premier démarrage se termine par une violation de clé primaire pour la perdante.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "insert into scheduler_lease (lease_name, holder, epoch, expires_at, updated_at)" +
+            " select :name, :holder, 1, :expiresAt, :now" +
+            " where not exists (select 1 from scheduler_lease where lease_name = :name)", nativeQuery = true)
+    int creerSiAbsent(@Param("name") String name, @Param("holder") String holder,
+                      @Param("expiresAt") Instant expiresAt, @Param("now") Instant now);
+
     Optional<EngineLease> findByLeaseName(String leaseName);
 }

@@ -1,5 +1,7 @@
 package com.homelab.app;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -18,6 +20,17 @@ class LeaseTest {
 
     @Autowired
     com.homelab.app.repository.EngineLeaseRepository leaseRepository;
+
+    @BeforeEach
+    void leaseLibre() {
+        leaseRepository.deleteAll(); // chaque test part sans porteur (un test laisse le lease à une autre instance)
+    }
+
+    @AfterEach
+    void rendreLeLease() {
+        // contexte Spring partagé : un lease valide laissé à « autre-instance-2 » bloquerait le moteur des tests suivants
+        leaseRepository.deleteAll();
+    }
 
     @Test
     void sameHolderPeutRencarderLelease() {
@@ -45,5 +58,32 @@ class LeaseTest {
         var state = leaseRepository.findByLeaseName(com.homelab.app.scheduler.LeaseService.ENGINE_TICK).orElseThrow();
         assertThat(state.getHolder()).isNotEqualTo("autre-instance-1");
         assertThat(state.getEpoch()).isGreaterThan(lease.getEpoch());
+    }
+
+    @Test
+    void unLeaseValideDetenuParUneAutreInstanceNEstJamaisEcrase() {
+        assertThat(leaseService.acquireEngineTick(90000)).isTrue();
+        // une autre réplique détient le lease, encore valide
+        var lease = leaseRepository.findByLeaseName(com.homelab.app.scheduler.LeaseService.ENGINE_TICK).orElseThrow();
+        lease.setHolder("autre-instance-2");
+        lease.setEpoch(42L);
+        lease.setExpiresAt(clockService.now().plusSeconds(60));
+        leaseRepository.save(lease);
+
+        // notre instance ne doit ni l'obtenir ni écraser le porteur (régression : save() faisait un merge)
+        assertThat(leaseService.acquireEngineTick(90000)).isFalse();
+        assertThat(leaseService.acquireEngineTick(90000)).isFalse();
+        var state = leaseRepository.findByLeaseName(com.homelab.app.scheduler.LeaseService.ENGINE_TICK).orElseThrow();
+        assertThat(state.getHolder()).isEqualTo("autre-instance-2");
+        assertThat(state.getEpoch()).isEqualTo(42L);
+    }
+
+    @Test
+    void sansLigneLaPremiereInstanceCreeLeLease() {
+        leaseRepository.deleteAll();
+        assertThat(leaseService.acquireEngineTick(90000)).isTrue();
+        var state = leaseRepository.findByLeaseName(com.homelab.app.scheduler.LeaseService.ENGINE_TICK).orElseThrow();
+        assertThat(state.getHolder()).isEqualTo(leaseService.instanceId());
+        assertThat(state.getEpoch()).isEqualTo(1L);
     }
 }
