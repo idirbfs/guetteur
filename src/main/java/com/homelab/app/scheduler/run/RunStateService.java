@@ -43,6 +43,10 @@ public class RunStateService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AgentRepository agentRepository;
 
+    /** Métriques de SLA (absentes dans les tests qui construisent le service à la main). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.scheduler.MetriquesSla sla;
+
     /** Jetons de ressources, rendus à chaque sortie de RUNNING (absent dans les tests qui construisent le service à la main). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RessourceService ressourceService;
@@ -59,6 +63,12 @@ public class RunStateService {
             ressourceService.liberer(runId);
         } catch (RuntimeException e) {
             log.warn("Libération des jetons du run {} impossible (le balayage du tick prendra le relais)", runId, e);
+        }
+    }
+
+    private void mesurerFin(Long runId, RunStatus statut) {
+        if (sla != null) {
+            sla.termine(runId, statut);
         }
     }
 
@@ -90,6 +100,9 @@ public class RunStateService {
                 runRepository.saveAndFlush(r);
             });
             metrics.runDispatched();
+            if (sla != null) {
+                sla.demarrage(run.getId());
+            }
             return true;
         }
         return false;
@@ -130,6 +143,9 @@ public class RunStateService {
             return false;
         }
         metrics.runDispatched();
+        if (sla != null) {
+            sla.demarrage(runId);
+        }
         return true;
     }
 
@@ -149,6 +165,7 @@ public class RunStateService {
         log.info("Run {} (production {}) -> DONE_KO avant remise", runId, saved.getProduction().getId());
         demanderAvancement(runId);
         metrics.runTermine(saved.getJob().getType().name(), RunStatus.DONE_KO.name());
+        mesurerFin(runId, RunStatus.DONE_KO);
         alerts.runFailed(saved);
         return true;
     }
@@ -215,6 +232,7 @@ public class RunStateService {
         log.info("Run {} (production {}) -> {}", run.getId(), saved.getProduction().getId(), finalStatus);
         demanderAvancement(run.getId());
         metrics.runTermine(saved.getJob().getType().name(), finalStatus.name());
+        mesurerFin(run.getId(), finalStatus);
         if (finalStatus == RunStatus.DONE_KO) {
             // aiguillage et envoi après le commit, hors de cette transaction ; ne lève jamais d'exception
             alerts.runFailed(saved);
@@ -342,6 +360,7 @@ public class RunStateService {
         log.info("Run {} (production {}) -> {} (résultat de l'agent)", runId, saved.getProduction().getId(), statut);
         demanderAvancement(runId);
         metrics.runTermine(saved.getJob().getType().name(), statut.name());
+        mesurerFin(runId, statut);
         if (statut == RunStatus.DONE_KO) {
             alerts.runFailed(saved);
         }

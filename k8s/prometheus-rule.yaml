@@ -38,3 +38,12 @@ spec:
           annotations:
             summary: "Agent d'exécution hors ligne"
             description: "{{ $value }} agent(s) d'exécution hors ligne depuis plus de 5 min : les runs qui leur sont destinés attendent leur retour (voir le RUNBOOK, section agents)."
+        - alert: SchedulerRetardDemarrageEleve
+          expr: histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_retard_demarrage_seconds_bucket{origine!="reprise", position="aval"}[15m]))) > 5
+          for: 15m
+          labels:
+            severity: warning
+            application: app0000
+          annotations:
+            summary: "Retard de démarrage élevé sur la chaîne {{ $labels.chaine }}"
+            description: "p95 du retard de démarrage des étapes en aval de la chaîne {{ $labels.chaine }} : {{ $value | humanize }} s sur 15 min (mesuré depuis la fin du prédécesseur ; le tick rapide de 2 s en laisse ~2 s : au-delà, moteur surchargé, ressources ou agents saturés). Les étapes de tête (créneau) sont exclues : le tick de 30 s y donne jusqu'à ~30 s de retard normal."

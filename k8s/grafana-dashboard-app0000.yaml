@@ -10,9 +10,15 @@ data:
     {
       "uid": "ordonnanceur-app0000",
       "title": "APP0000 — Ordonnanceur",
-      "tags": ["app0000", "ordonnanceur"],
+      "tags": [
+        "app0000",
+        "ordonnanceur"
+      ],
       "schemaVersion": 39,
-      "time": { "from": "now-24h", "to": "now" },
+      "time": {
+        "from": "now-24h",
+        "to": "now"
+      },
       "templating": {
         "list": [
           {
@@ -20,30 +26,1021 @@ data:
             "label": "Datasource",
             "type": "datasource",
             "query": "prometheus",
-            "current": { "text": "Prometheus", "value": "prometheus" }
+            "current": {
+              "text": "Prometheus",
+              "value": "prometheus"
+            }
+          },
+          {
+            "name": "application",
+            "label": "Application",
+            "type": "query",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${datasource}"
+            },
+            "query": {
+              "query": "label_values(scheduler_sla_demarrages_total, application)",
+              "refId": "vapplication"
+            },
+            "definition": "label_values(scheduler_sla_demarrages_total, application)",
+            "refresh": 2,
+            "includeAll": true,
+            "allValue": ".*",
+            "multi": true,
+            "current": {
+              "text": "All",
+              "value": "$__all"
+            },
+            "sort": 1
+          },
+          {
+            "name": "chaine",
+            "label": "Chaîne",
+            "type": "query",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${datasource}"
+            },
+            "query": {
+              "query": "label_values(scheduler_sla_demarrages_total{application=~\"$application\"}, chaine)",
+              "refId": "vchaine"
+            },
+            "definition": "label_values(scheduler_sla_demarrages_total{application=~\"$application\"}, chaine)",
+            "refresh": 2,
+            "includeAll": true,
+            "allValue": ".*",
+            "multi": true,
+            "current": {
+              "text": "All",
+              "value": "$__all"
+            },
+            "sort": 1
+          },
+          {
+            "name": "type",
+            "label": "Type de job",
+            "type": "query",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${datasource}"
+            },
+            "query": {
+              "query": "label_values(scheduler_run_duree_seconds_count{application=~\"$application\"}, type)",
+              "refId": "vtype"
+            },
+            "definition": "label_values(scheduler_run_duree_seconds_count{application=~\"$application\"}, type)",
+            "refresh": 2,
+            "includeAll": true,
+            "allValue": ".*",
+            "multi": true,
+            "current": {
+              "text": "All",
+              "value": "$__all"
+            },
+            "sort": 1
           }
         ]
       },
       "panels": [
         {
-          "id": 1,
-          "type": "gauge",
-          "title": "Âge du dernier tick du moteur (s)",
-          "description": "Tick normal : ≤ 35 s. Au-delà : le moteur a un souci (alerte SchedulerHeartbeatLost à 95 s).",
-          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "id": 101,
+          "type": "row",
+          "title": "SLA d'ordonnancement — retard de démarrage (hors reprises ; aval mesuré depuis la fin du prédécesseur)",
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "panels": []
+        },
+        {
+          "id": 102,
+          "type": "stat",
+          "title": "% de runs démarrés sous le seuil",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
           "targets": [
-            { "expr": "max(scheduler_last_tick_seconds_ago)", "legendFormat": "tick il y a {{xs}}" }
+            {
+              "expr": "100 * (1 - sum(increase(scheduler_sla_depasse_total{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range])) / sum(increase(scheduler_sla_demarrages_total{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range])))",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
           ],
-          "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+          "gridPos": {
+            "h": 5,
+            "w": 5,
+            "x": 0,
+            "y": 1
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 80
+                  },
+                  {
+                    "color": "green",
+                    "value": 95
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "description": "Part des premiers essais démarrés dans le seuil scheduler.metriques.sla-demarrage-ms (défaut 1 s) sur la période. Le tick de 30 s rend un résultat bas normal pour les créneaux.",
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          }
+        },
+        {
+          "id": 103,
+          "type": "stat",
+          "title": "Démarrages hors seuil (période)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum(increase(scheduler_sla_depasse_total{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range]))",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 5,
+            "w": 4,
+            "x": 5,
+            "y": 1
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "description": "Compteur scheduler_sla_depasse_total sur la période.",
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          }
+        },
+        {
+          "id": 104,
+          "type": "stat",
+          "title": "Retard p95 (période)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range])))",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 5,
+            "w": 5,
+            "x": 9,
+            "y": 1
+          },
           "fieldConfig": {
             "defaults": {
               "unit": "s",
               "thresholds": {
                 "mode": "absolute",
                 "steps": [
-                  { "color": "green", "value": null },
-                  { "color": "yellow", "value": 45 },
-                  { "color": "red", "value": 95 }
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 5
+                  },
+                  {
+                    "color": "red",
+                    "value": 30
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "description": "p95 du retard de démarrage sur la période.",
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          }
+        },
+        {
+          "id": 105,
+          "type": "timeseries",
+          "title": "Retard de démarrage — p50 / p95 / p99",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.5, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
+              "legendFormat": "p50",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            },
+            {
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
+              "legendFormat": "p95",
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            },
+            {
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
+              "legendFormat": "p99",
+              "refId": "C",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 5,
+            "w": 10,
+            "x": 14,
+            "y": 1
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Quantiles estimés depuis les buckets (précision limitée aux bornes 0,1 / 0,25 / 0,5 / 1 / 2 / 5 / 10 / 30 / 60 / 300 s)."
+        },
+        {
+          "id": 106,
+          "type": "timeseries",
+          "title": "Retard p95 par chaîne",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
+              "legendFormat": "{{chaine}}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 6
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 107,
+          "type": "timeseries",
+          "title": "Retard p95 : tête de chaîne vs aval",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.95, sum by (le, position) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
+              "legendFormat": "{{position}}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 6
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "tete = créneau du déclencheur ; aval = depuis la fin du dernier prédécesseur (l'attente des prédécesseurs n'est pas un retard)."
+        },
+        {
+          "id": 108,
+          "type": "heatmap",
+          "title": "Répartition du retard de démarrage",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum by (le) (increase(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__interval]))",
+              "legendFormat": "{{le}}",
+              "format": "heatmap",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 14
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            },
+            "overrides": []
+          },
+          "options": {
+            "calculate": false,
+            "yAxis": {
+              "unit": "s"
+            },
+            "cellGap": 1,
+            "color": {
+              "scheme": "Oranges",
+              "mode": "scheme"
+            }
+          }
+        },
+        {
+          "id": 109,
+          "type": "bargauge",
+          "title": "Top 10 chaînes en retard (p95, période)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "topk(10, histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range]))))",
+              "legendFormat": "{{chaine}}",
+              "instant": true,
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 14
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 5
+                  },
+                  {
+                    "color": "red",
+                    "value": 30
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "orientation": "horizontal",
+            "displayMode": "gradient",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          }
+        },
+        {
+          "id": 110,
+          "type": "timeseries",
+          "title": "Démarrages hors seuil par chaîne",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum by (chaine) (increase(scheduler_sla_depasse_total{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval]))",
+              "legendFormat": "{{chaine}}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 7,
+            "w": 12,
+            "x": 0,
+            "y": 22
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 111,
+          "type": "timeseries",
+          "title": "Démarrages mesurés par origine",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum by (origine) (increase(scheduler_sla_demarrages_total{application=~\"$application\", chaine=~\"$chaine\"}[$__rate_interval]))",
+              "legendFormat": "{{origine}}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 7,
+            "w": 12,
+            "x": 12,
+            "y": 22
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "planifie, sous_chaine ; reprise = retard > scheduler.metriques.retard-max-ms (reprise opérateur / relance), exclue des SLA ci-dessus."
+        },
+        {
+          "id": 112,
+          "type": "row",
+          "title": "Exécution des runs",
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 29
+          },
+          "panels": []
+        },
+        {
+          "id": 113,
+          "type": "timeseries",
+          "title": "Durée d'exécution p95 par chaîne",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_duree_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])))",
+              "legendFormat": "{{chaine}}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 30
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 114,
+          "type": "timeseries",
+          "title": "Dépassement de la durée prévue — p95 par chaîne",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_depassement_fin_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])))",
+              "legendFormat": "{{chaine}}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 30
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Durée réelle moins durée prévue (moyenne des 10 derniers DONE_OK), borné à 0 ; seulement quand la durée prévue est connue."
+        },
+        {
+          "id": 115,
+          "type": "timeseries",
+          "title": "Runs terminés par minute et par statut",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum by (statut) (rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])) * 60",
+              "legendFormat": "{{statut}}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 0,
+            "y": 38
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 116,
+          "type": "timeseries",
+          "title": "Taux d'échec des runs",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum(rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\", statut=\"DONE_KO\"}[$__rate_interval])) / sum(rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval]))",
+              "legendFormat": "échec",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            },
+            {
+              "expr": "sum by (chaine) (rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\", statut=\"DONE_KO\"}[$__rate_interval])) / sum by (chaine) (rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval]))",
+              "legendFormat": "{{chaine}}",
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 8,
+            "y": 38
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 117,
+          "type": "timeseries",
+          "title": "Dépassements de fin par minute",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum by (chaine) (rate(scheduler_run_depassement_fin_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])) * 60",
+              "legendFormat": "{{chaine}}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 16,
+            "y": 38
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Nombre de runs terminés avec durée prévue connue, par minute (le dépassement lui-même est en panneau de gauche)."
+        },
+        {
+          "id": 118,
+          "type": "timeseries",
+          "title": "Durée moyenne par type de job",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum by (type) (rate(scheduler_run_duree_seconds_sum{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])) / sum by (type) (rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval]))",
+              "legendFormat": "{{type}}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 7,
+            "w": 24,
+            "x": 0,
+            "y": 46
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 119,
+          "type": "row",
+          "title": "Moteur",
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 53
+          },
+          "panels": []
+        },
+        {
+          "id": 1,
+          "type": "gauge",
+          "title": "Âge du dernier tick du moteur (s)",
+          "description": "Tick normal : ≤ 35 s. Au-delà : le moteur a un souci (alerte SchedulerHeartbeatLost à 95 s).",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "max(scheduler_last_tick_seconds_ago)",
+              "legendFormat": "tick il y a {{xs}}"
+            }
+          ],
+          "gridPos": {
+            "h": 6,
+            "w": 6,
+            "x": 0,
+            "y": 54
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 45
+                  },
+                  {
+                    "color": "red",
+                    "value": 95
+                  }
                 ]
               }
             },
@@ -54,48 +1051,148 @@ data:
           "id": 2,
           "type": "stat",
           "title": "Runs lancés sur 24 h",
-          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
           "targets": [
-            { "expr": "increase(scheduler_runs_dispatched_total[24h])" }
+            {
+              "expr": "increase(scheduler_runs_dispatched_total[24h])"
+            }
           ],
-          "gridPos": { "h": 6, "w": 4, "x": 6, "y": 0 },
-          "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] }
+          "gridPos": {
+            "h": 6,
+            "w": 4,
+            "x": 6,
+            "y": 54
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          }
         },
         {
           "id": 3,
           "type": "stat",
           "title": "Productions KO (24 h)",
           "description": "Counteur DONE_KO. > 0 = quelque chose a échoué : voir l'UI onglet Historique.",
-          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
           "targets": [
-            { "expr": "increase(scheduler_productions_ko_total[24h])" }
+            {
+              "expr": "increase(scheduler_productions_ko_total[24h])"
+            }
           ],
-          "gridPos": { "h": 6, "w": 4, "x": 10, "y": 0 },
-          "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } }, "overrides": [] }
+          "gridPos": {
+            "h": 6,
+            "w": 4,
+            "x": 10,
+            "y": 54
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          }
         },
         {
           "id": 4,
           "type": "stat",
           "title": "Runs arrêtés par un opérateur (7 j)",
-          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
           "targets": [
-            { "expr": "increase(scheduler_runs_aborted_total[7d])" }
+            {
+              "expr": "increase(scheduler_runs_aborted_total[7d])"
+            }
           ],
-          "gridPos": { "h": 6, "w": 4, "x": 14, "y": 0 },
-          "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "purple", "value": null }] } }, "overrides": [] }
+          "gridPos": {
+            "h": 6,
+            "w": 4,
+            "x": 14,
+            "y": 54
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "purple",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          }
         },
         {
           "id": 5,
           "type": "timeseries",
           "title": "Productions KO — évolution",
-          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
           "targets": [
-            { "expr": "increase(scheduler_productions_ko_total[30m])", "legendFormat": "KO /30min" },
-            { "expr": "increase(scheduler_runs_dispatched_total[30m])", "legendFormat": "runs dispatchés /30min" }
+            {
+              "expr": "increase(scheduler_productions_ko_total[30m])",
+              "legendFormat": "KO /30min"
+            },
+            {
+              "expr": "increase(scheduler_runs_dispatched_total[30m])",
+              "legendFormat": "runs dispatchés /30min"
+            }
           ],
-          "gridPos": { "h": 8, "w": 18, "x": 0, "y": 6 },
-          "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
-          "options": { "legend": { "displayMode": "table", "placement": "bottom" } }
+          "gridPos": {
+            "h": 8,
+            "w": 18,
+            "x": 0,
+            "y": 60
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom"
+            }
+          }
         },
         {
           "id": 6,
@@ -114,7 +1211,7 @@ data:
             "h": 4,
             "w": 4,
             "x": 18,
-            "y": 0
+            "y": 54
           },
           "fieldConfig": {
             "defaults": {
@@ -150,7 +1247,7 @@ data:
             "h": 4,
             "w": 4,
             "x": 18,
-            "y": 4
+            "y": 58
           },
           "fieldConfig": {
             "defaults": {
@@ -191,7 +1288,7 @@ data:
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 14
+            "y": 68
           },
           "fieldConfig": {
             "defaults": {
@@ -274,7 +1371,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 24
+            "y": 78
           },
           "fieldConfig": {
             "defaults": {
@@ -330,7 +1427,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 24
+            "y": 78
           },
           "fieldConfig": {
             "defaults": {
@@ -378,7 +1475,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 32
+            "y": 86
           },
           "fieldConfig": {
             "defaults": {
@@ -434,7 +1531,7 @@ data:
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 32
+            "y": 86
           },
           "fieldConfig": {
             "defaults": {
@@ -499,7 +1596,7 @@ data:
             "h": 6,
             "w": 12,
             "x": 0,
-            "y": 40
+            "y": 94
           },
           "fieldConfig": {
             "defaults": {
@@ -536,7 +1633,7 @@ data:
             "h": 6,
             "w": 12,
             "x": 12,
-            "y": 40
+            "y": 94
           },
           "fieldConfig": {
             "defaults": {
@@ -565,6 +1662,367 @@ data:
             }
           },
           "description": "Runs RUNNING remis à chaque agent d'exécution (limite : runs_max de l'agent)."
+        },
+        {
+          "id": 120,
+          "type": "timeseries",
+          "title": "Webhooks : appels par résultat",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum by (resultat) (rate(scheduler_webhook_appels_total[$__rate_interval])) * 60",
+              "legendFormat": "{{resultat}}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 100
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 121,
+          "type": "timeseries",
+          "title": "Ressources : runs en attente et jetons utilisés",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum(scheduler_ressource_attente_runs)",
+              "legendFormat": "runs en attente",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            },
+            {
+              "expr": "sum by (ressource) (scheduler_ressource_jetons_utilises)",
+              "legendFormat": "jetons {{ressource}}",
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 100
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 122,
+          "type": "timeseries",
+          "title": "Ressources : acquisitions et refus par minute",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum(rate(scheduler_ressource_acquisitions_total[$__rate_interval])) * 60",
+              "legendFormat": "acquisitions",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            },
+            {
+              "expr": "sum by (ressource) (rate(scheduler_ressource_refus_total[$__rate_interval])) * 60",
+              "legendFormat": "refus {{ressource}}",
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 100
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 123,
+          "type": "timeseries",
+          "title": "Temps réel : clients connectés",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum(scheduler_realtime_clients_connected)",
+              "legendFormat": "clients",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 0,
+            "y": 107
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 124,
+          "type": "timeseries",
+          "title": "Temps réel : événements émis, trames envoyées, perdus (/min)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "sum(rate(scheduler_realtime_events_emitted_total[$__rate_interval])) * 60",
+              "legendFormat": "émis",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            },
+            {
+              "expr": "sum(rate(scheduler_realtime_frames_sent_total[$__rate_interval])) * 60",
+              "legendFormat": "trames envoyées",
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            },
+            {
+              "expr": "sum by (raison) (rate(scheduler_realtime_events_lost_total[$__rate_interval])) * 60",
+              "legendFormat": "perdus {{raison}}",
+              "refId": "C",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 8,
+            "y": 107
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "id": 125,
+          "type": "timeseries",
+          "title": "Rétention : durée moyenne, erreurs, lignes purgées",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "rate(scheduler_retention_duration_seconds_sum[1h]) / rate(scheduler_retention_duration_seconds_count[1h])",
+              "legendFormat": "durée moyenne (s)",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            },
+            {
+              "expr": "increase(scheduler_retention_errors_total[1h])",
+              "legendFormat": "erreurs /h",
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            },
+            {
+              "expr": "sum by (categorie) (increase(scheduler_retention_purged_total[1h]))",
+              "legendFormat": "purgées {{categorie}}",
+              "refId": "C",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 7,
+            "w": 8,
+            "x": 16,
+            "y": 107
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
         }
-      ]
+      ],
+      "version": 1
     }
