@@ -23,4 +23,8 @@ public interface ChainStepRepository extends JpaRepository<ChainStep, Long> {
     @Query("select s from ChainStep s join fetch s.chain join fetch s.job j join fetch j.application"
             + " where s.retired = false and j.type = :type")
     List<ChainStep> findActiveByJobType(@Param("type") JobType type);
+
+    /** Identifiants des étapes non retirées d'une chaîne (résumé des brouillons : étapes supprimées). */
+    @Query("select s.id from ChainStep s where s.chain.id = :chainId and s.retired = false")
+    List<Long> idsActifs(@Param("chainId") Long chainId);
 }
