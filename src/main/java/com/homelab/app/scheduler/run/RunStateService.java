@@ -178,6 +178,7 @@ public class RunStateService {
             r.setAttempt(Math.max(0, (r.getAttempt() == null ? 0 : r.getAttempt()) - 1));
             runRepository.saveAndFlush(r);
         });
+        libererJetons(runId); // comme le retour PENDING des retries : jetons rendus, réacquis à la relance (PENDING est « actif »)
         return true;
     }
 
