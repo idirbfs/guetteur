@@ -100,6 +100,7 @@ class AgentRemiseTest {
     @Autowired ProductionRepository productions;
     @Autowired RunRepository runs;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.homelab.app.scheduler.VariableService variablesService;
 
     private final List<FauxAgent> ouverts = new ArrayList<>();
 
@@ -226,6 +227,44 @@ class AgentRemiseTest {
         assertThat(runState.remettreAgent(r2.getId(), a.id(), UUID.randomUUID().toString()))
                 .as("runs_max = 1 déjà atteint").isFalse();
         assertThat(statut(r2)).isEqualTo(RunStatus.PENDING);
+    }
+
+    /**
+     * 100 runs d'un coup : contenu des LANCER identique à la résolution unitaire des variables, et coût de préparation
+     * affiché (résolution run par run, comme avant, contre résolution en lot) ; aucune assertion de durée.
+     */
+    @Test
+    void centRunsRemisAvecDesLancerIdentiquesEtUnePreparationMesuree() throws Exception {
+        Declare a = declarer(200);
+        FauxAgent fa = connecter(a);
+        Job job = jobAgent(a.id(), PAYLOAD, 90);
+        List<Run> prets = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            prets.add(runPending(job));
+        }
+        List<Run> charges = runs.pendingsPourAgent(a.id(), horloge.now());
+        long t0 = System.nanoTime();
+        java.util.Map<Long, java.util.Map<String, String>> unitaire = new java.util.HashMap<>();
+        for (Run r : charges) {
+            unitaire.put(r.getId(), variablesService.resolve(r));
+        }
+        long t1 = System.nanoTime();
+        java.util.Map<Long, java.util.Map<String, String>> enLot = variablesService.resolveLot(charges);
+        long t2 = System.nanoTime();
+        System.out.println("MESURE variables 100 runs : run par run " + (t1 - t0) / 1_000_000 + " ms, en lot "
+                + (t2 - t1) / 1_000_000 + " ms");
+        assertThat(enLot).isEqualTo(unitaire);
+
+        assertThat(remise.remettre(a.id())).isEqualTo(100);
+        for (int i = 0; i < 100; i++) {
+            MessageAgent.Lancer l = fa.attendre(MessageAgent.Lancer.class, DELAI);
+            assertThat(l.script()).isEqualTo("/opt/scripts/sauvegarde.sh");
+            assertThat(l.args()).containsExactly("--complet", "un deux");
+            assertThat(l.timeoutSeconds()).isEqualTo(90);
+            assertThat(l.variables()).containsAllEntriesOf(unitaire.get(l.runId()))
+                    .containsEntry("APP0000_RUN_ID", String.valueOf(l.runId()));
+        }
+        assertThat(runs.compterRunningDeLAgent(a.id())).isEqualTo(100);
     }
 
     @Test
