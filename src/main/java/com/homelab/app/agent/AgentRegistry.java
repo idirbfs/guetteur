@@ -40,8 +40,15 @@ import java.util.concurrent.locks.ReentrantLock;
  * <ul>
  *   <li><b>Connexion</b> (BONJOUR accepté) : UPDATE ciblé sur l'empreinte vue à la poignée de main (version, protocole,
  *       hôte, OS, Java, {@code replique_connectee} = identifiant d'instance de {@link LeaseService}, {@code session_id},
- *       {@code connecte_depuis}, {@code dernier_contact}). La dernière connexion gagne : une session plus ancienne du
- *       même agent sur cette réplique est fermée.</li>
+ *       {@code session_instance}, {@code connecte_depuis}, {@code dernier_contact}). La dernière connexion gagne
+ *       (une session plus ancienne du même agent sur cette réplique est fermée) SAUF si le BONJOUR annonce une
+ *       {@code instance} différente de celle d'une session vivante : la même condition SQL, dans l'UPDATE lui-même
+ *       (atomique entre répliques, aucun verrou applicatif), la refuse alors, la connexion est fermée avec le code
+ *       {@value ConnexionConcurrente#CODE} et la ligne n'est pas touchée. Session vivante = {@code replique_connectee}
+ *       et {@code session_id} non nuls et {@code dernier_contact} de moins de
+ *       {@code scheduler.agents.hors-ligne-secondes} (30 s) ; un BONJOUR sans instance, ou face à une session sans
+ *       instance ou non vivante, l'emporte comme avant. La poignée de main est acceptée sur n'importe quelle réplique
+ *       (aucun lease requis).</li>
  *   <li><b>Battement</b> : {@code dernier_contact} écrit à chaque battement, par un UPDATE qui vérifie en même temps que
  *       l'agent existe, que son jeton n'a pas changé et que la session est toujours la sienne (R5) ; sinon la session
  *       est fermée. Couvre une régénération du jeton, une suppression ou une connexion plus récente faites sur une
@@ -87,6 +94,8 @@ public class AgentRegistry implements ClientsLocaux {
     private final DecalageHorloge decalage;
     /** Événements {@code AGENT_UPDATED} vers les clients UI et les autres répliques (non bloquant, après commit). */
     private final PublicateurTempsReel tempsReel;
+    /** Suite d'un refus de connexion concurrente (trace, audit, événement, statut de fermeture). */
+    private final ConnexionConcurrente connexionConcurrente;
 
     /** Toutes les connexions ouvertes (identifiant de session WebSocket → session), accueillies ou non. */
     private final Map<String, SessionAgent> connexions = new ConcurrentHashMap<>();
@@ -99,7 +108,9 @@ public class AgentRegistry implements ClientsLocaux {
     public AgentRegistry(AgentRepository agents, ClockService horloge, SchedulerProperties proprietes,
                          LeaseService lease, ObjectProvider<RemiseDesRuns> remise,
                          ObjectProvider<ResultatsAgent> resultats, DecalageHorloge decalage,
-                         PublicateurTempsReel tempsReel, ObjectProvider<LivraisonMajSuperviseur> livraison) {
+                         PublicateurTempsReel tempsReel, ObjectProvider<LivraisonMajSuperviseur> livraison,
+                         ConnexionConcurrente connexionConcurrente) {
+        this.connexionConcurrente = connexionConcurrente;
         this.livraison = livraison;
         this.agents = agents;
         this.tempsReel = tempsReel;
@@ -261,11 +272,21 @@ public class AgentRegistry implements ClientsLocaux {
                 }
                 String capacites = capacitesAnnoncees(b.capacites());
                 s.definirCapacites(capacites == null ? Set.of() : Set.of(capacites.split(",")));
+                String instanceAnnoncee = b.instance();
+                Instant maintenant = horloge.now();
                 int lignes = agents.ouvrirSession(s.agentId(), s.empreinte(), tronquer(b.version(), VERSION_MAX),
                         b.protocole(), tronquer(b.hote(), HOTE_MAX), tronquer(b.os(), OS_MAX),
-                        tronquer(b.java(), JAVA_MAX), instance, s.id(), horloge.now(),
-                        capacites, null, "\u0000sans", true, horloge.now()); // instance : logique en B3
+                        tronquer(b.java(), JAVA_MAX), instance, s.id(), maintenant, capacites,
+                        instanceAnnoncee, instanceAnnoncee != null ? instanceAnnoncee : "\u0000sans",
+                        instanceAnnoncee == null,
+                        maintenant.minusSeconds(proprietes.getHorsLigneSecondes()));
                 if (lignes == 0) {
+                    Optional<Agent> relu = agents.findById(s.agentId());
+                    if (relu.isPresent() && s.empreinte().equals(relu.get().getJetonEmpreinte())) {
+                        // conflit : une autre instance détient une session vivante, la ligne n'a pas été touchée
+                        s.fermer(connexionConcurrente.refuser(relu.get(), s.empreinte(), b));
+                        return false;
+                    }
                     log.info("Connexion de l'agent {} refusée : agent supprimé ou jeton régénéré", s.agentId());
                     s.fermer(CloseStatus.POLICY_VIOLATION.withReason("agent inconnu ou jeton révoqué"));
                     return false;
