@@ -403,4 +403,13 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("select count(r) from Run r where r.agent.id = :agentId"
            + " and r.status = com.homelab.app.domain.RunStatus.RUNNING")
     long compterRemisNonTermines(@Param("agentId") Long agentId);
+
+    /**
+     * Runs en échec des productions ouvertes, par chaîne : lignes {chaîne, nombre}. Un run en échec rend sa production
+     * ouverte (y compris {@code DONE_OK}) ; seule une production sautée ({@code sautee}) ne compte jamais.
+     */
+    @Query("select r.production.chain.id, count(r) from Run r where r.status in :echecs "
+            + "and r.production.status <> :sautee group by r.production.chain.id")
+    List<Object[]> echecsParChaine(@Param("echecs") java.util.Collection<RunStatus> echecs,
+                                   @Param("sautee") com.homelab.app.domain.ProductionStatus sautee);
 }

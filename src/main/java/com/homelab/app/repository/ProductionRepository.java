@@ -107,4 +107,18 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
     @Query("select p.chain.id, p.status from Production p where p.chain.id in :chaines and p.dateProduction = "
             + "(select max(p2.dateProduction) from Production p2 where p2.chain.id = p.chain.id)")
     List<Object[]> dernierStatutParChaine(@Param("chaines") java.util.Collection<Long> chaines);
+
+    /**
+     * Productions « ouvertes » par chaîne : lignes {chaîne, nombre de productions antérieures à {@code aujourdhui},
+     * plus petite date de production}. Ouverte = statut dans {@code toujoursOuverts}, ou {@code DONE_OK} avec au moins
+     * un run en échec ({@code echecs}). {@code SKIPPED} n'est jamais ouverte (n'est pas dans {@code toujoursOuverts}).
+     */
+    @Query("select p.chain.id, sum(case when p.dateProduction < :aujourdhui then 1 else 0 end), min(p.dateProduction) "
+            + "from Production p where p.status in :toujoursOuverts "
+            + "or (p.status = com.homelab.app.domain.ProductionStatus.DONE_OK and exists "
+            + "(select 1 from Run r where r.production = p and r.status in :echecs)) "
+            + "group by p.chain.id")
+    List<Object[]> ouvertesParChaine(@Param("aujourdhui") LocalDate aujourdhui,
+                                     @Param("toujoursOuverts") java.util.Collection<ProductionStatus> toujoursOuverts,
+                                     @Param("echecs") java.util.Collection<com.homelab.app.domain.RunStatus> echecs);
 }
