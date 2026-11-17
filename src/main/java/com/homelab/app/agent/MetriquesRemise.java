@@ -19,6 +19,13 @@ public class MetriquesRemise {
     public static final String SIGNAL_RUN = "signal_run";
     public static final String SIGNAL_AGENT = "signal_agent";
     public static final String RELECTURE = "relecture";
+    /** Réveil local programmé à l'instant d'un créneau anticipé (sans passer par l'outbox). */
+    public static final String A_L_HEURE = "a_l_heure";
+
+    /** Valeurs de l'étiquette {@code resultat} de {@code scheduler_agent_lancer_prepares_total}. */
+    public static final String UTILISE = "utilise";
+    public static final String PERIME = "perime";
+    public static final String INVALIDE = "invalide";
 
     /** Valeurs de l'étiquette {@code raison} de {@code scheduler_agent_signal_run_ignore_total}. */
     public static final String AUCUN_AGENT_ICI = "aucun_agent_ici";
@@ -31,6 +38,7 @@ public class MetriquesRemise {
     private final Map<String, Counter> declenchees = new ConcurrentHashMap<>();
     private final Map<String, Counter> remis = new ConcurrentHashMap<>();
     private final Map<String, Counter> ignores = new ConcurrentHashMap<>();
+    private final Map<String, Counter> prepares = new ConcurrentHashMap<>();
 
     public MetriquesRemise(MeterRegistry registry) {
         this.registry = registry;
@@ -58,5 +66,12 @@ public class MetriquesRemise {
         ignores.computeIfAbsent(raison, r -> Counter.builder("scheduler_agent_signal_run_ignore_total")
                 .description("Événements de run qui n'ont pas déclenché de remise, par raison")
                 .tag("raison", r).register(registry)).increment();
+    }
+
+    /** Sort d'un LANCER préparé à l'avance : utilisé à la remise, périmé (durée de vie) ou invalidé (contenu changé). */
+    public void lancerPrepare(String resultat) {
+        prepares.computeIfAbsent(resultat, r -> Counter.builder("scheduler_agent_lancer_prepares_total")
+                .description("LANCER préparés avant leur créneau, par sort (utilise, perime, invalide)")
+                .tag("resultat", r).register(registry)).increment();
     }
 }

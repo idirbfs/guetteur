@@ -73,8 +73,6 @@ public interface RunRepository extends JpaRepository<Run, Long> {
      * RUNNING, dans l'ordre des identifiants. Job, production, chaîne et application sont chargés (la remise les lit
      * hors transaction pour construire le LANCER et ses variables).
      */
-    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
-            "production.chain.application"})
     @Query("select r from Run r where r.status = com.homelab.app.domain.RunStatus.PENDING"
             + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent.id = :agentId"
             + " and (r.nextAttemptAt is null or r.nextAttemptAt <= :now)"
@@ -83,7 +81,40 @@ public interface RunRepository extends JpaRepository<Run, Long> {
             + " and (not exists (select 1 from JobRessource jr where jr.jobId = r.job.id)"
             + "      or exists (select 1 from RessourceJeton t where t.runId = r.id))"
             + " order by r.id")
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
+            "production.chain.application", "production.chain.environment", "chainStep"})
     List<Run> pendingsPourAgent(@Param("agentId") Long agentId, @Param("now") Instant now);
+
+    /**
+     * Conditions d'une étape de TÊTE remettable avant le passage du moteur (remise « à l'heure ») : run {@code WAITING} d'un
+     * job AGENT sans priorité ni ressource, sans prédécesseur dans la chaîne ; production {@code PENDING} sans parent
+     * (hors sous-chaîne) dont la chaîne n'a aucun lien entrant (pas de barrière entre applications). Le même critère est
+     * répété dans le CAS SQL de {@code RunStateService#remettreAgentLot}, qui reste le seul juge.
+     */
+    String TETE_REMETTABLE = "r.status = com.homelab.app.domain.RunStatus.WAITING"
+            + " and r.job.type = com.homelab.app.domain.JobType.AGENT and r.job.agent.id in :agentIds"
+            + " and r.nextAttemptAt is null and r.job.priorite = 0"
+            + " and r.production.status = com.homelab.app.domain.ProductionStatus.PENDING"
+            + " and r.production.parentRunId is null and r.production.scheduledAt is not null"
+            + " and not exists (select 1 from ChainLink l where l.toChainId = r.production.chain.id)"
+            + " and not exists (select 1 from ChainDependency d where d.step.id = r.chainStep.id)"
+            + " and not exists (select 1 from JobRessource jr where jr.jobId = r.job.id)";
+
+    /** Têtes remettables d'un agent dont le créneau est exactement {@code creneau} et échu ({@code creneau <= now}). */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
+            "production.chain.application", "production.chain.environment", "chainStep"})
+    @Query("select r from Run r where " + TETE_REMETTABLE
+            + " and r.production.scheduledAt = :creneau and r.production.scheduledAt <= :now order by r.id")
+    List<Run> tetesDuesPourAgents(@Param("agentIds") java.util.Collection<Long> agentIds,
+                                  @Param("creneau") Instant creneau, @Param("now") Instant now);
+
+    /** Têtes remettables de ces agents dont le créneau est dans {@code ]now ; horizon]} (préparation anticipée). */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
+            "production.chain.application", "production.chain.environment", "chainStep"})
+    @Query("select r from Run r where " + TETE_REMETTABLE
+            + " and r.production.scheduledAt > :now and r.production.scheduledAt <= :horizon order by r.id")
+    List<Run> tetesAnticipeesPourAgents(@Param("agentIds") java.util.Collection<Long> agentIds,
+                                        @Param("now") Instant now, @Param("horizon") Instant horizon);
 
     /** Agent du job d'un run, ou {@code null} si le run n'existe pas ou si son job n'est pas de type AGENT. */
     @Query("select r.job.agent.id from Run r where r.id = :runId and r.job.type = com.homelab.app.domain.JobType.AGENT")
