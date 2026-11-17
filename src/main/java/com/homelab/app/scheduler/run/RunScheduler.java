@@ -857,7 +857,13 @@ public class RunScheduler {
                 // garde-fou anti double-dispatch : statut relu EN BASE (pas l'entité, éventuellement périmée)
                 RunStatus reel = runRepository.statutDe(run.getId());
                 if (reel != RunStatus.PENDING) {
-                    log.info("Run {} n'est plus PENDING ({}), dispatch annulé", run.getId(), reel);
+                    // un run AGENT est pris par la remise (fil agents-remise) entre la lecture du tick et ce contrôle :
+                    // cas normal (jamais passé par le démarrage par lot, qui exclut remiseExterne), donc sans bruit
+                    if (run.getJob().getType() == JobType.AGENT) {
+                        log.debug("Run {} AGENT n'est plus PENDING ({}), déjà remis", run.getId(), reel);
+                    } else {
+                        log.info("Run {} n'est plus PENDING ({}), dispatch annulé", run.getId(), reel);
+                    }
                     return false;
                 }
                 RunExecutor executor = executors.get(run.getJob().getType());
