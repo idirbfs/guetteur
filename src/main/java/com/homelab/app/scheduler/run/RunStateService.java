@@ -21,6 +21,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Transitions d'état d'un run et d'une production — toutes passent par compare-and-swap SQL
@@ -43,6 +44,20 @@ public class RunStateService {
     /** Verrou de ligne de l'agent pour la remise (absent dans les tests qui construisent le service à la main). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AgentRepository agentRepository;
+
+    /** Événements temps réel : le batch JDBC contourne l'aspect posé sur les CAS du dépôt, on publie ici (après commit). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.tempsreel.PublicateurTempsReel temps;
+
+    private void annoncerRunning(Long runId) {
+        if (temps != null) {
+            temps.publier(com.homelab.app.tempsreel.EvenementTempsReel.run(runId, RunStatus.RUNNING.name()));
+        }
+    }
+
+    /** UPDATE en batch JDBC des CAS par lot (absent dans les tests qui construisent le service à la main). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     /** Métriques de SLA (absentes dans les tests qui construisent le service à la main). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -141,25 +156,55 @@ public class RunStateService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public java.util.Set<Long> markRunningLot(List<Run> runs) {
         java.util.Set<Long> pris = new java.util.LinkedHashSet<>();
+        if (runs.isEmpty()) {
+            return pris;
+        }
         Instant now = clock.now();
-        for (Run run : runs) {
-            int rows = runRepository.cas(run.getId(), RunStatus.PENDING, RunStatus.RUNNING, now, null);
-            if (rows != 1) {
+        List<Long> ids = runs.stream().map(Run::getId).distinct().toList();
+        Map<Long, AvantDemarrage> avant = lireAvant(ids);
+        // une requête pour le paquet, lue AVANT que les jetons puissent être rendus
+        Map<Long, Instant> acquis = sla != null ? sla.acquisDesRuns(ids) : Map.of();
+        List<Long> candidats = ids.stream().filter(avant::containsKey).toList();
+        int[] res = jdbc.batchUpdate(
+                "update run set status = 'RUNNING', started_at = ?, attempt = coalesce(attempt, 0) + 1,"
+                        + " next_attempt_at = null where id = ? and status = 'PENDING'",
+                new org.springframework.jdbc.core.BatchPreparedStatementSetter() {
+                    @Override
+                    public void setValues(java.sql.PreparedStatement ps, int i) throws java.sql.SQLException {
+                        ps.setObject(1, java.time.OffsetDateTime.ofInstant(now, java.time.ZoneOffset.UTC));
+                        ps.setLong(2, candidats.get(i));
+                    }
+
+                    @Override
+                    public int getBatchSize() {
+                        return candidats.size();
+                    }
+                });
+        List<com.homelab.app.scheduler.MetriquesSla.Demarrage> mesures = new java.util.ArrayList<>();
+        for (int i = 0; i < candidats.size(); i++) {
+            Long id = candidats.get(i);
+            if (res[i] == 0 || res[i] == java.sql.Statement.EXECUTE_FAILED) {
                 continue;
             }
-            runRepository.findById(run.getId()).ifPresent(r -> {
-                r.setStartedAt(now);
-                r.setAttempt((r.getAttempt() == null ? 0 : r.getAttempt()) + 1);
-                r.setNextAttemptAt(null);
-                runRepository.saveAndFlush(r);
-            });
+            pris.add(id);
             metrics.runDispatched();
-            if (sla != null) {
-                sla.demarrage(run.getId());
+            annoncerRunning(id);
+            if (avant.get(id).premierEssai()) {
+                mesures.add(new com.homelab.app.scheduler.MetriquesSla.Demarrage(id, now, acquis.get(id)));
             }
-            pris.add(run.getId());
+        }
+        if (sla != null) {
+            sla.mesurerApresCommit(mesures);
         }
         return pris;
+    }
+
+    private Map<Long, AvantDemarrage> lireAvant(List<Long> ids) {
+        Map<Long, AvantDemarrage> avant = new java.util.HashMap<>();
+        for (AvantDemarrage a : runRepository.avantDemarrage(ids)) {
+            avant.put(a.runId(), a);
+        }
+        return avant;
     }
 
     /**
@@ -279,28 +324,71 @@ public class RunStateService {
         }
         long places = agent.getRunsMax() - runRepository.compterRunningDeLAgent(agentId);
         Instant now = clock.now();
-        for (Map.Entry<Long, String> e : lancements.entrySet()) {
-            if (places <= 0) {
-                break;
-            }
-            Long runId = e.getKey();
-            if (ressourceService != null) {
-                Run candidat = runRepository.findById(runId).orElse(null);
-                if (candidat != null && !ressourceService.pretPourRemise(candidat)) {
+        List<Long> ids = new java.util.ArrayList<>(lancements.keySet());
+        Map<Long, AvantDemarrage> avant = lireAvant(ids);
+        ids.removeIf(id -> !avant.containsKey(id));
+        if (ressourceService != null) {
+            Map<Long, Long> jobParRun = new java.util.LinkedHashMap<>();
+            ids.forEach(id -> jobParRun.put(id, avant.get(id).jobId()));
+            Set<Long> prets = ressourceService.pretsPourRemise(jobParRun);
+            ids.removeIf(id -> !prets.contains(id)); // jetons pas encore acquis : jamais de remise sans eux
+        }
+        // une requête pour le paquet, lue AVANT que les jetons puissent être rendus (job court)
+        Map<Long, Instant> acquis = sla != null ? sla.acquisDesRuns(ids) : Map.of();
+        List<com.homelab.app.scheduler.MetriquesSla.Demarrage> mesures = new java.util.ArrayList<>();
+        int debut = 0;
+        // un lot JDBC au plus de {places} candidats ; un CAS perdu libère une place pour les candidats suivants
+        while (places > 0 && debut < ids.size()) {
+            List<Long> sous = ids.subList(debut, (int) Math.min(ids.size(), debut + places));
+            debut += sous.size();
+            int[] res = remettreEnBatch(sous, agent, lancements, now);
+            for (int i = 0; i < sous.size(); i++) {
+                Long id = sous.get(i);
+                boolean ok = res[i] > 0 || (res[i] == java.sql.Statement.SUCCESS_NO_INFO
+                        && runRepository.existsByIdAndLancementIdAndStatus(id, lancements.get(id), RunStatus.RUNNING));
+                if (!ok) {
                     continue;
                 }
+                places--;
+                metrics.runDispatched();
+                annoncerRunning(id);
+                if (avant.get(id).premierEssai()) {
+                    mesures.add(new com.homelab.app.scheduler.MetriquesSla.Demarrage(id, now, acquis.get(id)));
+                }
+                pris.add(id);
             }
-            if (runRepository.remettreAgent(runId, agent, e.getValue(), now) != 1) {
-                continue;
-            }
-            places--;
-            metrics.runDispatched();
-            if (sla != null) {
-                sla.demarrage(runId);
-            }
-            pris.add(runId);
+        }
+        if (sla != null) {
+            sla.mesurerApresCommit(mesures);
         }
         return pris;
+    }
+
+    /** Même CAS que {@code RunRepository#remettreAgent}, en batch JDBC (une valeur de {@code lancement_id} par run). */
+    private int[] remettreEnBatch(List<Long> sous, Agent agent, Map<Long, String> lancements, Instant now) {
+        return jdbc.batchUpdate(
+                "update run set status = 'RUNNING', lancement_id = ?, agent_id = ?, remis_le = ?, recu_le = null,"
+                        + " started_at = ?, attempt = coalesce(attempt, 0) + 1, next_attempt_at = null"
+                        + " where id = ? and status = 'PENDING' and (next_attempt_at is null or next_attempt_at <= ?)"
+                        + " and job_id in (select id from job where type = 'AGENT' and agent_id = ?)",
+                new org.springframework.jdbc.core.BatchPreparedStatementSetter() {
+                    @Override
+                    public void setValues(java.sql.PreparedStatement ps, int i) throws java.sql.SQLException {
+                        Object t = java.time.OffsetDateTime.ofInstant(now, java.time.ZoneOffset.UTC);
+                        ps.setString(1, lancements.get(sous.get(i)));
+                        ps.setLong(2, agent.getId());
+                        ps.setObject(3, t);
+                        ps.setObject(4, t);
+                        ps.setLong(5, sous.get(i));
+                        ps.setObject(6, t);
+                        ps.setLong(7, agent.getId());
+                    }
+
+                    @Override
+                    public int getBatchSize() {
+                        return sous.size();
+                    }
+                });
     }
 
     /**

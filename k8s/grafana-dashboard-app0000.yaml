@@ -106,7 +106,7 @@ data:
         {
           "id": 101,
           "type": "row",
-          "title": "SLA d'ordonnancement — retard de démarrage (hors reprises ; aval mesuré depuis la fin du prédécesseur)",
+          "title": "SLA d'ordonnancement — retard de démarrage (hors reprises ; aval mesuré depuis la fin du prédécesseur ; attente de jetons de ressources exclue)",
           "collapsed": false,
           "gridPos": {
             "h": 1,
@@ -451,7 +451,7 @@ data:
               "sort": "desc"
             }
           },
-          "description": "tete = créneau du déclencheur ; aval = depuis la fin du dernier prédécesseur (l'attente des prédécesseurs n'est pas un retard)."
+          "description": "tete = créneau du déclencheur ; aval = depuis la fin du dernier prédécesseur (l'attente des prédécesseurs n'est pas un retard) ; attente de jetons de ressources exclue."
         },
         {
           "id": 108,

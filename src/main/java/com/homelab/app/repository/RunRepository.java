@@ -16,6 +16,23 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByProductionId(Long productionId);
 
+    /** Job et nombre de tentatives de plusieurs runs en une requête (CAS par lot : plus de findById par run). */
+    @Query("select new com.homelab.app.scheduler.run.AvantDemarrage(r.id, r.job.id, r.attempt) from Run r where r.id in :ids")
+    List<com.homelab.app.scheduler.run.AvantDemarrage> avantDemarrage(@Param("ids") java.util.Collection<Long> ids);
+
+    /** Runs avec tout ce que la mesure de SLA lit (production, chaîne, application, étape, job), en une requête. */
+    @Query("select r from Run r join fetch r.production p join fetch p.chain c left join fetch c.application"
+            + " left join fetch r.chainStep join fetch r.job j left join fetch j.application where r.id in :ids")
+    List<Run> pourMesureSla(@Param("ids") java.util.Collection<Long> ids);
+
+    /** (production, étape, fin) des runs terminés de ces productions : fins des prédécesseurs pour la mesure de SLA. */
+    @Query("select r.production.id, r.chainStep.id, r.endedAt from Run r where r.production.id in :productionIds"
+            + " and r.chainStep is not null and r.endedAt is not null")
+    List<Object[]> finsParEtape(@Param("productionIds") java.util.Collection<Long> productionIds);
+
+    /** Vrai si le run est RUNNING sous ce lancement (vérification après un lot JDBC sans nombre de lignes). */
+    boolean existsByIdAndLancementIdAndStatus(Long id, String lancementId, RunStatus status);
+
     /**
      * Motif d'attente d'un run PENDING (UPDATE ciblé : la sauvegarde de l'entité ne l'écrit jamais). N'écrit rien si le
      * motif est déjà celui-là, ou si le run n'est plus PENDING.

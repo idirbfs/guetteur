@@ -38,4 +38,12 @@ public interface RessourceJetonRepository extends JpaRepository<RessourceJeton, 
     /** Jetons plus anciens que {@code limite} : candidats à l'expiration (TTL propre à chaque ressource, vérifié en Java). */
     @Query("select j from RessourceJeton j where j.acquisLe < :limite")
     List<RessourceJeton> plusAnciensQue(@Param("limite") java.time.Instant limite);
+
+    /** Dernier {@code acquis_le} par run (une requête pour tout un paquet) : sert à exclure l'attente de jetons du SLA. */
+    @Query("select j.runId, max(j.acquisLe) from RessourceJeton j where j.runId in :runIds group by j.runId")
+    List<Object[]> dernierAcquisParRun(@Param("runIds") Collection<Long> runIds);
+
+    /** Runs du paquet qui détiennent au moins un jeton. */
+    @Query("select distinct j.runId from RessourceJeton j where j.runId in :runIds")
+    List<Long> runsAvecJetons(@Param("runIds") Collection<Long> runIds);
 }

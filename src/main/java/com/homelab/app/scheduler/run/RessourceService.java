@@ -168,4 +168,27 @@ public class RessourceService {
     public boolean pretPourRemise(Run run) {
         return !besoins.existsByJobId(run.getJob().getId()) || jetons.existsByRunId(run.getId());
     }
+
+    /**
+     * {@link #pretPourRemise} pour tout un paquet en au plus deux requêtes (jobs ayant des besoins, runs ayant des
+     * jetons) : la deuxième est omise si aucun job du paquet ne consomme de ressource.
+     *
+     * @param jobParRun job de chaque run du paquet
+     * @return identifiants des runs qui peuvent être remis
+     */
+    public Set<Long> pretsPourRemise(Map<Long, Long> jobParRun) {
+        Set<Long> prets = new java.util.LinkedHashSet<>(jobParRun.keySet());
+        if (jobParRun.isEmpty()) {
+            return prets;
+        }
+        Set<Long> avecBesoins = new java.util.HashSet<>(besoins.jobsAvecBesoins(new java.util.HashSet<>(jobParRun.values())));
+        if (avecBesoins.isEmpty()) {
+            return prets;
+        }
+        List<Long> aVerifier = jobParRun.entrySet().stream().filter(e -> avecBesoins.contains(e.getValue()))
+                .map(Map.Entry::getKey).toList();
+        Set<Long> detenteurs = new java.util.HashSet<>(jetons.runsAvecJetons(aVerifier));
+        prets.removeIf(id -> avecBesoins.contains(jobParRun.get(id)) && !detenteurs.contains(id));
+        return prets;
+    }
 }

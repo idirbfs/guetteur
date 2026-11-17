@@ -55,7 +55,10 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>Déclencheurs : {@link #signaler} (run prêt vu par le moteur, reprise d'un agent suspendu), le {@code BONJOUR}
  * ({@link AgentRegistry}), et une relecture « filet » toutes les {@code scheduler.agents.relecture-ms} (5 s) de tous
- * les agents connectés ici ({@link #relire}). Signaux et relecture s'exécutent sur un fil dédié {@code agents-remise}.
+ * les agents connectés ici ({@link #relire}). Les signaux s'exécutent sur un petit pool {@code agents-remise-N}
+ * ({@code scheduler.agents.remise-threads}) : des agents différents sont remis en parallèle, mais une seule remise
+ * à la fois PAR agent (verrou par agent : ordre des runs et décompte des places conservés) ; la relecture a son propre
+ * fil {@code agents-relecture}.
  *
  * <p>Les variables du {@code LANCER} peuvent contenir des secrets : jamais journalisées (seul le nombre apparaît dans
  * {@link MessageAgent.Lancer#toString()}).
@@ -90,10 +93,14 @@ public class RemiseDesRuns {
     private final MetriquesRemise metriques;
 
     /** Agents dont une remise est demandée et pas encore commencée (réveils coalescés). */
-    private final Set<Long> signales = ConcurrentHashMap.newKeySet();
+    private final Map<Long, String> signales = new ConcurrentHashMap<>();
+    /** Un verrou par agent : une seule remise à la fois pour un même agent (ordre et décompte des places). */
+    private final Map<Long, java.util.concurrent.locks.ReentrantLock> verrous = new ConcurrentHashMap<>();
     /** Runs dont le réveil par événement est demandé et pas encore traité (coalescés). */
     private final Set<Long> runsSignales = ConcurrentHashMap.newKeySet();
     private volatile ScheduledExecutorService fil;
+    /** Pool de remise des signaux (agents en parallèle). */
+    private volatile java.util.concurrent.ExecutorService pool;
 
     public RemiseDesRuns(AgentRegistry registre, AgentRepository agents, RunRepository runs,
                          AgentOrdreEnAttenteRepository ordres, RunStateService runState,
@@ -114,22 +121,36 @@ public class RemiseDesRuns {
     // ------------------------------------------------------------------ réveil
 
     /**
-     * Demande une remise pour cet agent, exécutée sur le fil {@code agents-remise} ; ne bloque pas et ne fait aucune
+     * Demande une remise pour cet agent, exécutée sur le pool {@code agents-remise-N} ; ne bloque pas et ne fait aucune
      * requête. Les demandes répétées avant le début de la remise n'en font qu'une ; une demande arrivée pendant une
      * remise en déclenche une nouvelle (aucun réveil perdu).
      */
     public void signaler(Long agentId) {
-        if (agentId == null || fil == null || !signales.add(agentId)) {
+        planifier(agentId, MetriquesRemise.SIGNAL_AGENT);
+    }
+
+    /**
+     * Une demande par agent en attente au plus (coalescence). La demande est retirée quand la remise COMMENCE, sous le
+     * verrou de l'agent : un signal arrivé pendant une remise en déclenche une nouvelle (aucun réveil perdu), et au plus
+     * une tâche attend le verrou par agent, donc le pool n'est jamais accaparé par un seul agent.
+     */
+    private void planifier(Long agentId, String declencheur) {
+        if (agentId == null || pool == null || signales.putIfAbsent(agentId, declencheur) != null) {
             return;
         }
         try {
-            fil.execute(() -> {
-                signales.remove(agentId);
+            pool.execute(() -> {
+                java.util.concurrent.locks.ReentrantLock verrou = verrous.computeIfAbsent(agentId,
+                        k -> new java.util.concurrent.locks.ReentrantLock());
+                verrou.lock();
                 try {
-                    remettre(agentId, MetriquesRemise.SIGNAL_AGENT);
+                    String origine = signales.remove(agentId);
+                    remettre(agentId, origine != null ? origine : declencheur);
                 } catch (RuntimeException e) {
                     log.warn("Remise des runs de l'agent {} en échec ({}) : la relecture reprendra", agentId,
                             e.getClass().getSimpleName());
+                } finally {
+                    verrou.unlock();
                 }
             });
         } catch (RejectedExecutionException e) {
@@ -140,12 +161,12 @@ public class RemiseDesRuns {
     /**
      * Un run vient de passer {@code PENDING} (événement temps réel, local ou lu dans l'outbox d'une autre réplique).
      * Ne fait rien sur le thread appelant (thread de diffusion ou lecteur d'outbox) : la recherche de l'agent du job
-     * est faite sur le fil {@code agents-remise}, puis, si cet agent est connecté ici, la remise le concerne. Les
+     * est faite sur le pool {@code agents-remise-N}, puis, si cet agent est connecté ici, la remise le concerne. Les
      * demandes répétées pour un même run sont coalescées ; un job qui n'est pas de type {@code AGENT} ne coûte
      * qu'une requête, sur le fil de remise.
      */
     public void signalerRun(Long runId) {
-        if (runId == null || fil == null) {
+        if (runId == null || pool == null) {
             return;
         }
         if (registre.nombre() == 0) {
@@ -157,7 +178,7 @@ public class RemiseDesRuns {
             return;
         }
         try {
-            fil.execute(() -> {
+            pool.execute(() -> {
                 runsSignales.remove(runId);
                 try {
                     Long agentId = runs.agentDuJobDuRun(runId);
@@ -166,7 +187,7 @@ public class RemiseDesRuns {
                     } else if (!registre.estConnecteIci(agentId)) {
                         metriques.signalRunIgnore(MetriquesRemise.AGENT_AILLEURS);
                     } else {
-                        remettre(agentId, MetriquesRemise.SIGNAL_RUN);
+                        planifier(agentId, MetriquesRemise.SIGNAL_RUN);
                     }
                 } catch (RuntimeException e) {
                     log.warn("Réveil de la remise pour le run {} en échec ({}) : la relecture reprendra", runId,
@@ -203,6 +224,17 @@ public class RemiseDesRuns {
 
     /** {@link #remettre(Long)} en indiquant l'origine de la demande (étiquette des métriques et du journal). */
     int remettre(Long agentId, String declencheur) {
+        java.util.concurrent.locks.ReentrantLock verrou = verrous.computeIfAbsent(agentId,
+                k -> new java.util.concurrent.locks.ReentrantLock());
+        verrou.lock(); // une seule remise à la fois pour cet agent (réentrant : déjà tenu par la tâche du pool)
+        try {
+            return remettreSousVerrou(agentId, declencheur);
+        } finally {
+            verrou.unlock();
+        }
+    }
+
+    private int remettreSousVerrou(Long agentId, String declencheur) {
         metriques.remiseDeclenchee(declencheur);
         dernieresDurees.set(new long[3]);
         int envoyes = remettreRuns(agentId);
@@ -213,6 +245,11 @@ public class RemiseDesRuns {
                     envoyes, agentId, declencheur, d[0] / 1_000_000, d[1] / 1_000_000, d[2] / 1_000_000);
         }
         return envoyes;
+    }
+
+    /** Verrou de remise d'un agent (une seule remise à la fois pour lui) ; exposé pour les tests de parallélisme. */
+    public java.util.concurrent.locks.Lock verrouDeLAgent(Long agentId) {
+        return verrous.computeIfAbsent(agentId, k -> new java.util.concurrent.locks.ReentrantLock());
     }
 
     /** Durées (ns) de la dernière remise du fil appelant : préparation, CAS, envoi. */
@@ -515,8 +552,15 @@ public class RemiseDesRuns {
 
     @PostConstruct
     void demarrer() {
+        int n = Math.max(1, proprietes.getRemiseThreads());
+        java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+        pool = Executors.newFixedThreadPool(n, r -> {
+            Thread t = new Thread(r, "agents-remise-" + seq.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        });
         fil = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "agents-remise");
+            Thread t = new Thread(r, "agents-relecture");
             t.setDaemon(true);
             return t;
         });
@@ -534,6 +578,9 @@ public class RemiseDesRuns {
     void arreter() {
         if (fil != null) {
             fil.shutdownNow();
+        }
+        if (pool != null) {
+            pool.shutdownNow();
         }
     }
 }
