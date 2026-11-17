@@ -329,6 +329,19 @@ Après démarrage, l'agent passe `EN_LIGNE` dans l'écran Agents (dernier contac
 ouverte est fermée : mettre à jour le jeton dans la configuration de l'agent puis le redémarrer. Les runs en cours
 continuent côté agent et seront repris à sa reconnexion.
 
+### Connexion concurrente refusée (deux installations, un même jeton)
+- Symptôme : la page Agents affiche un bandeau « connexion concurrente refusée » ; l'audit contient
+  `AGENT_CONNEXION_CONCURRENTE_REFUSEE` (une entrée par minute au plus) ; côté agent, fermeture WebSocket code `4409`
+  (« agent déjà connecté depuis <hôte> (instance <8 car.>) »), nouvelle tentative toutes les 5 minutes.
+- Cause : chaque installation de l'agent a un identifiant d'instance (UUID dans son répertoire de données). Une instance
+  différente est refusée tant que la session de l'autre est vivante (contact de moins de 30 s). Cause fréquente : une
+  ancienne unité systemd (`app0000-agent.service`) encore active après l'installation du paquet `.deb`. Un agent 1.x
+  (sans instance) ne bénéficie pas de cette protection : la dernière connexion gagne, tant que l'ancienne unité tourne.
+- Action : sur la machine indiquée, `sudo systemctl disable --now app0000-agent.service`, puis vérifier que le bandeau
+  disparaît (15 minutes après le dernier refus) et que l'agent reste `EN_LIGNE`. Si la session « vivante » est en
+  réalité morte (kill -9, coupure réseau), l'autre instance est acceptée d'elle-même après 30 s sans contact.
+- Le superviseur n'est pas concerné (il parle en HTTP, sans session WebSocket).
+
 ### TLS : secret `app0000-tls`
 L'ingress déclare le secret `app0000-tls` (il n'est pas commité). Tant qu'il n'existe pas, l'ingress sert son certificat
 par défaut et le HTTP reste utilisable (`ssl-redirect: "false"`). Création à partir de la CA mkcert :

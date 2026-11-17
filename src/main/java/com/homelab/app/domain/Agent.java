@@ -84,6 +84,18 @@ public class Agent {
     @Column(name = "capacites", length = 255)
     private String capacites;
 
+    /** Instance (installation) de l'agent qui détient la session courante ; nulle = session sans instance annoncée. */
+    @Column(name = "session_instance", length = 36)
+    private String sessionInstance;
+
+    /** Dernier refus d'une connexion concurrente (autre instance face à une session vivante) ; nul = aucun. */
+    @Column(name = "connexion_refusee_le")
+    private Instant connexionRefuseeLe;
+
+    /** Hôte annoncé dans le BONJOUR refusé en dernier. */
+    @Column(name = "connexion_refusee_hote", length = 255)
+    private String connexionRefuseeHote;
+
     /** Version cible demandée par l'opérateur (supervision) ; nulle = aucune. */
     @Column(name = "version_cible", length = 32)
     private String versionCible;
@@ -189,6 +201,12 @@ public class Agent {
     public void setSuperviseurMajModifieLe(Instant v) { this.superviseurMajModifieLe = v; }
     public String getCapacites() { return capacites; }
     public void setCapacites(String capacites) { this.capacites = capacites; }
+    public String getSessionInstance() { return sessionInstance; }
+    public void setSessionInstance(String v) { this.sessionInstance = v; }
+    public Instant getConnexionRefuseeLe() { return connexionRefuseeLe; }
+    public void setConnexionRefuseeLe(Instant v) { this.connexionRefuseeLe = v; }
+    public String getConnexionRefuseeHote() { return connexionRefuseeHote; }
+    public void setConnexionRefuseeHote(String v) { this.connexionRefuseeHote = v; }
 
     /** Vrai si la liste de capacités (séparées par des virgules, éléments rognés) contient exactement ce nom. */
     public boolean aCapacite(String nom) {

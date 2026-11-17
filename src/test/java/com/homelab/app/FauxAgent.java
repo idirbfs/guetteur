@@ -108,6 +108,18 @@ public final class FauxAgent implements AutoCloseable {
                 Instant.now(), List.of(), List.of());
     }
 
+    /** BONJOUR ordinaire annonçant l'instance (installation) donnée. */
+    public static MessageAgent.Bonjour bonjour(String nom, String version, String instance) {
+        return new MessageAgent.Bonjour(nom, version, 1, "21.0.5", "Linux 6.1", "hote-" + nom,
+                Instant.now(), List.of(), List.of(), List.of(), instance);
+    }
+
+    /** Envoie {@link #bonjour(String, String, String)} et rend le {@code BIENVENUE}. */
+    public MessageAgent.Bienvenue direBonjour(String nom, String version, String instance) throws Exception {
+        envoyer(bonjour(nom, version, instance));
+        return attendre(MessageAgent.Bienvenue.class, Duration.ofSeconds(10));
+    }
+
     /** Envoie {@link #bonjour(String, String)} et rend le {@code BIENVENUE} (échec du test s'il n'arrive pas). */
     public MessageAgent.Bienvenue direBonjour(String nom, String version) throws Exception {
         envoyer(bonjour(nom, version));
