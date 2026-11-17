@@ -12,6 +12,7 @@ import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.AgentRepository;
+import com.homelab.app.scheduler.ClockService;
 import com.homelab.app.repository.RunRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -57,8 +58,12 @@ public class AgentController {
                             boolean actifSouhaite, boolean desinstallationDemandee, boolean desinstalle,
                             String versionDisponible, String superviseurVersionCible, MajEtat superviseurMajEtat,
                             String superviseurMajMessage, String superviseurVersionDisponible,
-                            boolean agentCapableMajSuperviseur) {
+                            boolean agentCapableMajSuperviseur, Instant connexionConcurrenteRefuseeLe,
+                            String connexionConcurrenteRefuseeHote, boolean connexionConcurrenteRecente) {
     }
+
+    /** Un refus de connexion concurrente est « récent » pendant 15 minutes (3 nouvelles tentatives à 5 minutes). */
+    static final int REFUS_RECENT_SECONDES = 900;
 
     /** Projection de la liste pour qui n'a que {@code JOB:WRITE} : de quoi choisir un agent, rien de plus. */
     public record AgentChoix(Long id, String nom, EtatAgent etat, boolean suspendu) {
@@ -93,9 +98,12 @@ public class AgentController {
     private final AppAuth auth;
     private final SupervisionAgents supervision;
     private final PaquetAgentService paquets;
+    private final ClockService horloge;
 
     public AgentController(AgentRepository repository, RunRepository runRepository, AgentService service,
-                           AppAuth auth, SupervisionAgents supervision, PaquetAgentService paquets) {
+                           AppAuth auth, SupervisionAgents supervision, PaquetAgentService paquets,
+                           ClockService horloge) {
+        this.horloge = horloge;
         this.supervision = supervision;
         this.paquets = paquets;
         this.repository = repository;
@@ -219,7 +227,9 @@ public class AgentController {
                 a.getMajEtat(), a.getMajMessage(), a.getVersionCible(), a.isActifSouhaite(),
                 a.isDesinstallationDemandee(), a.isDesinstalle(), disponible, a.getSuperviseurVersionCible(),
                 a.getSuperviseurMajEtat(), a.getSuperviseurMajMessage(), disponibleSup,
-                a.aCapacite("MAJ_SUPERVISEUR"));
+                a.aCapacite("MAJ_SUPERVISEUR"), a.getConnexionRefuseeLe(), a.getConnexionRefuseeHote(),
+                a.getConnexionRefuseeLe() != null
+                        && !a.getConnexionRefuseeLe().isBefore(horloge.now().minusSeconds(REFUS_RECENT_SECONDES)));
     }
 
     private static Map<Long, Long> compter(List<Object[]> lignes) {
