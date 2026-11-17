@@ -102,6 +102,7 @@ public class AgentRegistry implements ClientsLocaux {
     /** Session accueillie de chaque agent connecté ici. */
     private final Map<Long, SessionAgent> parAgent = new ConcurrentHashMap<>();
     /** Rend atomiques, sur cette réplique, l'inscription (base + table) et le retrait d'une session. */
+    private final OuvertureSession ouverture;
     private final ReentrantLock inscriptions = new ReentrantLock();
     private ScheduledExecutorService planif;
 
@@ -113,6 +114,7 @@ public class AgentRegistry implements ClientsLocaux {
         this.connexionConcurrente = connexionConcurrente;
         this.livraison = livraison;
         this.agents = agents;
+        this.ouverture = new OuvertureSession(agents);
         this.tempsReel = tempsReel;
         this.remise = remise;
         this.resultats = resultats;
@@ -274,19 +276,17 @@ public class AgentRegistry implements ClientsLocaux {
                 s.definirCapacites(capacites == null ? Set.of() : Set.of(capacites.split(",")));
                 String instanceAnnoncee = b.instance();
                 Instant maintenant = horloge.now();
-                int lignes = agents.ouvrirSession(s.agentId(), s.empreinte(), tronquer(b.version(), VERSION_MAX),
-                        b.protocole(), tronquer(b.hote(), HOTE_MAX), tronquer(b.os(), OS_MAX),
-                        tronquer(b.java(), JAVA_MAX), instance, s.id(), maintenant, capacites,
-                        instanceAnnoncee, instanceAnnoncee != null ? instanceAnnoncee : "\u0000sans",
-                        instanceAnnoncee == null,
-                        maintenant.minusSeconds(proprietes.getHorsLigneSecondes()));
-                if (lignes == 0) {
-                    Optional<Agent> relu = agents.findById(s.agentId());
-                    if (relu.isPresent() && s.empreinte().equals(relu.get().getJetonEmpreinte())) {
-                        // conflit : une autre instance détient une session vivante, la ligne n'a pas été touchée
-                        s.fermer(connexionConcurrente.refuser(relu.get(), s.empreinte(), b));
-                        return false;
-                    }
+                OuvertureSession.Issue issue = ouverture.ouvrir(new OuvertureSession.Demande(s.agentId(),
+                        s.empreinte(), tronquer(b.version(), VERSION_MAX), b.protocole(),
+                        tronquer(b.hote(), HOTE_MAX), tronquer(b.os(), OS_MAX), tronquer(b.java(), JAVA_MAX),
+                        instance, s.id(), maintenant, capacites, instanceAnnoncee,
+                        maintenant.minusSeconds(proprietes.getHorsLigneSecondes())));
+                if (issue.type() == OuvertureSession.Type.CONFLIT) {
+                    // une autre instance détient une session vivante, la ligne n'a pas été touchée
+                    s.fermer(connexionConcurrente.refuser(issue.relu(), s.empreinte(), b));
+                    return false;
+                }
+                if (issue.type() == OuvertureSession.Type.INCONNU) {
                     log.info("Connexion de l'agent {} refusée : agent supprimé ou jeton régénéré", s.agentId());
                     s.fermer(CloseStatus.POLICY_VIOLATION.withReason("agent inconnu ou jeton révoqué"));
                     return false;

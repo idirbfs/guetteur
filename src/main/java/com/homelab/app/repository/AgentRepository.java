@@ -30,8 +30,10 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
      * contact. Ciblée sur l'empreinte vue à la poignée de main : 0 ligne = agent supprimé ou jeton régénéré entre-temps.
      * La dernière connexion gagne ({@code session_id} écrasé) SAUF instance différente face à une session vivante :
      * la condition est dans l'UPDATE (atomique entre répliques), 0 ligne = agent inconnu OU conflit (à départager par
-     * une relecture). {@code instanceComparee} vaut {@code instance} si non nulle, sinon {@code "\u0000sans"} (jamais
-     * égale à une vraie valeur : évite {@code :p is null} sur un String, rejeté par PostgreSQL).
+     * une relecture). {@code instanceComparee} vaut {@code instance} si non nulle, sinon {@code ""} (jamais égale à
+     * une instance valide, 1 à 36 caractères) ; {@code sansInstance} court-circuite la comparaison. Aucune sentinelle
+     * à caractère NUL (PostgreSQL le refuse dans un texte) et pas de {@code :p is null} sur un String (PostgreSQL ne
+     * sait pas typer le paramètre nul).
      */
     @Transactional
     @Modifying

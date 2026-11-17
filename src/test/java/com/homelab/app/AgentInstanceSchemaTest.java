@@ -18,7 +18,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AgentInstanceSchemaTest {
 
     private static final AtomicInteger SEQ = new AtomicInteger();
-    private static final String SANS = "\u0000sans";
 
     @Autowired AgentService service;
     @Autowired AgentRepository agents;
@@ -34,7 +33,7 @@ class AgentInstanceSchemaTest {
 
     private int ouvrir(Cree a, String instance, String hote, String sessionId, Instant seuil) {
         return agents.ouvrirSession(a.id(), a.empreinte(), "1.0", 1, hote, "Linux", "21", "replique-1", sessionId,
-                Instant.now(), null, instance, instance == null ? SANS : instance, instance == null, seuil);
+                Instant.now(), null, instance, instance == null ? "" : instance, instance == null, seuil);
     }
 
     private Map<String, Object> ligne(Long id) {
