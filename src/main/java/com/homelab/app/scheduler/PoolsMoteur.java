@@ -19,6 +19,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Component
 public class PoolsMoteur {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PoolsMoteur.class);
+
     private final ExecutorService creation;
     private final ExecutorService demarrage;
 
@@ -27,11 +29,15 @@ public class PoolsMoteur {
         DataSource ds = dataSource.getIfAvailable();
         if (ds instanceof HikariDataSource h) {
             hikari = h.getMaximumPoolSize();
+        } else {
+            log.warn("Datasource non Hikari ({}) : taille de pool supposée à {} pour plafonner les fils du moteur", ds, hikari);
         }
         // une réserve reste libre pour les exécuteurs, les fins de runs et l'API ; au-delà, les fils attendraient une connexion
         int plafond = Math.max(1, hikari - Math.max(2, hikari / 10));
         this.creation = creer("moteur-creation", Math.min(properties.getCreationThreads(), plafond));
         this.demarrage = creer("moteur-demarrage", Math.min(properties.getDemarrageThreads(), plafond));
+        log.info("Pools du moteur : plafond {} fils (Hikari {}), création {} fils, démarrage {} fils (1 = séquentiel)", plafond, hikari,
+                Math.min(properties.getCreationThreads(), plafond), Math.min(properties.getDemarrageThreads(), plafond));
     }
 
     private static ExecutorService creer(String nom, int taille) {

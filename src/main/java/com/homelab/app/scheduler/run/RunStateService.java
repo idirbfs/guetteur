@@ -162,6 +162,26 @@ public class RunStateService {
     }
 
     /**
+     * RUNNING -> PENDING d'un run démarré par lot mais jamais lancé (incident du moteur, pas du job) : annule la tentative
+     * ({@code attempt - 1}, {@code startedAt} remis à null) pour que ses retries restent intacts ; repris au tick suivant.
+     * CAS conditionné à RUNNING : un run terminé ou abandonné entre-temps n'est pas touché.
+     *
+     * @return vrai si le run a été remis PENDING
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean remettreEnAttenteSansLancement(Long runId) {
+        if (runRepository.cas(runId, RunStatus.RUNNING, RunStatus.PENDING, null, null) != 1) {
+            return false;
+        }
+        runRepository.findById(runId).ifPresent(r -> {
+            r.setStartedAt(null);
+            r.setAttempt(Math.max(0, (r.getAttempt() == null ? 0 : r.getAttempt()) - 1));
+            runRepository.saveAndFlush(r);
+        });
+        return true;
+    }
+
+    /**
      * Transition CAS non terminale (ex. WAITING -> PENDING) pour un lot de runs en une transaction. Refuse les cibles
      * terminales (elles libèrent des jetons et réveillent le moteur : {@link #casRun}).
      *

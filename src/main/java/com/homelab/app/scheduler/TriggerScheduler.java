@@ -78,7 +78,7 @@ public class TriggerScheduler {
 
     /**
      * Appelé à chaque passage. Les déclencheurs sont regroupés en lots de {@code scheduler.creation-lot} (même chaîne = même
-     * lot, ordre croissant des chaînes : les verrous de ligne {@code chain} sont pris dans un ordre stable) ; un lot = UNE
+     * lot, composantes connexes du graphe des liens jamais coupées entre deux lots, ordre croissant des chaînes : les verrous de ligne {@code chain} sont pris dans un ordre stable) ; un lot = UNE
      * transaction, donc un seul commit (fsync) pour toutes ses productions et leurs runs. Les lots sont traités en parallèle
      * sur le pool de création ({@code scheduler.creation-threads}) ; chaque tâche verrouille la ligne de SA chaîne d'abord.
      * Si un lot échoue (contrainte, interblocage, chaîne supprimée), il est annulé en entier puis rejoué déclencheur par
@@ -88,21 +88,29 @@ public class TriggerScheduler {
     public void computeProductions(Instant now) {
         ZoneId zone = ZoneId.of(properties.getTimezone());
         List<JobTrigger> actifs = new ArrayList<>(triggerRepository.findByEnabledTrue());
+        // composantes connexes du graphe des liens : une production créée sur une chaîne crée aussi celles de ses successeurs
+        // (donc verrouille leurs lignes) ; deux lots parallèles ne doivent jamais se partager de chaîne liée, sinon ils
+        // pourraient se verrouiller en sens inverse (interblocage). Une composante n'est jamais coupée entre deux lots.
+        java.util.Map<Long, Long> racine = composantesDesLiens();
+        java.util.function.Function<JobTrigger, Long> composante = t -> t.getTargetId() == null ? Long.MAX_VALUE
+                : racine.getOrDefault(t.getTargetId(), t.getTargetId());
         actifs.sort(java.util.Comparator
-                .comparing((JobTrigger t) -> t.getTargetId() == null ? Long.MAX_VALUE : t.getTargetId())
+                .comparing(composante)
+                .thenComparing((JobTrigger t) -> t.getTargetId() == null ? Long.MAX_VALUE : t.getTargetId())
                 .thenComparing(JobTrigger::getId));
         int taille = Math.max(1, properties.getCreationLot());
         List<List<Long>> lots = new ArrayList<>();
         List<Long> courant = new ArrayList<>();
-        Long derniereCible = null;
+        Long derniereComposante = null;
         for (JobTrigger t : actifs) {
-            boolean memeChaine = java.util.Objects.equals(derniereCible, t.getTargetId());
-            if (courant.size() >= taille && !memeChaine) {
+            Long c = composante.apply(t);
+            boolean memeComposante = java.util.Objects.equals(derniereComposante, c);
+            if (courant.size() >= taille && !memeComposante) {
                 lots.add(courant);
                 courant = new ArrayList<>();
             }
             courant.add(t.getId());
-            derniereCible = t.getTargetId();
+            derniereComposante = c;
         }
         if (!courant.isEmpty()) {
             lots.add(courant);
@@ -128,6 +136,32 @@ public class TriggerScheduler {
         }
     }
 
+    /** Chaîne -> plus petit id de sa composante connexe (liens non orientés) ; les chaînes sans lien en sont absentes. */
+    private java.util.Map<Long, Long> composantesDesLiens() {
+        java.util.Map<Long, Long> parent = new java.util.HashMap<>();
+        for (ChainLink lien : linkRepository.findAll()) {
+            Long x = trouver(parent, lien.getFromChainId());
+            Long y = trouver(parent, lien.getToChainId());
+            if (!x.equals(y)) {
+                parent.put(Math.max(x, y), Math.min(x, y));
+            }
+        }
+        java.util.Map<Long, Long> racines = new java.util.HashMap<>();
+        for (Long id : new ArrayList<>(parent.keySet())) {
+            racines.put(id, trouver(parent, id));
+        }
+        return racines;
+    }
+
+    private static Long trouver(java.util.Map<Long, Long> parent, Long id) {
+        Long courant = id;
+        while (parent.containsKey(courant) && !parent.get(courant).equals(courant)) {
+            courant = parent.get(courant);
+        }
+        parent.putIfAbsent(courant, courant);
+        return courant;
+    }
+
     private void traiterLot(List<Long> lot, Instant now, ZoneId zone) {
         try {
             perTriggerTx.executeWithoutResult(status -> lot.forEach(id -> traiterDansLaTransaction(id, now, zone)));
@@ -135,6 +169,9 @@ public class TriggerScheduler {
             if (lot.size() == 1) {
                 log.error("Erreur sur le déclencheur {}, les autres déclencheurs ne sont pas affectés", lot.get(0), e);
                 return;
+            }
+            if (metrics != null) {
+                metrics.creationLotRejoue();
             }
             log.warn("Lot de {} déclencheurs annulé ({}), rejoué un par un", lot.size(), e.toString());
             for (Long id : lot) {

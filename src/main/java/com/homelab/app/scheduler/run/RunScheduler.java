@@ -441,15 +441,24 @@ public class RunScheduler {
                 }
             }));
         }
+        // une interruption (arrêt) n'abrège jamais l'attente : les tâches déjà soumises vont à leur terme, sinon l'appelant
+        // verrait comme « jamais lancés » des pré-démarrés encore en cours de lancement (double lancement possible)
+        boolean interrompu = false;
         for (java.util.concurrent.Future<?> f : futurs) {
-            try {
-                f.get();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            } catch (java.util.concurrent.ExecutionException e) {
-                log.error("Tâche d'avancement en échec", e.getCause());
+            while (true) {
+                try {
+                    f.get();
+                    break;
+                } catch (InterruptedException e) {
+                    interrompu = true;
+                } catch (java.util.concurrent.ExecutionException e) {
+                    log.error("Tâche d'avancement en échec", e.getCause());
+                    break;
+                }
             }
+        }
+        if (interrompu) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -559,6 +568,12 @@ public class RunScheduler {
 
     /** Lance l'exécuteur d'un run dont le CAS PENDING -> RUNNING a été commité par lot (l'exécuteur ne le refait pas). */
     private boolean lancerPreDemarre(Run run) {
+        // le CAS a été commité par lot avant ce lancement : un opérateur a pu abort/hold le run entre-temps
+        RunStatus reel = runRepository.statutDe(run.getId());
+        if (reel != RunStatus.RUNNING) {
+            log.info("Run {} n'est plus RUNNING ({}) avant son lancement : rien n'est lancé", run.getId(), reel);
+            return false;
+        }
         RunExecutor executor = executors.get(run.getJob().getType());
         RunStateService.annoncerPreDemarre(run.getId());
         try {
@@ -570,12 +585,15 @@ public class RunScheduler {
         return true;
     }
 
-    /** Un run démarré par lot que sa production n'a pas lancé (échec avant) ne reste jamais RUNNING sans exécution. */
+    /**
+     * Un run démarré par lot que sa production n'a pas lancé (échec avant) ne reste jamais RUNNING sans exécution : il est
+     * remis PENDING (tentative annulée, retries intacts) et repris au tick suivant ; ce n'est pas un échec du job.
+     */
     private void abandonnerLesPreDemarresRestants() {
         for (Run run : preDemarresPasse.values()) {
-            log.error("Run {} démarré par lot mais jamais lancé : terminé en échec", run.getId());
+            log.error("Run {} démarré par lot mais jamais lancé : remis PENDING", run.getId());
             try {
-                runState.markTerminal(run, RunStatus.DONE_KO, null, null, "Lancement interrompu avant l'exécution");
+                runState.remettreEnAttenteSansLancement(run.getId());
             } catch (Exception e) {
                 log.error("Run {} : abandon impossible (la réconciliation des orphelins prendra le relais)", run.getId(), e);
             }
