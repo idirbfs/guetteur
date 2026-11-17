@@ -1,5 +1,6 @@
 package com.homelab.app;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +24,12 @@ class LeaseTest {
     @BeforeEach
     void leaseLibre() {
         leaseRepository.deleteAll(); // chaque test part sans porteur (un test laisse le lease à une autre instance)
+    }
+
+    @AfterEach
+    void rendreLeLease() {
+        // contexte Spring partagé : un lease valide laissé à « autre-instance-2 » bloquerait le moteur des tests suivants
+        leaseRepository.deleteAll();
     }
 
     @Test
