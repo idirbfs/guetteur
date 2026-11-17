@@ -99,6 +99,10 @@ spec:
             - name: SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE
               value: "230"
             # publication directe autorisée pendant la campagne (sinon proposition + MEP par chaîne)
+            # filet de remise des runs aux agents connectés à cette réplique : toutes les 0,5 s (5 s par défaut), pour que
+            # la remise ne dépende pas du réveil par l'outbox ; coût : ~3 petites requêtes par agent connecté à chaque passage
+            - name: SCHEDULER_AGENTS_RELECTUREMS
+              value: "500"
             - name: SCHEDULER_PUBLICATION_PROPOSITIONOBLIGATOIRE
               value: "false"
             - name: JAVA_TOOL_OPTIONS

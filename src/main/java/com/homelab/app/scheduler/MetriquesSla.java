@@ -50,7 +50,7 @@ public class MetriquesSla {
 
     private static final Logger log = LoggerFactory.getLogger(MetriquesSla.class);
 
-    static final Duration[] BUCKETS_RETARD = secondes(0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 300);
+    static final Duration[] BUCKETS_RETARD = secondes(0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10, 30, 60, 300);
     static final Duration[] BUCKETS_DEPASSEMENT = secondes(1, 5, 10, 30, 60, 300, 900, 3600);
     static final Duration[] BUCKETS_DUREE = secondes(1, 5, 15, 30, 60, 300, 900, 1800, 3600, 7200);
 

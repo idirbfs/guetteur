@@ -28,6 +28,9 @@ public class TempsReelMetrics {
     private final Counter emis;
     private final Counter envoyees;
     private final Map<String, Counter> perdus = new ConcurrentHashMap<>();
+    private final Map<String, Counter> sautees = new ConcurrentHashMap<>();
+    private final Counter lignesLues;
+    private final io.micrometer.core.instrument.DistributionSummary retardLecture;
     /** Conservé : Micrometer ne garde qu'une référence faible vers l'objet d'une jauge. */
     private final AtomicInteger jaugeClients = clients;
 
@@ -42,6 +45,15 @@ public class TempsReelMetrics {
         this.envoyees = Counter.builder("scheduler_realtime_frames_sent_total")
                 .description("Trames déposées dans la file d'envoi d'un client")
                 .register(registry);
+        this.lignesLues = Counter.builder("scheduler_outbox_lignes_lues_total")
+                .description("Lignes de l'outbox temps réel lues venant d'une autre réplique")
+                .register(registry);
+        this.retardLecture = io.micrometer.core.instrument.DistributionSummary
+                .builder("scheduler_outbox_retard_lecture_seconds")
+                .description("Retard entre l'écriture d'une ligne d'une autre réplique dans l'outbox et sa lecture, en secondes")
+                .baseUnit("seconds")
+                .serviceLevelObjectives(0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10, 30)
+                .register(registry);
         for (String raison : new String[]{FILE, RESOLUTION, CLIENT_LENT, ENVOI, OUTBOX}) {
             perdu(raison);
         }
@@ -52,6 +64,19 @@ public class TempsReelMetrics {
                 .description("Événements ou trames perdus, par raison")
                 .tag("raison", r)
                 .register(registry));
+    }
+
+    /** Une ligne d'une autre réplique lue dans l'outbox, avec son retard (maintenant moins {@code created_at}). */
+    public void ligneLue(double retardSecondes) {
+        lignesLues.increment();
+        retardLecture.record(Math.max(0, retardSecondes));
+    }
+
+    /** Sortie anticipée de la lecture de l'outbox ({@code desactive}, {@code sans_client}, {@code sans_filigrane}). */
+    public void lectureSautee(String raison) {
+        sautees.computeIfAbsent(raison, r -> Counter.builder("scheduler_outbox_lecture_sautee_total")
+                .description("Lectures de l'outbox temps réel abandonnées avant la requête, par raison")
+                .tag("raison", r).register(registry)).increment();
     }
 
     public void clientConnecte() {

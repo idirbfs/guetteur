@@ -87,6 +87,7 @@ public class RemiseDesRuns {
     private final ClockService horloge;
     private final ObjectMapper json;
     private final SchedulerProperties.Agents proprietes;
+    private final MetriquesRemise metriques;
 
     /** Agents dont une remise est demandée et pas encore commencée (réveils coalescés). */
     private final Set<Long> signales = ConcurrentHashMap.newKeySet();
@@ -97,7 +98,7 @@ public class RemiseDesRuns {
     public RemiseDesRuns(AgentRegistry registre, AgentRepository agents, RunRepository runs,
                          AgentOrdreEnAttenteRepository ordres, RunStateService runState,
                          VariableService variables, ClockService horloge, ObjectMapper json,
-                         SchedulerProperties proprietes) {
+                         SchedulerProperties proprietes, MetriquesRemise metriques) {
         this.registre = registre;
         this.agents = agents;
         this.runs = runs;
@@ -107,6 +108,7 @@ public class RemiseDesRuns {
         this.horloge = horloge;
         this.json = json;
         this.proprietes = proprietes.getAgents();
+        this.metriques = metriques;
     }
 
     // ------------------------------------------------------------------ réveil
@@ -124,7 +126,7 @@ public class RemiseDesRuns {
             fil.execute(() -> {
                 signales.remove(agentId);
                 try {
-                    remettre(agentId);
+                    remettre(agentId, MetriquesRemise.SIGNAL_AGENT);
                 } catch (RuntimeException e) {
                     log.warn("Remise des runs de l'agent {} en échec ({}) : la relecture reprendra", agentId,
                             e.getClass().getSimpleName());
@@ -143,16 +145,28 @@ public class RemiseDesRuns {
      * qu'une requête, sur le fil de remise.
      */
     public void signalerRun(Long runId) {
-        if (runId == null || registre.nombre() == 0 || fil == null || !runsSignales.add(runId)) {
-            return; // aucun agent ici : rien à réveiller, aucune requête
+        if (runId == null || fil == null) {
+            return;
+        }
+        if (registre.nombre() == 0) {
+            metriques.signalRunIgnore(MetriquesRemise.AUCUN_AGENT_ICI); // aucune requête
+            return;
+        }
+        if (!runsSignales.add(runId)) {
+            metriques.signalRunIgnore(MetriquesRemise.COALESCE);
+            return;
         }
         try {
             fil.execute(() -> {
                 runsSignales.remove(runId);
                 try {
                     Long agentId = runs.agentDuJobDuRun(runId);
-                    if (agentId != null && registre.estConnecteIci(agentId)) {
-                        remettre(agentId);
+                    if (agentId == null) {
+                        metriques.signalRunIgnore(MetriquesRemise.PAS_AGENT);
+                    } else if (!registre.estConnecteIci(agentId)) {
+                        metriques.signalRunIgnore(MetriquesRemise.AGENT_AILLEURS);
+                    } else {
+                        remettre(agentId, MetriquesRemise.SIGNAL_RUN);
                     }
                 } catch (RuntimeException e) {
                     log.warn("Réveil de la remise pour le run {} en échec ({}) : la relecture reprendra", runId,
@@ -161,6 +175,7 @@ public class RemiseDesRuns {
             });
         } catch (RejectedExecutionException e) {
             runsSignales.remove(runId); // arrêt en cours
+            metriques.signalRunIgnore(MetriquesRemise.ARRET);
         }
     }
 
@@ -183,6 +198,23 @@ public class RemiseDesRuns {
      * @return nombre de {@code LANCER} envoyés
      */
     public int remettre(Long agentId) {
+        return remettre(agentId, MetriquesRemise.SIGNAL_AGENT);
+    }
+
+    /** {@link #remettre(Long)} en indiquant l'origine de la demande (étiquette des métriques et du journal). */
+    int remettre(Long agentId, String declencheur) {
+        metriques.remiseDeclenchee(declencheur);
+        long debut = System.nanoTime();
+        int envoyes = remettreRuns(agentId);
+        metriques.runsRemis(declencheur, envoyes);
+        if (envoyes > 0) {
+            log.info("Remise de {} runs à l'agent {} (déclencheur {}, {} ms)", envoyes, agentId, declencheur,
+                    (System.nanoTime() - debut) / 1_000_000);
+        }
+        return envoyes;
+    }
+
+    private int remettreRuns(Long agentId) {
         if (!registre.estConnecteIci(agentId)) {
             return 0;
         }
@@ -328,7 +360,7 @@ public class RemiseDesRuns {
             try {
                 viderOrdresSansBloquer(agentId, null);
                 envoyes += renvoyerNonRecus(agentId, Set.of());
-                envoyes += remettre(agentId);
+                envoyes += remettre(agentId, MetriquesRemise.RELECTURE);
             } catch (RuntimeException e) {
                 log.warn("Relecture des runs de l'agent {} en échec ({})", agentId, e.getClass().getSimpleName());
             }
