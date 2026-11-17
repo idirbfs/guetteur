@@ -84,14 +84,14 @@ spec:
             # --- Réglages du test de charge à 200 exécutions parallèles (voir docs/CHARGE-1000.md) ---
             # pool par exécuteur (SHELL, HTTP, SSH...) : 8 par défaut, insuffisant pour 200 runs simultanés
             - name: SCHEDULER_WORKERTHREADS
-              value: "200"
+              value: "400"
             - name: SCHEDULER_K8S_MAXCONCURRENT
               value: "60"
             - name: SCHEDULER_K8S_DISPATCHTHREADS
               value: "32"
-            # 2 répliques x 40 = 80 connexions, sous max_connections=100 de PostgreSQL
+            # 2 répliques x 230 = 460 connexions, sous max_connections=500 de PostgreSQL (k8s/postgres.yaml)
             - name: SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE
-              value: "40"
+              value: "230"
             # publication directe autorisée pendant la campagne (sinon proposition + MEP par chaîne)
             - name: SCHEDULER_PUBLICATION_PROPOSITIONOBLIGATOIRE
               value: "false"

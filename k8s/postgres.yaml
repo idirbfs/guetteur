@@ -20,6 +20,22 @@ spec:
       containers:
         - name: postgres
           image: postgres:16-alpine
+          # Réglages pour la charge (400 fils d'ordonnancement, 2 répliques x 230 connexions) : voir le RUNBOOK
+          args:
+            - -c
+            - max_connections=500
+            - -c
+            - shared_buffers=1GB
+            - -c
+            - effective_cache_size=3GB
+            - -c
+            - work_mem=4MB
+            - -c
+            - wal_buffers=16MB
+            - -c
+            - max_wal_size=2GB
+            - -c
+            - checkpoint_timeout=15min
           ports:
             - containerPort: 5432
           env:
@@ -52,11 +68,11 @@ spec:
             periodSeconds: 30
           resources:
             requests:
-              cpu: 100m
-              memory: 256Mi
+              cpu: "1"
+              memory: 2Gi
             limits:
-              cpu: 500m
-              memory: 1Gi
+              cpu: "4"
+              memory: 6Gi
   volumeClaimTemplates:
     - metadata:
         name: data
