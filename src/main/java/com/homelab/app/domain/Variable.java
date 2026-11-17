@@ -28,6 +28,15 @@ public class Variable {
     @Column(nullable = false)
     private boolean secret;
 
+    /** Compteur de modifications (empreinte des LANCER préparés ; pas un verrou optimiste). */
+    @Column(name = "maj_version", nullable = false)
+    private long majVersion;
+
+    @PreUpdate
+    void surModification() {
+        majVersion++;
+    }
+
     public Variable() {
     }
 

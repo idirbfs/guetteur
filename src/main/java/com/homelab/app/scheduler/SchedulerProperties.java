@@ -427,6 +427,12 @@ public class SchedulerProperties {
         private long relectureMs = 5000;
         /** Fils de remise : agents remis en parallèle (une seule remise à la fois PAR agent). */
         private int remiseThreads = 4;
+        /** Période (ms) du balayage des productions anticipées : préparation des LANCER et réveil de remise à l'heure. 0 : désactivé. */
+        private long preparationScanMs = 500;
+        /** Durée de vie (s) d'un LANCER préparé à l'avance ; au-delà il est écarté et reconstruit. */
+        private int lancerPrepareSecondes = 60;
+        /** Nombre maximal de LANCER préparés gardés en mémoire (les plus anciens sont écartés). */
+        private int lancerPrepareMax = 5000;
         /** Délai (s) d'indisponibilité avant l'alerte « agent hors ligne ». */
         private int alerteHorsLigneSecondes = 120;
         /** Période (s) du ping WebSocket envoyé par le serveur à chaque session d'agent (garde la connexion ouverte). */
@@ -495,6 +501,30 @@ public class SchedulerProperties {
 
         public void setRemiseThreads(int remiseThreads) {
             this.remiseThreads = remiseThreads;
+        }
+
+        public long getPreparationScanMs() {
+            return preparationScanMs;
+        }
+
+        public void setPreparationScanMs(long preparationScanMs) {
+            this.preparationScanMs = Math.max(0, preparationScanMs);
+        }
+
+        public int getLancerPrepareSecondes() {
+            return lancerPrepareSecondes;
+        }
+
+        public void setLancerPrepareSecondes(int lancerPrepareSecondes) {
+            this.lancerPrepareSecondes = Math.max(1, lancerPrepareSecondes);
+        }
+
+        public int getLancerPrepareMax() {
+            return lancerPrepareMax;
+        }
+
+        public void setLancerPrepareMax(int lancerPrepareMax) {
+            this.lancerPrepareMax = Math.max(1, lancerPrepareMax);
         }
 
         public long getRelectureMs() {

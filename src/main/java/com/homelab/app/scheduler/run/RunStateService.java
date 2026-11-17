@@ -313,6 +313,20 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public java.util.Set<Long> remettreAgentLot(Long agentId, Map<Long, String> lancements) {
+        return remettreAgentLot(agentId, lancements, java.util.Set.of());
+    }
+
+    /**
+     * {@link #remettreAgentLot(Long, Map)} avec, pour les runs de {@code enAttente}, une seconde voie : un run {@code WAITING}
+     * peut être remis directement ({@code WAITING -> RUNNING}) à l'instant de son créneau, sans attendre que le moteur le
+     * passe {@code PENDING}. Cette voie n'est ouverte que si le CAS SQL vérifie, dans la même instruction, tout ce que le
+     * moteur vérifierait avant de lancer l'étape : étape de tête (aucune dépendance), job AGENT de cet agent sans priorité
+     * ni ressource (jetons), pas de retry en attente, production {@code PENDING} sans parent dont le créneau est échu et
+     * dont la chaîne n'a aucun lien entrant (barrière entre applications). Un run {@code HELD} ou {@code SKIPPED} n'est pas
+     * {@code WAITING} : il n'est jamais pris. Les autres runs gardent le chemin normal ({@code PENDING}).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public java.util.Set<Long> remettreAgentLot(Long agentId, Map<Long, String> lancements, java.util.Set<Long> enAttente) {
         java.util.Set<Long> pris = new java.util.LinkedHashSet<>();
         Optional<Agent> verrou = agentRepository.lockById(agentId);
         if (verrou.isEmpty() || lancements.isEmpty()) {
@@ -341,7 +355,7 @@ public class RunStateService {
         while (places > 0 && debut < ids.size()) {
             List<Long> sous = ids.subList(debut, (int) Math.min(ids.size(), debut + places));
             debut += sous.size();
-            int[] res = remettreEnBatch(sous, agent, lancements, now);
+            int[] res = remettreEnBatch(sous, agent, lancements, now, enAttente);
             for (int i = 0; i < sous.size(); i++) {
                 Long id = sous.get(i);
                 boolean ok = res[i] > 0 || (res[i] == java.sql.Statement.SUCCESS_NO_INFO
@@ -365,12 +379,22 @@ public class RunStateService {
     }
 
     /** Même CAS que {@code RunRepository#remettreAgent}, en batch JDBC (une valeur de {@code lancement_id} par run). */
-    private int[] remettreEnBatch(List<Long> sous, Agent agent, Map<Long, String> lancements, Instant now) {
+    private int[] remettreEnBatch(List<Long> sous, Agent agent, Map<Long, String> lancements, Instant now,
+                                  java.util.Set<Long> enAttente) {
         return jdbc.batchUpdate(
-                "update run set status = 'RUNNING', lancement_id = ?, agent_id = ?, remis_le = ?, recu_le = null,"
+                "update run r set status = 'RUNNING', lancement_id = ?, agent_id = ?, remis_le = ?, recu_le = null,"
                         + " started_at = ?, attempt = coalesce(attempt, 0) + 1, next_attempt_at = null"
-                        + " where id = ? and status = 'PENDING' and (next_attempt_at is null or next_attempt_at <= ?)"
-                        + " and job_id in (select id from job where type = 'AGENT' and agent_id = ?)",
+                        + " where r.id = ? and ("
+                        + "(r.status = 'PENDING' and (r.next_attempt_at is null or r.next_attempt_at <= ?))"
+                        // voie « à l'heure » : étape de tête WAITING d'une production échue (mêmes gardes que le moteur)
+                        + " or (? = 1 and r.status = 'WAITING' and r.next_attempt_at is null"
+                        + " and not exists (select 1 from chain_dependency d where d.chain_step_id = r.chain_step_id)"
+                        + " and not exists (select 1 from job_ressource jr where jr.job_id = r.job_id)"
+                        + " and r.production_id in (select p.id from production p where p.status = 'PENDING'"
+                        + " and p.parent_run_id is null and p.scheduled_at is not null and p.scheduled_at <= ?"
+                        + " and not exists (select 1 from chain_link l where l.to_chain_id = p.chain_id))))"
+                        + " and r.job_id in (select id from job where type = 'AGENT' and agent_id = ?"
+                        + " and (r.status = 'PENDING' or priorite = 0))",
                 new org.springframework.jdbc.core.BatchPreparedStatementSetter() {
                     @Override
                     public void setValues(java.sql.PreparedStatement ps, int i) throws java.sql.SQLException {
@@ -381,7 +405,9 @@ public class RunStateService {
                         ps.setObject(4, t);
                         ps.setLong(5, sous.get(i));
                         ps.setObject(6, t);
-                        ps.setLong(7, agent.getId());
+                        ps.setInt(7, enAttente.contains(sous.get(i)) ? 1 : 0);
+                        ps.setObject(8, t);
+                        ps.setLong(9, agent.getId());
                     }
 
                     @Override

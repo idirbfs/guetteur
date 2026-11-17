@@ -18,15 +18,19 @@ import org.springframework.stereotype.Component;
 class ReveilRemiseParEvenement implements AbonneEvenements {
 
     private final RemiseDesRuns remise;
+    private final PreparationAnticipee preparation;
 
-    ReveilRemiseParEvenement(RemiseDesRuns remise) {
+    ReveilRemiseParEvenement(RemiseDesRuns remise, PreparationAnticipee preparation) {
         this.remise = remise;
+        this.preparation = preparation;
     }
 
     @Override
     public void surEvenement(EvenementTempsReel evenement) {
         if (evenement.type() == EvenementTempsReel.Type.RUN_UPDATED && "PENDING".equals(evenement.statut())) {
             remise.signalerRun(evenement.runId());
+        } else if (evenement.type() == EvenementTempsReel.Type.PRODUCTION_UPDATED && "PENDING".equals(evenement.statut())) {
+            preparation.demanderBalayage(); // production (anticipée) créée : réveil à l'heure et préparation sans attendre le balayage
         }
     }
 }
