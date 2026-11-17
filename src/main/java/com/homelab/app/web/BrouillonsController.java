@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Chain;
@@ -9,6 +10,8 @@ import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -38,6 +41,8 @@ public class BrouillonsController {
     public record BrouillonVue(long chainId, String chainName, String environmentCode, long baseVersion, long versionPubliee,
                                Instant savedAt, Resume resume) {
     }
+
+    private static final Logger LOG = LoggerFactory.getLogger(BrouillonsController.class);
 
     private final ChainDraftRepository drafts;
     private final ChainRepository chains;
@@ -71,30 +76,35 @@ public class BrouillonsController {
         return out;
     }
 
-    /** Résumé du contenu ; zéros si le contenu est illisible (la ligne reste listée). */
+    /** Résumé du contenu ; zéros si le contenu est illisible ou sans tableau {@code steps} (la ligne reste listée). */
     private Resume resume(long chainId, String contenu) {
+        JsonNode racine;
         try {
-            JsonNode racine = json.readTree(contenu);
-            JsonNode etapes = racine.path("steps");
-            Set<Long> idsBrouillon = new HashSet<>();
-            int ajoutees = 0;
-            for (JsonNode e : etapes) {
-                JsonNode id = e.path("id");
-                if (id.isIntegralNumber()) {
-                    idsBrouillon.add(id.asLong());
-                } else {
-                    ajoutees++;
-                }
-            }
-            int supprimees = 0;
-            for (Long id : steps.idsActifs(chainId)) {
-                if (!idsBrouillon.contains(id)) {
-                    supprimees++;
-                }
-            }
-            return new Resume(ajoutees, supprimees, racine.path("edges").size(), racine.path("triggers").size());
-        } catch (Exception e) {
+            racine = json.readTree(contenu);
+        } catch (JsonProcessingException e) {
+            LOG.debug("Contenu de brouillon illisible (chaîne {})", chainId, e);
             return Resume.NUL;
         }
+        JsonNode etapes = racine == null ? null : racine.path("steps");
+        if (etapes == null || !etapes.isArray()) {
+            return Resume.NUL;
+        }
+        Set<Long> idsBrouillon = new HashSet<>();
+        int ajoutees = 0;
+        for (JsonNode e : etapes) {
+            JsonNode id = e.path("id");
+            if (id.isIntegralNumber()) {
+                idsBrouillon.add(id.asLong());
+            } else {
+                ajoutees++;
+            }
+        }
+        int supprimees = 0;
+        for (Long id : steps.idsActifs(chainId)) {
+            if (!idsBrouillon.contains(id)) {
+                supprimees++;
+            }
+        }
+        return new Resume(ajoutees, supprimees, racine.path("edges").size(), racine.path("triggers").size());
     }
 }

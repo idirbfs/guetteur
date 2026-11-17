@@ -132,6 +132,25 @@ class BrouillonsApiTest extends SubChainTestBase {
     }
 
     @Test
+    void contenuSansTableauStepsDonneUnResumeNul() throws Exception {
+        String s = sel();
+        Chain c = chain(app("A" + s), "c" + s);
+        shell(c, "e", "true");
+        int i = 0;
+        for (String contenu : new String[] {"", "[]", "123", "{}", "{\"steps\":5}"}) {
+            String auteur = "nul" + (i++) + "-" + s;
+            ChainDraft d = new ChainDraft(c.getId(), auteur);
+            d.setBaseVersion(0L);
+            d.setContent(contenu);
+            d.setSavedAt(Instant.now());
+            drafts.save(d);
+            lister(auteur).andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].resume.etapesSupprimees").value(0))
+                    .andExpect(jsonPath("$[0].resume.etapesAjoutees").value(0));
+        }
+    }
+
+    @Test
     void jamaisLesBrouillonsDUnAutreAuteur() throws Exception {
         String s = sel();
         Chain c = chain(app("A" + s), "c" + s);
