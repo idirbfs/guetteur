@@ -46,8 +46,8 @@ import java.util.Objects;
  *       et par type : BONJOUR {@code nom, version, protocole} ; BIENVENUE {@code runsMax, suspendu, battementSecondes} ;
  *       REFUS {@code raison} ; BATTEMENT {@code runsEnCours} ; LANCER {@code script, timeoutSeconds} ; FINI {@code code} ;
  *       SUSPENSION {@code suspendu}.</li>
- *   <li>Facultatifs : tous les {@code ts}, BONJOUR {@code java, os, hote}, DEMARRE {@code pid}, FINI {@code finSortie,
- *       motif}. Absents ou nuls : acceptés. <b>Tolérants</b> : un {@code ts} illisible, un {@code motif} inconnu (ou non
+ *   <li>Facultatifs : tous les {@code ts}, BONJOUR {@code java, os, hote, capacites, instance}, DEMARRE {@code pid}, FINI {@code finSortie,
+ *       motif}. Absents ou nuls : acceptés. {@code BONJOUR.instance} invalide (non texte, vide, hors {@code [A-Za-z0-9-]{1,36}}) = absente. <b>Tolérants</b> : un {@code ts} illisible, un {@code motif} inconnu (ou non
  *       texte) et une {@code finSortie} non texte deviennent {@code null} au lieu de faire refuser le message. Raison :
  *       un message refusé n'est jamais acquitté, l'agent garde le résultat et le renvoie à chaque connexion ; ces
  *       champs ne doivent donc pas pouvoir bloquer un résultat (ni, via {@code BONJOUR.resultats}, l'enregistrement de
@@ -114,6 +114,9 @@ public final class CodecMessages {
                 if (!b.capacites().isEmpty()) { // facultatif : omis s'il est vide (format historique inchangé)
                     ArrayNode capacites = n.putArray("capacites");
                     b.capacites().forEach(capacites::add);
+                }
+                if (b.instance() != null) { // facultatif : omis s'il est absent (format historique inchangé)
+                    n.put("instance", b.instance());
                 }
                 yield n;
             }
@@ -244,7 +247,8 @@ public final class CodecMessages {
             case "BONJOUR" -> new Bonjour(
                     c.texte("nom"), c.texte("version"), c.entier("protocole"),
                     c.texteOuNull("java"), c.texteOuNull("os"), c.texteOuNull("hote"), c.instantOuNull("ts"),
-                    c.listeTextes("enCours"), c.resultats("resultats"), c.listeTextes("capacites"));
+                    c.listeTextes("enCours"), c.resultats("resultats"), c.listeTextes("capacites"),
+                    c.texteTolerantOuNull("instance"));
             case "BIENVENUE" -> new Bienvenue(c.entier("runsMax"), c.booleen("suspendu"), c.entier("battementSecondes"));
             case "REFUS" -> new Refus(c.texte("raison"));
             case "BATTEMENT" -> new Battement(c.instantOuNull("ts"), c.entier("runsEnCours"));

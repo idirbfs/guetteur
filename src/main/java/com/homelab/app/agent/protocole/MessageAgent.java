@@ -1,6 +1,7 @@
 package com.homelab.app.agent.protocole;
 
 import java.time.Instant;
+import java.util.regex.Pattern;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,15 +22,28 @@ public sealed interface MessageAgent {
     /** Agent vers serveur, premier message d'une connexion. {@code enCours} : lancements vivants chez l'agent ;
      * {@code resultats} : résultats non acquittés à (ré)appliquer. {@code java}, {@code os}, {@code hote} et
      * {@code ts} sont facultatifs. {@code capacites} : fonctions optionnelles de l'agent (par exemple
-     * {@code MAJ_SUPERVISEUR}) ; absent ou nul = aucune. */
+     * {@code MAJ_SUPERVISEUR}) ; absent ou nul = aucune. {@code instance} : identifiant de l'installation de l'agent
+     * (UUID), facultatif ; l'accesseur rend {@code null} ou une valeur déjà validée ({@code ^[A-Za-z0-9-]{1,36}$}) :
+     * toute autre valeur est ramenée à {@code null} (jamais une erreur). */
     record Bonjour(String nom, String version, int protocole, String java, String os, String hote, Instant ts,
-                   List<String> enCours, List<Fini> resultats, List<String> capacites) implements MessageAgent {
+                   List<String> enCours, List<Fini> resultats, List<String> capacites, String instance)
+            implements MessageAgent {
+        private static final Pattern FORME_INSTANCE =
+                Pattern.compile("^[A-Za-z0-9-]{1,36}$");
+
         public Bonjour {
             Objects.requireNonNull(nom, "nom");
             Objects.requireNonNull(version, "version");
             enCours = enCours == null ? List.of() : List.copyOf(enCours);
             resultats = resultats == null ? List.of() : List.copyOf(resultats);
             capacites = capacites == null ? List.of() : List.copyOf(capacites);
+            instance = instance != null && FORME_INSTANCE.matcher(instance).matches() ? instance : null;
+        }
+
+        /** Forme sans instance. */
+        public Bonjour(String nom, String version, int protocole, String java, String os, String hote, Instant ts,
+                       List<String> enCours, List<Fini> resultats, List<String> capacites) {
+            this(nom, version, protocole, java, os, hote, ts, enCours, resultats, capacites, null);
         }
 
         /** Ancienne forme, sans capacités. */
