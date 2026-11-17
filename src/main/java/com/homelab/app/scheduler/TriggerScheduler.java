@@ -72,23 +72,143 @@ public class TriggerScheduler {
         this.perTriggerTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
+    /** Pools bornés de création (absent dans les tests qui construisent le moteur à la main : séquentiel). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PoolsMoteur pools;
+
     /**
-     * Appelé à chaque tick. Chaque déclencheur est traité dans sa propre transaction : une violation
-     * de contrainte (chaîne supprimée, collision avec un lancement manuel…) marquerait sinon toute la
-     * transaction du tick en rollback-only et ferait perdre les productions de tous les autres.
+     * Appelé à chaque passage. Les déclencheurs sont regroupés en lots de {@code scheduler.creation-lot} (même chaîne = même
+     * lot, ordre croissant des chaînes : les verrous de ligne {@code chain} sont pris dans un ordre stable) ; un lot = UNE
+     * transaction, donc un seul commit (fsync) pour toutes ses productions et leurs runs. Les lots sont traités en parallèle
+     * sur le pool de création ({@code scheduler.creation-threads}) ; chaque tâche verrouille la ligne de SA chaîne d'abord.
+     * Si un lot échoue (contrainte, interblocage, chaîne supprimée), il est annulé en entier puis rejoué déclencheur par
+     * déclencheur, chacun dans sa propre transaction : l'échec de l'un n'affecte pas les autres. L'idempotence est celle de
+     * toujours (unicité chaîne/date/occurrence, {@code lastFiredAt}) et le passage reste exclusif (lease + verrou du tick).
      */
     public void computeProductions(Instant now) {
         ZoneId zone = ZoneId.of(properties.getTimezone());
-        for (Long triggerId : triggerRepository.findByEnabledTrue().stream().map(JobTrigger::getId).toList()) {
+        List<JobTrigger> actifs = new ArrayList<>(triggerRepository.findByEnabledTrue());
+        actifs.sort(java.util.Comparator
+                .comparing((JobTrigger t) -> t.getTargetId() == null ? Long.MAX_VALUE : t.getTargetId())
+                .thenComparing(JobTrigger::getId));
+        int taille = Math.max(1, properties.getCreationLot());
+        List<List<Long>> lots = new ArrayList<>();
+        List<Long> courant = new ArrayList<>();
+        Long derniereCible = null;
+        for (JobTrigger t : actifs) {
+            boolean memeChaine = java.util.Objects.equals(derniereCible, t.getTargetId());
+            if (courant.size() >= taille && !memeChaine) {
+                lots.add(courant);
+                courant = new ArrayList<>();
+            }
+            courant.add(t.getId());
+            derniereCible = t.getTargetId();
+        }
+        if (!courant.isEmpty()) {
+            lots.add(courant);
+        }
+        java.util.concurrent.ExecutorService pool = pools != null ? pools.creation() : null;
+        if (pool == null || lots.size() < 2) {
+            lots.forEach(lot -> traiterLot(lot, now, zone));
+            return;
+        }
+        List<java.util.concurrent.Future<?>> futurs = new ArrayList<>();
+        for (List<Long> lot : lots) {
+            futurs.add(pool.submit(() -> traiterLot(lot, now, zone)));
+        }
+        for (java.util.concurrent.Future<?> f : futurs) {
             try {
-                perTriggerTx.executeWithoutResult(status ->
-                        triggerRepository.findById(triggerId)
-                                .filter(t -> Boolean.TRUE.equals(t.getEnabled()))
-                                .ifPresent(t -> processTrigger(t, now, zone)));
-            } catch (Exception e) {
-                log.error("Erreur sur le déclencheur {}, les autres déclencheurs ne sont pas affectés", triggerId, e);
+                f.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (java.util.concurrent.ExecutionException e) {
+                log.error("Création des productions en échec", e.getCause());
             }
         }
+    }
+
+    private void traiterLot(List<Long> lot, Instant now, ZoneId zone) {
+        try {
+            perTriggerTx.executeWithoutResult(status -> lot.forEach(id -> traiterDansLaTransaction(id, now, zone)));
+        } catch (Exception e) {
+            if (lot.size() == 1) {
+                log.error("Erreur sur le déclencheur {}, les autres déclencheurs ne sont pas affectés", lot.get(0), e);
+                return;
+            }
+            log.warn("Lot de {} déclencheurs annulé ({}), rejoué un par un", lot.size(), e.toString());
+            for (Long id : lot) {
+                try {
+                    perTriggerTx.executeWithoutResult(status -> traiterDansLaTransaction(id, now, zone));
+                } catch (Exception e2) {
+                    log.error("Erreur sur le déclencheur {}, les autres déclencheurs ne sont pas affectés", id, e2);
+                }
+            }
+        }
+    }
+
+    private void traiterDansLaTransaction(Long triggerId, Instant now, ZoneId zone) {
+        triggerRepository.findById(triggerId)
+                .filter(t -> Boolean.TRUE.equals(t.getEnabled()))
+                .ifPresent(t -> processTrigger(t, now, zone));
+    }
+
+    /**
+     * Instant du prochain créneau (strictement après {@code apres}) d'un déclencheur CRON ou CYCLIC actif sur une chaîne, ou
+     * vide s'il n'y en a aucun. Même calcul que les créneaux évalués par {@link #computeProductions} (cron, fenêtre et pas du
+     * cyclique) ; le calendrier n'est pas consulté : un réveil sur un jour fermé ne fait rien. Sert au réveil à l'heure exacte.
+     */
+    public Optional<Instant> prochainCreneau(Instant apres) {
+        ZoneId zone = ZoneId.of(properties.getTimezone());
+        Instant meilleur = null;
+        for (JobTrigger t : triggerRepository.findByEnabledTrue()) {
+            Instant c = prochainCreneau(t, apres, zone);
+            if (c != null && (meilleur == null || c.isBefore(meilleur))) {
+                meilleur = c;
+            }
+        }
+        return Optional.ofNullable(meilleur);
+    }
+
+    /** Prochain créneau d'un déclencheur après {@code apres} (null : aucun). Visible pour les tests. */
+    public Instant prochainCreneau(JobTrigger trigger, Instant apres, ZoneId zone) {
+        if (trigger.getTargetType() != TargetType.CHAIN || !Boolean.TRUE.equals(trigger.getEnabled())) {
+            return null;
+        }
+        if (trigger.getScheduleType() == ScheduleType.CRON) {
+            try {
+                ZonedDateTime next = CronExpression.parse(trigger.getCronExpression())
+                        .next(ZonedDateTime.ofInstant(apres, zone));
+                return next == null ? null : next.toInstant();
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+        }
+        if (trigger.getScheduleType() != ScheduleType.CYCLIC) {
+            return null;
+        }
+        int cycle = trigger.getCycleSeconds() != null ? trigger.getCycleSeconds() : 0;
+        if (cycle <= 0) {
+            return null;
+        }
+        LocalTime winStart = trigger.getWindowStartTime() != null ? trigger.getWindowStartTime() : LocalTime.MIN;
+        LocalTime winEnd = trigger.getWindowEndTime() != null ? trigger.getWindowEndTime() : LocalTime.MAX.minusNanos(1);
+        LocalDate jour = LocalDateTime.ofInstant(apres, zone).toLocalDate();
+        for (int i = 0; i < 3; i++, jour = jour.plusDays(1)) {
+            Instant debut = ZonedDateTime.of(jour, winStart, zone).toInstant();
+            Instant fin = ZonedDateTime.of(jour, winEnd, zone).toInstant();
+            // premier indice k tel que debut + k * cycle > apres (mêmes bornes que computeCyclicSlots : slot <= fin)
+            long ecart = Duration.between(debut, apres).toMillis();
+            long k = ecart < 0 ? 0 : (ecart / (cycle * 1000L)) + 1;
+            Instant slot = debut.plusSeconds(cycle * k);
+            if (!slot.isAfter(apres)) {
+                slot = slot.plusSeconds(cycle);
+            }
+            if (!slot.isAfter(fin)) {
+                return slot;
+            }
+        }
+        return null;
     }
 
     /** Lancement manuel : contourne calendar et créneaux. */

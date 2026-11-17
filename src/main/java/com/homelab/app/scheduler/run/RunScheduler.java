@@ -126,6 +126,24 @@ public class RunScheduler {
 
     /** Places restantes pour lancer des runs K8S_JOB pendant la passe en cours (limite scheduler.k8s.max-concurrent). */
     private int placesK8s;
+    private final Object verrouK8s = new Object();
+
+    private boolean placesK8sEpuisees() {
+        synchronized (verrouK8s) {
+            return placesK8s <= 0;
+        }
+    }
+
+    /** Prend une place K8S (vrai) ou signale que la limite est atteinte (faux) ; les fils de démarrage la partagent. */
+    private boolean prendrePlaceK8s() {
+        synchronized (verrouK8s) {
+            if (placesK8s <= 0) {
+                return false;
+            }
+            placesK8s--;
+            return true;
+        }
+    }
 
     /** Vrai pendant qu'un avancement tourne sur ce thread : ses propres transitions ne réveillent pas le moteur (il rejoue ses passes). */
     private static final ThreadLocal<Boolean> EN_AVANCEMENT = ThreadLocal.withInitial(() -> false);
@@ -140,10 +158,10 @@ public class RunScheduler {
         long lecture;
         long poll;
         long dependances;
-        long traitement;
-        long reconciliation;
+        final java.util.concurrent.atomic.LongAdder traitement = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder reconciliation = new java.util.concurrent.atomic.LongAdder();
         int productions;
-        int lancements;
+        final java.util.concurrent.atomic.LongAdder lancements = new java.util.concurrent.atomic.LongAdder();
         int ignorees;
 
         static long ms(long ns) {
@@ -171,7 +189,7 @@ public class RunScheduler {
                 log.warn("Avancement long : {} passes en {} ms (sélection {} ms, lecture {} ms, poll {} ms, dépendances {} ms, "
                                 + "runs {} ms dont {} lancements, réconciliation {} ms ; {} productions traitées, {} sans travail ignorées)",
                         passes, ms, Chrono.ms(c.selection), Chrono.ms(c.lecture), Chrono.ms(c.poll), Chrono.ms(c.dependances),
-                        Chrono.ms(c.traitement), c.lancements, Chrono.ms(c.reconciliation), c.productions, c.ignorees);
+                        Chrono.ms(c.traitement.sum()), c.lancements.sum(), Chrono.ms(c.reconciliation.sum()), c.productions, c.ignorees);
             }
         }
     }
@@ -253,11 +271,15 @@ public class RunScheduler {
     /** Places libres = limite - runs K8S_JOB déjà RUNNING (relus en base : valable aussi après un redémarrage ou avec 2 instances). */
     private void calculerPlacesK8s() {
         if (!executors.containsKey(JobType.K8S_JOB)) {
-            placesK8s = Integer.MAX_VALUE;
+            synchronized (verrouK8s) {
+                placesK8s = Integer.MAX_VALUE;
+            }
             return;
         }
         long enCours = runRepository.compter(RunStatus.RUNNING, JobType.K8S_JOB);
-        placesK8s = (int) Math.max(0, properties.getK8s().getMaxConcurrent() - enCours);
+        synchronized (verrouK8s) {
+            placesK8s = (int) Math.max(0, properties.getK8s().getMaxConcurrent() - enCours);
+        }
     }
 
     /** Vrai s'il existe au moins une production à faire avancer (le tick rapide ne tourne que dans ce cas). */
@@ -342,35 +364,36 @@ public class RunScheduler {
             }
         });
         chrono.poll += System.nanoTime() - t;
+        Map<Long, ContextePasse> contextes = new java.util.HashMap<>();
+        for (Production production : productions) {
+            contextes.put(production.getId(), contexteDeLaPasse(runsParProduction.getOrDefault(production.getId(), List.of()),
+                    dependances.getOrDefault(production.getChain().getId(), Map.of())));
+        }
+        preDemarresPasse = new java.util.concurrent.ConcurrentHashMap<>();
+        productionsADemarrer = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        promusParLot = java.util.concurrent.ConcurrentHashMap.newKeySet();
         try {
+            preparerLesLots(productions, runsParProduction, contextes, changees);
+            // les productions à priorité (ordre de lancement et d'acquisition des ressources) restent en séquence, en tête ;
+            // les autres sont traitées en parallèle : chaque production ne touche que ses propres runs
+            List<Production> sequence = new java.util.ArrayList<>();
+            List<Production> parallele = new java.util.ArrayList<>();
             for (Production production : productions) {
-                try {
-                    List<Run> runs = runsParProduction.getOrDefault(production.getId(), List.of());
-                    ContextePasse contexte = contexteDeLaPasse(runs, dependances.getOrDefault(production.getChain().getId(), Map.of()));
-                    long debutRuns = System.nanoTime();
-                    boolean change = false;
-                    for (Run run : runs) {
-                        change |= processRun(run, now, contexte);
-                    }
-                    chrono.traitement += System.nanoTime() - debutRuns;
-                    if (change) {
-                        changees.add(production.getId());
-                    }
-                    // statuts relus en base : dans le rappel afterCommit d'une action opérateur, le contexte de
-                    // persistance de la transaction close sert encore les entités Run dans leur état d'avant les CAS
-                    // (REQUIRES_NEW) de cet avancement. Inutile quand rien n'a changé et qu'il reste des runs actifs.
-                    boolean runsActifs = runs.stream().anyMatch(r -> r.getStatus() == RunStatus.WAITING
-                            || r.getStatus() == RunStatus.PENDING || r.getStatus() == RunStatus.RUNNING || r.getStatus() == RunStatus.HELD);
-                    if (change || production.getStatus() == ProductionStatus.PENDING || !runsActifs) {
-                        long debutRec = System.nanoTime();
-                        reconcile(production, runRepository.findStatusesByProductionId(production.getId()));
-                        chrono.reconciliation += System.nanoTime() - debutRec;
-                    }
-                } catch (Exception e) {
-                    log.error("Echec d'avancement de la production {}", production.getId(), e);
-                }
+                (aUnePriorite(runsParProduction.getOrDefault(production.getId(), List.of())) ? sequence : parallele).add(production);
             }
+            for (Production production : sequence) {
+                avancerUneProduction(production, runsParProduction, contextes, now, changees);
+            }
+            List<Runnable> taches = new java.util.ArrayList<>();
+            for (Production production : parallele) {
+                taches.add(() -> avancerUneProduction(production, runsParProduction, contextes, now, changees));
+            }
+            enParallele(taches);
+            abandonnerLesPreDemarresRestants();
+            demarrerLesProductions();
         } finally {
+            productionsADemarrer = null;
+            preDemarresPasse.clear();
             enCours.keySet().forEach(type -> {
                 RunExecutor executor = executors.get(type);
                 if (executor != null && executor.sondeParPoll()) {
@@ -380,6 +403,242 @@ public class RunScheduler {
         }
         return changees;
     }
+
+    // ---- Lots et parallélisme d'une passe ----
+
+    /** Runs démarrés par lot (CAS PENDING -> RUNNING commité) mais pas encore lancés, de la passe en cours. */
+    private volatile Map<Long, Run> preDemarresPasse = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Productions PENDING à passer RUNNING par lot à la fin de la passe ; null hors passe (transition immédiate). */
+    private volatile Set<Long> productionsADemarrer;
+    /** Runs passés WAITING -> PENDING par lot pendant la passe en cours. */
+    private volatile Set<Long> promusParLot = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private boolean aUnePriorite(List<Run> runs) {
+        for (Run r : runs) {
+            if ((r.getStatus() == RunStatus.WAITING || r.getStatus() == RunStatus.PENDING) && priorite(r) != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Exécute les tâches sur le pool de démarrage et les attend toutes ; en séquence sans pool ou pour une seule tâche. */
+    private void enParallele(List<Runnable> taches) {
+        java.util.concurrent.ExecutorService pool = pools != null ? pools.demarrage() : null;
+        if (pool == null || taches.size() < 2) {
+            taches.forEach(Runnable::run);
+            return;
+        }
+        List<java.util.concurrent.Future<?>> futurs = new java.util.ArrayList<>();
+        for (Runnable t : taches) {
+            futurs.add(pool.submit(() -> {
+                boolean avant = EN_AVANCEMENT.get();
+                EN_AVANCEMENT.set(true); // leurs transitions ne réveillent pas le moteur : la passe les voit
+                try {
+                    t.run();
+                } finally {
+                    EN_AVANCEMENT.set(avant);
+                }
+            }));
+        }
+        for (java.util.concurrent.Future<?> f : futurs) {
+            try {
+                f.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (java.util.concurrent.ExecutionException e) {
+                log.error("Tâche d'avancement en échec", e.getCause());
+            }
+        }
+    }
+
+    private static <T> List<List<T>> par(List<T> liste, int taille) {
+        List<List<T>> lots = new java.util.ArrayList<>();
+        for (int i = 0; i < liste.size(); i += taille) {
+            lots.add(liste.subList(i, Math.min(liste.size(), i + taille)));
+        }
+        return lots;
+    }
+
+    /** Types dont le run suit le chemin ordinaire (hors porte, erreur applicative, K8S, remise externe) : éligibles aux lots. */
+    private boolean demarrableParLot(Run run, Instant now, Map<Long, Boolean> avecRessources) {
+        JobType type = run.getJob().getType();
+        if (type == JobType.GATE || type == JobType.ERREUR_APPLICATION || type == JobType.K8S_JOB) {
+            return false;
+        }
+        RunExecutor executor = executors.get(type);
+        if (executor == null || executor.remiseExterne() || !executor.demarrageParLot()) {
+            return false;
+        }
+        if (run.getNextAttemptAt() != null && now.isBefore(run.getNextAttemptAt())) {
+            return false;
+        }
+        if (ressourceService == null) {
+            return true;
+        }
+        return !avecRessources.computeIfAbsent(run.getJob().getId(), ressourceService::consomme);
+    }
+
+    /**
+     * Regroupe les transitions de démarrage de la passe : WAITING -> PENDING des runs prêts (sans dépendance en attente), puis
+     * PENDING -> RUNNING des runs ordinaires, par lots de {@code scheduler.demarrage-lot} en UNE transaction chacun (un fsync par
+     * lot au lieu d'un par run), lots exécutés en parallèle. Les CAS restent conditionnels et commités AVANT tout lancement ; un
+     * run déjà pris est ignoré. Les runs passés RUNNING sont lancés ensuite par {@link #lancerPreDemarre}. Le reste (portes,
+     * K8S, ressources, retries différés, agents) suit le chemin unitaire de {@link #processRun}.
+     */
+    private void preparerLesLots(List<Production> productions, Map<Long, List<Run>> runsParProduction,
+                                 Map<Long, ContextePasse> contextes, Set<Long> changees) {
+        int lot = Math.max(1, properties.getDemarrageLot());
+        Instant now = Instant.now();
+        // A : WAITING -> PENDING
+        List<Run> pretes = new java.util.ArrayList<>();
+        for (Production p : productions) {
+            ContextePasse contexte = contextes.get(p.getId());
+            for (Run run : runsParProduction.getOrDefault(p.getId(), List.of())) {
+                if (run.getStatus() == RunStatus.WAITING && run.getJob().getType() != JobType.GATE
+                        && run.getJob().getType() != JobType.ERREUR_APPLICATION
+                        && evaluateDependencies(run, contexte) == DependencyOutcome.SATISFIED) {
+                    pretes.add(run);
+                }
+            }
+        }
+        List<Runnable> taches = new java.util.ArrayList<>();
+        for (List<Run> morceau : par(pretes, lot)) {
+            taches.add(() -> {
+                try {
+                    Set<Long> ok = runState.casRunLot(morceau.stream().map(Run::getId).toList(), RunStatus.WAITING, RunStatus.PENDING);
+                    for (Run r : morceau) {
+                        if (ok.contains(r.getId())) {
+                            // statut en mémoire inchangé : un cran par passe (le lancement a lieu à la passe suivante)
+                            promusParLot.add(r.getId());
+                            synchronized (changees) {
+                                changees.add(r.getProduction().getId());
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    log.error("Lot WAITING -> PENDING en échec (chemin unitaire à la passe suivante)", e);
+                }
+            });
+        }
+        enParallele(taches);
+
+        // B : PENDING -> RUNNING
+        Map<Long, Boolean> avecRessources = new java.util.HashMap<>();
+        List<Run> partantes = new java.util.ArrayList<>();
+        for (Production p : productions) {
+            for (Run run : runsParProduction.getOrDefault(p.getId(), List.of())) {
+                if (run.getStatus() == RunStatus.PENDING && demarrableParLot(run, now, avecRessources)) {
+                    partantes.add(run);
+                }
+            }
+        }
+        taches = new java.util.ArrayList<>();
+        for (List<Run> morceau : par(partantes, lot)) {
+            taches.add(() -> {
+                try {
+                    for (Long id : runState.markRunningLot(morceau)) {
+                        for (Run r : morceau) {
+                            if (r.getId().equals(id)) {
+                                preDemarresPasse.put(id, r);
+                                synchronized (changees) {
+                                    changees.add(r.getProduction().getId());
+                                }
+                                break;
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    log.error("Lot PENDING -> RUNNING en échec (chemin unitaire à la passe suivante)", e);
+                }
+            });
+        }
+        enParallele(taches);
+    }
+
+    /** Lance l'exécuteur d'un run dont le CAS PENDING -> RUNNING a été commité par lot (l'exécuteur ne le refait pas). */
+    private boolean lancerPreDemarre(Run run) {
+        RunExecutor executor = executors.get(run.getJob().getType());
+        RunStateService.annoncerPreDemarre(run.getId());
+        try {
+            executor.dispatch(run);
+        } finally {
+            RunStateService.oublierPreDemarre(run.getId());
+        }
+        chrono.lancements.increment();
+        return true;
+    }
+
+    /** Un run démarré par lot que sa production n'a pas lancé (échec avant) ne reste jamais RUNNING sans exécution. */
+    private void abandonnerLesPreDemarresRestants() {
+        for (Run run : preDemarresPasse.values()) {
+            log.error("Run {} démarré par lot mais jamais lancé : terminé en échec", run.getId());
+            try {
+                runState.markTerminal(run, RunStatus.DONE_KO, null, null, "Lancement interrompu avant l'exécution");
+            } catch (Exception e) {
+                log.error("Run {} : abandon impossible (la réconciliation des orphelins prendra le relais)", run.getId(), e);
+            }
+        }
+        preDemarresPasse.clear();
+    }
+
+    /** PENDING -> RUNNING des productions dont un run a démarré, par lots (une transaction chacun). */
+    private void demarrerLesProductions() {
+        Set<Long> ids = productionsADemarrer;
+        productionsADemarrer = null;
+        if (ids == null || ids.isEmpty()) {
+            return;
+        }
+        Instant maintenant = clock.now();
+        List<Runnable> taches = new java.util.ArrayList<>();
+        for (List<Long> morceau : par(new java.util.ArrayList<>(ids), Math.max(1, properties.getDemarrageLot()))) {
+            taches.add(() -> {
+                try {
+                    runState.demarrerProductionsLot(morceau, maintenant);
+                } catch (Exception e) {
+                    log.error("Lot de démarrage de productions en échec (réessayé à la passe suivante)", e);
+                }
+            });
+        }
+        enParallele(taches);
+    }
+
+    /** Avance une production (ses runs, puis sa réconciliation) ; une erreur n'affecte que cette production. */
+    private void avancerUneProduction(Production production, Map<Long, List<Run>> runsParProduction,
+                                      Map<Long, ContextePasse> contextes, Instant now, Set<Long> changees) {
+        try {
+            List<Run> runs = runsParProduction.getOrDefault(production.getId(), List.of());
+            ContextePasse contexte = contextes.get(production.getId());
+            long debutRuns = System.nanoTime();
+            boolean change = false;
+            for (Run run : runs) {
+                change |= processRun(run, now, contexte);
+            }
+            chrono.traitement.add(System.nanoTime() - debutRuns);
+            if (change) {
+                synchronized (changees) {
+                    changees.add(production.getId());
+                }
+            }
+            // statuts relus en base : dans le rappel afterCommit d'une action opérateur, le contexte de
+            // persistance de la transaction close sert encore les entités Run dans leur état d'avant les CAS
+            // (REQUIRES_NEW) de cet avancement. Inutile quand rien n'a changé et qu'il reste des runs actifs.
+            boolean runsActifs = runs.stream().anyMatch(r -> r.getStatus() == RunStatus.WAITING
+                    || r.getStatus() == RunStatus.PENDING || r.getStatus() == RunStatus.RUNNING || r.getStatus() == RunStatus.HELD);
+            if (change || production.getStatus() == ProductionStatus.PENDING || !runsActifs) {
+                long debutRec = System.nanoTime();
+                reconcile(production, runRepository.findStatusesByProductionId(production.getId()));
+                chrono.reconciliation.add(System.nanoTime() - debutRec);
+            }
+        } catch (Exception e) {
+            log.error("Echec d'avancement de la production {}", production.getId(), e);
+        }
+    }
+
+    /** Pools bornés de démarrage (absent dans les tests qui construisent le moteur à la main : traitement séquentiel). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.scheduler.PoolsMoteur pools;
 
     // ---- Priorités ----
 
@@ -548,6 +807,9 @@ public class RunScheduler {
     private boolean processRun(Run run, Instant now, ContextePasse contexte) {
         switch (run.getStatus()) {
             case WAITING: {
+                if (promusParLot.contains(run.getId())) {
+                    return false; // déjà passé PENDING par le lot de cette passe
+                }
                 if (run.getJob().getType() == JobType.GATE) {
                     return traiterPorte(run, contexte);
                 }
@@ -564,10 +826,14 @@ public class RunScheduler {
                 return runState.casRun(run.getId(), RunStatus.WAITING, RunStatus.PENDING);
             }
             case PENDING: {
+                Run preDemarre = preDemarresPasse.remove(run.getId());
+                if (preDemarre != null) {
+                    return lancerPreDemarre(run);
+                }
                 if (run.getNextAttemptAt() != null && now.isBefore(run.getNextAttemptAt())) {
                     return false; // retry différé
                 }
-                if (run.getJob().getType() == JobType.K8S_JOB && placesK8s <= 0) {
+                if (run.getJob().getType() == JobType.K8S_JOB && placesK8sEpuisees()) {
                     return false; // limite atteinte : inutile de relire le run, il reste PENDING
                 }
                 // garde-fou anti double-dispatch : statut relu EN BASE (pas l'entité, éventuellement périmée)
@@ -595,13 +861,12 @@ public class RunScheduler {
                     return false;
                 }
                 if (run.getJob().getType() == JobType.K8S_JOB) {
-                    if (placesK8s <= 0) {
+                    if (!prendrePlaceK8s()) {
                         return false; // limite atteinte : le run reste PENDING, il partira dès qu'une place se libère
                     }
-                    placesK8s--;
                 }
                 executor.dispatch(run);
-                chrono.lancements++;
+                chrono.lancements.increment();
                 if (avecRessources && runRepository.statutDe(run.getId()) == RunStatus.PENDING) {
                     // lancement avorté (CAS perdu, échec avant RUNNING, retry) : les jetons ne sont pas gardés
                     ressourceService.liberer(run.getId());
@@ -777,6 +1042,10 @@ public class RunScheduler {
                     alerts.productionFailed(production, target);
                 }
             }
+            return;
+        }
+        if (productionsADemarrer != null && production.getStatus() == ProductionStatus.PENDING) {
+            productionsADemarrer.add(production.getId()); // PENDING -> RUNNING regroupé (un commit par lot) après la passe
             return;
         }
         runState.casProduction(production.getId(), ProductionStatus.PENDING, ProductionStatus.RUNNING, nowC, null);

@@ -2022,6 +2022,67 @@ data:
               "sort": "desc"
             }
           }
+        },
+        {
+          "id": 126,
+          "type": "timeseries",
+          "title": "Durée des passages du moteur (p95 par type : complet, rapide, creneaux)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.95, sum by (le, type) (rate(scheduler_tick_duree_seconds_bucket[$__rate_interval])))",
+              "legendFormat": "p95 {{type}}",
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            },
+            {
+              "expr": "sum by (type) (rate(scheduler_tick_duree_seconds_sum[$__rate_interval])) / sum by (type) (rate(scheduler_tick_duree_seconds_count[$__rate_interval]))",
+              "legendFormat": "moyenne {{type}}",
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              }
+            }
+          ],
+          "gridPos": {
+            "h": 7,
+            "w": 24,
+            "x": 0,
+            "y": 114
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 1,
+                "fillOpacity": 8,
+                "showPoints": "never"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "description": "Un passage créneaux est déclenché à l'heure exacte d'un créneau ; le complet toutes les 30 s ; le rapide toutes les 2 s tant qu'une production est active. Une durée proche de l'intervalle indique un moteur saturé."
         }
       ],
       "version": 1

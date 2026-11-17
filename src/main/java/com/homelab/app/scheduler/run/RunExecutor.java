@@ -21,6 +21,14 @@ public interface RunExecutor {
      * tient la session de l'agent). {@link #dispatch} ne fait alors que signaler qu'un run est prêt : le moteur laisse le
      * run {@code PENDING} et ne compte pas cet appel comme un changement d'état.
      */
+    /**
+     * Vrai si {@link #dispatch} passe par {@code ExecutorSupport#start} pour le CAS PENDING -> RUNNING : le moteur peut alors
+     * regrouper ce CAS par lot avant le lancement. Faux (défaut) : {@code dispatch} fait lui-même le CAS.
+     */
+    default boolean demarrageParLot() {
+        return false;
+    }
+
     default boolean remiseExterne() {
         return false;
     }

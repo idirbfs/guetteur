@@ -109,6 +109,90 @@ public class RunStateService {
     }
 
     /**
+     * Runs dont le CAS PENDING -> RUNNING a déjà été commité par lot ({@link #markRunningLot}) sur CE thread : l'exécuteur
+     * lancé juste après par le moteur ne refait pas le CAS ({@link ExecutorSupport#start}). Vide hors de ce chemin.
+     */
+    private static final ThreadLocal<java.util.Set<Long>> PRE_DEMARRES = ThreadLocal.withInitial(java.util.HashSet::new);
+
+    /** Annonce que le run {@code runId} est déjà RUNNING (lot) : le prochain {@code start} de ce thread le consomme. */
+    public static void annoncerPreDemarre(Long runId) {
+        PRE_DEMARRES.get().add(runId);
+    }
+
+    /** Oublie l'annonce (le lancement a eu lieu, ou a échoué avant de consommer l'annonce). */
+    public static void oublierPreDemarre(Long runId) {
+        PRE_DEMARRES.get().remove(runId);
+    }
+
+    /** Vrai (une seule fois) si le run a été démarré par lot avant ce lancement. */
+    static boolean consommerPreDemarre(Long runId) {
+        return PRE_DEMARRES.get().remove(runId);
+    }
+
+    /**
+     * PENDING -> RUNNING pour un lot de runs, en UNE transaction (un seul commit, donc un seul fsync, au lieu d'un par run).
+     * Chaque run suit exactement {@link #markRunning} : CAS conditionné à PENDING (un run déjà pris est simplement absent du
+     * résultat), {@code startedAt}, {@code attempt + 1}, métrique de dispatch et mesure de SLA. Commité avant tout
+     * lancement d'exécuteur. Les mesures ne font jamais échouer le lot.
+     *
+     * @return identifiants des runs effectivement passés RUNNING par ce lot
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public java.util.Set<Long> markRunningLot(List<Run> runs) {
+        java.util.Set<Long> pris = new java.util.LinkedHashSet<>();
+        Instant now = clock.now();
+        for (Run run : runs) {
+            int rows = runRepository.cas(run.getId(), RunStatus.PENDING, RunStatus.RUNNING, now, null);
+            if (rows != 1) {
+                continue;
+            }
+            runRepository.findById(run.getId()).ifPresent(r -> {
+                r.setStartedAt(now);
+                r.setAttempt((r.getAttempt() == null ? 0 : r.getAttempt()) + 1);
+                r.setNextAttemptAt(null);
+                runRepository.saveAndFlush(r);
+            });
+            metrics.runDispatched();
+            if (sla != null) {
+                sla.demarrage(run.getId());
+            }
+            pris.add(run.getId());
+        }
+        return pris;
+    }
+
+    /**
+     * Transition CAS non terminale (ex. WAITING -> PENDING) pour un lot de runs en une transaction. Refuse les cibles
+     * terminales (elles libèrent des jetons et réveillent le moteur : {@link #casRun}).
+     *
+     * @return identifiants des runs effectivement passés à {@code target}
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public java.util.Set<Long> casRunLot(List<Long> runIds, RunStatus expected, RunStatus target) {
+        if (target == RunStatus.SKIPPED || target == RunStatus.ABORTED || target == RunStatus.DONE_OK
+                || target == RunStatus.DONE_KO) {
+            throw new IllegalArgumentException("cible terminale refusée pour un lot : " + target);
+        }
+        java.util.Set<Long> changes = new java.util.LinkedHashSet<>();
+        for (Long id : runIds) {
+            if (runRepository.cas(id, expected, target, null, null) == 1) {
+                changes.add(id);
+            }
+        }
+        return changes;
+    }
+
+    /** PENDING -> RUNNING pour un lot de productions en une transaction (CAS par production, sans effet de bord). */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public int demarrerProductionsLot(List<Long> productionIds, Instant startedAt) {
+        int n = 0;
+        for (Long id : productionIds) {
+            n += productionRepository.cas(id, ProductionStatus.PENDING, ProductionStatus.RUNNING, startedAt, null);
+        }
+        return n;
+    }
+
+    /**
      * Remise d'un run {@code AGENT} à son agent : CAS {@code PENDING -> RUNNING} qui pose aussi {@code lancement_id},
      * {@code agent_id} (agent figé sur le run), {@code remis_le}, {@code started_at}, {@code attempt + 1},
      * {@code next_attempt_at = NULL} et efface le {@code recu_le} d'une tentative précédente. Commité avant l'envoi du
