@@ -4,7 +4,10 @@ import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.ChainDependencyRepository;
+import com.homelab.app.repository.RessourceJetonRepository;
 import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.run.DependanceLegere;
+import jakarta.annotation.PreDestroy;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
@@ -17,8 +20,20 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Métriques métier de SLA d'ordonnancement (mesure seule, aucun effet sur le moteur).
@@ -32,7 +47,15 @@ import java.util.Set;
  *       production — le run est devenu éligible à ce moment, l'attente des prédécesseurs n'est pas un retard
  *       d'ordonnancement. Tag {@code position=tete|aval}.</li>
  * </ul>
- * Seul le premier essai est mesuré ({@code attempt = 1}) : le délai d'un retry est une temporisation voulue
+ * <b>L'attente de jetons de ressources est exclue</b> : l'instant de référence est en outre repoussé au dernier
+ * {@code ressource_jeton.acquis_le} du run (jetons pris par le moteur avant le lancement). Un run qui attend une
+ * ressource occupée n'est donc pas en retard d'ordonnancement ; un run sans ressource est inchangé.
+ * La mesure des paquets (CAS par lot) est faite hors du fil critique : après le commit, sur un exécuteur dédié à file
+ * bornée, jamais bloquant ; une mesure refusée (file pleine) est comptée dans {@code scheduler_sla_mesures_perdues_total}.
+ * Les données qui peuvent changer ensuite (jetons rendus à la sortie, {@code startedAt}) sont lues avant et passées à la
+ * mesure : un job court qui termine avant elle est mesuré comme les autres.
+ *
+ * <p>Seul le premier essai est mesuré ({@code attempt = 1}) : le délai d'un retry est une temporisation voulue
  * (backoff), pas un retard du moteur ; il est exclu.
  *
  * <p>Tag {@code origine} : {@code sous_chaine} (production fille d'un run parent), {@code reprise} (retard au-delà de
@@ -58,20 +81,46 @@ public class MetriquesSla {
     private final RunRepository runRepository;
     private final ChainDependencyRepository dependencyRepository;
     private final ExpectedDurationService expectedDuration;
+    private final RessourceJetonRepository jetons;
     private final long seuilMs;
     private final long retardMaxMs;
+    /** Exécuteur dédié de la mesure des paquets : un fil, file bornée, refus si pleine (jamais d'attente de l'appelant). */
+    private final ThreadPoolExecutor executeur = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(256), r -> {
+                Thread t = new Thread(r, "sla-mesure");
+                t.setDaemon(true);
+                return t;
+            }, new ThreadPoolExecutor.AbortPolicy());
+
+    /** Un run passé RUNNING (premier essai) : instant posé au CAS et dernier jeton acquis, lus avant toute terminaison. */
+    public record Demarrage(Long runId, Instant demarreLe, Instant acquisLe) {
+    }
 
     @Autowired
     public MetriquesSla(MeterRegistry registry, RunRepository runRepository,
                         ChainDependencyRepository dependencyRepository, ExpectedDurationService expectedDuration,
+                        RessourceJetonRepository jetons,
                         @Value("${scheduler.metriques.sla-demarrage-ms:1000}") long seuilMs,
                         @Value("${scheduler.metriques.retard-max-ms:3600000}") long retardMaxMs) {
         this.registry = registry;
         this.runRepository = runRepository;
         this.dependencyRepository = dependencyRepository;
         this.expectedDuration = expectedDuration;
+        this.jetons = jetons;
         this.seuilMs = seuilMs;
         this.retardMaxMs = retardMaxMs;
+    }
+
+    /** Sans lecture des jetons (tests unitaires de l'enregistrement pur). */
+    public MetriquesSla(MeterRegistry registry, RunRepository runRepository,
+                        ChainDependencyRepository dependencyRepository, ExpectedDurationService expectedDuration,
+                        long seuilMs, long retardMaxMs) {
+        this(registry, runRepository, dependencyRepository, expectedDuration, null, seuilMs, retardMaxMs);
+    }
+
+    @PreDestroy
+    void arreter() {
+        executeur.shutdownNow();
     }
 
     private static Duration[] secondes(double... valeurs) {
@@ -83,40 +132,155 @@ public class MetriquesSla {
     }
 
     /**
-     * À appeler une fois le run passé RUNNING (startedAt posé, attempt incrémenté). Ne lève jamais : une mesure ne doit
-     * pas faire échouer une transition d'état.
+     * À appeler une fois le run passé RUNNING (startedAt posé, attempt incrémenté), de façon synchrone (chemin
+     * unitaire). Ne lève jamais : une mesure ne doit pas faire échouer une transition d'état.
      */
     public void demarrage(Long runId) {
         try {
             Run run = runRepository.findById(runId).orElse(null);
-            if (run == null || run.getStartedAt() == null || run.getScheduledAt() == null
-                    || run.getAttempt() == null || run.getAttempt() != 1 || run.getProduction() == null) {
+            if (run == null || run.getStartedAt() == null || run.getAttempt() == null || run.getAttempt() != 1) {
                 return;
             }
-            Chain chain = run.getProduction().getChain();
-            Instant eligible = run.getScheduledAt();
-            boolean tete = true;
-            if (run.getChainStep() != null && chain != null) {
-                Set<Long> prerequis = new HashSet<>();
-                dependencyRepository.dependancesLegeres(chain.getId()).stream()
-                        .filter(d -> d.etapeId().equals(run.getChainStep().getId()) && !d.prerequisRetire())
-                        .forEach(d -> prerequis.add(d.prerequisId()));
-                tete = prerequis.isEmpty();
-                for (Run autre : runRepository.findByProductionId(run.getProduction().getId())) {
-                    if (autre.getChainStep() != null && prerequis.contains(autre.getChainStep().getId())
-                            && autre.getEndedAt() != null && autre.getEndedAt().isAfter(eligible)) {
-                        eligible = autre.getEndedAt();
-                    }
-                }
-            }
-            long retardMs = Math.max(0, Duration.between(eligible, run.getStartedAt()).toMillis());
-            String origine = run.getProduction().getParentRunId() != null ? "sous_chaine"
-                    : retardMs > retardMaxMs ? "reprise" : "planifie";
-            enregistrerDemarrage(application(run, chain), nomChaine(chain), run.getJob().getType().name(), origine,
-                    tete ? "tete" : "aval", retardMs);
+            mesurer(List.of(new Demarrage(runId, run.getStartedAt(), acquisDesRuns(List.of(runId)).get(runId))));
         } catch (RuntimeException e) {
             log.warn("Mesure du retard de démarrage du run {} impossible", runId, e);
         }
+    }
+
+    /** Dernier {@code acquis_le} par run, en UNE requête ; vide sans jetons. À lire AVANT que les jetons soient rendus. */
+    public Map<Long, Instant> acquisDesRuns(Collection<Long> runIds) {
+        Map<Long, Instant> r = new HashMap<>();
+        if (jetons == null || runIds.isEmpty()) {
+            return r;
+        }
+        for (Object[] l : jetons.dernierAcquisParRun(runIds)) {
+            r.put((Long) l[0], (Instant) l[1]);
+        }
+        return r;
+    }
+
+    /**
+     * Mesure un paquet de démarrages APRÈS le commit de la transaction courante (ou tout de suite sans transaction),
+     * hors du fil appelant : file bornée, jamais bloquant ; file pleine ⇒ mesures perdues et comptées.
+     */
+    public void mesurerApresCommit(List<Demarrage> demarrages) {
+        if (demarrages.isEmpty()) {
+            return;
+        }
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            soumettre(demarrages);
+                        }
+                    });
+        } else {
+            soumettre(demarrages);
+        }
+    }
+
+    private void soumettre(List<Demarrage> demarrages) {
+        try {
+            executeur.execute(() -> mesurer(demarrages));
+        } catch (RejectedExecutionException e) {
+            Counter.builder("scheduler_sla_mesures_perdues_total")
+                    .description("Mesures de SLA de démarrage abandonnées (file de mesure pleine ou arrêt)")
+                    .register(registry).increment(demarrages.size());
+            log.debug("File de mesure du SLA pleine : {} mesure(s) perdue(s)", demarrages.size());
+        }
+    }
+
+    /** Attend que les mesures déjà soumises soient faites (tests et arrêt) ; faux si le délai est dépassé. */
+    public boolean attendreMesures(Duration delai) {
+        try {
+            Future<?> f = executeur.submit(() -> { });
+            f.get(delai.toMillis(), TimeUnit.MILLISECONDS);
+            return true;
+        } catch (TimeoutException | ExecutionException | RejectedExecutionException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /**
+     * Mesure un paquet : runs, dépendances des chaînes et fins des étapes des productions chargés en quelques requêtes
+     * (par paquet, pas par run). Ne lève jamais.
+     */
+    public void mesurer(List<Demarrage> demarrages) {
+        try {
+            Map<Long, Demarrage> parRun = new HashMap<>();
+            demarrages.forEach(d -> parRun.put(d.runId(), d));
+            List<Run> runs = runRepository.pourMesureSla(parRun.keySet());
+            Set<Long> chaines = new HashSet<>();
+            Set<Long> productions = new HashSet<>();
+            for (Run r : runs) {
+                if (r.getChainStep() != null && r.getProduction().getChain() != null) {
+                    chaines.add(r.getProduction().getChain().getId());
+                    productions.add(r.getProduction().getId());
+                }
+            }
+            // chaîne -> étape -> prérequis actifs
+            Map<Long, Map<Long, Set<Long>>> prerequis = new HashMap<>();
+            if (!chaines.isEmpty()) {
+                for (DependanceLegere d : dependencyRepository.dependancesLegeresDesChaines(chaines)) {
+                    if (!d.prerequisRetire()) {
+                        prerequis.computeIfAbsent(d.chaineId(), k -> new HashMap<>())
+                                .computeIfAbsent(d.etapeId(), k -> new HashSet<>()).add(d.prerequisId());
+                    }
+                }
+            }
+            // production -> étape -> fin la plus tardive
+            Map<Long, Map<Long, Instant>> fins = new HashMap<>();
+            if (!productions.isEmpty()) {
+                for (Object[] l : runRepository.finsParEtape(productions)) {
+                    fins.computeIfAbsent((Long) l[0], k -> new HashMap<>()).merge((Long) l[1], (Instant) l[2],
+                            (x, y) -> x.isAfter(y) ? x : y);
+                }
+            }
+            for (Run run : runs) {
+                try {
+                    mesurerUn(run, parRun.get(run.getId()), prerequis, fins);
+                } catch (RuntimeException e) {
+                    log.warn("Mesure du retard de démarrage du run {} impossible", run.getId(), e);
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("Mesure du retard de démarrage d'un paquet de {} runs impossible", demarrages.size(), e);
+        }
+    }
+
+    private void mesurerUn(Run run, Demarrage d, Map<Long, Map<Long, Set<Long>>> prerequis,
+                           Map<Long, Map<Long, Instant>> fins) {
+        if (d == null || d.demarreLe() == null || run.getScheduledAt() == null || run.getProduction() == null) {
+            return;
+        }
+        Chain chain = run.getProduction().getChain();
+        Instant eligible = run.getScheduledAt();
+        boolean tete = true;
+        if (run.getChainStep() != null && chain != null) {
+            Set<Long> pre = prerequis.getOrDefault(chain.getId(), Map.of())
+                    .getOrDefault(run.getChainStep().getId(), Set.of());
+            tete = pre.isEmpty();
+            Map<Long, Instant> finsProd = fins.getOrDefault(run.getProduction().getId(), Map.of());
+            for (Long p : pre) {
+                Instant fin = finsProd.get(p);
+                if (fin != null && fin.isAfter(eligible)) {
+                    eligible = fin;
+                }
+            }
+        }
+        // l'attente de jetons de ressources n'est pas un retard d'ordonnancement
+        if (d.acquisLe() != null && d.acquisLe().isAfter(eligible)) {
+            eligible = d.acquisLe();
+        }
+        long retardMs = Math.max(0, Duration.between(eligible, d.demarreLe()).toMillis());
+        String origine = run.getProduction().getParentRunId() != null ? "sous_chaine"
+                : retardMs > retardMaxMs ? "reprise" : "planifie";
+        enregistrerDemarrage(application(run, chain), nomChaine(chain), run.getJob().getType().name(), origine,
+                tete ? "tete" : "aval", retardMs);
     }
 
     /** Enregistrement pur (testable sans base) : histogramme, compteur de démarrages et compteur de dépassement du seuil. */

@@ -425,6 +425,8 @@ public class SchedulerProperties {
         private int renvoiSecondes = 60;
         /** Période (ms) de la relecture « filet » des runs à remettre. */
         private long relectureMs = 5000;
+        /** Fils de remise : agents remis en parallèle (une seule remise à la fois PAR agent). */
+        private int remiseThreads = 4;
         /** Délai (s) d'indisponibilité avant l'alerte « agent hors ligne ». */
         private int alerteHorsLigneSecondes = 120;
         /** Période (s) du ping WebSocket envoyé par le serveur à chaque session d'agent (garde la connexion ouverte). */
@@ -480,6 +482,14 @@ public class SchedulerProperties {
 
         public void setRenvoiSecondes(int renvoiSecondes) {
             this.renvoiSecondes = renvoiSecondes;
+        }
+
+        public int getRemiseThreads() {
+            return remiseThreads;
+        }
+
+        public void setRemiseThreads(int remiseThreads) {
+            this.remiseThreads = remiseThreads;
         }
 
         public long getRelectureMs() {
