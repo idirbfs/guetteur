@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -204,6 +205,39 @@ public class VariableService {
                 .filter(v -> !v.isEmpty())
                 .forEach(secrets::add);
         return secrets;
+    }
+
+    /**
+     * {@link #resolve} pour plusieurs runs en UNE transaction : les variables de l'application et de la chaîne, et
+     * celles de la production, ne sont lues qu'une fois par application, chaîne et production distinctes (au lieu de
+     * 4 requêtes et d'une transaction par run). Le résultat de chaque run est identique à celui de {@link #resolve}.
+     *
+     * @return variables résolues par identifiant de run
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, Map<String, String>> resolveLot(java.util.Collection<Run> runs) {
+        Map<Long, List<Variable>> parApplication = new java.util.HashMap<>();
+        Map<Long, List<Variable>> parChaine = new java.util.HashMap<>();
+        Map<Long, Map<String, String>> parProduction = new java.util.HashMap<>();
+        Map<Long, Map<String, String>> resultat = new LinkedHashMap<>();
+        for (Run run : runs) {
+            Chain chain = run.getProduction().getChain();
+            Map<String, String> result = new LinkedHashMap<>();
+            result.put(DATE_PRODUCTION, run.getProduction().getDateProduction().toString());
+            result.put(CHAINE, chain.getName());
+            result.put(RUN_ID, String.valueOf(run.getId()));
+            Map<String, Variable> byName = new LinkedHashMap<>();
+            parApplication.computeIfAbsent(chain.getApplication().getId(), id ->
+                    repository.findByScopeAndScopeIdOrderByName(VariableScope.APPLICATION, id))
+                    .forEach(v -> byName.put(v.getName(), v));
+            parChaine.computeIfAbsent(chain.getId(), id ->
+                    repository.findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, id))
+                    .forEach(v -> byName.put(v.getName(), v));
+            byName.values().forEach(v -> result.put(v.getName(), v.getValue()));
+            result.putAll(parProduction.computeIfAbsent(run.getProduction().getId(), this::variablesDeProduction));
+            resultat.put(run.getId(), result);
+        }
+        return resultat;
     }
 
     private Map<String, Variable> effective(Chain chain) {

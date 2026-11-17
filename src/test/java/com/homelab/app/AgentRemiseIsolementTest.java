@@ -67,6 +67,13 @@ class AgentRemiseIsolementTest {
                     }
                     return super.resolve(run);
                 }
+
+                /** Un run piégé dans le paquet fait échouer le lot : la remise retombe sur la résolution run par run. */
+                @Override
+                public Map<Long, Map<String, String>> resolveLot(java.util.Collection<Run> lot) {
+                    lot.forEach(this::resolve);
+                    return super.resolveLot(lot);
+                }
             };
         }
     }

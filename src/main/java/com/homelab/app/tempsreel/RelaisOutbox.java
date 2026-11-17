@@ -10,6 +10,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -143,9 +145,11 @@ class RelaisOutbox {
     /** Lit les lignes des autres répliques et les pousse aux clients locaux. Ne lève jamais. */
     synchronized void lire() {
         if (!proprietes.isOutboxEnabled()) {
+            metrics.lectureSautee("desactive");
             return;
         }
         if (!aDesClients()) {
+            metrics.lectureSautee("sans_client");
             filigrane = null; // aucun client : aucune lecture ; la prochaine connexion repart de la fin
             vus.clear();
             return;
@@ -153,6 +157,7 @@ class RelaisOutbox {
         if (filigrane == null) {
             initialiser();
             if (filigrane == null) {
+                metrics.lectureSautee("sans_filigrane");
                 return;
             }
         }
@@ -177,8 +182,10 @@ class RelaisOutbox {
                     }
                     filigrane = Math.max(filigrane, ligne.id());
                 }
+                Instant maintenant = clock.now();
                 for (Ligne ligne : nouvelles) {
                     if (!instance.equals(ligne.origine())) {
+                        metrics.ligneLue(Duration.between(ligne.evenement().ts(), maintenant).toNanos() / 1e9);
                         concentrateur.diffuser(ligne.evenement());
                         Abonnes a = abonnes;
                         if (a != null) {

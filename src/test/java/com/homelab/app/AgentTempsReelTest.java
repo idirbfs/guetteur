@@ -19,6 +19,7 @@ import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.run.RunStateService;
 import com.homelab.app.tempsreel.AbonneEvenements;
 import com.homelab.app.tempsreel.ClientWs;
 import com.homelab.app.tempsreel.EvenementTempsReel;
@@ -85,6 +86,8 @@ class AgentTempsReelTest {
     @Autowired ProductionRepository productions;
     @Autowired RunRepository runs;
     @Autowired JdbcTemplate jdbc;
+    @Autowired RunStateService runState;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
 
     private final List<FauxAgent> agentsOuverts = new ArrayList<>();
     private final List<ClientWs> clientsOuverts = new ArrayList<>();
@@ -213,6 +216,64 @@ class AgentTempsReelTest {
         sonder("ligne lue", () -> VUS.stream().anyMatch(e -> e.runId() != null && e.runId() == lu));
         TimeUnit.MILLISECONDS.sleep(300);
         assertThat(runs.statutDe(run.getId())).isEqualTo(RunStatus.PENDING);
+    }
+
+    /**
+     * Rafale inter-répliques comme en production : une centaine de runs AGENT PENDING d'un agent connecté ici, une
+     * ligne d'outbox PENDING par run écrite par une autre réplique, aucun navigateur. Tout est remis par le réveil
+     * (le filet est à 1 h), et les métriques attribuent la remise à {@code signal_run}.
+     */
+    @Test
+    void uneRafaleDeRunsPendingDeLOutboxEstRemiseSansAttendreLeFilet() throws Exception {
+        AgentService.AgentCree cree = agentService.creer(nomNeuf(), null, 200, "test");
+        Long id = cree.agent().getId();
+        FauxAgent fa = connecter(cree.agent().getNom(), cree.jeton());
+        finDuBonjour(id, fa);
+        double avant = compteur("scheduler_agent_runs_remis_total", "declencheur", "signal_run");
+        double lues = compteur("scheduler_outbox_lignes_lues_total", null, null);
+        Job job = jobAgent(id);
+        List<Run> prets = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            prets.add(runPending(job));
+        }
+        for (Run r : prets) {
+            ecrireLigneRun(r, "PENDING");
+        }
+
+        for (int i = 0; i < 100; i++) {
+            fa.attendre(MessageAgent.Lancer.class, Duration.ofSeconds(5));
+        }
+        assertThat(compteur("scheduler_agent_runs_remis_total", "declencheur", "signal_run") - avant)
+                .as("runs remis par le réveil d'un événement").isEqualTo(100);
+        assertThat(compteur("scheduler_outbox_lignes_lues_total", null, null) - lues)
+                .as("lignes d'une autre réplique lues").isGreaterThanOrEqualTo(100);
+    }
+
+    /** Le passage par lot WAITING -> PENDING du moteur émet bien un RUN_UPDATED/PENDING par run changé. */
+    @Test
+    void lePassageParLotWaitingPendingEmetUnEvenementPendingParRun() throws Exception {
+        Job job = jobShell();
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            Run r = runPending(job);
+            jdbc.update("update run set status = 'WAITING' where id = ?", r.getId());
+            ids.add(r.getId());
+        }
+        VUS.clear();
+
+        assertThat(runState.casRunLot(ids, RunStatus.WAITING, RunStatus.PENDING)).hasSize(5);
+
+        sonder("5 événements PENDING émis", () -> VUS.stream()
+                .filter(e -> e.runId() != null && ids.contains(e.runId()) && "PENDING".equals(e.statut())).count() == 5);
+    }
+
+    private double compteur(String nom, String cle, String valeur) {
+        io.micrometer.core.instrument.search.Search recherche = meters.find(nom);
+        if (cle != null) {
+            recherche = recherche.tag(cle, valeur);
+        }
+        io.micrometer.core.instrument.Counter c = recherche.counter();
+        return c == null ? 0 : c.count();
     }
 
     // ------------------------------------------------------------------ lecture de l'outbox sans client UI

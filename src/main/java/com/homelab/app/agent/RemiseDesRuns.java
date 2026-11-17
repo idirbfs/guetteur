@@ -87,6 +87,7 @@ public class RemiseDesRuns {
     private final ClockService horloge;
     private final ObjectMapper json;
     private final SchedulerProperties.Agents proprietes;
+    private final MetriquesRemise metriques;
 
     /** Agents dont une remise est demandée et pas encore commencée (réveils coalescés). */
     private final Set<Long> signales = ConcurrentHashMap.newKeySet();
@@ -97,7 +98,7 @@ public class RemiseDesRuns {
     public RemiseDesRuns(AgentRegistry registre, AgentRepository agents, RunRepository runs,
                          AgentOrdreEnAttenteRepository ordres, RunStateService runState,
                          VariableService variables, ClockService horloge, ObjectMapper json,
-                         SchedulerProperties proprietes) {
+                         SchedulerProperties proprietes, MetriquesRemise metriques) {
         this.registre = registre;
         this.agents = agents;
         this.runs = runs;
@@ -107,6 +108,7 @@ public class RemiseDesRuns {
         this.horloge = horloge;
         this.json = json;
         this.proprietes = proprietes.getAgents();
+        this.metriques = metriques;
     }
 
     // ------------------------------------------------------------------ réveil
@@ -124,7 +126,7 @@ public class RemiseDesRuns {
             fil.execute(() -> {
                 signales.remove(agentId);
                 try {
-                    remettre(agentId);
+                    remettre(agentId, MetriquesRemise.SIGNAL_AGENT);
                 } catch (RuntimeException e) {
                     log.warn("Remise des runs de l'agent {} en échec ({}) : la relecture reprendra", agentId,
                             e.getClass().getSimpleName());
@@ -143,16 +145,28 @@ public class RemiseDesRuns {
      * qu'une requête, sur le fil de remise.
      */
     public void signalerRun(Long runId) {
-        if (runId == null || registre.nombre() == 0 || fil == null || !runsSignales.add(runId)) {
-            return; // aucun agent ici : rien à réveiller, aucune requête
+        if (runId == null || fil == null) {
+            return;
+        }
+        if (registre.nombre() == 0) {
+            metriques.signalRunIgnore(MetriquesRemise.AUCUN_AGENT_ICI); // aucune requête
+            return;
+        }
+        if (!runsSignales.add(runId)) {
+            metriques.signalRunIgnore(MetriquesRemise.COALESCE);
+            return;
         }
         try {
             fil.execute(() -> {
                 runsSignales.remove(runId);
                 try {
                     Long agentId = runs.agentDuJobDuRun(runId);
-                    if (agentId != null && registre.estConnecteIci(agentId)) {
-                        remettre(agentId);
+                    if (agentId == null) {
+                        metriques.signalRunIgnore(MetriquesRemise.PAS_AGENT);
+                    } else if (!registre.estConnecteIci(agentId)) {
+                        metriques.signalRunIgnore(MetriquesRemise.AGENT_AILLEURS);
+                    } else {
+                        remettre(agentId, MetriquesRemise.SIGNAL_RUN);
                     }
                 } catch (RuntimeException e) {
                     log.warn("Réveil de la remise pour le run {} en échec ({}) : la relecture reprendra", runId,
@@ -161,6 +175,7 @@ public class RemiseDesRuns {
             });
         } catch (RejectedExecutionException e) {
             runsSignales.remove(runId); // arrêt en cours
+            metriques.signalRunIgnore(MetriquesRemise.ARRET);
         }
     }
 
@@ -183,6 +198,30 @@ public class RemiseDesRuns {
      * @return nombre de {@code LANCER} envoyés
      */
     public int remettre(Long agentId) {
+        return remettre(agentId, MetriquesRemise.SIGNAL_AGENT);
+    }
+
+    /** {@link #remettre(Long)} en indiquant l'origine de la demande (étiquette des métriques et du journal). */
+    int remettre(Long agentId, String declencheur) {
+        metriques.remiseDeclenchee(declencheur);
+        dernieresDurees.set(new long[3]);
+        int envoyes = remettreRuns(agentId);
+        long[] d = dernieresDurees.get();
+        metriques.runsRemis(declencheur, envoyes);
+        if (envoyes > 0) {
+            log.info("Remise de {} runs à l'agent {} (déclencheur {}, préparation {} ms, CAS {} ms, envoi {} ms)",
+                    envoyes, agentId, declencheur, d[0] / 1_000_000, d[1] / 1_000_000, d[2] / 1_000_000);
+        }
+        return envoyes;
+    }
+
+    /** Durées (ns) de la dernière remise du fil appelant : préparation, CAS, envoi. */
+    private final ThreadLocal<long[]> dernieresDurees = ThreadLocal.withInitial(() -> new long[3]);
+
+    private int remettreRuns(Long agentId) {
+        long prepNs = 0;
+        long casNs = 0;
+        long envoiNs = 0;
         if (!registre.estConnecteIci(agentId)) {
             return 0;
         }
@@ -194,38 +233,45 @@ public class RemiseDesRuns {
         if (places <= 0) {
             return 0;
         }
-        // 1) LANCER construits dans la limite des places (payload invalide : run en échec ; autre erreur : laissé PENDING)
-        Map<Long, String> lancements = new LinkedHashMap<>();
-        Map<Long, MessageAgent.Lancer> messages = new LinkedHashMap<>();
+        // pipeline par paquet : préparer les LANCER (variables lues une fois par chaîne et production), CAS groupé,
+        // envoi des seuls runs pris, puis paquet suivant ; le premier LANCER part sans attendre la préparation des autres
+        List<Run> prets = new ArrayList<>();
         for (Run run : runs.pendingsPourAgent(agentId, horloge.now())) {
-            if (messages.size() >= places) {
+            if (prets.size() >= places) {
                 break;
             }
-            String lancementId = UUID.randomUUID().toString();
-            try {
-                messages.put(run.getId(), lancer(run, lancementId));
-                lancements.put(run.getId(), lancementId);
-            } catch (PayloadInvalide e) {
-                // le payload est validé à l'enregistrement du job : ne devrait pas arriver ; CAS sur PENDING
-                log.error("Run {} : {} ; run en échec sans remise", run.getId(), e.getMessage());
-                runState.echecAvantRemise(run.getId(), e.getMessage());
-            } catch (RuntimeException e) {
-                // un run en erreur (variables illisibles…) ne bloque pas les suivants ; ni message ni valeur (secrets)
-                log.error("Run {} : préparation du LANCER impossible ({}) ; run laissé PENDING, suivant", run.getId(),
-                        e.getClass().getSimpleName());
-            }
+            prets.add(run);
         }
-        // 2) CAS par paquets (une transaction, un fsync par paquet), puis envoi des seuls runs pris
         int envoyes = 0;
-        List<Long> ids = new ArrayList<>(lancements.keySet());
-        for (int debut = 0; debut < ids.size(); debut += TAILLE_LOT) {
+        for (int debut = 0; debut < prets.size(); debut += TAILLE_LOT) {
             if (!registre.estConnecteIci(agentId)) {
                 break; // session perdue : les runs restants attendent PENDING
             }
+            List<Run> lot = prets.subList(debut, Math.min(prets.size(), debut + TAILLE_LOT));
+            long t0 = System.nanoTime();
+            // 1) LANCER construits (payload invalide : run en échec ; autre erreur : laissé PENDING)
             Map<Long, String> paquet = new LinkedHashMap<>();
-            for (Long id : ids.subList(debut, Math.min(ids.size(), debut + TAILLE_LOT))) {
-                paquet.put(id, lancements.get(id));
+            Map<Long, MessageAgent.Lancer> messages = new LinkedHashMap<>();
+            Map<Long, Map<String, String>> variablesDuLot = variablesDuLot(lot);
+            for (Run run : lot) {
+                String lancementId = UUID.randomUUID().toString();
+                try {
+                    Map<String, String> resolues = variablesDuLot != null ? variablesDuLot.get(run.getId())
+                            : variables.resolve(run);
+                    messages.put(run.getId(), lancer(run, lancementId, resolues));
+                    paquet.put(run.getId(), lancementId);
+                } catch (PayloadInvalide e) {
+                    // le payload est validé à l'enregistrement du job : ne devrait pas arriver ; CAS sur PENDING
+                    log.error("Run {} : {} ; run en échec sans remise", run.getId(), e.getMessage());
+                    runState.echecAvantRemise(run.getId(), e.getMessage());
+                } catch (RuntimeException e) {
+                    // un run en erreur (variables illisibles…) ne bloque pas les suivants ; ni message ni valeur (secrets)
+                    log.error("Run {} : préparation du LANCER impossible ({}) ; run laissé PENDING, suivant", run.getId(),
+                            e.getClass().getSimpleName());
+                }
             }
+            long t1 = System.nanoTime();
+            // 2) CAS groupé (une transaction, un fsync)
             Set<Long> pris;
             try {
                 pris = runState.remettreAgentLot(agentId, paquet);
@@ -239,6 +285,8 @@ public class RemiseDesRuns {
                     }
                 }
             }
+            long t2 = System.nanoTime();
+            // 3) envoi des seuls runs pris
             for (Long id : paquet.keySet()) {
                 if (!pris.contains(id)) {
                     log.debug("Run {} : remise à l'agent {} perdue (CAS), rien n'est envoyé", id, agentId);
@@ -247,14 +295,29 @@ public class RemiseDesRuns {
                 String lancementId = paquet.get(id);
                 if (registre.envoyer(agentId, messages.get(id))) {
                     envoyes++;
-                    log.info("Run {} remis à l'agent {} (lancement {})", id, agentId, lancementId);
+                    log.debug("Run {} remis à l'agent {} (lancement {})", id, agentId, lancementId);
                 } else {
                     log.warn("Run {} : envoi du LANCER {} à l'agent {} impossible ; le run reste RUNNING, renvoi après {}"
                             + " s sans RECU", id, lancementId, agentId, proprietes.getRenvoiSecondes());
                 }
             }
+            long t3 = System.nanoTime();
+            prepNs += t1 - t0;
+            casNs += t2 - t1;
+            envoiNs += t3 - t2;
         }
+        dernieresDurees.set(new long[]{prepNs, casNs, envoiNs});
         return envoyes;
+    }
+
+    /** Variables de tous les runs du paquet en une transaction ; {@code null} si elle échoue (repli run par run). */
+    private Map<Long, Map<String, String>> variablesDuLot(List<Run> lot) {
+        try {
+            return variables.resolveLot(lot);
+        } catch (RuntimeException e) {
+            log.warn("Variables du paquet illisibles en lot ({}) : repli run par run", e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     /**
@@ -328,7 +391,7 @@ public class RemiseDesRuns {
             try {
                 viderOrdresSansBloquer(agentId, null);
                 envoyes += renvoyerNonRecus(agentId, Set.of());
-                envoyes += remettre(agentId);
+                envoyes += remettre(agentId, MetriquesRemise.RELECTURE);
             } catch (RuntimeException e) {
                 log.warn("Relecture des runs de l'agent {} en échec ({})", agentId, e.getClass().getSimpleName());
             }
@@ -419,6 +482,10 @@ public class RemiseDesRuns {
      * variables du run ({@link VariableService#resolve} puis les prédéfinies {@code APP0000_*}), délai du job.
      */
     private MessageAgent.Lancer lancer(Run run, String lancementId) {
+        return lancer(run, lancementId, variables.resolve(run));
+    }
+
+    private MessageAgent.Lancer lancer(Run run, String lancementId, Map<String, String> resolues) {
         Job job = run.getJob();
         JsonNode racine;
         try {
@@ -435,7 +502,7 @@ public class RemiseDesRuns {
         if (liste != null && liste.isArray()) {
             liste.forEach(a -> args.add(a.asText()));
         }
-        Map<String, String> vars = new LinkedHashMap<>(variables.resolve(run));
+        Map<String, String> vars = new LinkedHashMap<>(resolues);
         vars.put(VAR_RUN_ID, String.valueOf(run.getId()));
         vars.put(VAR_JOB, job.getName());
         vars.put(VAR_CHAINE, run.getProduction().getChain().getName());
