@@ -264,7 +264,7 @@ public class AgentRegistry implements ClientsLocaux {
                 int lignes = agents.ouvrirSession(s.agentId(), s.empreinte(), tronquer(b.version(), VERSION_MAX),
                         b.protocole(), tronquer(b.hote(), HOTE_MAX), tronquer(b.os(), OS_MAX),
                         tronquer(b.java(), JAVA_MAX), instance, s.id(), horloge.now(),
-                        capacites);
+                        capacites, null, "\u0000sans", true, horloge.now()); // instance : logique en B3
                 if (lignes == 0) {
                     log.info("Connexion de l'agent {} refusée : agent supprimé ou jeton régénéré", s.agentId());
                     s.fermer(CloseStatus.POLICY_VIOLATION.withReason("agent inconnu ou jeton révoqué"));

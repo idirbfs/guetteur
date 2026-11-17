@@ -28,19 +28,36 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     /**
      * Session acceptée (BONJOUR) : informations annoncées, réplique et identifiant de la session, connexion et dernier
      * contact. Ciblée sur l'empreinte vue à la poignée de main : 0 ligne = agent supprimé ou jeton régénéré entre-temps.
-     * La dernière connexion gagne ({@code session_id} écrasé).
+     * La dernière connexion gagne ({@code session_id} écrasé) SAUF instance différente face à une session vivante :
+     * la condition est dans l'UPDATE (atomique entre répliques), 0 ligne = agent inconnu OU conflit (à départager par
+     * une relecture). {@code instanceComparee} vaut {@code instance} si non nulle, sinon {@code "\u0000sans"} (jamais
+     * égale à une vraie valeur : évite {@code :p is null} sur un String, rejeté par PostgreSQL).
      */
     @Transactional
     @Modifying
     @Query("update Agent a set a.version = :version, a.protocole = :protocole, a.hote = :hote, a.os = :os,"
            + " a.java = :java, a.repliqueConnectee = :replique, a.sessionId = :sessionId,"
-           + " a.connecteDepuis = :maintenant, a.dernierContact = :maintenant, a.capacites = :capacites"
-           + " where a.id = :id and a.jetonEmpreinte = :empreinte")
+           + " a.connecteDepuis = :maintenant, a.dernierContact = :maintenant, a.capacites = :capacites,"
+           + " a.sessionInstance = :instance"
+           + " where a.id = :id and a.jetonEmpreinte = :empreinte"
+           + " and (:sansInstance = true or a.sessionInstance is null or a.sessionInstance = :instanceComparee"
+           + " or a.repliqueConnectee is null or a.sessionId is null or a.dernierContact is null"
+           + " or a.dernierContact < :seuilVivante)")
     int ouvrirSession(@Param("id") Long id, @Param("empreinte") String empreinte, @Param("version") String version,
                       @Param("protocole") int protocole, @Param("hote") String hote, @Param("os") String os,
                       @Param("java") String java, @Param("replique") String replique,
                       @Param("sessionId") String sessionId, @Param("maintenant") Instant maintenant,
-                      @Param("capacites") String capacites);
+                      @Param("capacites") String capacites, @Param("instance") String instance,
+                      @Param("instanceComparee") String instanceComparee,
+                      @Param("sansInstance") boolean sansInstance, @Param("seuilVivante") Instant seuilVivante);
+
+    /** Refus d'une connexion concurrente : trace du refus, sans toucher à la session vivante. */
+    @Transactional
+    @Modifying
+    @Query("update Agent a set a.connexionRefuseeLe = :maintenant, a.connexionRefuseeHote = :hote"
+           + " where a.id = :id and a.jetonEmpreinte = :empreinte")
+    int marquerConnexionRefusee(@Param("id") Long id, @Param("empreinte") String empreinte,
+                                @Param("maintenant") Instant maintenant, @Param("hote") String hote);
 
     /** BONJOUR refusé (protocole incompatible) : seules les informations annoncées sont enregistrées (état INCOMPATIBLE). */
     @Transactional
@@ -65,7 +82,7 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
     /** Fin de session : hors ligne, seulement si la session enregistrée est encore celle-ci (pas une plus récente). */
     @Transactional
     @Modifying
-    @Query("update Agent a set a.repliqueConnectee = null where a.id = :id and a.sessionId = :sessionId")
+    @Query("update Agent a set a.repliqueConnectee = null, a.sessionInstance = null where a.id = :id and a.sessionId = :sessionId")
     int fermerSession(@Param("id") Long id, @Param("sessionId") String sessionId);
 
     /** Versions annoncées par les agents déjà connectés (de quoi trouver la plus haute), sans charger les entités. */
