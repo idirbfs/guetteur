@@ -506,6 +506,37 @@ Valeur <= 0 : catégorie conservée sans limite. API (droit ADMINISTRATION) : `G
 - **Kubernetes** : `replicas: 2`, `RollingUpdate` (surge 1, indisponible 0), `PodDisruptionBudget` `minAvailable: 1` (`k8s/pdb.yaml`), anti-affinité douce par nœud, arrêt en douceur (`server.shutdown=graceful`, `preStop` 10 s).
 - **Test de bascule** : `kubectl -n app0000 delete pod <porteur>` ; vérifier dans les journaux de l'autre « Lease moteur acquis par ... » dans le délai du TTL, et que les productions continuent d'avancer.
 
+## Métriques de SLA d'ordonnancement
+
+Mesure seule (aucun effet sur le moteur), exposée sur `/actuator/prometheus`, tableau de bord Grafana `k8s/grafana-dashboard-app0000.yaml` (rangées SLA, Exécution, Moteur ; variables `application`, `chaine`, `type`).
+
+| Métrique | Tags | Sens |
+|---|---|---|
+| `scheduler_run_retard_demarrage_seconds` (histogramme) | `application`, `chaine`, `type`, `origine`, `position` | retard de démarrage d'un run (premier essai) |
+| `scheduler_sla_demarrages_total` | `application`, `chaine`, `origine` | runs mesurés (dénominateur du SLA) |
+| `scheduler_sla_depasse_total` | `application`, `chaine`, `origine` | runs démarrés au-delà de `scheduler.metriques.sla-demarrage-ms` (défaut 1000) |
+| `scheduler_run_duree_seconds` (histogramme) | `application`, `chaine`, `type`, `statut` | durée de la dernière tentative d'un run terminé |
+| `scheduler_run_depassement_fin_seconds` (histogramme) | `application`, `chaine`, `type` | durée réelle moins durée prévue, bornée à 0 ; absent si durée prévue inconnue |
+
+- **Retard** : `startedAt` moins l'instant où le run pouvait partir. Étape de tête (`position="tete"`) : le créneau du déclencheur (`scheduledAt`). Étape en aval (`position="aval"`) : la fin du dernier prédécesseur de la production (ou le créneau s'il est plus tardif) ; l'attente des prédécesseurs n'est pas un retard d'ordonnancement.
+- **Retries exclus** : seul le premier essai est mesuré (le délai d'un retry est un backoff voulu).
+- **`origine`** : `planifie` ; `sous_chaine` (production fille) ; `reprise` quand le retard dépasse `scheduler.metriques.retard-max-ms` (défaut 1 h : reprise opérateur, relance, rattrapage — `scheduledAt` ancien). Un lancement manuel n'est pas distinguable d'un créneau (il compte en `planifie`, retard proche de 0). Les tableaux et l'alerte excluent `reprise`.
+- **Limite connue du tick de 30 s** : les productions sont créées à chaque tick de 30 s, donc un créneau accuse jusqu'à ~30 s de retard (visible désormais dans `position="tete"`) ; les étapes en aval partent au tick rapide (2 s) ou au réveil de fin de run. Ce délai est constaté, non corrigé.
+- La durée prévue est celle d'`ExpectedDurationService` relue à la terminaison (le run DONE_OK courant fait partie de ses 10 échantillons). Les quantiles `histogram_quantile` sont bornés par les buckets (retard : 0,1 / 0,25 / 0,5 / 1 / 2 / 5 / 10 / 30 / 60 / 300 s).
+
+PromQL utiles :
+
+```promql
+# p95 du retard par chaîne (créneaux seulement)
+histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_retard_demarrage_seconds_bucket{origine!="reprise", position="tete"}[15m])))
+# % de runs démarrés dans le seuil sur 1 h
+100 * (1 - sum(increase(scheduler_sla_depasse_total{origine!="reprise"}[1h])) / sum(increase(scheduler_sla_demarrages_total{origine!="reprise"}[1h])))
+# taux d'échec par chaîne
+sum by (chaine) (rate(scheduler_run_duree_seconds_count{statut="DONE_KO"}[1h])) / sum by (chaine) (rate(scheduler_run_duree_seconds_count[1h]))
+```
+
+Alerte `SchedulerRetardDemarrageEleve` (`k8s/prometheus-rule.yaml`) : p95 > 5 s sur 15 min, limitée aux étapes en aval (sur les têtes de chaîne le tick de 30 s la déclencherait en permanence).
+
 ## Supervision des agents
 
 Le superviseur (processus à côté de l'agent) met à jour, désactive et désinstalle l'agent à la demande de l'administrateur. Il doit avoir contacté le serveur dans les 2 dernières minutes (`superviseurPresent`), sinon toute demande répond 409.
