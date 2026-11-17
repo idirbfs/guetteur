@@ -206,7 +206,9 @@ public class RunScheduler {
             passes++;
             calculerPlacesK8s();
             long t = System.nanoTime();
-            List<Production> actives = productionRepository.chargerParStatut(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
+            // garde de démarrage : une production anticipée (créée avant l'instant de son créneau) n'est pas lue, donc aucun de ses
+            // runs (tête, aval, porte, sous-chaîne) ne peut quitter WAITING avant l'heure ; c'est l'unique chemin d'avancement
+            List<Production> actives = productionRepository.chargerDues(clock.now());
             final Set<Long> cible = aSurveiller;
             List<Production> aTraiter = cible == null ? avecTravail(actives) : actives.stream().filter(p -> cible.contains(p.getId())).toList();
             chrono.selection += System.nanoTime() - t;
@@ -243,7 +245,7 @@ public class RunScheduler {
         Set<JobType> sondes = typesSondes();
         Map<Long, Boolean> travail = new java.util.HashMap<>();
         Map<Long, Boolean> actifs = new java.util.HashMap<>();
-        for (Object[] ligne : runRepository.statutsParProduction(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING))) {
+        for (Object[] ligne : runRepository.statutsParProduction(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING), clock.now())) {
             Long id = (Long) ligne[0];
             RunStatus statut = (RunStatus) ligne[1];
             JobType type = (JobType) ligne[2];
@@ -284,7 +286,8 @@ public class RunScheduler {
 
     /** Vrai s'il existe au moins une production à faire avancer (le tick rapide ne tourne que dans ce cas). */
     public boolean hasActiveProductions() {
-        return productionRepository.existsByStatusIn(List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
+        // une production anticipée qui attend son créneau n'est pas « active » : pas de tick rapide en boucle pendant l'attente
+        return !productionRepository.idsDues(clock.now(), org.springframework.data.domain.PageRequest.of(0, 1)).isEmpty();
     }
 
     /**

@@ -67,6 +67,10 @@ public class ChainController {
     private final PublicateurTempsReel temps;
     private final com.homelab.app.securite.CatalogueDroits catalogueDroits;
 
+    /** Productions anticipées de la chaîne : supprimées avant la chaîne (clé étrangère). */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.scheduler.ProductionsAnticipees anticipees;
+
     public ChainController(ChainRepository chainRepository, ChainStepRepository stepRepository,
                            ChainDependencyRepository dependencyRepository, JobRepository jobRepository,
                            ApplicationRepository applicationRepository, JobTriggerRepository triggerRepository,
@@ -230,6 +234,7 @@ public class ChainController {
         Chain chain = findChainForUpdate(id);
         auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.WRITE);
         String nom = chain.getName();
+        anticipees.annulerPourChaine(id); // productions créées d'avance, jamais démarrées : sans elles la chaîne reste supprimable
         // les déclencheurs de la chaîne ne survivent pas (pas de clé étrangère : ils deviendraient orphelins)
         triggerRepository.deleteAll(triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, id));
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id));

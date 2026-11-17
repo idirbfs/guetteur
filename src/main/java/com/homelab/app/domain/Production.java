@@ -55,7 +55,22 @@ public class Production {
     @Column(name = "message_erreur", length = 500)
     private String messageErreur;
 
+    /**
+     * Instant du créneau d'une production créée en avance (création anticipée) ; nul sinon. Tant qu'il est dans le futur,
+     * la production est « anticipée » : aucun de ses runs ne quitte WAITING et une publication de la chaîne l'annule.
+     */
+    @Column(name = "scheduled_at", updatable = false)
+    private Instant scheduledAt;
+
     public Production() {
+    }
+
+    public Instant getScheduledAt() {
+        return scheduledAt;
+    }
+
+    public void setScheduledAt(Instant scheduledAt) {
+        this.scheduledAt = scheduledAt;
     }
 
     public boolean isEnErreur() {

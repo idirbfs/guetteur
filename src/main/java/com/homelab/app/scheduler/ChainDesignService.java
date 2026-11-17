@@ -34,6 +34,7 @@ import com.homelab.app.web.ResourceNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -607,7 +608,10 @@ public class ChainDesignService {
     }
 
     private Optional<Production> premiereEnCours(Long chainId) {
+        // une production anticipée (créneau futur, rien démarré) ne bloque jamais : la publication l'annule, le moteur la recrée
+        Instant maintenant = clock.now();
         return productionRepository.findByChainIdAndStatusIn(chainId, EN_COURS).stream()
+                .filter(p -> !ProductionsAnticipees.estAnticipee(p, maintenant))
                 .min(Comparator.comparing(Production::getId));
     }
 }
