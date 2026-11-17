@@ -42,12 +42,20 @@ public abstract class ExecutorSupport {
         this.variableService = variableService;
     }
 
+    /** Le CAS PENDING -> RUNNING passe par {@link #start} : le moteur peut le regrouper par lot avant le lancement. */
+    public boolean demarrageParLot() {
+        return true;
+    }
+
     /**
      * Passe le run en RUNNING (CAS PENDING -> RUNNING). Renvoie {@code false} si le CAS est perdu
      * (run annulé, mis en attente ou déjà pris par une autre instance) : l'exécuteur ne doit alors
      * RIEN lancer.
      */
     protected boolean start(Run run) {
+        if (RunStateService.consommerPreDemarre(run.getId())) {
+            return true; // CAS déjà commité par lot (RunStateService#markRunningLot) juste avant ce lancement
+        }
         return runState.markRunning(run);
     }
 

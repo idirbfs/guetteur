@@ -61,6 +61,15 @@ public class SchedulerMetrics {
                 .register(registry).increment();
     }
 
+    /** Durée d'un passage du moteur : type = complet (tick), rapide (avancement seul) ou creneaux (réveil à l'heure d'un créneau). */
+    public void tickDuree(String type, long nanos) {
+        io.micrometer.core.instrument.Timer.builder("scheduler_tick_duree")
+                .description("Durée d'un passage du moteur par type (complet, rapide, creneaux)")
+                .tags("type", type)
+                .publishPercentileHistogram()
+                .register(registry).record(nanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+    }
+
     public void runDispatched() {
         runsDispatched.increment();
     }

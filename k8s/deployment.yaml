@@ -85,6 +85,12 @@ spec:
             # pool par exécuteur (SHELL, HTTP, SSH...) : 8 par défaut, insuffisant pour 200 runs simultanés
             - name: SCHEDULER_WORKERTHREADS
               value: "400"
+            # parallélisme de l'ordonnancement (création des productions, démarrage des runs) : borné par le pool Hikari
+            # (230) moins une réserve de 10 % ; chaque fil n'emprunte qu'une connexion à la fois et attend la sienne
+            - name: SCHEDULER_CREATIONTHREADS
+              value: "400"
+            - name: SCHEDULER_DEMARRAGETHREADS
+              value: "400"
             - name: SCHEDULER_K8S_MAXCONCURRENT
               value: "60"
             - name: SCHEDULER_K8S_DISPATCHTHREADS

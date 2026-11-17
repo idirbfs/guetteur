@@ -39,6 +39,15 @@ public class SchedulerProperties {
     /** Threads d'exécution locale (SHELL / HTTP). */
     private int workerThreads = 8;
 
+    /** Threads de création des productions dues (un lot de chaînes par tâche) ; plafonné à Hikari moins 10 %. 1 = séquentiel. */
+    private int creationThreads = 16;
+    /** Nombre de déclencheurs (chaînes) créés dans une même transaction : un commit (fsync) par lot au lieu d'un par chaîne. 1 = un commit par chaîne. */
+    private int creationLot = 20;
+    /** Threads de démarrage des runs (traitement des productions d'une passe) ; plafonné à Hikari moins 10 %. 1 = séquentiel. */
+    private int demarrageThreads = 16;
+    /** Nombre de transitions PENDING -> RUNNING (ou WAITING -> PENDING) regroupées dans une même transaction. 1 = un commit par run. */
+    private int demarrageLot = 50;
+
     private final K8s k8s = new K8s();
 
     private final Secrets secrets = new Secrets();
@@ -602,6 +611,38 @@ public class SchedulerProperties {
 
     public void setLeaseTtlMs(long leaseTtlMs) {
         this.leaseTtlMs = leaseTtlMs;
+    }
+
+    public int getCreationThreads() {
+        return creationThreads;
+    }
+
+    public void setCreationThreads(int creationThreads) {
+        this.creationThreads = creationThreads;
+    }
+
+    public int getCreationLot() {
+        return creationLot;
+    }
+
+    public void setCreationLot(int creationLot) {
+        this.creationLot = creationLot;
+    }
+
+    public int getDemarrageThreads() {
+        return demarrageThreads;
+    }
+
+    public void setDemarrageThreads(int demarrageThreads) {
+        this.demarrageThreads = demarrageThreads;
+    }
+
+    public int getDemarrageLot() {
+        return demarrageLot;
+    }
+
+    public void setDemarrageLot(int demarrageLot) {
+        this.demarrageLot = demarrageLot;
     }
 
     public int getWorkerThreads() {

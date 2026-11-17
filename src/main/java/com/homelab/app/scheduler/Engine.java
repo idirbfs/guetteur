@@ -30,6 +30,8 @@ public class Engine {
     private final AlertService alertService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MetriquesRessources metriquesRessources;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SchedulerMetrics metrics;
     private final ReentrantLock tickLock = new ReentrantLock();
 
     public Engine(TriggerScheduler triggerScheduler, RunScheduler runScheduler,
@@ -49,11 +51,14 @@ public class Engine {
         if (!tickLock.tryLock()) {
             return; // un tick est déjà en cours sur cette instance
         }
+        long debut = System.nanoTime();
+        boolean travaille = false;
         try {
             // jalon 2 : seule l'instance porteuse du lease tick (2 répliques possibles)
             if (!leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
                 return;
             }
+            travaille = true;
             Instant now = clock.now();
             triggerScheduler.computeProductions(now);
             runScheduler.advanceEnChaine();
@@ -71,6 +76,37 @@ public class Engine {
             log.error("Echec du tick", e);
         } finally {
             tickLock.unlock();
+            if (travaille && metrics != null) {
+                metrics.tickDuree("complet", System.nanoTime() - debut);
+            }
+        }
+    }
+
+    /**
+     * Passage « créneaux » déclenché à l'heure exacte d'un créneau (réveil des créneaux) : génère les productions dues puis
+     * les fait avancer, sans les contrôles de durée ni d'orphelins du tick complet. Mêmes garanties que le tick : exclusion
+     * locale ({@code OCCUPE} si un tick tourne, l'appelant réessaie) et lease (sans lui, {@code RIEN}).
+     */
+    public ReveilMoteur.Resultat tickCreneaux() {
+        if (!tickLock.tryLock()) {
+            return ReveilMoteur.Resultat.OCCUPE;
+        }
+        long debut = System.nanoTime();
+        try {
+            if (!leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
+                return ReveilMoteur.Resultat.RIEN;
+            }
+            triggerScheduler.computeProductions(clock.now());
+            runScheduler.advanceEnChaine();
+            return ReveilMoteur.Resultat.AVANCE;
+        } catch (Exception e) {
+            log.error("Echec du passage des créneaux", e);
+            return ReveilMoteur.Resultat.RIEN;
+        } finally {
+            tickLock.unlock();
+            if (metrics != null) {
+                metrics.tickDuree("creneaux", System.nanoTime() - debut);
+            }
         }
     }
 
@@ -90,10 +126,12 @@ public class Engine {
         if (!tickLock.tryLock()) {
             return ReveilMoteur.Resultat.OCCUPE;
         }
+        long debutRapide = 0;
         try {
             if (!runScheduler.hasActiveProductions() || !leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
                 return ReveilMoteur.Resultat.RIEN;
             }
+            debutRapide = System.nanoTime();
             runScheduler.advanceEnChaine();
             return ReveilMoteur.Resultat.AVANCE;
         } catch (Exception e) {
@@ -101,6 +139,9 @@ public class Engine {
             return ReveilMoteur.Resultat.RIEN;
         } finally {
             tickLock.unlock();
+            if (debutRapide != 0 && metrics != null) {
+                metrics.tickDuree("rapide", System.nanoTime() - debutRapide);
+            }
         }
     }
 

@@ -15,11 +15,25 @@ public class SchedulerTickRunner {
     private final SchedulerProperties properties;
     private final SchedulerMetrics metrics;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public SchedulerTickRunner(Engine engine, SchedulerProperties properties, SchedulerMetrics metrics) {
+        this(engine, properties, metrics, System::nanoTime);
+    }
+
+    /** Horloge monotone fournie (tests). */
+    public SchedulerTickRunner(Engine engine, SchedulerProperties properties, SchedulerMetrics metrics,
+                               java.util.function.LongSupplier nanoTime) {
         this.engine = engine;
         this.properties = properties;
         this.metrics = metrics;
+        this.nanoTime = nanoTime;
     }
+
+    private final java.util.function.LongSupplier nanoTime;
+
+    /** Réveil à l'heure des créneaux (absent si désactivé) : reprogrammé après chaque tick complet. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ReveilCreneaux reveilCreneaux;
 
     /** Instant (nanosecondes) du dernier tick complet ; 0 : aucun encore. */
     private long dernierComplet;
@@ -34,13 +48,18 @@ public class SchedulerTickRunner {
         if (!properties.isEnabled()) {
             return;
         }
-        long maintenant = System.nanoTime();
+        long maintenant = nanoTime.getAsLong();
         boolean complet = dernierComplet == 0
                 || (maintenant - dernierComplet) / 1_000_000 >= properties.getTickMs();
         try {
             if (complet) {
+                // l'intervalle se mesure de DÉBUT de tick à DÉBUT de tick : poser l'instant après le tick ajouterait sa
+                // durée à chaque période (dérive de 30 s + durée du tick)
+                dernierComplet = maintenant;
                 engine.tick();
-                dernierComplet = System.nanoTime();
+                if (reveilCreneaux != null) {
+                    reveilCreneaux.planifier();
+                }
             } else if (properties.getTickFastMs() < properties.getTickMs()) {
                 engine.tickRapide();
             }
