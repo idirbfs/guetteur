@@ -482,7 +482,11 @@ public class RunScheduler {
         boolean attente = false;
         boolean nonSatisfaite = false;
         for (ChainLink lien : liens) {
-            Optional<Production> pred = productionRepository.findByChainIdAndDateProduction(lien.getFromChainId(), p.getDateProduction());
+            // prédécesseur de MÊME occurrence (cyclique : la fille d'un lien reprend le rang de sa source) ; à défaut,
+            // sa dernière occurrence de rang inférieur (déclencheur propre : cron en occurrence 0, source cyclique)
+            Optional<Production> pred = productionRepository
+                    .findFirstByChainIdAndDateProductionAndOccurrenceLessThanEqualOrderByOccurrenceDesc(
+                            lien.getFromChainId(), p.getDateProduction(), p.getOccurrence());
             if (pred.isEmpty()) {
                 if (aujourdhui.isAfter(p.getDateProduction())) {
                     nonSatisfaite = true; // la date est passée : le prédécesseur n'aura pas de production

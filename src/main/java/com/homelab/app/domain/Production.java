@@ -22,6 +22,14 @@ public class Production {
     @Column(name = "date_production", nullable = false)
     private LocalDate dateProduction;
 
+    /**
+     * Rang de la production parmi celles de la même chaîne et de la même date de production : 0 pour la première
+     * (CRON, manuel, webhook, lien, sous-chaîne), puis une occurrence de plus à chaque cycle d'un déclencheur CYCLIC.
+     * Écrit une seule fois, à la création.
+     */
+    @Column(nullable = false, updatable = false)
+    private int occurrence = 0;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     private ProductionStatus status = ProductionStatus.PENDING;
@@ -76,6 +84,14 @@ public class Production {
 
     public Long getId() {
         return id;
+    }
+
+    public int getOccurrence() {
+        return occurrence;
+    }
+
+    public void setOccurrence(int occurrence) {
+        this.occurrence = occurrence;
     }
 
     public Chain getChain() {

@@ -136,10 +136,8 @@ public class PlanningService {
         }
         List<ChainPlan> result = new ArrayList<>();
         // productions existantes indexées par (chainId -> dateProduction)
-        List<Production> recent = productionRepository.findAll().stream()
-                .filter(p -> !p.getDateProduction().isBefore(today.minusDays(2))
-                        && !p.getDateProduction().isAfter(today.plusDays(horizon)))
-                .toList();
+        // dernière occurrence seulement : un cyclique produit des centaines de productions par jour et par chaîne
+        List<Production> recent = productionRepository.dernieresOccurrences(today.minusDays(2), today.plusDays(horizon));
 
         for (Chain chain : chainRepository.findAll()) {
             List<JobTrigger> triggers = byChain.getOrDefault(chain.getId(), List.of());
