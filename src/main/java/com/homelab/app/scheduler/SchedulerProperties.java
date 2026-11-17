@@ -435,6 +435,11 @@ public class SchedulerProperties {
         private int silenceMaxSecondes = 45;
         /** Une session d'agent sans BONJOUR accepté ce délai (s) après son ouverture est fermée. */
         private int attenteBonjourSecondes = 10;
+        /**
+         * Fenêtre (ms) de limitation des {@code AGENT_UPDATED} dus aux runs remis ou terminés : au plus un par agent et par
+         * fenêtre, le dernier changement étant toujours annoncé en fin de fenêtre. 0 = un événement par changement.
+         */
+        private long evenementRunsMs = 1000;
 
         public boolean isEnabled() {
             return enabled;
@@ -530,6 +535,14 @@ public class SchedulerProperties {
 
         public void setAttenteBonjourSecondes(int attenteBonjourSecondes) {
             this.attenteBonjourSecondes = attenteBonjourSecondes;
+        }
+
+        public long getEvenementRunsMs() {
+            return evenementRunsMs;
+        }
+
+        public void setEvenementRunsMs(long evenementRunsMs) {
+            this.evenementRunsMs = evenementRunsMs;
         }
     }
 

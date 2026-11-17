@@ -24,6 +24,13 @@ class ResolveurContexte {
     private final JdbcTemplate jdbc;
     private final TempsReelProperties proprietes;
     private final Map<Long, Entree> codes = new ConcurrentHashMap<>();
+    /** Annonce, avec limitation de débit, du changement d'un run d'agent (absent dans les tests unitaires). */
+    private volatile AnnonceRunsAgent annonceRunsAgent;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAnnonceRunsAgent(AnnonceRunsAgent annonceRunsAgent) {
+        this.annonceRunsAgent = annonceRunsAgent;
+    }
 
     ResolveurContexte(JdbcTemplate jdbc, TempsReelProperties proprietes) {
         this.jdbc = jdbc;
@@ -42,16 +49,25 @@ class ResolveurContexte {
         Long production = evenement.productionId();
         switch (evenement.type()) {
             case RUN_UPDATED -> {
-                if (chaine == null || production == null) {
-                    List<long[]> lignes = jdbc.query(
-                            "SELECT r.production_id, p.chain_id FROM run r JOIN production p ON p.id = r.production_id"
-                                    + " WHERE r.id = ?",
-                            (rs, i) -> new long[]{rs.getLong(1), rs.getLong(2)}, evenement.runId());
-                    if (lignes.isEmpty()) {
+                // une seule lecture : contexte manquant et agent du run (compteur runsEnCours de l'écran Agents)
+                List<long[]> lignes = jdbc.query(
+                        "SELECT r.production_id, p.chain_id, r.agent_id FROM run r JOIN production p ON p.id = r.production_id"
+                                + " WHERE r.id = ?",
+                        (rs, i) -> new long[]{rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getObject(3) == null ? 0 : 1},
+                        evenement.runId());
+                if (lignes.isEmpty()) {
+                    if (chaine == null || production == null) {
                         return null;
                     }
-                    production = lignes.get(0)[0];
-                    chaine = lignes.get(0)[1];
+                } else {
+                    if (chaine == null || production == null) {
+                        production = lignes.get(0)[0];
+                        chaine = lignes.get(0)[1];
+                    }
+                    AnnonceRunsAgent annonce = annonceRunsAgent;
+                    if (annonce != null && lignes.get(0)[3] == 1) {
+                        annonce.signaler(lignes.get(0)[2]);
+                    }
                 }
             }
             case PRODUCTION_UPDATED -> {
