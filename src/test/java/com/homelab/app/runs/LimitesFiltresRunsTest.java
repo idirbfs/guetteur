@@ -46,4 +46,17 @@ class LimitesFiltresRunsTest {
             mvc.perform(get(route + "?" + periode(400)).with(admin())).andExpect(status().isOk());
         }
     }
+
+    @Test
+    void listeDeFiltresDePlusDe200ValeursRefusee() throws Exception {
+        String trop = IntStream.rangeClosed(1, 201).mapToObj(String::valueOf).collect(Collectors.joining(","));
+        String limite = IntStream.rangeClosed(1, 200).mapToObj(String::valueOf).collect(Collectors.joining(","));
+        for (String nom : new String[]{"chaines", "jobs", "agents"}) {
+            mvc.perform(get("/api/v1/runs/statistiques?" + nom + "=" + trop).with(admin())).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error").exists());
+            mvc.perform(get("/api/v1/runs?" + nom + "=" + trop).with(admin())).andExpect(status().isBadRequest());
+            mvc.perform(get("/api/v1/runs?" + nom + "=" + limite).with(admin())).andExpect(status().isOk());
+        }
+        mvc.perform(get("/api/v1/runs?applications=" + trop.replace(",", "A,") + "A").with(admin())).andExpect(status().isBadRequest());
+    }
 }

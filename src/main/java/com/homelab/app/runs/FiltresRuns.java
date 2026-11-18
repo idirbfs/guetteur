@@ -31,6 +31,8 @@ public record FiltresRuns(
     public static final Duration PERIODE_MAX_DETAILS = Duration.ofDays(7);
     /** Période maximale des statistiques et de la liste (rétention des cumuls journaliers). */
     public static final Duration PERIODE_MAX = Duration.ofDays(400);
+    /** Nombre maximal de valeurs dans chaque liste de filtres (statuts, chaînes, jobs, etc.). */
+    public static final int VALEURS_MAX = 200;
     /** Début des détails d'un run réconcilié après un crash. */
     public static final String PREFIXE_ORPHELIN = "Réconcilié";
 
@@ -256,6 +258,9 @@ public record FiltresRuns(
         List<T> res = new ArrayList<>();
         for (String morceau : v.split(",")) {
             if (!morceau.isBlank()) {
+                if (res.size() >= VALEURS_MAX) {
+                    throw new IllegalArgumentException("« " + nom + " » : au plus " + VALEURS_MAX + " valeurs");
+                }
                 res.add(conversion.apply(morceau.trim()));
             }
         }
