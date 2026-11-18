@@ -179,11 +179,15 @@ public class CumulRuns {
     }
 
     /** @return nombre de runs lus, ou -1 si l'historique est terminé (filigranes créés) */
-    private int lotHistorique() {
+    int lotHistorique() {
         if (existe(FINS)) {
             return -1;
         }
         Filigrane f = verrouiller(HISTORIQUE);
+        // deux leaders qui se chevauchent : l'autre a pu terminer l'historique pendant qu'on attendait le verrou
+        if (existe(FINS)) {
+            return -1;
+        }
         if (f == null) {
             Instant t0 = horloge.now().minus(marge);
             jdbc.update("insert into run_stat_filigrane (mesure, valeur, dernier_id) values (?, ?, 0)", HISTORIQUE,
@@ -203,6 +207,10 @@ public class CumulRuns {
         }
         ecrire(cumul);
         if (lignes.size() < lot) {
+            if (!lignes.isEmpty()) {
+                jdbc.update("update run_stat_filigrane set dernier_id = ? where mesure = ?",
+                        lignes.get(lignes.size() - 1).id(), HISTORIQUE);
+            }
             jdbc.update("insert into run_stat_filigrane (mesure, valeur, dernier_id) values (?, ?, ?)", FINS,
                     Timestamp.from(t0), Long.MAX_VALUE);
             if (!existe(DEMARRES)) {
