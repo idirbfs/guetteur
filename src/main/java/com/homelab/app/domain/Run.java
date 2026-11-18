@@ -98,6 +98,18 @@ public class Run {
     private String instanceId;
 
     /**
+     * Heure serveur de la transition vers un statut terminal (filigrane des cumuls de la page Runs) : posée par les
+     * requêtes ciblées de transition, jamais par une sauvegarde d'entité (une entité périmée ne doit pas l'écraser) ;
+     * seule la création d'un run déjà terminé (saut prévu) la pose par l'entité.
+     */
+    @Column(name = "fin_enregistree_le", updatable = false)
+    private Instant finEnregistreeLe;
+
+    /** Retard de démarrage mesuré pour le SLA (ms), écrit à part par {@code MetriquesSla} ; nul si non mesuré. */
+    @Column(name = "retard_ms", insertable = false, updatable = false)
+    private Long retardMs;
+
+    /**
      * Agent figé sur le run à sa remise (PENDING -> RUNNING) : un changement d'agent du job ne déplace pas un run en cours.
      * Un run PENDING suit l'agent actuel de son job.
      */
@@ -241,6 +253,18 @@ public class Run {
 
     public void setSkippedByOperator(boolean skippedByOperator) {
         this.skippedByOperator = skippedByOperator;
+    }
+
+    public Instant getFinEnregistreeLe() {
+        return finEnregistreeLe;
+    }
+
+    public void setFinEnregistreeLe(Instant finEnregistreeLe) {
+        this.finEnregistreeLe = finEnregistreeLe;
+    }
+
+    public Long getRetardMs() {
+        return retardMs;
     }
 
     public String getInstanceId() {

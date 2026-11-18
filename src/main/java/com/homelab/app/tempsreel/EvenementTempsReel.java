@@ -36,7 +36,12 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
          * Instances du serveur modifiées (runs locaux en cours, état de vidange, leader…) : indice sans donnée, l'écran
          * relit {@code /instances}. Diffusé localement par chaque réplique ({@link AnnonceInstances}), jamais par l'outbox.
          */
-        INSTANCE_UPDATED
+        INSTANCE_UPDATED,
+        /**
+         * Runs modifiés (cumuls avancés ou nombre de runs en cours changé) : indice sans donnée, la page Runs relit
+         * {@code /runs/statistiques}. Diffusé localement par chaque réplique ({@link AnnonceRuns}), jamais par l'outbox.
+         */
+        RUNS_UPDATED
     }
 
     /** Sans code d'environnement (complété par le publicateur). */
@@ -103,6 +108,11 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
         return new EvenementTempsReel(Type.INSTANCE_UPDATED, null, null, null, null, null, null, null);
     }
 
+    /** Runs modifiés : ni chaîne, ni application, ni agent. */
+    public static EvenementTempsReel runs() {
+        return new EvenementTempsReel(Type.RUNS_UPDATED, null, null, null, null, null, null, null);
+    }
+
     public EvenementTempsReel avecTs(Instant instant) {
         return new EvenementTempsReel(type, chainId, productionId, runId, statut, instant, codeApplication, agentId, codeEnvironnement);
     }
@@ -115,8 +125,8 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
     public String versJson() {
         Map<String, Object> trame = new LinkedHashMap<>();
         trame.put("type", type.name());
-        if (type == Type.INSTANCE_UPDATED) {
-            trame.put("ts", ts == null ? null : ts.toString()); // {"type","ts"} : le client relit /instances
+        if (type == Type.INSTANCE_UPDATED || type == Type.RUNS_UPDATED) {
+            trame.put("ts", ts == null ? null : ts.toString()); // {"type","ts"} : le client relit en REST
             return ecrire(trame);
         }
         if (type == Type.AGENT_UPDATED) {

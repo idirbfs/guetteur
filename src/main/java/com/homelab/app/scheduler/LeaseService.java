@@ -93,6 +93,22 @@ public class LeaseService {
         return ok;
     }
 
+    /**
+     * Lecture SANS effet : cette instance détient-elle actuellement le lease moteur (ligne {@code engine-tick} à nous et
+     * non expirée) ? N'acquiert ni ne renouvelle rien : pour les traitements annexes réservés au leader.
+     */
+    public boolean estPorteur() {
+        try {
+            java.time.Instant now = clock.now();
+            return !vidange && repository.findByLeaseName(ENGINE_TICK)
+                    .filter(l -> instanceId.equals(l.getHolder()) && l.getExpiresAt().isAfter(now))
+                    .isPresent();
+        } catch (Exception e) {
+            log.warn("Lecture du lease impossible : {}", e.getMessage());
+            return false;
+        }
+    }
+
     private boolean wasAcquired(long ttlMs) {
         java.time.Instant now = clock.now();
         java.time.Instant expiresAt = now.plus(Duration.ofMillis(ttlMs));

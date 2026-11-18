@@ -201,13 +201,19 @@ public interface RunRepository extends JpaRepository<Run, Long> {
      * {@code RUNNING}), ne change rien (0). Pose code retour, détails, fin et prochain essai ({@code cible = PENDING}
      * pour une relance, {@code fin} nulle ; terminal, {@code prochain} nul). À appeler par {@code RunStateService}.
      */
+    default int terminerAgent(Long id, String lancementId, RunStatus cible, Integer code, String details, Instant fin,
+                              Instant prochain) {
+        return terminerAgentAvecFin(id, lancementId, cible, code, details, fin, prochain, finEnregistree(cible));
+    }
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :cible, r.exitCode = :code, r.details = :details, r.endedAt = :fin,"
-            + " r.nextAttemptAt = :prochain"
+            + " r.nextAttemptAt = :prochain, r.finEnregistreeLe = :finEnregistree"
             + " where r.id = :id and r.lancementId = :lancementId and r.status = com.homelab.app.domain.RunStatus.RUNNING")
-    int terminerAgent(@Param("id") Long id, @Param("lancementId") String lancementId, @Param("cible") RunStatus cible,
-                      @Param("code") Integer code, @Param("details") String details, @Param("fin") Instant fin,
-                      @Param("prochain") Instant prochain);
+    int terminerAgentAvecFin(@Param("id") Long id, @Param("lancementId") String lancementId,
+                             @Param("cible") RunStatus cible, @Param("code") Integer code,
+                             @Param("details") String details, @Param("fin") Instant fin,
+                             @Param("prochain") Instant prochain, @Param("finEnregistree") Instant finEnregistree);
 
     /**
      * {@code DEMARRE} d'un agent : début réel de la tentative et référence du process ({@code pid:<n>}), par un UPDATE
@@ -301,7 +307,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
-           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null," +
+           " r.startedAt = null, r.endedAt = null, r.finEnregistreeLe = null, r.retardMs = null, r.nextAttemptAt = null, r.outputRef = null," +
            " r.overrunAlerted = false" +
            " where r.production.id = :productionId and r.status in :statuts" +
            " and not (r.status = com.homelab.app.domain.RunStatus.SKIPPED and r.skippedByOperator = true)")
@@ -326,16 +332,32 @@ public interface RunRepository extends JpaRepository<Run, Long> {
                                  @Param("types") java.util.Collection<com.homelab.app.domain.JobType> types);
 
     /** Transition compare-and-swap (jalon 2). Retourne 1 si l'état attendu était actuel. */
+    default int cas(Long id, RunStatus expected, RunStatus target, Instant startedAt, Instant endedAt) {
+        return casAvecFin(id, expected, target, startedAt, endedAt, finEnregistree(target));
+    }
+
+    /**
+     * Heure serveur d'une transition vers un statut terminal (filigrane des cumuls de la page Runs, V37) ; nulle pour une
+     * transition vers un statut actif (le run n'est pas fini).
+     */
+    static Instant finEnregistree(RunStatus target) {
+        return target == RunStatus.DONE_OK || target == RunStatus.DONE_KO || target == RunStatus.SKIPPED
+                || target == RunStatus.ABORTED ? Instant.now() : null;
+    }
+
+    /** {@link #cas} avec l'heure d'enregistrement de la fin ({@code fin_enregistree_le}, nulle hors statut terminal). */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :target," +
            " r.startedAt = coalesce(r.startedAt, :startedAt)," +
-           " r.endedAt = coalesce(:endedAt, r.endedAt)" +
+           " r.endedAt = coalesce(:endedAt, r.endedAt)," +
+           " r.finEnregistreeLe = :finEnregistree" +
            " where r.id = :id and r.status = :expected")
-    int cas(@Param("id") Long id,
-            @Param("expected") RunStatus expected,
-            @Param("target") RunStatus target,
-            @Param("startedAt") Instant startedAt,
-            @Param("endedAt") Instant endedAt);
+    int casAvecFin(@Param("id") Long id,
+                   @Param("expected") RunStatus expected,
+                   @Param("target") RunStatus target,
+                   @Param("startedAt") Instant startedAt,
+                   @Param("endedAt") Instant endedAt,
+                   @Param("finEnregistree") Instant finEnregistree);
 
     /**
      * Référence de sortie d'un run, lue en base (projection scalaire : jamais servie par le cache de premier
@@ -377,7 +399,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
-           " r.startedAt = null, r.endedAt = null, r.nextAttemptAt = null, r.outputRef = null," +
+           " r.startedAt = null, r.endedAt = null, r.finEnregistreeLe = null, r.retardMs = null, r.nextAttemptAt = null, r.outputRef = null," +
            " r.overrunAlerted = false" +
            " where r.production.id = :productionId and r.status = :skipped and r.skippedByOperator = false")
     int resetSkippedForResume(@Param("productionId") Long productionId,
@@ -391,6 +413,11 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "UPDATE run SET skipped_by_operator = TRUE WHERE id = :id", nativeQuery = true)
     int marquerSautOperateur(@Param("id") Long id);
+
+    /** Relance complète d'une production : retard et fin enregistrée effacés (sinon l'ancien retard serait recompté à la seconde fin). */
+    @Modifying(flushAutomatically = true)
+    @Query(value = "UPDATE run SET retard_ms = NULL, fin_enregistree_le = NULL WHERE production_id = :productionId", nativeQuery = true)
+    int effacerRetardsEtFins(@Param("productionId") Long productionId);
 
     /** Relance complète d'une production : les sauts opérateur sont effacés (tous les runs repartent de zéro). */
     @Modifying(flushAutomatically = true)
@@ -456,7 +483,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
      * (réévalués ; le drapeau de la production est effacé par l'appelant).
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null, r.startedAt = null, r.endedAt = null,"
+    @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null, r.startedAt = null, r.endedAt = null, r.finEnregistreeLe = null, r.retardMs = null,"
             + " r.nextAttemptAt = null, r.outputRef = null where r.production.id = :productionId"
             + " and r.status = com.homelab.app.domain.RunStatus.DONE_OK"
             + " and r.job.type = com.homelab.app.domain.JobType.ERREUR_APPLICATION")

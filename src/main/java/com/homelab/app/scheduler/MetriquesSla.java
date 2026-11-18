@@ -240,22 +240,47 @@ public class MetriquesSla {
                             (x, y) -> x.isAfter(y) ? x : y);
                 }
             }
+            List<Object[]> retards = new java.util.ArrayList<>();
             for (Run run : runs) {
                 try {
-                    mesurerUn(run, parRun.get(run.getId()), prerequis, fins);
+                    Long retard = mesurerUn(run, parRun.get(run.getId()), prerequis, fins);
+                    if (retard != null) {
+                        retards.add(new Object[]{retard, run.getId()});
+                    }
                 } catch (RuntimeException e) {
                     log.warn("Mesure du retard de démarrage du run {} impossible", run.getId(), e);
                 }
             }
+            persisterRetards(retards);
         } catch (RuntimeException e) {
             log.warn("Mesure du retard de démarrage d'un paquet de {} runs impossible", demarrages.size(), e);
         }
     }
 
-    private void mesurerUn(Run run, Demarrage d, Map<Long, Map<Long, Set<Long>>> prerequis,
+    /** Écriture JDBC du retard sur les runs (absente dans les tests qui construisent la classe à la main). */
+    @Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    /**
+     * Retards du paquet écrits sur les runs ({@code run.retard_ms}, page Runs) en une mise à jour groupée, hors de la
+     * transaction de démarrage. Ne lève jamais : une mesure non écrite ne manque qu'à la liste et aux cumuls.
+     */
+    private void persisterRetards(List<Object[]> retards) {
+        if (jdbc == null || retards.isEmpty()) {
+            return;
+        }
+        try {
+            jdbc.batchUpdate("update run set retard_ms = ? where id = ?", retards);
+        } catch (RuntimeException e) {
+            log.warn("Retards de démarrage non écrits sur {} run(s) ({})", retards.size(), e.getClass().getSimpleName());
+        }
+    }
+
+    /** @return le retard mesuré (ms), nul s'il n'est pas mesurable ou s'il s'agit d'une reprise */
+    private Long mesurerUn(Run run, Demarrage d, Map<Long, Map<Long, Set<Long>>> prerequis,
                            Map<Long, Map<Long, Instant>> fins) {
         if (d == null || d.demarreLe() == null || run.getScheduledAt() == null || run.getProduction() == null) {
-            return;
+            return null;
         }
         Chain chain = run.getProduction().getChain();
         Instant eligible = run.getScheduledAt();
@@ -281,6 +306,7 @@ public class MetriquesSla {
                 : retardMs > retardMaxMs ? "reprise" : "planifie";
         enregistrerDemarrage(application(run, chain), nomChaine(chain), run.getJob().getType().name(), origine,
                 tete ? "tete" : "aval", retardMs);
+        return "reprise".equals(origine) ? null : retardMs;
     }
 
     /** Enregistrement pur (testable sans base) : histogramme, compteur de démarrages et compteur de dépassement du seuil. */
