@@ -707,6 +707,12 @@ public class RunStateService {
         return rows == 1;
     }
 
+    /** Rend les jetons de ressources d'un run dont le statut a été modifié à la main (transaction propre, comme une sortie de RUNNING). */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void libererJetonsDuRun(Long runId) {
+        libererJetons(runId);
+    }
+
     /** Annonce qu'un run a changé d'état ; livrée après le commit de cette transaction, ne lève jamais d'exception. */
     private void demanderAvancement(Long runId) {
         if (evenements != null) {

@@ -83,6 +83,26 @@ public class OperatorController {
         return operatorService.forceOk(id, OperatorIdentity.resolve(who));
     }
 
+    public record StatutDemande(String statut) {}
+
+    /** Modifie directement le statut d'un run (DONE_OK, DONE_KO, RUNNING, WAITING ; 400 sinon). */
+    @PostMapping("/runs/{id}/statut")
+    public Run definirStatut(@PathVariable Long id, @RequestBody(required = false) StatutDemande demande,
+                             @RequestHeader(value = "X-Operator", required = false) String who) {
+        assertOperateRun(id);
+        com.homelab.app.domain.RunStatus cible;
+        try {
+            cible = demande == null || demande.statut() == null
+                    ? null : com.homelab.app.domain.RunStatus.valueOf(demande.statut());
+        } catch (IllegalArgumentException e) {
+            cible = null;
+        }
+        if (cible == null) {
+            throw new IllegalArgumentException("statut obligatoire : DONE_OK, DONE_KO, RUNNING ou WAITING");
+        }
+        return operatorService.definirStatut(id, cible, OperatorIdentity.resolve(who));
+    }
+
     /** Saute un run WAITING / PENDING / HELD (409 sinon) : compté comme terminé pour la suite. */
     @PostMapping("/runs/{id}/skip")
     public Run skipRun(@PathVariable Long id,
