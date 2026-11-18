@@ -122,8 +122,11 @@ class RetiredStepReadsTest {
                 .extracting(r -> r.getChainStep().getName())
                 .as("B est retirée : aucun run ne doit être créé pour elle")
                 .doesNotContain("B");
-        assertThat(runRepository.findById(runA.getId()).orElseThrow().getStatus())
-                .isNotEqualTo(RunStatus.DONE_OK);
+        // A est remise en jeu : pas encore terminée, ou déjà relancée et finie dans la même passe que sa promotion
+        // (started_at, absent de la fixture, n'est posé que par la relance)
+        Run relue = runRepository.findById(runA.getId()).orElseThrow();
+        assertThat(relue.getStatus() != RunStatus.DONE_OK || relue.getStartedAt() != null)
+                .as("A doit être relancée par la relance complète").isTrue();
     }
 
     private record Fixture(Chain chain, ChainStep a, ChainStep b, ChainStep c) { }

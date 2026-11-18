@@ -72,11 +72,12 @@ class CoutPasseMoteurTest {
         runScheduler.advance();
 
         long requetes = stats.getPrepareStatementCount();
-        // chaque dépendant (2 prérequis) devient PENDING
-        assertThat(runRepository.findByProductionId(prod.getId()).stream().filter(r -> r.getStatus() == RunStatus.PENDING).count())
-                .isEqualTo(dependants);
-        // une poignée de requêtes (46 mesurées), indépendante de racines x dépendants ; l'ancien code en émettait 3 606
-        assertThat(requetes).as("requêtes d'une passe sur 80 étapes").isLessThan(200L);
+        // chaque dépendant (2 prérequis) quitte WAITING (promu PENDING puis, démarré par lot, lancé dans la même passe)
+        assertThat(runRepository.findByProductionId(prod.getId()).stream().filter(r -> r.getStatus() != RunStatus.WAITING).count())
+                .isEqualTo(racines + dependants);
+        // une poignée de requêtes (46 mesurées), indépendante de racines x dépendants ; l'ancien code en émettait 3 606.
+        // Les dépendants promus sont aussi lancés dans cette passe : ~4,5 requêtes par lancement (227 mesurées au total)
+        assertThat(requetes).as("requêtes d'une passe sur 80 étapes").isLessThan(100L + 5L * dependants);
     }
 
     @Test
@@ -97,13 +98,16 @@ class CoutPasseMoteurTest {
 
         long requetes = stats.getPrepareStatementCount();
         long runsLus = stats.getEntityStatistics(Run.class.getName()).getLoadCount() + stats.getEntityStatistics(Run.class.getName()).getFetchCount();
-        // les 5 productions occupées voient leurs dépendants passer PENDING ; les 45 autres ne sont pas relues
+        // les 5 productions occupées voient leurs dépendants quitter WAITING ; les 45 autres ne sont pas relues
         assertThat(occupees.stream().flatMap(p -> runRepository.findByProductionId(p.getId()).stream())
-                .filter(r -> r.getStatus() == RunStatus.PENDING).count()).isEqualTo(50);
+                .filter(r -> r.getStatus() == RunStatus.WAITING).count()).isZero();
         assertThat(oisives.stream().flatMap(p -> runRepository.findByProductionId(p.getId()).stream())
                 .allMatch(r -> r.getStatus() == RunStatus.RUNNING)).isTrue();
-        assertThat(requetes).as("requêtes d'une passe sur 50 productions dont 45 sans travail").isLessThan(100L); // 64 mesurées dont ~50 pour les 50 transitions ; l'ancien parcours : plus de 250 avant même les transitions
-        assertThat(runsLus).as("seuls les runs des productions occupées sont lus").isLessThanOrEqualTo(5L * 20);
+        // 64 mesurées dont ~50 pour les 50 transitions, puis ~3,2 par lancement des 50 dépendants dans la même passe (222 au
+        // total) ; l'ancien parcours : plus de 250 avant même les transitions. Les oisives sont gardées par runsLus ci-dessous
+        assertThat(requetes).as("requêtes d'une passe sur 50 productions dont 45 sans travail").isLessThan(100L + 4L * 50);
+        // + une lecture par dépendant lancé dans la même passe (50) ; les 900 runs des oisives ne sont jamais lus
+        assertThat(runsLus).as("seuls les runs des productions occupées sont lus").isLessThanOrEqualTo(5L * 20 + 50);
     }
 
     /** Production dont les `n` runs sont des SHELL RUNNING (leur fin n'est pas à interroger). */

@@ -70,7 +70,7 @@ class ForceOkTest extends AbstractPostgresTest {
         runScheduler.advance();
         assertThat(runRepository.findById(runC.getId()).orElseThrow().getStatus())
                 .as("l'aval ON_SUCCESS n'attend plus")
-                .isIn(RunStatus.PENDING, RunStatus.RUNNING);
+                .isIn(RunStatus.PENDING, RunStatus.RUNNING, RunStatus.DONE_OK);
     }
 
     @Test

@@ -164,7 +164,7 @@ public class RunStateService {
         Map<Long, AvantDemarrage> avant = lireAvant(ids);
         // une requête pour le paquet, lue AVANT que les jetons puissent être rendus
         Map<Long, Instant> acquis = sla != null ? sla.acquisDesRuns(ids) : Map.of();
-        List<Long> candidats = ids.stream().filter(avant::containsKey).toList();
+        List<Long> candidats = enOrdreDeVerrou(ids.stream().filter(avant::containsKey).toList());
         int[] res = jdbc.batchUpdate(
                 "update run set status = 'RUNNING', started_at = ?, attempt = coalesce(attempt, 0) + 1,"
                         + " next_attempt_at = null where id = ? and status = 'PENDING'",
@@ -241,7 +241,7 @@ public class RunStateService {
             throw new IllegalArgumentException("cible terminale refusée pour un lot : " + target);
         }
         java.util.Set<Long> changes = new java.util.LinkedHashSet<>();
-        for (Long id : runIds) {
+        for (Long id : enOrdreDeVerrou(runIds)) {
             if (runRepository.cas(id, expected, target, null, null) == 1) {
                 changes.add(id);
             }
@@ -249,11 +249,21 @@ public class RunStateService {
         return changes;
     }
 
+    /**
+     * Identifiants triés : toute transaction qui modifie plusieurs lignes {@code run} ou {@code production} les verrouille dans
+     * l'ordre croissant des identifiants. Sans cet ordre commun, le moteur (lots en parallèle) et la remise des agents prenaient
+     * les mêmes lignes dans des ordres différents : deadlock, détecté par Postgres après {@code deadlock_timeout} (1 s), qui
+     * retardait d'autant tout un créneau.
+     */
+    static List<Long> enOrdreDeVerrou(java.util.Collection<Long> ids) {
+        return ids.stream().distinct().sorted().toList();
+    }
+
     /** PENDING -> RUNNING pour un lot de productions en une transaction (CAS par production, sans effet de bord). */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int demarrerProductionsLot(List<Long> productionIds, Instant startedAt) {
         int n = 0;
-        for (Long id : productionIds) {
+        for (Long id : enOrdreDeVerrou(productionIds)) {
             n += productionRepository.cas(id, ProductionStatus.PENDING, ProductionStatus.RUNNING, startedAt, null);
         }
         return n;
@@ -353,7 +363,7 @@ public class RunStateService {
         int debut = 0;
         // un lot JDBC au plus de {places} candidats ; un CAS perdu libère une place pour les candidats suivants
         while (places > 0 && debut < ids.size()) {
-            List<Long> sous = ids.subList(debut, (int) Math.min(ids.size(), debut + places));
+            List<Long> sous = enOrdreDeVerrou(ids.subList(debut, (int) Math.min(ids.size(), debut + places)));
             debut += sous.size();
             int[] res = remettreEnBatch(sous, agent, lancements, now, enAttente);
             for (int i = 0; i < sous.size(); i++) {

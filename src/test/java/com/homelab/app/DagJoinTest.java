@@ -62,7 +62,9 @@ class DagJoinTest {
         Run c = jointure("JOIN-ALWAYS", RunStatus.DONE_KO, RunStatus.DONE_OK,
                 DependencyCondition.ALWAYS, DependencyCondition.ON_SUCCESS);
         runScheduler.advance();
-        assertThat(statut(c)).as("ALWAYS est satisfaite et B est OK").isEqualTo(RunStatus.PENDING);
+        // satisfaite : C est promu et, démarré par lot, lancé dans la même passe
+        assertThat(statut(c)).as("ALWAYS est satisfaite et B est OK")
+                .isIn(RunStatus.PENDING, RunStatus.RUNNING, RunStatus.DONE_OK);
     }
 
     private RunStatus statut(Run run) {
