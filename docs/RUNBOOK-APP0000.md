@@ -618,6 +618,8 @@ dépassé » (retries appliqués). `terminationGracePeriodSeconds: 960` couvre c
 **Agent.** Une mise à jour suspend l'agent et n'est livrée au superviseur qu'une fois ses runs terminés ; la suspension
 est levée à la fin de la mise à jour. Pour désactiver ou désinstaller un agent qui a des runs en cours sans les tuer :
 `POST /api/v1/agents/{id}/desactiver` avec `{"vidange": true}` (l'arrêt est livré à zéro run ; `forcer` reste immédiat).
+`systemctl --user stop|restart app0000-agent` ou l'arrêt du service Windows vident aussi l'agent (message `VIDANGE`,
+agent ≥ PR agent #10) ; la suspension posée est levée à son retour.
 
 ## PostgreSQL haute disponibilité (CloudNativePG)
 

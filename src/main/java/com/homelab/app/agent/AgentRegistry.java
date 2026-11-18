@@ -85,6 +85,8 @@ public class AgentRegistry implements ClientsLocaux {
     private final SchedulerProperties.Agents proprietes;
     private final String instance;
     private final LeaseService lease;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private VidangeAgents vidangeAgents;
     /** Remise des runs après un BONJOUR (fournisseur : {@link RemiseDesRuns} dépend de ce registre). */
     private final ObjectProvider<RemiseDesRuns> remise;
     /** Résultats rejoués dans le BONJOUR (fournisseur : {@link ResultatsAgent} dépend de ce registre). */
@@ -227,6 +229,14 @@ public class AgentRegistry implements ClientsLocaux {
         Instant recuLe = horloge.now();
         if (!inscrire(s, b)) {
             return;
+        }
+        if (vidangeAgents != null) {
+            try {
+                // avant toute remise : un agent qui s'arrête n'en reçoit plus ; un agent de retour sort de sa vidange
+                vidangeAgents.auBonjour(s.agentId(), b.vidange());
+            } catch (RuntimeException e) {
+                log.warn("Vidange de l'agent {} non mise à jour ({})", s.agentId(), e.getClass().getSimpleName());
+            }
         }
         tempsReel.clientLocalConnecte(); // l'outbox est lue dès maintenant (réveil de la remise entre répliques)
         LivraisonMajSuperviseur maj = livraison.getIfAvailable();

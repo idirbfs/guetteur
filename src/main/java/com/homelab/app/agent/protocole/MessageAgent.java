@@ -26,7 +26,8 @@ public sealed interface MessageAgent {
      * (UUID), facultatif ; l'accesseur rend {@code null} ou une valeur déjà validée ({@code ^[A-Za-z0-9-]{1,36}$}) :
      * toute autre valeur est ramenée à {@code null} (jamais une erreur). */
     record Bonjour(String nom, String version, int protocole, String java, String os, String hote, Instant ts,
-                   List<String> enCours, List<Fini> resultats, List<String> capacites, String instance)
+                   List<String> enCours, List<Fini> resultats, List<String> capacites, String instance,
+                   boolean vidange)
             implements MessageAgent {
         private static final Pattern FORME_INSTANCE =
                 Pattern.compile("^[A-Za-z0-9-]{1,36}$");
@@ -38,6 +39,12 @@ public sealed interface MessageAgent {
             resultats = resultats == null ? List.of() : List.copyOf(resultats);
             capacites = capacites == null ? List.of() : List.copyOf(capacites);
             instance = instance != null && FORME_INSTANCE.matcher(instance).matches() ? instance : null;
+        }
+
+        /** Forme hors vidange ({@code vidange} : l'agent se reconnecte pendant son arrêt, voir {@link Vidange}). */
+        public Bonjour(String nom, String version, int protocole, String java, String os, String hote, Instant ts,
+                       List<String> enCours, List<Fini> resultats, List<String> capacites, String instance) {
+            this(nom, version, protocole, java, os, hote, ts, enCours, resultats, capacites, instance, false);
         }
 
         /** Forme sans instance. */
@@ -69,6 +76,13 @@ public sealed interface MessageAgent {
         public RapportMajSuperviseur {
             Objects.requireNonNull(etape, "etape");
         }
+    }
+
+    /**
+     * Agent vers serveur : l'agent s'arrête (systemctl stop/restart, arrêt du service Windows) et se vide d'abord ; plus
+     * aucun run ne lui est remis (suspension posée par la vidange, levée à son retour).
+     */
+    record Vidange() implements MessageAgent {
     }
 
     /** Serveur vers agent, réponse au {@link Bonjour} accepté. */

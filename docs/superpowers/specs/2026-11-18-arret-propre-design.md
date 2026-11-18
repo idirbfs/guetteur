@@ -70,8 +70,14 @@ Colonnes `agent.vidange_depuis` et `agent.suspendu_par_vidange`.
 - Vues : `enVidange` (vidange en cours et runs restants) et `vidangeDepuis` ; le compteur de runs en cours existe déjà
   (temps réel).
 
+### 3.1 Arrêt de l'agent lui-même
+
+`systemctl stop|restart` ou arrêt du service Windows : l'agent envoie `VIDANGE` (et `vidange: true` dans le BONJOUR
+d'une reconnexion pendant l'arrêt), attend ses scripts (`vidange.max-secondes`, 900 s), puis s'arrête. Le serveur pose
+la même vidange (suspension, `vidange_depuis`) et la termine au BONJOUR suivant hors vidange, sauf mise à jour en cours
+ou agent à retirer. Un arrêt par le superviseur sur ordre du serveur n'attend pas (marqueur `arret-sans-vidange`).
+
 ## 4. Hors périmètre (suite)
 
 - Front : bouton « Arrêter après vidage » sur l'écran de supervision des agents, écran « Instances du serveur ».
-- Agent (dépôt de l'agent) : vidange sur son propre SIGTERM.
 - Réveil inter-répliques : un run fini sur l'instance en vidange est vu par le nouveau leader au tick rapide (2 s).
