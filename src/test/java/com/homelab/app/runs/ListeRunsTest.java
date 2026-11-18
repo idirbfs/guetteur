@@ -154,11 +154,12 @@ class ListeRunsTest {
     }
 
     @Test
-    void unRunSauteSansDebutEstPlaceSurSaFin() {
+    void unRunSauteSansDebutNEstListeQueParLeTriFin() {
         var c = fixtures.contexte("LST", JobType.SHELL);
         Run saute = fixtures.run(c, RunStatus.SKIPPED);
         maj(saute, null, BASE.plusSeconds(30));
-        PageRuns p = liste.lire(filtres(c), Tri.DEBUT, 10, null, tout());
+        assertThat(liste.lire(filtres(c), Tri.DEBUT, 10, null, tout()).lignes()).isEmpty();
+        PageRuns p = liste.lire(filtres(c), Tri.FIN, 10, null, tout());
         assertThat(p.lignes()).extracting(RunLigne::id).containsExactly(saute.getId());
         assertThat(p.lignes().get(0).debut()).isNull();
         assertThat(p.lignes().get(0).dureeMs()).isNull();

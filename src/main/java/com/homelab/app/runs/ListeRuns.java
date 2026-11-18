@@ -16,8 +16,9 @@ import java.util.List;
  * Liste des runs : SQL paramétré (JdbcTemplate), tri décroissant sur (clé, id), pagination par curseur (pas de
  * {@code count(*)} global : on lit {@code taille + 1} lignes pour savoir s'il y en a une suivante).
  *
- * <p>Période : {@code started_at} dans {@code [du, au[} (index {@code idx_run_started_at}) ; pour les runs jamais
- * démarrés (sautés), {@code ended_at}. Tri {@code fin} : période sur {@code ended_at}. Tris durée et retard : les lignes
+ * <p>Période : tri {@code debut} sur {@code started_at} dans {@code [du, au[} (colonne nue, index
+ * {@code idx_run_started_at}) ; les runs jamais démarrés (sautés) n'y figurent pas, seul le tri {@code fin} (période sur
+ * {@code ended_at}) les liste. Tris durée et retard : les lignes
  * sans valeur passent en dernier (clé -1).
  */
 @Component
@@ -29,7 +30,7 @@ public class ListeRuns {
 
     /** Tris admis (toujours décroissants). */
     public enum Tri {
-        DEBUT("debut", "coalesce(r.started_at, r.ended_at)", true),
+        DEBUT("debut", "r.started_at", true),
         FIN("fin", "r.ended_at", true),
         DUREE("duree", "coalesce(" + FiltresRuns.DUREE_MS + ", -1)", false),
         RETARD("retard", "coalesce(r.retard_ms, -1)", false);
@@ -90,7 +91,17 @@ public class ListeRuns {
         return demandee;
     }
 
+    /** Requête SQL de la liste et ses paramètres (visible du paquet pour les tests de plan d'exécution). */
+    record Requete(String sql, List<Object> params) {
+    }
+
     public PageRuns lire(FiltresRuns filtres, Tri tri, int taille, String curseur, AppAuth.Acces acces) {
+        Requete q = requete(filtres, tri, taille, curseur, acces);
+        List<Object[]> brut = jdbc.query(q.sql(), (rs, i) -> new Object[]{ligne(rs), cle(rs, tri)}, q.params().toArray());
+        return page(brut, tri, taille);
+    }
+
+    Requete requete(FiltresRuns filtres, Tri tri, int taille, String curseur, AppAuth.Acces acces) {
         StringBuilder where = new StringBuilder(" where ");
         List<Object> params = new ArrayList<>();
         Timestamp du = Timestamp.from(filtres.du());
@@ -100,9 +111,7 @@ public class ListeRuns {
             params.add(du);
             params.add(au);
         } else {
-            where.append("((r.started_at >= ? and r.started_at < ?) or (r.started_at is null and r.ended_at >= ? and r.ended_at < ?))");
-            params.add(du);
-            params.add(au);
+            where.append("(r.started_at is not null and r.started_at >= ? and r.started_at < ?)");
             params.add(du);
             params.add(au);
         }
@@ -119,8 +128,10 @@ public class ListeRuns {
         }
         String sql = SELECT + tri.cle + " as cle" + FROM + where + " order by " + tri.cle + " desc, r.id desc limit ?";
         params.add(taille + 1);
+        return new Requete(sql, params);
+    }
 
-        List<Object[]> brut = jdbc.query(sql, (rs, i) -> new Object[]{ligne(rs), cle(rs, tri)}, params.toArray());
+    private PageRuns page(List<Object[]> brut, Tri tri, int taille) {
         boolean suite = brut.size() > taille;
         List<Object[]> page = suite ? brut.subList(0, taille) : brut;
         List<RunLigne> lignes = new ArrayList<>(page.size());

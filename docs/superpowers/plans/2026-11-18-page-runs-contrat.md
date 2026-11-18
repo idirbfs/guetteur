@@ -20,7 +20,7 @@ Erreurs : 400 `{ "error": "…" }` (paramètre invalide, `taille` > 200, `du` �
 ## `GET /api/v1/runs`
 
 Paramètres en plus : `tri` = `debut` (défaut) | `fin` | `duree` | `retard` (toujours décroissant), `taille` (1..200, défaut 50), `curseur` (opaque, rendu par la page précédente).
-Période : runs dont `started_at` est dans `[du, au[` (tri `debut`) — pour les runs jamais démarrés (sautés), `ended_at`.
+Période : runs dont `started_at` est dans `[du, au[` (tri `debut`) ; les runs jamais démarrés (sautés) ne sont listés que par le tri `fin` (période sur `ended_at`).
 
 ```json
 { "lignes": [ {

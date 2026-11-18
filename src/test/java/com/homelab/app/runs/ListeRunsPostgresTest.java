@@ -59,4 +59,24 @@ class ListeRunsPostgresTest extends AbstractPostgresTest {
             assertThat(total).as(tri.name()).isEqualTo(7);
         }
     }
+
+    @Autowired org.springframework.transaction.PlatformTransactionManager tm;
+
+    @Test
+    void leTriDebutUtiliseLIndexDeStartedAt() {
+        var c = fixtures.contexte("LPX", JobType.SHELL);
+        Run r = fixtures.run(c, RunStatus.DONE_OK);
+        jdbc.update("update run set started_at = ?, ended_at = ? where id = ?", Timestamp.from(BASE), Timestamp.from(BASE.plusSeconds(2)), r.getId());
+        FiltresRuns f = FiltresRuns.depuis(Map.of("du", BASE.minusSeconds(60).toString(), "au", BASE.plusSeconds(3600).toString()), BASE);
+        var q = liste.requete(f, Tri.DEBUT, 50, null, auth.acces(TypeDroit.PRODUCTION, ActionDroit.READ));
+
+        // seqscan interdit : sur une petite table le planificateur le préférerait ; on vérifie que l'index PEUT servir la requête
+        String plan = new org.springframework.transaction.support.TransactionTemplate(tm).execute(s -> {
+            jdbc.execute("set local enable_seqscan = off");
+            return String.join("\n", jdbc.queryForList("explain " + q.sql(), String.class, q.params().toArray()));
+        });
+
+        assertThat(plan).contains("idx_run_started_at");
+        assertThat(plan).as("tri et période sur la colonne nue : pas de coalesce qui empêche l'index").doesNotContainIgnoringCase("coalesce(r.started_at");
+    }
 }
