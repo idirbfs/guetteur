@@ -134,7 +134,10 @@ CREATE INDEX idx_run_stat_heure_tranche ON run_stat_heure (tranche);
 CREATE INDEX idx_run_stat_jour_tranche ON run_stat_jour (tranche);
 
 -- filigranes des cumuls ('fins' : fin_enregistree_le ; 'demarres' : started_at ; 'historique' : rattrapage selon ended_at)
+-- dernier_id : id du dernier run lu à cet horodatage (pagination par clé composée (valeur, dernier_id) : des runs à
+-- horodatage égal en bord de lot ne sont ni perdus ni comptés deux fois) ; pour 'historique', progression par id.
 CREATE TABLE run_stat_filigrane (
-    mesure VARCHAR(16) PRIMARY KEY,
-    valeur TIMESTAMP   NOT NULL
+    mesure     VARCHAR(16) PRIMARY KEY,
+    valeur     TIMESTAMP   NOT NULL,
+    dernier_id BIGINT      NOT NULL DEFAULT 0
 );
