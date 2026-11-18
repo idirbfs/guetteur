@@ -168,7 +168,7 @@ class RelaisOutbox {
                 lignes = jdbc.query("SELECT id, origin, type, chain_id, production_id, run_id, status,"
                                 + " application_code, created_at, agent_id, environment_code FROM realtime_event WHERE id > ? ORDER BY id LIMIT ?",
                         (rs, i) -> new Ligne(rs.getLong("id"), rs.getString("origin"),
-                                new EvenementTempsReel(EvenementTempsReel.Type.valueOf(rs.getString("type")),
+                                new EvenementTempsReel(type(rs.getString("type")),
                                         (Long) rs.getObject("chain_id"), (Long) rs.getObject("production_id"),
                                         (Long) rs.getObject("run_id"), rs.getString("status"),
                                         rs.getObject("created_at", OffsetDateTime.class).toInstant(),
@@ -184,6 +184,9 @@ class RelaisOutbox {
                 }
                 Instant maintenant = clock.now();
                 for (Ligne ligne : nouvelles) {
+                    if (ligne.evenement().type() == null) {
+                        continue; // type écrit par une version plus récente : ignoré, jamais bloquant
+                    }
                     if (!instance.equals(ligne.origine())) {
                         metrics.ligneLue(Duration.between(ligne.evenement().ts(), maintenant).toNanos() / 1e9);
                         concentrateur.diffuser(ligne.evenement());
@@ -214,5 +217,14 @@ class RelaisOutbox {
     }
 
     private record Ligne(long id, String origine, EvenementTempsReel evenement) {
+    }
+
+    /** Type d'une ligne de l'outbox ; {@code null} s'il est inconnu de cette version (déploiement progressif). */
+    static EvenementTempsReel.Type type(String nom) {
+        try {
+            return EvenementTempsReel.Type.valueOf(nom);
+        } catch (IllegalArgumentException | NullPointerException e) {
+            return null;
+        }
     }
 }
