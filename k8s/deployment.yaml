@@ -91,10 +91,12 @@ spec:
               value: "400"
             - name: SCHEDULER_DEMARRAGETHREADS
               value: "400"
-            # création anticipée : les productions des créneaux des 10 prochaines secondes sont créées d'avance (2,3 s pour 800 chaînes
-            # CYCLIC à 30 s) ; les runs ne partent qu'à l'instant du créneau. 0 = création à l'heure (ancien comportement)
+            # création anticipée : les productions des créneaux des 4 prochaines secondes sont créées d'avance (2,3 s pour 800 chaînes
+            # CYCLIC) ; les runs ne partent qu'à l'instant du créneau. 0 = création à l'heure (ancien comportement).
+            # Doit rester < cycle - durée de la chaîne : une occurrence précédente encore active à T - anticipation reporte la
+            # création à T (chemin lent). À 15 s avec des chaînes de 9 s, 10 s faisait perdre l'anticipation à la moitié des cycles
             - name: SCHEDULER_CRENEAUX_ANTICIPATIONMS
-              value: "10000"
+              value: "4000"
             - name: SCHEDULER_K8S_MAXCONCURRENT
               value: "60"
             - name: SCHEDULER_K8S_DISPATCHTHREADS
