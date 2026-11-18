@@ -11,6 +11,7 @@ import com.homelab.app.runs.StatistiquesVue.Part;
 import com.homelab.app.runs.StatistiquesVue.Point;
 import com.homelab.app.scheduler.ClockService;
 import com.homelab.app.web.AppAuth;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -27,7 +28,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Statistiques de la page Runs (spec §4.2) : un seul calcul pour toute la page, lu dans les cumuls
@@ -147,12 +152,70 @@ public class StatistiquesRuns {
     private final JdbcTemplate jdbc;
     private final ClockService horloge;
 
-    public StatistiquesRuns(JdbcTemplate jdbc, ClockService horloge) {
-        this.jdbc = jdbc;
-        this.horloge = horloge;
+    private final AtomicLong calculs = new AtomicLong();
+    private final long cacheMs;
+    private final ConcurrentHashMap<CleCache, Entree> cache = new ConcurrentHashMap<>();
+
+    /** Clé du cache : filtres (instants à la seconde) et portées de l'utilisateur. */
+    private record CleCache(FiltresRuns filtres, boolean tout, Set<String> portees) {
     }
 
+    /** Résultat (ou calcul en cours) d'une clé, valable jusqu'à {@code expireNs} ({@code System.nanoTime}). */
+    private record Entree(CompletableFuture<StatistiquesVue> resultat, long expireNs) {
+    }
+
+    public StatistiquesRuns(JdbcTemplate jdbc, ClockService horloge,
+                            @Value("${scheduler.runs.stats-cache-ms:2000}") long cacheMs) {
+        this.jdbc = jdbc;
+        this.horloge = horloge;
+        this.cacheMs = cacheMs;
+    }
+
+    /** Nombre de calculs réellement exécutés (hors réponses servies par le cache) : visible pour les tests. */
+    long nbCalculs() {
+        return calculs.get();
+    }
+
+    /**
+     * Calcule les statistiques, avec un cache de {@code scheduler.runs.stats-cache-ms} (2 s ; 0 = désactivé) par
+     * (filtres, portées) et « single-flight » : un seul calcul concurrent par clé, les autres appels attendent son résultat.
+     */
     public StatistiquesVue calculer(FiltresRuns f, AppAuth.Acces acces) {
+        if (cacheMs <= 0) {
+            return calculerSansCache(f, acces);
+        }
+        FiltresRuns normalise = new FiltresRuns(f.du().truncatedTo(ChronoUnit.SECONDS), f.au().truncatedTo(ChronoUnit.SECONDS),
+                f.statuts(), f.types(), f.applications(), f.environnements(), f.chaines(), f.jobs(), f.agents(),
+                f.instances(), f.codeSortie(), f.tentativesMin(), f.dureeMin(), f.dureeMax(), f.retardMin(), f.texte(),
+                f.detailsTexte(), f.forces(), f.orphelins());
+        CleCache cle = new CleCache(normalise, acces.tout(), Set.copyOf(acces.portees()));
+        long maintenant = System.nanoTime();
+        cache.values().removeIf(e -> e.resultat().isDone() && maintenant - e.expireNs() > 0);
+        boolean[] proprietaire = {false};
+        Entree entree = cache.compute(cle, (k, ancienne) -> {
+            if (ancienne != null && (!ancienne.resultat().isDone() || maintenant - ancienne.expireNs() <= 0)
+                    && !(ancienne.resultat().isDone() && ancienne.resultat().isCompletedExceptionally())) {
+                return ancienne;
+            }
+            proprietaire[0] = true;
+            return new Entree(new CompletableFuture<>(), maintenant + cacheMs * 1_000_000L);
+        });
+        if (!proprietaire[0]) {
+            return entree.resultat().join();
+        }
+        try {
+            StatistiquesVue vue = calculerSansCache(f, acces);
+            entree.resultat().complete(vue);
+            return vue;
+        } catch (RuntimeException | Error e) {
+            cache.remove(cle, entree);
+            entree.resultat().completeExceptionally(e);
+            throw e;
+        }
+    }
+
+    private StatistiquesVue calculerSansCache(FiltresRuns f, AppAuth.Acces acces) {
+        calculs.incrementAndGet();
         ZoneId zone = horloge.zone();
         Duration periode = Duration.between(f.du(), f.au());
         Pas pas = periode.compareTo(PERIODE_MAX_MINUTE) <= 0 ? Pas.MINUTE
