@@ -4,6 +4,8 @@ import com.homelab.app.runs.FiltresRuns;
 import com.homelab.app.runs.ListeRuns;
 import com.homelab.app.runs.ListeRuns.PageRuns;
 import com.homelab.app.runs.RunLigne;
+import com.homelab.app.runs.StatistiquesRuns;
+import com.homelab.app.runs.StatistiquesVue;
 import com.homelab.app.scheduler.ClockService;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
@@ -25,11 +27,13 @@ public class RunsController {
     }
 
     private final ListeRuns liste;
+    private final StatistiquesRuns statistiques;
     private final AppAuth auth;
     private final ClockService horloge;
 
-    public RunsController(ListeRuns liste, AppAuth auth, ClockService horloge) {
+    public RunsController(ListeRuns liste, StatistiquesRuns statistiques, AppAuth auth, ClockService horloge) {
         this.liste = liste;
+        this.statistiques = statistiques;
         this.auth = auth;
         this.horloge = horloge;
     }
@@ -42,6 +46,13 @@ public class RunsController {
         PageRuns page = liste.lire(filtres, tri, taille, parametres.get("curseur"),
                 auth.acces(TypeDroit.PRODUCTION, ActionDroit.READ));
         return new ListeReponse(page.lignes(), page.suivant());
+    }
+
+    /** Statistiques de la page (indicateurs, en cours, séries, répartitions, classements, histogrammes) en un appel. */
+    @GetMapping("/statistiques")
+    public StatistiquesVue statistiques(@RequestParam Map<String, String> parametres) {
+        FiltresRuns filtres = FiltresRuns.depuis(parametres, horloge.now());
+        return statistiques.calculer(filtres, auth.acces(TypeDroit.PRODUCTION, ActionDroit.READ));
     }
 
     private static Integer entierOptionnel(String v) {
