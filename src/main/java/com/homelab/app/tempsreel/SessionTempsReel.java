@@ -88,6 +88,10 @@ final class SessionTempsReel {
 
     /** Vrai si l'événement doit être livré : chaîne abonnée (ou aucun abonnement) ET application accessible. */
     boolean accepte(EvenementTempsReel evenement) {
+        if (evenement.type() == EvenementTempsReel.Type.RUNS_UPDATED) {
+            // indice sans donnée : livré à toute session, les droits s'appliquent à la relecture REST des statistiques
+            return true;
+        }
         if (evenement.type() == EvenementTempsReel.Type.AGENT_UPDATED
                 || evenement.type() == EvenementTempsReel.Type.INSTANCE_UPDATED) {
             // INSTANCE_UPDATED : simple indice sans donnée, même droit que les agents (la lecture REST des instances
