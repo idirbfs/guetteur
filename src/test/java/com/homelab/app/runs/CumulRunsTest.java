@@ -111,6 +111,9 @@ class CumulRunsTest {
         assertThat(ligne("run_stat_heure", c.chaine().getId(), "DONE_OK").get("nb")).isNull();
         jdbc.update("update run set fin_enregistree_le = ? where id = ?", Timestamp.from(Instant.now().minusSeconds(10)),
                 r.getId());
+        // le premier passage a pu avancer le filigrane sur des runs d'autres tests terminés depuis moins de 10 s : on le recule
+        jdbc.update("update run_stat_filigrane set valeur = ?, dernier_id = 0 where mesure = 'fins'",
+                Timestamp.from(Instant.now().minusSeconds(60)));
         cumul.passer();
         assertThat(((Number) ligne("run_stat_heure", c.chaine().getId(), "DONE_OK").get("nb")).longValue()).isEqualTo(1);
     }
