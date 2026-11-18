@@ -36,6 +36,13 @@ class CumulRunsTest {
     void leader() {
         jdbc.update("delete from scheduler_lease");
         assertThat(lease.acquireEngineTick(60_000)).isTrue();
+        // filigranes fixés dans le passé : les runs fabriqués (fin il y a 10 s) sont toujours au-delà, quel que soit l'ordre
+        // des tests et l'état de la base partagée (sans cela, un premier passage poserait le filigrane à maintenant - 5 s)
+        jdbc.update("delete from run_stat_filigrane");
+        for (String m : new String[]{"fins", "demarres"}) {
+            jdbc.update("insert into run_stat_filigrane (mesure, valeur, dernier_id) values (?, ?, 0)", m,
+                    Timestamp.from(Instant.now().minus(5, ChronoUnit.MINUTES)));
+        }
     }
 
     /** Run terminé (statut final), durée donnée, fin enregistrée il y a {@code ilYA} secondes. */
