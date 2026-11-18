@@ -21,6 +21,7 @@ import com.homelab.app.agent.protocole.MessageAgent.RapportMajSuperviseur;
 import com.homelab.app.agent.protocole.MessageAgent.Recu;
 import com.homelab.app.agent.protocole.MessageAgent.Refus;
 import com.homelab.app.agent.protocole.MessageAgent.Suspension;
+import com.homelab.app.agent.protocole.MessageAgent.Vidange;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -118,6 +119,9 @@ public final class CodecMessages {
                 if (b.instance() != null) { // facultatif : omis s'il est absent (format historique inchangé)
                     n.put("instance", b.instance());
                 }
+                if (b.vidange()) { // facultatif : écrit seulement pendant l'arrêt de l'agent
+                    n.put("vidange", true);
+                }
                 yield n;
             }
             case Bienvenue b -> {
@@ -151,6 +155,7 @@ public final class CodecMessages {
                 yield n;
             }
             case Recu r -> identifiant("RECU", r.lancementId());
+            case Vidange v -> entete("VIDANGE");
             case Demarre d -> {
                 ObjectNode n = identifiant("DEMARRE", d.lancementId());
                 if (d.pid() == null) {
@@ -248,7 +253,9 @@ public final class CodecMessages {
                     c.texte("nom"), c.texte("version"), c.entier("protocole"),
                     c.texteOuNull("java"), c.texteOuNull("os"), c.texteOuNull("hote"), c.instantOuNull("ts"),
                     c.listeTextes("enCours"), c.resultats("resultats"), c.listeTextes("capacites"),
-                    c.texteTolerantOuNull("instance"));
+                    c.texteTolerantOuNull("instance"),
+                    n.path("vidange").isBoolean() && n.get("vidange").asBoolean());
+            case "VIDANGE" -> new Vidange();
             case "BIENVENUE" -> new Bienvenue(c.entier("runsMax"), c.booleen("suspendu"), c.entier("battementSecondes"));
             case "REFUS" -> new Refus(c.texte("raison"));
             case "BATTEMENT" -> new Battement(c.instantOuNull("ts"), c.entier("runsEnCours"));

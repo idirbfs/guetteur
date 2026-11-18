@@ -56,6 +56,7 @@ class AgentVidangeTest {
     @Autowired ProductionRepository productions;
     @Autowired RunRepository runs;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.homelab.app.agent.VidangeAgents vidangeAgents;
 
     @Test
     void laMiseAJourAttendLaFinDesRunsPuisLeveLaSuspension() {
@@ -141,6 +142,52 @@ class AgentVidangeTest {
         supervision.desactiver(id, false, true, "op");
         assertThat(relire(id).getVidangeDepuis()).isNull();
         assertThat(ordres.etat(relire(id), "1.0.0").actif()).isFalse();
+    }
+
+    @Test
+    void lArretDeLAgentLeSuspendEtSonRetourLeReprend() {
+        Long id = agent();
+
+        vidangeAgents.parAgent(id); // message VIDANGE (systemctl stop/restart)
+        Agent a = relire(id);
+        assertThat(a.isSuspendu()).isTrue();
+        assertThat(a.getVidangeDepuis()).isNotNull();
+
+        vidangeAgents.auBonjour(id, true); // reconnexion pendant l'arrêt : toujours en vidange
+        assertThat(relire(id).isSuspendu()).isTrue();
+
+        vidangeAgents.auBonjour(id, false); // redémarré
+        assertThat(relire(id).isSuspendu()).isFalse();
+        assertThat(relire(id).getVidangeDepuis()).isNull();
+    }
+
+    @Test
+    void leRetourDeLAgentNeLeveNiUneMiseAJourEnCoursNiUneDesactivation() {
+        Long maj = agent();
+        supervision.demanderMiseAJour(maj, paquet(), "op");
+        vidangeAgents.auBonjour(maj, false);
+        assertThat(relire(maj).isSuspendu()).as("mise à jour DEMANDEE : la vidange continue").isTrue();
+
+        Long desactive = agent();
+        runRemis(desactive);
+        supervision.desactiver(desactive, false, true, "op");
+        vidangeAgents.auBonjour(desactive, false);
+        assertThat(relire(desactive).isSuspendu()).isTrue();
+    }
+
+    @Test
+    void protocoleVidange() {
+        var codec = com.homelab.app.agent.protocole.CodecMessages.class;
+        assertThat(com.homelab.app.agent.protocole.CodecMessages.lire("{\"type\":\"VIDANGE\"}"))
+                .isInstanceOf(com.homelab.app.agent.protocole.MessageAgent.Vidange.class);
+        var b = (com.homelab.app.agent.protocole.MessageAgent.Bonjour) com.homelab.app.agent.protocole.CodecMessages.lire(
+                "{\"type\":\"BONJOUR\",\"nom\":\"a\",\"version\":\"1\",\"protocole\":1,\"enCours\":[],"
+                        + "\"resultats\":[],\"vidange\":true}");
+        assertThat(b.vidange()).isTrue();
+        var sans = (com.homelab.app.agent.protocole.MessageAgent.Bonjour) com.homelab.app.agent.protocole.CodecMessages.lire(
+                "{\"type\":\"BONJOUR\",\"nom\":\"a\",\"version\":\"1\",\"protocole\":1,\"enCours\":[],\"resultats\":[]}");
+        assertThat(sans.vidange()).isFalse();
+        assertThat(codec).isNotNull();
     }
 
     // ------------------------------------------------------------------ fixtures

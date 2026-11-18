@@ -43,6 +43,8 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
     private final ResultatsAgent resultats;
     private final SchedulerProperties.Agents proprietes;
     private final SupervisionSuperviseur majSuperviseur;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private VidangeAgents vidangeAgents;
 
     public AgentWebSocketHandler(AgentRegistry registre, RemiseDesRuns remise, ResultatsAgent resultats,
                                  SchedulerProperties proprietes, SupervisionSuperviseur majSuperviseur) {
@@ -122,6 +124,11 @@ public class AgentWebSocketHandler extends TextWebSocketHandler {
             case MessageAgent.Demarre d -> resultats.demarrage(s.agentId(), d);
             case MessageAgent.Fini f -> resultats.appliquer(s.agentId(), f);
             case MessageAgent.RapportMajSuperviseur r -> rapportMajSuperviseur(s, r);
+            case MessageAgent.Vidange v -> {
+                if (vidangeAgents != null) {
+                    vidangeAgents.parAgent(s.agentId()); // l'identité est celle de la session
+                }
+            }
             default -> log.debug("Message {} de l'agent {} ignoré", message.getClass().getSimpleName(), s.agentId());
         }
     }
