@@ -240,6 +240,7 @@ public class OperatorService {
             runRepository.save(run);
         }
         runRepository.effacerSautsOperateur(productionId);
+        runRepository.effacerRetardsEtFins(productionId);
         // les étapes ajoutées à la chaîne depuis la création de la production
         // n'ont pas de run : on les crée
         Set<Long> stepsWithRun = runRepository.findByProductionId(productionId).stream()

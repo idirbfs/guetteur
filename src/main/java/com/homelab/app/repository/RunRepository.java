@@ -307,7 +307,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
-           " r.startedAt = null, r.endedAt = null, r.finEnregistreeLe = null, r.nextAttemptAt = null, r.outputRef = null," +
+           " r.startedAt = null, r.endedAt = null, r.finEnregistreeLe = null, r.retardMs = null, r.nextAttemptAt = null, r.outputRef = null," +
            " r.overrunAlerted = false" +
            " where r.production.id = :productionId and r.status in :statuts" +
            " and not (r.status = com.homelab.app.domain.RunStatus.SKIPPED and r.skippedByOperator = true)")
@@ -399,7 +399,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null," +
-           " r.startedAt = null, r.endedAt = null, r.finEnregistreeLe = null, r.nextAttemptAt = null, r.outputRef = null," +
+           " r.startedAt = null, r.endedAt = null, r.finEnregistreeLe = null, r.retardMs = null, r.nextAttemptAt = null, r.outputRef = null," +
            " r.overrunAlerted = false" +
            " where r.production.id = :productionId and r.status = :skipped and r.skippedByOperator = false")
     int resetSkippedForResume(@Param("productionId") Long productionId,
@@ -413,6 +413,11 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "UPDATE run SET skipped_by_operator = TRUE WHERE id = :id", nativeQuery = true)
     int marquerSautOperateur(@Param("id") Long id);
+
+    /** Relance complète d'une production : retard et fin enregistrée effacés (sinon l'ancien retard serait recompté à la seconde fin). */
+    @Modifying(flushAutomatically = true)
+    @Query(value = "UPDATE run SET retard_ms = NULL, fin_enregistree_le = NULL WHERE production_id = :productionId", nativeQuery = true)
+    int effacerRetardsEtFins(@Param("productionId") Long productionId);
 
     /** Relance complète d'une production : les sauts opérateur sont effacés (tous les runs repartent de zéro). */
     @Modifying(flushAutomatically = true)
@@ -478,7 +483,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
      * (réévalués ; le drapeau de la production est effacé par l'appelant).
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null, r.startedAt = null, r.endedAt = null, r.finEnregistreeLe = null,"
+    @Query("update Run r set r.status = :waiting, r.attempt = 0, r.exitCode = null, r.startedAt = null, r.endedAt = null, r.finEnregistreeLe = null, r.retardMs = null,"
             + " r.nextAttemptAt = null, r.outputRef = null where r.production.id = :productionId"
             + " and r.status = com.homelab.app.domain.RunStatus.DONE_OK"
             + " and r.job.type = com.homelab.app.domain.JobType.ERREUR_APPLICATION")
