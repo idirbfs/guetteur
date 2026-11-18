@@ -29,6 +29,8 @@ public record FiltresRuns(
 
     /** Au-delà de cette période, la recherche dans les détails est refusée (balayage du texte, coûteux). */
     public static final Duration PERIODE_MAX_DETAILS = Duration.ofDays(7);
+    /** Période maximale des statistiques et de la liste (rétention des cumuls journaliers). */
+    public static final Duration PERIODE_MAX = Duration.ofDays(400);
     /** Début des détails d'un run réconcilié après un crash. */
     public static final String PREFIXE_ORPHELIN = "Réconcilié";
 
@@ -45,13 +47,16 @@ public record FiltresRuns(
 
     /**
      * Construit les filtres depuis les paramètres de requête ; {@link IllegalArgumentException} (400) si un paramètre est
-     * invalide, si {@code du} >= {@code au} ou si {@code detailsTexte} est demandé sur plus de 7 jours.
+     * invalide, si {@code du} >= {@code au}, si la période dépasse 400 jours ou si {@code detailsTexte} est demandé sur plus de 7 jours.
      */
     public static FiltresRuns depuis(Map<String, String> p, Instant maintenant) {
         Instant au = instant(p, "au", maintenant);
         Instant du = instant(p, "du", au.minus(Duration.ofHours(1)));
         if (!du.isBefore(au)) {
             throw new IllegalArgumentException("« du » doit être antérieur à « au »");
+        }
+        if (Duration.between(du, au).compareTo(PERIODE_MAX) > 0) {
+            throw new IllegalArgumentException("La période est limitée à 400 jours");
         }
         String details = texte(p, "detailsTexte");
         if (details != null && Duration.between(du, au).compareTo(PERIODE_MAX_DETAILS) > 0) {
