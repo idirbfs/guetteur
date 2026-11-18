@@ -144,7 +144,7 @@ class CumulRunsTest {
         jdbc.update("update run_stat_filigrane set valeur = ?, dernier_id = 0 where mesure = 'fins'",
                 Timestamp.from(fin.minusSeconds(1)));
 
-        CumulRuns petitsLots = new CumulRuns(jdbc, tm, lease, clock, 0, 3);
+        CumulRuns petitsLots = new CumulRuns(jdbc, tm, lease, clock, 0, 3, 5000);
         assertThat(petitsLots.passer()).isGreaterThanOrEqualTo(7);
         assertThat(((Number) ligne("run_stat_heure", c.chaine().getId(), "DONE_OK").get("nb")).longValue()).isEqualTo(7);
         assertThat(petitsLots.passer()).isZero();

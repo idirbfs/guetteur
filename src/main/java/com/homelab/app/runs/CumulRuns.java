@@ -34,7 +34,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * {@code DEMARRE}). Seule la réplique porteuse du lease moteur cumule ({@link LeaseService#estPorteur()}, lecture sans
  * effet).
  * <p>
- * Les fins sont lues selon {@code fin_enregistree_le} dans {@code ]filigrane, maintenant - 5 s]}, par lots ordonnés
+ * Les fins sont lues selon {@code fin_enregistree_le} dans {@code ]filigrane, maintenant - marge]} ({@code scheduler.runs.cumul-marge-ms}, 2 min par défaut : {@code fin_enregistree_le}
+ * est posé au moment du CAS et non au commit, une transaction longue peut commiter bien après), par lots ordonnés
  * {@code (fin_enregistree_le, id)} avec pagination par clé composée (un lot qui s'arrête au milieu de runs à horodatage
  * égal ne perd rien). Le filigrane ({@code run_stat_filigrane}) avance dans la MÊME transaction que les cumuls d'un lot,
  * sous {@code SELECT ... FOR UPDATE} de sa ligne : un changement de leader en plein passage ne compte rien deux fois.
@@ -50,7 +51,6 @@ public class CumulRuns {
     static final String DEMARRES = "demarres";
     static final String HISTORIQUE = "historique";
     static final String STATUT_DEMARRE = "DEMARRE";
-    private static final Duration MARGE = Duration.ofSeconds(5);
     private static final String TERMINAUX = "'DONE_OK','DONE_KO','SKIPPED','ABORTED'";
 
     private static final String[] MESURES = {"nb", "nb_relances", "somme_duree_ms", "max_duree_ms", "nb_retard",
@@ -80,19 +80,22 @@ public class CumulRuns {
     private final ClockService horloge;
     private final long periodeMs;
     private final int lot;
+    private final Duration marge;
     private final ReentrantLock verrou = new ReentrantLock();
     private ScheduledExecutorService fil;
     private volatile Instant dernierePurge = Instant.EPOCH;
 
     CumulRuns(JdbcTemplate jdbc, PlatformTransactionManager transactions, LeaseService lease, ClockService horloge,
               @Value("${scheduler.runs.cumul-ms:10000}") long periodeMs,
-              @Value("${scheduler.runs.cumul-lot:50000}") int lot) {
+              @Value("${scheduler.runs.cumul-lot:50000}") int lot,
+              @Value("${scheduler.runs.cumul-marge-ms:120000}") long margeMs) {
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(transactions);
         this.lease = lease;
         this.horloge = horloge;
         this.periodeMs = periodeMs;
         this.lot = Math.max(1, lot);
+        this.marge = Duration.ofMillis(Math.max(0, margeMs));
     }
 
     @PostConstruct
@@ -182,7 +185,7 @@ public class CumulRuns {
         }
         Filigrane f = verrouiller(HISTORIQUE);
         if (f == null) {
-            Instant t0 = horloge.now().minus(MARGE);
+            Instant t0 = horloge.now().minus(marge);
             jdbc.update("insert into run_stat_filigrane (mesure, valeur, dernier_id) values (?, ?, 0)", HISTORIQUE,
                     Timestamp.from(t0));
             f = new Filigrane(t0, 0);
@@ -237,15 +240,15 @@ public class CumulRuns {
             if (FINS.equals(mesure) || !existe(FINS)) {
                 return 0;
             }
-            // démarrages sans filigrane (base antérieure) : pas de rattrapage, on part de maintenant - 5 s
+            // démarrages sans filigrane (base antérieure) : pas de rattrapage, on part de maintenant - marge
             jdbc.update("insert into run_stat_filigrane (mesure, valeur, dernier_id) values (?, ?, ?)", mesure,
-                    Timestamp.from(horloge.now().minus(MARGE)), Long.MAX_VALUE);
+                    Timestamp.from(horloge.now().minus(marge)), Long.MAX_VALUE);
             return 0;
         }
         boolean fins = FINS.equals(mesure);
         String col = fins ? "r.fin_enregistree_le" : "r.started_at";
         Timestamp w = Timestamp.from(f.valeur());
-        Timestamp borne = Timestamp.from(horloge.now().minus(MARGE));
+        Timestamp borne = Timestamp.from(horloge.now().minus(marge));
         List<Ligne> lignes = jdbc.query(SELECT_RUN + (fins ? "r.status in (" + TERMINAUX + ") and " : "")
                         + "(" + col + " > ? or (" + col + " = ? and r.id > ?)) and " + col + " <= ?"
                         + " order by " + col + ", r.id limit ?",
