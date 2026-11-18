@@ -31,7 +31,12 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
     public enum Type {
         RUN_UPDATED, PRODUCTION_UPDATED, CHAIN_UPDATED,
         /** État d'un agent d'exécution modifié (connexion, suspension, version…) ; sans chaîne ni application. */
-        AGENT_UPDATED
+        AGENT_UPDATED,
+        /**
+         * Instances du serveur modifiées (runs locaux en cours, état de vidange, leader…) : indice sans donnée, l'écran
+         * relit {@code /instances}. Diffusé localement par chaque réplique ({@link AnnonceInstances}), jamais par l'outbox.
+         */
+        INSTANCE_UPDATED
     }
 
     /** Sans code d'environnement (complété par le publicateur). */
@@ -93,6 +98,11 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
         return new EvenementTempsReel(Type.AGENT_UPDATED, null, null, null, null, null, null, agentId);
     }
 
+    /** Instances du serveur modifiées : ni chaîne, ni application, ni agent. */
+    public static EvenementTempsReel instances() {
+        return new EvenementTempsReel(Type.INSTANCE_UPDATED, null, null, null, null, null, null, null);
+    }
+
     public EvenementTempsReel avecTs(Instant instant) {
         return new EvenementTempsReel(type, chainId, productionId, runId, statut, instant, codeApplication, agentId, codeEnvironnement);
     }
@@ -105,6 +115,10 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
     public String versJson() {
         Map<String, Object> trame = new LinkedHashMap<>();
         trame.put("type", type.name());
+        if (type == Type.INSTANCE_UPDATED) {
+            trame.put("ts", ts == null ? null : ts.toString()); // {"type","ts"} : le client relit /instances
+            return ecrire(trame);
+        }
         if (type == Type.AGENT_UPDATED) {
             // trame propre aux agents : {"type","agentId","ts"}, rien d'autre
             trame.put("agentId", agentId);

@@ -88,7 +88,10 @@ final class SessionTempsReel {
 
     /** Vrai si l'événement doit être livré : chaîne abonnée (ou aucun abonnement) ET application accessible. */
     boolean accepte(EvenementTempsReel evenement) {
-        if (evenement.type() == EvenementTempsReel.Type.AGENT_UPDATED) {
+        if (evenement.type() == EvenementTempsReel.Type.AGENT_UPDATED
+                || evenement.type() == EvenementTempsReel.Type.INSTANCE_UPDATED) {
+            // INSTANCE_UPDATED : simple indice sans donnée, même droit que les agents (la lecture REST des instances
+            // reste protégée par ADMINISTRATION:READ)
             // les agents ne dépendent d'aucune application ni chaîne : droit global GLOBAL:AGENT:READ (ou sécurité
             // désactivée) ; l'abonnement par chaîne ne s'y applique pas
             return lectureAgents;

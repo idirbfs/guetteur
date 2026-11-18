@@ -586,6 +586,14 @@ public class SchedulerProperties {
     public static class Vidange {
         /** Attente maximale de la fin des runs locaux de l'instance avant de les arrêter (échec, retries appliqués). */
         private int maxSecondes = 900;
+        /**
+         * Vidange à l'arrêt du contexte (SIGTERM). Désactivée dans les tests : à la fermeture de la JVM de test, les
+         * contextes se ferment après la base qu'ils partagent, et chaque requête attendrait le délai de connexion.
+         */
+        private boolean aLArret = true;
+
+        public boolean isALArret() { return aLArret; }
+        public void setALArret(boolean v) { this.aLArret = v; }
         /** Période du battement de l'instance dans {@code instance_serveur}. */
         private int battementSecondes = 5;
         /** Une instance sans battement depuis cette durée est considérée arrêtée (ses runs locaux sont orphelins). */

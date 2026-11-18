@@ -105,6 +105,13 @@ public class VidangeInstance implements SmartLifecycle {
         if (!arret.compareAndSet(false, true)) {
             return;
         }
+        if (!proprietes.isALArret()) {
+            if (battement != null) {
+                battement.shutdownNow();
+            }
+            demarree = false;
+            return;
+        }
         try {
             vidanger("arrêt de l'instance");
         } finally {
@@ -234,7 +241,9 @@ public class VidangeInstance implements SmartLifecycle {
             }
         }
         // l'exécuteur conclut normalement un processus tué (code de sortie) : on lui en laisse le temps
-        long attente = Math.min(ATTENTE_ABORT_MS, Math.max(1000L, proprietes.getMaxSecondes() * 1000L));
+        // 0 s de vidange (tests, arrêt immédiat voulu) : pas d'attente de la conclusion par l'exécuteur non plus
+        long attente = proprietes.getMaxSecondes() <= 0 ? 0
+                : Math.min(ATTENTE_ABORT_MS, Math.max(1000L, proprietes.getMaxSecondes() * 1000L));
         long fin = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(attente);
         while (restants(moi) > 0 && System.nanoTime() < fin && dormir(500)) {
             // attente de la conclusion par l'exécuteur

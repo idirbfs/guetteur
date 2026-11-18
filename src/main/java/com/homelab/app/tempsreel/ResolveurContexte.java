@@ -42,7 +42,8 @@ class ResolveurContexte {
      * (rien à annoncer). Lève une exception si la base est indisponible.
      */
     EvenementTempsReel completer(EvenementTempsReel evenement) {
-        if (evenement.type() == EvenementTempsReel.Type.AGENT_UPDATED) {
+        if (evenement.type() == EvenementTempsReel.Type.AGENT_UPDATED
+                || evenement.type() == EvenementTempsReel.Type.INSTANCE_UPDATED) {
             return evenement; // ni chaîne, ni production, ni application : rien à lire
         }
         Long chaine = evenement.chainId();
@@ -80,7 +81,7 @@ class ResolveurContexte {
                     chaine = lignes.get(0);
                 }
             }
-            case AGENT_UPDATED -> throw new IllegalStateException("traité plus haut");
+            case AGENT_UPDATED, INSTANCE_UPDATED -> throw new IllegalStateException("traité plus haut");
             case CHAIN_UPDATED -> { }
         }
         // un CHAIN_UPDATED (conception, déplacement d'environnement ou d'application) invalide l'entrée du cache
