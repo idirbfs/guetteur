@@ -387,9 +387,19 @@ public class RunScheduler {
             for (Production production : sequence) {
                 avancerUneProduction(production, runsParProduction, contextes, now, changees);
             }
+            // les productions qui ont un run démarré par lot sont avancées d'abord : leur exécution part avant le reste de la passe
+            Set<Long> avecPreDemarre = new java.util.HashSet<>();
+            preDemarresPasse.values().forEach(r -> avecPreDemarre.add(r.getProduction().getId()));
             List<Runnable> taches = new java.util.ArrayList<>();
             for (Production production : parallele) {
-                taches.add(() -> avancerUneProduction(production, runsParProduction, contextes, now, changees));
+                if (avecPreDemarre.contains(production.getId())) {
+                    taches.add(() -> avancerUneProduction(production, runsParProduction, contextes, now, changees));
+                }
+            }
+            for (Production production : parallele) {
+                if (!avecPreDemarre.contains(production.getId())) {
+                    taches.add(() -> avancerUneProduction(production, runsParProduction, contextes, now, changees));
+                }
             }
             enParallele(taches);
             abandonnerLesPreDemarresRestants();
@@ -522,7 +532,7 @@ public class RunScheduler {
                     Set<Long> ok = runState.casRunLot(morceau.stream().map(Run::getId).toList(), RunStatus.WAITING, RunStatus.PENDING);
                     for (Run r : morceau) {
                         if (ok.contains(r.getId())) {
-                            // statut en mémoire inchangé : un cran par passe (le lancement a lieu à la passe suivante)
+                            // statut en mémoire inchangé (WAITING) ; le lot B ci-dessous les reprend dans la même passe
                             promusParLot.add(r.getId());
                             synchronized (changees) {
                                 changees.add(r.getProduction().getId());
@@ -541,7 +551,10 @@ public class RunScheduler {
         List<Run> partantes = new java.util.ArrayList<>();
         for (Production p : productions) {
             for (Run run : runsParProduction.getOrDefault(p.getId(), List.of())) {
-                if (run.getStatus() == RunStatus.PENDING && demarrableParLot(run, now, avecRessources)) {
+                // une tête promue par le lot A part dans cette passe : attendre la passe suivante retardait toutes les têtes
+                // d'un créneau de la durée d'une passe complète (plusieurs secondes avec des milliers de productions actives)
+                boolean pending = run.getStatus() == RunStatus.PENDING || promusParLot.contains(run.getId());
+                if (pending && demarrableParLot(run, now, avecRessources)) {
                     partantes.add(run);
                 }
             }
@@ -829,7 +842,9 @@ public class RunScheduler {
         switch (run.getStatus()) {
             case WAITING: {
                 if (promusParLot.contains(run.getId())) {
-                    return false; // déjà passé PENDING par le lot de cette passe
+                    Run preDemarre = preDemarresPasse.remove(run.getId());
+                    // promu PENDING puis passé RUNNING par les lots de cette passe : lancé ici ; sinon il reste PENDING
+                    return preDemarre != null ? lancerPreDemarre(run) : false;
                 }
                 if (run.getJob().getType() == JobType.GATE) {
                     return traiterPorte(run, contexte);

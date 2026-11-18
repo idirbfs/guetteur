@@ -95,6 +95,27 @@ class MoteurReactifTest {
         }
     }
 
+    /** Exécuteur SHELL factice démarré par lot (comme le vrai) : le CAS PENDING -> RUNNING est fait par le moteur. */
+    private class ParLot implements RunExecutor {
+        final List<Long> lances = new ArrayList<>();
+
+        @Override
+        public JobType type() {
+            return JobType.SHELL;
+        }
+
+        @Override
+        public boolean demarrageParLot() {
+            return true;
+        }
+
+        @Override
+        public void dispatch(Run run) {
+            lances.add(run.getId());
+            assertThat(runState.casRun(run.getId(), RunStatus.RUNNING, RunStatus.DONE_OK)).isTrue();
+        }
+    }
+
     private RunScheduler moteur(RunExecutor... executeurs) {
         return new RunScheduler(productionRepository, runRepository, dependencyRepository, List.of(executeurs),
                 metrics, alerts, runState, clock, properties);
@@ -123,6 +144,21 @@ class MoteurReactifTest {
         // un cran : seule la tête de chaîne est prête (WAITING -> PENDING), rien n'est lancé
         assertThat(statuts(prod).stream().filter(s -> s == RunStatus.DONE_OK)).isEmpty();
         assertThat(siennes(executeur, prod)).isEmpty();
+    }
+
+    @Test
+    void uneTeteDemarreeParLotEstLanceeDesLaPremierePasse() {
+        ParLot executeur = new ParLot();
+        Production prod = chaine(3, false);
+        List<Long> ids = runRepository.findByProductionId(prod.getId()).stream().map(Run::getId).toList();
+
+        moteur(executeur).advance();
+
+        // WAITING -> PENDING -> RUNNING dans la même passe : la tête n'attend plus la passe suivante
+        assertThat(executeur.lances.stream().filter(ids::contains)).as("seule la tête est lancée").hasSize(1);
+        assertThat(statuts(prod).stream().filter(s -> s == RunStatus.DONE_OK)).hasSize(1);
+        moteur(executeur).advanceEnChaine();
+        assertThat(statuts(prod)).containsOnly(RunStatus.DONE_OK);
     }
 
     @Test
