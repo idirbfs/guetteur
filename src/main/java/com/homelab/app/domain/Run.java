@@ -91,6 +91,13 @@ public class Run {
     private String lancementId;
 
     /**
+     * Instance du serveur qui a lancé ce run local (SHELL, HTTP…) : posée par le CAS PENDING -> RUNNING du moteur, jamais
+     * par JPA (une entité périmée sauvegardée ne doit pas l'effacer). Nulle pour un run remis à un agent.
+     */
+    @Column(name = "instance_id", length = 64, insertable = false, updatable = false)
+    private String instanceId;
+
+    /**
      * Agent figé sur le run à sa remise (PENDING -> RUNNING) : un changement d'agent du job ne déplace pas un run en cours.
      * Un run PENDING suit l'agent actuel de son job.
      */
@@ -234,6 +241,10 @@ public class Run {
 
     public void setSkippedByOperator(boolean skippedByOperator) {
         this.skippedByOperator = skippedByOperator;
+    }
+
+    public String getInstanceId() {
+        return instanceId;
     }
 
     public String getLancementId() {

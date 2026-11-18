@@ -36,4 +36,10 @@ public interface EngineLeaseRepository extends JpaRepository<EngineLease, String
                       @Param("expiresAt") Instant expiresAt, @Param("now") Instant now);
 
     Optional<EngineLease> findByLeaseName(String leaseName);
+
+    /** Libère le lease s'il est détenu par {@code holder} : expiré à {@code now}, repris par l'autre instance à son tick. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update EngineLease l set l.expiresAt = :now, l.updatedAt = :now"
+           + " where l.leaseName = :name and l.holder = :holder and l.expiresAt > :now")
+    int liberer(@Param("name") String name, @Param("holder") String holder, @Param("now") Instant now);
 }

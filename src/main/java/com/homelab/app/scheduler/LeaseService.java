@@ -41,6 +41,35 @@ public class LeaseService {
         return instanceId;
     }
 
+    /** Vidange (arrêt propre) : l'instance ne prend plus le lease moteur et ne lance donc plus aucun run. */
+    private volatile boolean vidange;
+
+    public boolean enVidange() {
+        return vidange;
+    }
+
+    /**
+     * Entrée en vidange : plus aucune prise du lease, et celui détenu est libéré tout de suite (expiré) pour que l'autre
+     * réplique devienne leader à son prochain tick. Idempotent.
+     */
+    @Transactional
+    public void entrerEnVidange() {
+        vidange = true;
+        try {
+            if (repository.liberer(ENGINE_TICK, instanceId, clock.now()) > 0) {
+                log.info("Lease moteur libéré par {} (vidange)", instanceId);
+            }
+        } catch (Exception e) {
+            log.warn("Libération du lease impossible ({}) : il expirera de lui-même", e.getMessage());
+        }
+        lastAcquired = false;
+    }
+
+    /** Fin d'une vidange manuelle : l'instance peut de nouveau prendre le lease. */
+    public void sortirDeVidange() {
+        vidange = false;
+    }
+
     private String instanceName() {
         try {
             return InetAddress.getLocalHost().getHostName();
@@ -55,7 +84,7 @@ public class LeaseService {
      */
     @Transactional
     public boolean acquireEngineTick(long ttlMs) {
-        boolean ok = wasAcquired(ttlMs);
+        boolean ok = !vidange && wasAcquired(ttlMs);
         if (ok != lastAcquired) {
             lastAcquired = ok;
             log.info(ok ? "Lease moteur acquis par {}"

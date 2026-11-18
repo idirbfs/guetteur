@@ -1125,7 +1125,23 @@ public class RunScheduler {
     public void reconcileOrphans() {
         Instant now = clock.now();
         List<Run> running = runRepository.findByStatusIn(List.of(RunStatus.RUNNING));
+        Set<String> vivantes = null;
         for (Run run : running) {
+            // run local lancé par une instance connue (V36) : orphelin si, et seulement si, cette instance est arrêtée ;
+            // une instance vivante (même en vidange) exécute encore le run, quel que soit son âge
+            if (run.getInstanceId() != null && instances != null && vidange != null
+                    && vidange.typesLocaux().contains(run.getJob().getType())) {
+                if (vivantes == null) {
+                    vivantes = instances.vivantes();
+                }
+                if (!vivantes.contains(run.getInstanceId())
+                        && runState.echouerSiLanceePar(run.getId(), run.getInstanceId(), 500,
+                        "Réconcilié : l'instance " + run.getInstanceId() + " s'est arrêtée pendant l'exécution")) {
+                    log.warn("Run {} ORPHELIN : instance {} arrêtée -> échec (retries appliqués)", run.getId(),
+                            run.getInstanceId());
+                }
+                continue;
+            }
             if (run.getStartedAt() == null) continue;
             // seuil par run : un job long (timeout élevé) n'est pas un orphelin avant son timeout + 5 min
             Integer timeout = run.getJob().getTimeoutSeconds();
@@ -1162,6 +1178,13 @@ public class RunScheduler {
             }
         }
     }
+
+    /** Registre des instances et vidange (absents dans les tests qui construisent le moteur à la main). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.instance.InstancesServeur instances;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.homelab.app.instance.VidangeInstance vidange;
 
     /** Utilitaire de lecture (UI) : run d'une étape donnée. */
     public Optional<Run> findRun(Production production, Long chainStepId) {

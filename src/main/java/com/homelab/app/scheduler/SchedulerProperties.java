@@ -582,6 +582,29 @@ public class SchedulerProperties {
         return agents;
     }
 
+    /** Arrêt propre d'une instance du serveur ({@code scheduler.vidange.*}). */
+    public static class Vidange {
+        /** Attente maximale de la fin des runs locaux de l'instance avant de les arrêter (échec, retries appliqués). */
+        private int maxSecondes = 900;
+        /** Période du battement de l'instance dans {@code instance_serveur}. */
+        private int battementSecondes = 5;
+        /** Une instance sans battement depuis cette durée est considérée arrêtée (ses runs locaux sont orphelins). */
+        private int silenceMaxSecondes = 30;
+
+        public int getMaxSecondes() { return maxSecondes; }
+        public void setMaxSecondes(int v) { this.maxSecondes = v; }
+        public int getBattementSecondes() { return battementSecondes; }
+        public void setBattementSecondes(int v) { this.battementSecondes = v; }
+        public int getSilenceMaxSecondes() { return silenceMaxSecondes; }
+        public void setSilenceMaxSecondes(int v) { this.silenceMaxSecondes = v; }
+    }
+
+    private final Vidange vidange = new Vidange();
+
+    public Vidange getVidange() {
+        return vidange;
+    }
+
     public SubChain getSubchain() {
         return subchain;
     }

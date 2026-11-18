@@ -599,6 +599,26 @@ Quand `superviseurVersionDisponible` est renseignée (un paquet plus récent que
 - **États** : `DEMANDEE` ordre en attente d'envoi (renvoyé à la reconnexion de l'agent) ; `TELECHARGEMENT`, `INSTALLATION`, `VERIFICATION` étapes rapportées par l'agent ; `REUSSIE` le superviseur interrogé annonce la version cible ; `ECHEC` voir `superviseurMajMessage`.
 - **Bloquée** : `DEMANDEE` -> `/superviseur/mise-a-jour/annuler`. Commencée (agent déconnecté en cours de route) : `/superviseur/mise-a-jour/abandonner`, permis si l'agent est hors ligne ou sans rapport depuis 15 minutes ; puis vérifier la machine et relancer. Si le superviseur et l'agent sont tous deux morts, aucun ne peut réparer l'autre : réinstaller.
 
+## Arrêt propre (vidange) du serveur et des agents
+
+Spec : `docs/superpowers/specs/2026-11-18-arret-propre-design.md`.
+
+**Serveur.** Au SIGTERM (redéploiement, `kubectl delete pod`), l'instance se vide avant de s'arrêter : elle libère le
+lease (l'autre réplique devient leader et lance les nouveaux runs), passe non prête, ferme les sessions des agents (ils
+se reconnectent à l'autre réplique), puis attend la fin de ses runs locaux (SHELL, HTTP, SSH…) jusqu'à
+`scheduler.vidange.max-secondes` (900 s). Au-delà, ils sont arrêtés et échouent avec le motif « délai de vidange
+dépassé » (retries appliqués). `terminationGracePeriodSeconds: 960` couvre ce délai.
+
+- Instances : `GET /api/v1/instances` (leader, état, runs locaux en cours).
+- Vidange manuelle sans arrêt : `POST /api/v1/instances/{id}/vidange` (409 s'il n'y a pas d'autre instance active),
+  annulation : `POST /api/v1/instances/{id}/reprendre`. État `VIDEE` = plus aucun run, l'instance peut être arrêtée.
+- Un run local dont l'instance est morte (crash, OOM) échoue dès que l'instance n'a plus de battement depuis 30 s
+  (`scheduler.vidange.silence-max-secondes`), au lieu de 20 min auparavant.
+
+**Agent.** Une mise à jour suspend l'agent et n'est livrée au superviseur qu'une fois ses runs terminés ; la suspension
+est levée à la fin de la mise à jour. Pour désactiver ou désinstaller un agent qui a des runs en cours sans les tuer :
+`POST /api/v1/agents/{id}/desactiver` avec `{"vidange": true}` (l'arrêt est livré à zéro run ; `forcer` reste immédiat).
+
 ## PostgreSQL haute disponibilité (CloudNativePG)
 
 Manifeste de référence : `k8s/cnpg/cluster.yaml` (cluster `scheduler-pg`, 3 instances, anti-affinité). **Rien n'est appliqué** et Argo CD ne synchronise pas ce sous-répertoire. Procédure :

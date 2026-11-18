@@ -30,7 +30,8 @@ public class SupervisionAdminController {
     public record MiseAJourMultipleRequest(@NotEmpty List<Long> ids, @NotBlank String version) {
     }
 
-    public record ForcerRequest(Boolean forcer, Boolean supprimerDonnees) {
+    /** {@code vidange} : attendre la fin des runs en cours au lieu d'un 409 (l'agent est suspendu entre-temps). */
+    public record ForcerRequest(Boolean forcer, Boolean supprimerDonnees, Boolean vidange) {
     }
 
     public record ResultatMiseAJour(Long id, boolean ok, String motif) {
@@ -39,10 +40,11 @@ public class SupervisionAdminController {
     /** État de supervision rendu : jamais de jeton ni d'empreinte. */
     public record DemandeView(Long id, String versionCible, MajEtat majEtat, long majOrdreId, boolean actifSouhaite,
                               boolean desinstallationDemandee, boolean supprimerDonnees, boolean desinstalle,
-                              boolean suspendu) {
+                              boolean suspendu, java.time.Instant vidangeDepuis) {
         static DemandeView de(Agent a) {
             return new DemandeView(a.getId(), a.getVersionCible(), a.getMajEtat(), a.getMajOrdreId(),
-                    a.isActifSouhaite(), a.isDesinstallationDemandee(), a.isSupprimerDonnees(), a.isDesinstalle(), a.isSuspendu());
+                    a.isActifSouhaite(), a.isDesinstallationDemandee(), a.isSupprimerDonnees(), a.isDesinstalle(), a.isSuspendu(),
+                    a.getVidangeDepuis());
         }
     }
 
@@ -150,7 +152,7 @@ public class SupervisionAdminController {
     public DemandeView desactiver(@PathVariable Long id, @RequestBody(required = false) ForcerRequest req,
                                   @RequestHeader(value = "X-Operator", required = false) String who) {
         auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.WRITE);
-        return DemandeView.de(supervision.desactiver(id, forcer(req), OperatorIdentity.resolve(who)));
+        return DemandeView.de(supervision.desactiver(id, forcer(req), vidange(req), OperatorIdentity.resolve(who)));
     }
 
     @PostMapping("/{id}/activer")
@@ -164,8 +166,12 @@ public class SupervisionAdminController {
     public DemandeView desinstaller(@PathVariable Long id, @RequestBody(required = false) ForcerRequest req,
                                     @RequestHeader(value = "X-Operator", required = false) String who) {
         auth.assertDroitGlobal(TypeDroit.ADMINISTRATION, ActionDroit.WRITE);
-        return DemandeView.de(supervision.desinstaller(id, forcer(req),
+        return DemandeView.de(supervision.desinstaller(id, forcer(req), vidange(req),
                 req != null && Boolean.TRUE.equals(req.supprimerDonnees()), OperatorIdentity.resolve(who)));
+    }
+
+    private static boolean vidange(ForcerRequest req) {
+        return req != null && Boolean.TRUE.equals(req.vidange());
     }
 
     private static boolean forcer(ForcerRequest req) {

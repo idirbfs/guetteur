@@ -18,7 +18,8 @@ spec:
       labels:
         app: app
     spec:
-      terminationGracePeriodSeconds: 45
+      # arrêt propre : vidange des runs locaux jusqu'à 900 s (scheduler.vidange.max-secondes) + marge
+      terminationGracePeriodSeconds: 960
       # anti-affinité douce : répartir les deux répliques sur des nœuds différents si possible
       affinity:
         podAntiAffinity:
@@ -141,13 +142,13 @@ spec:
             failureThreshold: 60
           readinessProbe:
             httpGet:
-              path: /actuator/health
+              path: /actuator/health/readiness
               port: 8080
             initialDelaySeconds: 0
             periodSeconds: 10
           livenessProbe:
             httpGet:
-              path: /actuator/health
+              path: /actuator/health/liveness
               port: 8080
             initialDelaySeconds: 0
             periodSeconds: 30

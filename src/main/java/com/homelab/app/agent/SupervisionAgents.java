@@ -89,8 +89,14 @@ public class SupervisionAgents {
                     + a.getSuperviseurMajEtat() + ") : jamais deux services remplacés en même temps");
         }
         agents.demanderMiseAJour(agentId, version, horloge.now());
+        // vidange : plus aucune remise ; l'ordre n'est livré au superviseur qu'une fois les runs de l'agent terminés
+        // (SupervisionOrdre#etat), la suspension posée ici est levée à la fin de la mise à jour
+        if (agents.commencerVidange(agentId, !a.isSuspendu(), horloge.now()) == 1 && !a.isSuspendu()) {
+            evenements.publishEvent(new AgentSuspensionChangee(agentId, true));
+        }
         audit.record("UPDATE_AGENT_VERSION", cible(a), who,
-                "mise à jour de l'agent « " + a.getNom() + " » demandée vers la version " + version);
+                "mise à jour de l'agent « " + a.getNom() + " » demandée vers la version " + version
+                        + " (après vidange des runs en cours)");
         tempsReel.publier(EvenementTempsReel.agent(agentId));
         return agents.findById(agentId).orElseThrow();
     }
@@ -103,6 +109,7 @@ public class SupervisionAgents {
             throw new ConflictException("Aucune demande de mise à jour à annuler (état " + a.getMajEtat() + ")");
         }
         agents.annulerMiseAJour(agentId, horloge.now());
+        terminerVidange(a);
         audit.record("UPDATE_AGENT_VERSION", cible(a), who,
                 "demande de mise à jour de l'agent « " + a.getNom() + " » annulée");
         tempsReel.publier(EvenementTempsReel.agent(agentId));
@@ -127,6 +134,7 @@ public class SupervisionAgents {
                     + "a progressé il y a moins de 15 minutes : abandon refusé");
         }
         agents.abandonnerMiseAJour(agentId, "abandonnée par " + who, horloge.now());
+        terminerVidange(a);
         audit.record("UPDATE_AGENT_VERSION", cible(a), who,
                 "mise à jour de l'agent « " + a.getNom() + " » abandonnée (état " + a.getMajEtat() + ")");
         tempsReel.publier(EvenementTempsReel.agent(agentId));
@@ -135,16 +143,30 @@ public class SupervisionAgents {
 
     @Transactional
     public Agent desactiver(Long agentId, boolean forcer, String who) {
-        return retirer(agentId, forcer, false, false, "DISABLE_AGENT", "désactivé", who);
+        return desactiver(agentId, forcer, false, who);
+    }
+
+    /**
+     * {@code vidange} : des runs en cours ne font plus échouer la demande (409) ; l'agent est suspendu et l'ordre servi au
+     * superviseur le garde actif jusqu'à la fin de ses runs ({@link SupervisionOrdre#etat}).
+     */
+    @Transactional
+    public Agent desactiver(Long agentId, boolean forcer, boolean vidange, String who) {
+        return retirer(agentId, forcer, vidange, false, false, "DISABLE_AGENT", "désactivé", who);
     }
 
     @Transactional
     public Agent desinstaller(Long agentId, boolean forcer, boolean supprimerDonnees, String who) {
-        return retirer(agentId, forcer, true, supprimerDonnees, "UNINSTALL_AGENT", "désinstallation demandée"
+        return desinstaller(agentId, forcer, false, supprimerDonnees, who);
+    }
+
+    @Transactional
+    public Agent desinstaller(Long agentId, boolean forcer, boolean vidange, boolean supprimerDonnees, String who) {
+        return retirer(agentId, forcer, vidange, true, supprimerDonnees, "UNINSTALL_AGENT", "désinstallation demandée"
                 + (supprimerDonnees ? " avec suppression des données" : ""), who);
     }
 
-    private Agent retirer(Long agentId, boolean forcer, boolean desinstaller, boolean supprimerDonnees,
+    private Agent retirer(Long agentId, boolean forcer, boolean vidange, boolean desinstaller, boolean supprimerDonnees,
                           String action, String verbe, String who) {
         Agent a = agentService.verrouiller(agentId);
         if (a.isDesinstalle()) {
@@ -175,9 +197,14 @@ public class SupervisionAgents {
         // 1. plus aucune remise ; 2. runs encore actifs côté agent. Un 409 annule la transaction : suspension levée.
         agents.poserSuspension(agentId, true);
         long actifs = runs.compterRemisNonTermines(agentId);
-        if (actifs > 0 && !forcer) {
+        if (actifs > 0 && !forcer && !vidange) {
             throw new ConflictException(actifs + " run(s) en cours sur l'agent « " + a.getNom()
-                    + " » (forcer pour continuer)");
+                    + " » (forcer pour continuer, ou vidange pour attendre leur fin)");
+        }
+        boolean enVidange = actifs > 0 && !forcer;
+        if (enVidange) {
+            // suspension définitive (désactivation) : la fin de vidange ne la lève pas
+            agents.commencerVidange(agentId, false, horloge.now());
         }
         if (desinstaller) {
             agents.desinstaller(agentId, supprimerDonnees, horloge.now());
@@ -185,7 +212,8 @@ public class SupervisionAgents {
             agents.desactiver(agentId, horloge.now());
         }
         audit.record(action, cible(a), who, "agent « " + a.getNom() + " » " + verbe
-                + (actifs > 0 ? " (forcé, " + actifs + " run(s) en cours)" : ""));
+                + (enVidange ? " (après vidange de " + actifs + " run(s) en cours)"
+                : actifs > 0 ? " (forcé, " + actifs + " run(s) en cours)" : ""));
         if (!etaitSuspendu) {
             evenements.publishEvent(new AgentSuspensionChangee(agentId, true));
         }
@@ -218,12 +246,20 @@ public class SupervisionAgents {
         boolean etaitSuspendu = a.isSuspendu();
         boolean lever = !a.isActifSouhaite() || a.isDesinstallationDemandee();
         agents.activer(agentId, lever, horloge.now());
+        agents.terminerVidange(agentId, false); // la réactivation décide seule de la suspension
         audit.record("ENABLE_AGENT", cible(a), who, "agent « " + a.getNom() + " » réactivé");
         if (lever && etaitSuspendu) {
             evenements.publishEvent(new AgentSuspensionChangee(agentId, false));
         }
         tempsReel.publier(EvenementTempsReel.agent(agentId));
         return agents.findById(agentId).orElseThrow();
+    }
+
+    /** Fin de vidange liée à une mise à jour (annulée, abandonnée) : la suspension qu'elle avait posée est levée. */
+    private void terminerVidange(Agent a) {
+        if (agents.terminerVidange(a.getId(), true) == 1 && a.isSuspenduParVidange()) {
+            evenements.publishEvent(new AgentSuspensionChangee(a.getId(), false));
+        }
     }
 
     private void exigerSuperviseur(Agent a) {
