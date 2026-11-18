@@ -621,6 +621,13 @@ est levée à la fin de la mise à jour. Pour désactiver ou désinstaller un ag
 `systemctl --user stop|restart app0000-agent` ou l'arrêt du service Windows vident aussi l'agent (message `VIDANGE`,
 agent ≥ PR agent #10) ; la suspension posée est levée à son retour.
 
+## Page Runs : migrations et réglages
+
+- **V37** fait deux `ALTER TABLE run ADD COLUMN` (`fin_enregistree_le`, `retard_ms`) : instantanés sous PostgreSQL, mais ils prennent un verrou exclusif bref et **attendent donc la fin des transactions longues** sur `run`. Les mettre en production hors d'un abort de production ou d'un tick en cours.
+- **V38** crée les index de `run` en `CREATE INDEX CONCURRENTLY` (migration Java hors transaction). Un échec laisse un index `INVALID` : la migration le détecte (`pg_index.indisvalid`), le supprime et le recrée au rejeu.
+- `scheduler.runs.cumul-marge-ms` (120000) : délai avant qu'une fin soit cumulée ; ne pas le réduire sous la durée des plus longues transactions (abort d'une production entière, tick).
+- `scheduler.runs.stats-cache-ms` (2000, 0 = désactivé) : cache des statistiques par filtres et portées.
+
 ## PostgreSQL haute disponibilité (CloudNativePG)
 
 Manifeste de référence : `k8s/cnpg/cluster.yaml` (cluster `scheduler-pg`, 3 instances, anti-affinité). **Rien n'est appliqué** et Argo CD ne synchronise pas ce sous-répertoire. Procédure :
