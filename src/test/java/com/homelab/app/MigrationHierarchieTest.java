@@ -17,7 +17,7 @@ class MigrationHierarchieTest {
     void migrationSurBaseVideNeCreeQueLEnvironnementAncienSansAudit() {
         DriverManagerDataSource ds = new DriverManagerDataSource(
                 "jdbc:h2:mem:migration_vide;DB_CLOSE_DELAY=-1;MODE=PostgreSQL", "sa", "");
-        org.flywaydb.core.Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
+        org.flywaydb.core.Flyway.configure().dataSource(ds).configuration(java.util.Map.of("flyway.postgresql.transactional.lock", "false")).locations("classpath:db/migration").load().migrate();
         var j = new org.springframework.jdbc.core.JdbcTemplate(ds);
         org.assertj.core.api.Assertions.assertThat(j.queryForObject("select count(*) from environment where code='_OLD_'", Integer.class)).isEqualTo(1);
         org.assertj.core.api.Assertions.assertThat(j.queryForObject("select count(*) from audit_log", Integer.class)).isZero();

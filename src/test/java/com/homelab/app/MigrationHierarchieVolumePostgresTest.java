@@ -22,7 +22,7 @@ class MigrationHierarchieVolumePostgresTest {
     void migrationRapideSurUnGrosVolume() throws Exception {
         try (EmbeddedPostgres pg = EmbeddedPostgres.builder().start()) {
             var ds = pg.getPostgresDatabase();
-            Flyway.configure().dataSource(ds).locations("classpath:db/migration").target("17").load().migrate();
+            Flyway.configure().dataSource(ds).configuration(java.util.Map.of("flyway.postgresql.transactional.lock", "false")).locations("classpath:db/migration").target("17").load().migrate();
             JdbcTemplate j = new JdbcTemplate(ds);
             j.update("insert into application (code, name) select 'A' || g, 'App ' || g from generate_series(1, 5) g");
             j.update("insert into chain (application_id, name) select (select min(id) from application) + (g % 5), 'C' || g "
@@ -34,7 +34,7 @@ class MigrationHierarchieVolumePostgresTest {
                     + "select (select id from (select id, row_number() over (order by id) rn from chain) c where c.rn = ((jb.id * 7 + k * 13) % 200) + 1), "
                     + "jb.id, 's' || jb.id || '-' || k, 0, false from job jb cross join generate_series(1, 3) k");
             long t0 = System.nanoTime();
-            Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
+            Flyway.configure().dataSource(ds).configuration(java.util.Map.of("flyway.postgresql.transactional.lock", "false")).locations("classpath:db/migration").load().migrate();
             long secondes = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - t0);
             System.out.println("DUREE-MIGRATION-V18-V21: " + secondes + " s");
             assertThat(j.queryForObject("select count(*) from job where chain_id is null", Long.class)).isZero();

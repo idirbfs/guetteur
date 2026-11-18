@@ -20,10 +20,10 @@ final class MigrationHierarchieSupport {
 
     /** Joue les migrations jusqu'à V17 (schéma de production avant la hiérarchie), charge le jeu de données, puis migre au plus récent. */
     static JdbcTemplate migrerAvecDonnees(DataSource ds) {
-        Flyway.configure().dataSource(ds).locations("classpath:db/migration").target("17").load().migrate();
+        Flyway.configure().dataSource(ds).configuration(java.util.Map.of("flyway.postgresql.transactional.lock", "false")).locations("classpath:db/migration").target("17").load().migrate();
         JdbcTemplate jdbc = new JdbcTemplate(ds);
         charger(jdbc);
-        Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
+        Flyway.configure().dataSource(ds).configuration(java.util.Map.of("flyway.postgresql.transactional.lock", "false")).locations("classpath:db/migration").load().migrate();
         return jdbc;
     }
 

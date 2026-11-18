@@ -515,6 +515,7 @@ public class TriggerScheduler {
                 run.setStatus(RunStatus.SKIPPED);
                 run.setSkippedByOperator(true);
                 run.setEndedAt(Instant.now());
+                run.setFinEnregistreeLe(run.getEndedAt());
                 run.setDetails("sauté par l'opérateur (saut prévu pour le " + productionDate + ")");
             }
             runRepository.save(run);
