@@ -63,6 +63,14 @@ public class RunStateService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.homelab.app.scheduler.MetriquesSla sla;
 
+    /** Identité de l'instance qui lance (absente dans les tests qui construisent le service à la main). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.scheduler.LeaseService lease;
+
+    private String instance() {
+        return lease != null ? lease.instanceId() : null;
+    }
+
     /** Jetons de ressources, rendus à chaque sortie de RUNNING (absent dans les tests qui construisent le service à la main). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RessourceService ressourceService;
@@ -108,6 +116,10 @@ public class RunStateService {
         Instant now = clock.now();
         int rows = runRepository.cas(run.getId(), RunStatus.PENDING, RunStatus.RUNNING, now, null);
         if (rows == 1) {
+            String instance = instance();
+            if (instance != null) {
+                runRepository.poserInstance(run.getId(), instance); // propriété : vidange et orphelins (V36)
+            }
             Optional<Run> fresh = runRepository.findById(run.getId());
             fresh.ifPresent(r -> {
                 r.setStartedAt(now);
@@ -165,14 +177,16 @@ public class RunStateService {
         // une requête pour le paquet, lue AVANT que les jetons puissent être rendus
         Map<Long, Instant> acquis = sla != null ? sla.acquisDesRuns(ids) : Map.of();
         List<Long> candidats = enOrdreDeVerrou(ids.stream().filter(avant::containsKey).toList());
+        String instance = instance();
         int[] res = jdbc.batchUpdate(
                 "update run set status = 'RUNNING', started_at = ?, attempt = coalesce(attempt, 0) + 1,"
-                        + " next_attempt_at = null where id = ? and status = 'PENDING'",
+                        + " next_attempt_at = null, instance_id = ? where id = ? and status = 'PENDING'",
                 new org.springframework.jdbc.core.BatchPreparedStatementSetter() {
                     @Override
                     public void setValues(java.sql.PreparedStatement ps, int i) throws java.sql.SQLException {
                         ps.setObject(1, java.time.OffsetDateTime.ofInstant(now, java.time.ZoneOffset.UTC));
-                        ps.setLong(2, candidats.get(i));
+                        ps.setString(2, instance);
+                        ps.setLong(3, candidats.get(i));
                     }
 
                     @Override
@@ -522,6 +536,25 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleFailure(Run run, Integer exitCode, String details) {
+        echouer(run, exitCode, details, null);
+    }
+
+    /**
+     * Comme {@link #handleFailure}, seulement si le run est encore RUNNING et lancé par {@code instanceId} : sert à la
+     * vidange et à la réconciliation des runs d'une instance arrêtée, en concurrence possible avec la fin réelle de
+     * l'exécution (une seule conclusion gagne : la suivante trouve un run qui n'est plus RUNNING). Faux si rien n'a été fait.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean echouerSiLanceePar(Long runId, String instanceId, Integer exitCode, String details) {
+        Run run = runRepository.findById(runId).orElse(null);
+        if (run == null || run.getStatus() != RunStatus.RUNNING || !instanceId.equals(run.getInstanceId())) {
+            return false;
+        }
+        echouer(run, exitCode, details, RunStatus.RUNNING);
+        return true;
+    }
+
+    private void echouer(Run run, Integer exitCode, String details, RunStatus exige) {
         if (run == null || run.getId() == null) {
             return;
         }
@@ -530,6 +563,9 @@ public class RunStateService {
             return;
         }
         Run fresh = freshOpt.get();
+        if (exige != null && fresh.getStatus() != exige) {
+            return;
+        }
         if (fresh.getStatus() == RunStatus.ABORTED) {
             log.info("Run {} déjà ABORTED par un opérateur, retry annulé", run.getId());
             return;

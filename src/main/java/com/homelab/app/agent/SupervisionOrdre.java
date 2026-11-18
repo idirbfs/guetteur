@@ -50,6 +50,12 @@ public class SupervisionOrdre {
     private final ClockService horloge;
     private final PublicateurTempsReel tempsReel;
 
+    /** Runs remis non terminés (vidange) ; absent dans les tests qui construisent le service à la main. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.repository.RunRepository runs;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher evenements;
+
     public SupervisionOrdre(AgentRepository agents, AgentPaquetRepository paquets, PaquetAgentService contenus,
                             AgentService agentService, AuditService audit, ClockService horloge,
                             PublicateurTempsReel tempsReel) {
@@ -91,6 +97,28 @@ public class SupervisionOrdre {
             // enregistrement désinstallé : ordre inerte jusqu'à la régénération du jeton (réinstallation)
             return new OrdreVue(a.getMajOrdreId(), MajEtat.AUCUNE.name(), null, null, false, false, false, enLigne,
                     enLigne ? a.getVersion() : null);
+        }
+        if (a.getVidangeDepuis() != null && runs != null) {
+            long restants = runs.compterRemisNonTermines(a.getId());
+            if (restants > 0) {
+                // vidange (spec arrêt propre §3) : l'ordre reste celui d'un agent actif, sans mise à jour, tant que des runs
+                // remis tournent ; il est livré tel quel dès qu'ils sont tous terminés
+                boolean majMasquee = a.getMajEtat() == MajEtat.DEMANDEE;
+                return new OrdreVue(a.getMajOrdreId(), majMasquee ? MajEtat.AUCUNE.name() : a.getMajEtat().name(),
+                        majMasquee ? null : a.getVersionCible(), null, true, false, false, enLigne,
+                        enLigne ? a.getVersion() : null);
+            }
+            if (!EN_COURS.contains(a.getMajEtat())) {
+                // vidange finie et plus de mise à jour en cours (réussie, échouée) : suspension posée par la vidange levée,
+                // sauf si l'agent doit rester retiré (désactivation, désinstallation)
+                boolean lever = a.isActifSouhaite() && !a.isDesinstallationDemandee();
+                if (agents.terminerVidange(a.getId(), lever) == 1) {
+                    if (lever && a.isSuspenduParVidange() && evenements != null) {
+                        evenements.publishEvent(new AgentSuspensionChangee(a.getId(), false));
+                    }
+                    tempsReel.publier(EvenementTempsReel.agent(a.getId()));
+                }
+            }
         }
         PaquetOrdre paquet = a.getVersionCible() == null ? null
                 : paquets.findByVersion(a.getVersionCible()).map(SupervisionOrdre::vue).orElse(null);

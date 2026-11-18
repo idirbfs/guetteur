@@ -309,6 +309,22 @@ public interface RunRepository extends JpaRepository<Run, Long> {
                        @Param("statuts") List<RunStatus> statuts,
                        @Param("waiting") RunStatus waiting);
 
+    /** Instance qui lance un run local, posée juste après son CAS PENDING -> RUNNING (V36). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "update run set instance_id = :instance where id = :id", nativeQuery = true)
+    int poserInstance(@Param("id") Long id, @Param("instance") String instance);
+
+    /** Runs RUNNING lancés par une instance, pour les types donnés (vidange, orphelins). */
+    @Query("select r from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING and r.instanceId = :instance"
+           + " and r.job.type in :types")
+    List<Run> runningLancesPar(@Param("instance") String instance,
+                               @Param("types") java.util.Collection<com.homelab.app.domain.JobType> types);
+
+    @Query("select count(r) from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING and r.instanceId = :instance"
+           + " and r.job.type in :types")
+    long compterRunningLancesPar(@Param("instance") String instance,
+                                 @Param("types") java.util.Collection<com.homelab.app.domain.JobType> types);
+
     /** Transition compare-and-swap (jalon 2). Retourne 1 si l'état attendu était actuel. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :target," +

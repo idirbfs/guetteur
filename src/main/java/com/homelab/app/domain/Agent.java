@@ -32,6 +32,14 @@ public class Agent {
     @Column(nullable = false)
     private boolean suspendu = false;
 
+    /** Vidange en cours avant une mise à jour, une désactivation ou une désinstallation (V36) ; écrite par UPDATE ciblé. */
+    @Column(name = "vidange_depuis", insertable = false, updatable = false)
+    private java.time.Instant vidangeDepuis;
+
+    /** La suspension a été posée par la vidange : elle est levée quand la mise à jour se termine. */
+    @Column(name = "suspendu_par_vidange", insertable = false, updatable = false)
+    private boolean suspenduParVidange;
+
     @Column(name = "runs_max", nullable = false)
     private int runsMax = 10;
 
@@ -158,6 +166,8 @@ public class Agent {
     public String getJetonEmpreinte() { return jetonEmpreinte; }
     public void setJetonEmpreinte(String jetonEmpreinte) { this.jetonEmpreinte = jetonEmpreinte; }
     public boolean isSuspendu() { return suspendu; }
+    public java.time.Instant getVidangeDepuis() { return vidangeDepuis; }
+    public boolean isSuspenduParVidange() { return suspenduParVidange; }
     public void setSuspendu(boolean suspendu) { this.suspendu = suspendu; }
     public int getRunsMax() { return runsMax; }
     public void setRunsMax(int runsMax) { this.runsMax = runsMax; }

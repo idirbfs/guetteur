@@ -185,6 +185,25 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
            + " where a.id = :id")
     int reinitialiserSupervision(@Param("id") Long id, @Param("maintenant") Instant maintenant);
 
+    /**
+     * Début de vidange : suspension posée (plus aucune remise) ; {@code parVidange} dit si c'est la vidange qui l'a posée
+     * (l'agent n'était pas déjà suspendu). Sans effet sur une vidange déjà en cours.
+     */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.suspendu = true, a.vidangeDepuis = :maintenant, a.suspenduParVidange = :parVidange"
+           + " where a.id = :id and a.vidangeDepuis is null")
+    int commencerVidange(@Param("id") Long id, @Param("parVidange") boolean parVidange,
+                         @Param("maintenant") Instant maintenant);
+
+    /** Fin de vidange : la suspension n'est levée que si la vidange l'avait posée et si {@code lever}. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Agent a set a.suspendu = case when :lever = true and a.suspenduParVidange = true then false"
+           + " else a.suspendu end, a.vidangeDepuis = null, a.suspenduParVidange = false"
+           + " where a.id = :id and a.vidangeDepuis is not null")
+    int terminerVidange(@Param("id") Long id, @Param("lever") boolean lever);
+
     /** Pose la suspension seule (sans toucher aux autres colonnes). */
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)

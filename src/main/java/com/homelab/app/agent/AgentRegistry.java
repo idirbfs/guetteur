@@ -84,6 +84,7 @@ public class AgentRegistry implements ClientsLocaux {
     private final ClockService horloge;
     private final SchedulerProperties.Agents proprietes;
     private final String instance;
+    private final LeaseService lease;
     /** Remise des runs après un BONJOUR (fournisseur : {@link RemiseDesRuns} dépend de ce registre). */
     private final ObjectProvider<RemiseDesRuns> remise;
     /** Résultats rejoués dans le BONJOUR (fournisseur : {@link ResultatsAgent} dépend de ce registre). */
@@ -122,6 +123,7 @@ public class AgentRegistry implements ClientsLocaux {
         this.horloge = horloge;
         this.proprietes = proprietes.getAgents();
         this.instance = lease.instanceId();
+        this.lease = lease;
     }
 
     // ------------------------------------------------------------------ API
@@ -185,7 +187,22 @@ public class AgentRegistry implements ClientsLocaux {
 
     /** Nouvelle connexion authentifiée (poignée de main acceptée), en attente de son BONJOUR. */
     void ouvrir(SessionAgent s) {
+        if (lease.enVidange()) {
+            // instance en vidange : l'agent doit se connecter à l'autre réplique (il réessaie aussitôt)
+            s.fermer(CloseStatus.GOING_AWAY.withReason("instance en vidange"));
+            return;
+        }
         connexions.put(s.id(), s);
+    }
+
+    /**
+     * Ferme toutes les connexions de cette réplique (vidange ou arrêt) : les agents se reconnectent à une autre réplique ;
+     * leurs scripts en cours continuent et leurs résultats y seront appliqués.
+     */
+    public void fermerToutesLesSessions(String raison) {
+        for (SessionAgent s : connexions.values()) {
+            s.fermer(CloseStatus.GOING_AWAY.withReason(raison));
+        }
     }
 
     /** Connexion ouverte (accueillie ou non) par son identifiant de session WebSocket. */
@@ -473,9 +490,7 @@ public class AgentRegistry implements ClientsLocaux {
         if (planif != null) {
             planif.shutdownNow();
         }
-        for (SessionAgent s : connexions.values()) {
-            s.fermer(CloseStatus.GOING_AWAY.withReason("arrêt du serveur"));
-        }
+        fermerToutesLesSessions("arrêt du serveur");
     }
 
     /**

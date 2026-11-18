@@ -59,7 +59,8 @@ public class AgentController {
                             String versionDisponible, String superviseurVersionCible, MajEtat superviseurMajEtat,
                             String superviseurMajMessage, String superviseurVersionDisponible,
                             boolean agentCapableMajSuperviseur, Instant connexionConcurrenteRefuseeLe,
-                            String connexionConcurrenteRefuseeHote, boolean connexionConcurrenteRecente) {
+                            String connexionConcurrenteRefuseeHote, boolean connexionConcurrenteRecente,
+                            java.time.Instant vidangeDepuis, boolean enVidange) {
     }
 
     /** Un refus de connexion concurrente est « récent » pendant 15 minutes (3 nouvelles tentatives à 5 minutes). */
@@ -229,7 +230,8 @@ public class AgentController {
                 a.getSuperviseurMajEtat(), a.getSuperviseurMajMessage(), disponibleSup,
                 a.aCapacite("MAJ_SUPERVISEUR"), a.getConnexionRefuseeLe(), a.getConnexionRefuseeHote(),
                 a.getConnexionRefuseeLe() != null
-                        && !a.getConnexionRefuseeLe().isBefore(horloge.now().minusSeconds(REFUS_RECENT_SECONDES)));
+                        && !a.getConnexionRefuseeLe().isBefore(horloge.now().minusSeconds(REFUS_RECENT_SECONDES)),
+                a.getVidangeDepuis(), a.getVidangeDepuis() != null && runsEnCours > 0);
     }
 
     private static Map<Long, Long> compter(List<Object[]> lignes) {

@@ -198,7 +198,8 @@ class AgentSupervisionAdminTest {
         assertThatThrownBy(() -> supervision.desactiver(id, false, "op")).isInstanceOf(ConflictException.class);
         assertThatThrownBy(() -> supervision.desinstaller(id, true, false, "op")).isInstanceOf(ConflictException.class);
         assertThat(relire(id).isActifSouhaite()).isTrue();
-        assertThat(relire(id).isSuspendu()).isFalse();
+        // la suspension vient de la vidange de la mise à jour (levée à sa fin), pas de la désactivation refusée
+        assertThat(relire(id).isSuspenduParVidange()).isTrue();
     }
 
     @Test
