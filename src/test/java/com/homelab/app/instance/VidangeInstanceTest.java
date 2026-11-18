@@ -120,25 +120,29 @@ class VidangeInstanceTest {
     }
 
     @Test
-    void unRunDUneInstanceArreteeEstEchoueAussitotEtCeluiDUneInstanceVivanteEstGarde() {
+    void unRunDUneInstanceArreteeEstEchoueAussitotEtCeluiDUneInstanceVivanteEstGardeTantQuIlEstRecent() {
         String morte = "morte-" + SEQ.incrementAndGet() + "-" + System.nanoTime();
         Timestamp vieux = Timestamp.from(Instant.now().minus(1, ChronoUnit.MINUTES));
         jdbc.update("insert into instance_serveur (id, pod, demarree_le, battement_le, etat) values (?, ?, ?, ?, ?)",
                 morte, "pod-mort", vieux, vieux, "ACTIVE");
         Run orphelin = lance();
         jdbc.update("update run set instance_id = ? where id = ?", morte, orphelin.getId());
-        Run vivant = lance();
-        // très ancien, mais son instance (celle-ci) est vivante : jamais orphelin
+        Run recent = lance(); // instance vivante (celle-ci), démarré à l'instant : il s'exécute
+        Run fantome = lance();
+        // instance vivante, mais plus aucune fin depuis 2 jours (sans timeout : seuil 65 min) : exécution perdue dans la JVM
         jdbc.update("update run set started_at = ? where id = ?",
-                Timestamp.from(Instant.now().minus(2, ChronoUnit.DAYS)), vivant.getId());
+                Timestamp.from(Instant.now().minus(2, ChronoUnit.DAYS)), fantome.getId());
 
         runScheduler.reconcileOrphans();
 
         Run lu = runs.findById(orphelin.getId()).orElseThrow();
         assertThat(lu.getStatus()).isEqualTo(RunStatus.DONE_KO);
         assertThat(lu.getDetails()).contains(morte).contains("arrêtée");
-        assertThat(runs.findById(vivant.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.RUNNING);
-        jdbc.update("update run set status = 'DONE_OK' where id = ?", vivant.getId());
+        assertThat(runs.findById(recent.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.RUNNING);
+        Run perdu = runs.findById(fantome.getId()).orElseThrow();
+        assertThat(perdu.getStatus()).as("run fantôme d'une instance vivante : plus jamais bloqué").isEqualTo(RunStatus.DONE_KO);
+        assertThat(perdu.getDetails()).contains("perdue");
+        jdbc.update("update run set status = 'DONE_OK' where id = ?", recent.getId());
     }
 
     @Test

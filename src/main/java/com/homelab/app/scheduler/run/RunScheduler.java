@@ -1134,11 +1134,27 @@ public class RunScheduler {
                 if (vivantes == null) {
                     vivantes = instances.vivantes();
                 }
-                if (!vivantes.contains(run.getInstanceId())
+                if (!vivantes.contains(run.getInstanceId())) {
+                    if (runState.echouerSiLanceePar(run.getId(), run.getInstanceId(), 500,
+                            "Réconcilié : l'instance " + run.getInstanceId() + " s'est arrêtée pendant l'exécution")) {
+                        log.warn("Run {} ORPHELIN : instance {} arrêtée -> échec (retries appliqués)", run.getId(),
+                                run.getInstanceId());
+                    }
+                    continue;
+                }
+                // instance vivante : l'exécution peut quand même avoir été perdue dans la JVM (fil mort, lancement
+                // jamais fait). Au-delà du seuil d'âge habituel (timeout du job + 5 min), le run échoue au lieu de
+                // rester RUNNING jusqu'au prochain arrêt de l'instance (et de bloquer sa vidange 15 min)
+                if (run.getStartedAt() == null) continue;
+                Integer limite = run.getJob().getTimeoutSeconds();
+                long minutes = Math.max(properties.getMaxReconciliationMinutes(),
+                        (limite == null ? 3600 : limite) / 60 + 5L);
+                if (java.time.Duration.between(run.getStartedAt(), now).toMinutes() > minutes
                         && runState.echouerSiLanceePar(run.getId(), run.getInstanceId(), 500,
-                        "Réconcilié : l'instance " + run.getInstanceId() + " s'est arrêtée pendant l'exécution")) {
-                    log.warn("Run {} ORPHELIN : instance {} arrêtée -> échec (retries appliqués)", run.getId(),
-                            run.getInstanceId());
+                        "Réconcilié : exécution perdue, aucune fin après " + minutes + " min (instance "
+                                + run.getInstanceId() + " vivante)")) {
+                    log.warn("Run {} ORPHELIN : aucune fin après {} min sur l'instance vivante {} -> échec",
+                            run.getId(), minutes, run.getInstanceId());
                 }
                 continue;
             }
