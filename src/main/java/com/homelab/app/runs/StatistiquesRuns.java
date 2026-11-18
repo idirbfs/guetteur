@@ -33,7 +33,8 @@ import java.util.TreeMap;
  * Statistiques de la page Runs (spec §4.2) : un seul calcul pour toute la page, lu dans les cumuls
  * ({@code run_stat_minute / heure / jour}, tâche cumul) sauf les runs en cours, lus directement dans {@code run}.
  *
- * <p>Table choisie selon la durée de la période : minute (≤ 6 h), heure (≤ 14 jours), jour au-delà ; la table minute n'a
+ * <p>Table choisie selon la durée de la période : minute (≤ 6 h), heure (≤ 14 jours), jour au-delà, et au moins heure si {@code du}
+ * a plus de 48 h, jour s’il a plus de 14 jours (tables fines purgées) ; la table minute n’a
  * ni job, ni agent, ni instance : un filtre sur l'une de ces dimensions, ou les répartitions et classements qui les
  * portent, passent par la table heure (heures couvertes par la période). Les bornes de période sont alignées sur la
  * tranche (le jour commence à minuit dans {@code scheduler.timezone}). Les centiles sont approchés depuis les
@@ -46,6 +47,8 @@ public class StatistiquesRuns {
 
     static final Duration PERIODE_MAX_MINUTE = Duration.ofHours(6);
     static final Duration PERIODE_MAX_HEURE = Duration.ofDays(14);
+    /** Rétention de la table minute (voir {@code CumulRuns#purger}). */
+    static final Duration RETENTION_MINUTE = Duration.ofHours(48);
     private static final int TAILLE_CLASSEMENT = 10;
 
     /** Pas des séries, avec la table de cumul correspondante. */
@@ -154,6 +157,12 @@ public class StatistiquesRuns {
         Duration periode = Duration.between(f.du(), f.au());
         Pas pas = periode.compareTo(PERIODE_MAX_MINUTE) <= 0 ? Pas.MINUTE
                 : periode.compareTo(PERIODE_MAX_HEURE) <= 0 ? Pas.HEURE : Pas.JOUR;
+        // les tables fines sont purgées (minute 48 h, heure 14 jours) : une période ANCIENNE passe aussi par la table plus grossière
+        Duration age = Duration.between(f.du(), horloge.now());
+        Pas pasAge = age.compareTo(PERIODE_MAX_HEURE) > 0 ? Pas.JOUR : age.compareTo(RETENTION_MINUTE) > 0 ? Pas.HEURE : Pas.MINUTE;
+        if (pasAge.ordinal() > pas.ordinal()) {
+            pas = pasAge;
+        }
         boolean parDetail = !f.jobs().isEmpty() || !f.agents().isEmpty() || !f.instances().isEmpty();
         if (pas == Pas.MINUTE && parDetail) {
             pas = Pas.HEURE; // la table minute n'a ni job, ni agent, ni instance : on ne peut pas ignorer le filtre

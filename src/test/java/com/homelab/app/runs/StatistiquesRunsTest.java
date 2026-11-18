@@ -96,6 +96,27 @@ class StatistiquesRunsTest {
     }
 
     @Test
+    void choisitLaTableSelonLAgeDeLaPeriodeAussi() {
+        var c = fixtures.contexte("AGE", JobType.SHELL);
+        for (var cas : List.of(Map.entry(Duration.ofDays(30), "JOUR"), Map.entry(Duration.ofDays(5), "HEURE"),
+                Map.entry(Duration.ofHours(10), "MINUTE"))) {
+            Instant du = maintenant.minus(cas.getKey());
+            Instant tranche = du.atZone(java.time.ZoneId.of("Europe/Paris")).toLocalDate()
+                    .atStartOfDay(java.time.ZoneId.of("Europe/Paris")).toInstant();
+            jdbc.update("insert into run_stat_jour (tranche, chain_id, job_id, job_type, agent_id, instance_id, statut, nb)"
+                    + " values (?, ?, ?, 'SHELL', 0, '', 'DONE_OK', 1)", Timestamp.from(tranche), c.chaine().getId(), c.job().getId());
+            FiltresRuns f = FiltresRuns.depuis(Map.of("du", du.toString(), "au", du.plus(Duration.ofHours(1)).toString(),
+                    "chaines", String.valueOf(c.chaine().getId())), maintenant);
+            var vue = statistiques.calculer(f, tout());
+            assertThat(vue.pas()).as(cas.getKey().toString()).isEqualTo(cas.getValue());
+            if (cas.getValue().equals("JOUR")) {
+                assertThat(vue.indicateurs().total()).isEqualTo(1);
+            }
+            jdbc.update("delete from run_stat_jour where chain_id = ?", c.chaine().getId());
+        }
+    }
+
+    @Test
     void choisitLaTableSelonLaPeriode() {
         var c = fixtures.contexte("STA", JobType.SHELL);
         termine(c, RunStatus.DONE_OK, 500, 10L);

@@ -58,7 +58,7 @@ Champs absents → `null`. `dateProduction` (ajout du 2026-11-18, demandé par l
 }
 ```
 - Centiles approchés (histogrammes) : `null` s'il n'y a aucune donnée. `tauxSucces` = ok / (ok + ko), `null` si 0.
-- `pas` : `MINUTE` si la période ≤ 6 h, `HEURE` ≤ 14 jours, `JOUR` au-delà. `series` triée par `t`, sans trou (tranches vides à 0).
+- `pas` : `MINUTE` si la période ≤ 6 h, `HEURE` ≤ 14 jours, `JOUR` au-delà ; plus grossier si `du` est ancien (tables fines purgées) : au moins `HEURE` si `du` a plus de 48 h, `JOUR` s'il a plus de 14 jours. Période maximale 400 jours, listes de filtres de 200 valeurs au plus (400 sinon). `series` triée par `t`, sans trou (tranches vides à 0).
 - Classements : 10 lignes au plus. `jobsLongs` / `jobsRetards` : `valeur` = p95 en ms ; `jobsEchecs` / `chainesEchecs` : `valeur` = nombre de KO ; `jobsFrequents` : `valeur` = nombre de runs.
 - `repartitions.*[].cle` : valeur à reposer dans le filtre correspondant (statut, type, code d'application, code d'environnement, id d'agent, id d'instance).
 
