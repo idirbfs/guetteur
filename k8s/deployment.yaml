@@ -102,9 +102,17 @@ spec:
               value: "60"
             - name: SCHEDULER_K8S_DISPATCHTHREADS
               value: "32"
-            # 2 répliques x 230 = 460 connexions, sous max_connections=500 de PostgreSQL (k8s/postgres.yaml)
+            # Connexions PostgreSQL (max_connections=500, k8s/postgres.yaml) : pendant un redéploiement, l'ancien pod se vide
+            # jusqu'à 15 min (scheduler.vidange.max-secondes) à côté des deux nouveaux, soit 3 pools : 3 x 150 = 450. Avant,
+            # 230 par pod ET minimum-idle = maximum (défaut Hikari) : chaque pool gardait ~230 connexions inactives et
+            # le 3e pod saturait PostgreSQL (« sorry, too many clients already »). Moins de 10 connexions sont actives en
+            # charge : les inactives sont rendues après 60 s.
             - name: SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE
-              value: "230"
+              value: "150"
+            - name: SPRING_DATASOURCE_HIKARI_MINIMUMIDLE
+              value: "10"
+            - name: SPRING_DATASOURCE_HIKARI_IDLETIMEOUT
+              value: "60000"
             # publication directe autorisée pendant la campagne (sinon proposition + MEP par chaîne)
             # filet de remise des runs aux agents connectés à cette réplique : toutes les 0,5 s (5 s par défaut), pour que
             # la remise ne dépende pas du réveil par l'outbox ; coût : ~3 petites requêtes par agent connecté à chaque passage
