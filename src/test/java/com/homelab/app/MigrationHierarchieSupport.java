@@ -144,10 +144,11 @@ final class MigrationHierarchieSupport {
         assertThat(j.queryForObject("select count(*) from variable where scope='CHAIN'", Integer.class)).isEqualTo(5);
         // surcharge existante + TOKEN (nuit fin) + DB_URL et TOKEN (mensuelle) + DB_URL RH (nuit rh)
 
-        // calendriers / connexions rattachés à _OLD_, ancien rattachement conservé
+        // calendriers / connexions rattachés à _OLD_ (V42 : application_id supprimée, code de l'ancien regroupement gardé en préfixe de secret)
         assertThat(j.queryForObject("select environment_id from calendar", Long.class)).isEqualTo(ancien);
-        Map<String, Object> cx = j.queryForMap("select environment_id, application_id, secret_ref from connexion");
+        Map<String, Object> cx = j.queryForMap("select environment_id, prefixe_secret_herite, secret_ref from connexion");
         assertThat(cx.get("ENVIRONMENT_ID")).isEqualTo(ancien);
+        assertThat(cx.get("PREFIXE_SECRET_HERITE")).isEqualTo("FIN"); // V42 : l'ancien regroupement devient préfixe hérité
         assertThat(cx.get("SECRET_REF")).isEqualTo("FIN_PWD");
 
         // versions de conception, productions, déclencheurs (dont JOB) intacts

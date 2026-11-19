@@ -7,7 +7,7 @@ import java.util.List;
 
 public interface CalendarRepository extends JpaRepository<Calendar, Long> {
 
-    List<Calendar> findByApplicationIdOrderByName(Long applicationId);
+    boolean existsByEnvironment_IdAndName(Long environmentId, String name);
 
     List<Calendar> findByEnvironment_IdOrderByName(Long environmentId);
 }

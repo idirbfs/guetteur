@@ -33,6 +33,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(Doubles.class)
 class ConnexionTestKafkaTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement propre au test (code = code de l'application de test, préfixe des secrets). */
+    private com.homelab.app.domain.Environment environnementD(com.homelab.app.domain.Application a) {
+        return envRepoD.save(new com.homelab.app.domain.Environment(a.getCode()));
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SECRET = KafkaTestSupport.SECRET;
@@ -55,7 +63,7 @@ class ConnexionTestKafkaTest {
         a.setName("App test Kafka");
         a = applicationRepository.save(a);
         Connexion c = new Connexion();
-        c.setApplication(a);
+        c.setEnvironment(environnementD(a));
         c.setName("cluster");
         c.setType(ConnexionType.KAFKA);
         c.setHost("kafka.homelab.local");
@@ -113,7 +121,7 @@ class ConnexionTestKafkaTest {
         connexionRepository.save(c);
         JsonNode r = tester(c);
         assertThat(r.get("ok").asBoolean()).isFalse();
-        assertThat(r.get("message").asText()).contains("hors de l'application");
+        assertThat(r.get("message").asText()).contains("hors de l'environnement");
         assertThat(secrets.lectures.get()).isZero();
         assertThat(sonde.configurations).isEmpty();
     }

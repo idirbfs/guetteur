@@ -38,6 +38,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class PlanningSimulationTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement par défaut des chaînes de test ({@code _OLD_}) : celui où se résolvent connexions et calendriers. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return envRepoD.findByCode("_OLD_").orElseThrow();
+    }
+
     @Autowired PlanningService planning;
     @Autowired MockMvc mvc;
     @Autowired ApplicationRepository applicationRepository;
@@ -63,7 +71,7 @@ class PlanningSimulationTest {
         chain.setName("chaine-" + code);
         chain = chainRepository.save(chain);
         Calendar cal = new Calendar();
-        cal.setApplication(app);
+        cal.setEnvironment(environnementD());
         cal.setName("cal-" + code);
         cal.setKind(CalendarKind.STANDARD);
         cal = calendarRepository.save(cal);

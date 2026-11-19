@@ -37,6 +37,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class ChainRestoreTest extends AbstractVersionsTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement par défaut des chaînes de test ({@code _OLD_}) : celui où se résolvent connexions et calendriers. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return envRepoD.findByCode("_OLD_").orElseThrow();
+    }
+
     private static final String S1 = "S3CR3T-PREMIER";
     private static final String S2 = "S3CR3T-SECOND";
     private static final String W1 = "https://hooks.exemple/WH-PREMIER";
@@ -590,7 +598,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
         // connexion recréée : plus d'avertissement
         Connexion c = new Connexion();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName("base-absente");
         c.setType(ConnexionType.JDBC);
         c.setOptions("{\"url\":\"jdbc:h2:mem:x\"}");

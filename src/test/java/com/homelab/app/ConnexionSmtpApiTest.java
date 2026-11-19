@@ -2,6 +2,8 @@ package com.homelab.app;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -41,18 +43,33 @@ class ConnexionSmtpApiTest {
     @Autowired JobRepository jobRepository;
     @Autowired AuditLogRepository auditRepository;
 
-    private Application application() {
-        Application app = new Application();
-        app.setCode("SM" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App");
-        return applicationRepository.save(app);
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
+    @Autowired com.homelab.app.repository.ChainRepository chainRepository;
+
+    private Environment environnement() {
+        return environmentRepository.save(new Environment("SM" + SEQ.incrementAndGet() + "_" + System.nanoTime() % 1_000_000_000L));
+    }
+
+    /** Rattache un job à une chaîne de l'environnement (le moteur résout les connexions par l'environnement de la chaîne). */
+    private void rattacher(Job job, Environment env) {
+        Application legacy = new Application();
+        legacy.setCode("L" + SEQ.incrementAndGet() + "_" + System.nanoTime());
+        legacy.setName("Ancien regroupement");
+        legacy = applicationRepository.save(legacy);
+        Chain chaine = new Chain();
+        chaine.setApplication(legacy);
+        chaine.setEnvironment(env);
+        chaine.setName("chaine-" + SEQ.incrementAndGet());
+        chaine = chainRepository.save(chaine);
+        job.setApplication(legacy);
+        job.setChainId(chaine.getId());
     }
 
     /** Corps de requête : les champs {@code null} sont omis. */
     private String corps(Long appId, String nom, String host, Integer port, String username, String secretRef,
                          String options) throws Exception {
         var n = MAPPER.createObjectNode();
-        n.put("applicationId", appId);
+        n.put("environmentId", appId);
         n.put("name", nom);
         n.put("type", "SMTP");
         if (host != null) {
@@ -73,7 +90,7 @@ class ConnexionSmtpApiTest {
         return MAPPER.writeValueAsString(n);
     }
 
-    private void refuse(Application app, String host, Integer port, String username, String secretRef,
+    private void refuse(Environment app, String host, Integer port, String username, String secretRef,
                         String options, String fragment) throws Exception {
         mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
                         .content(corps(app.getId(), "x" + SEQ.incrementAndGet(), host, port, username, secretRef, options)))
@@ -81,7 +98,7 @@ class ConnexionSmtpApiTest {
                 .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString(fragment)));
     }
 
-    private long creer(Application app, String nom) throws Exception {
+    private long creer(Environment app, String nom) throws Exception {
         MvcResult r = mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
                         .content(corps(app.getId(), nom, "smtp.homelab.local", 587, "scheduler",
                                 app.getCode() + "-smtp/pwd", OPTIONS_TLS)))
@@ -91,7 +108,7 @@ class ConnexionSmtpApiTest {
 
     @Test
     void creeEtLitUneConnexionSmtp() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         long id = creer(app, "courrier");
         mockMvc.perform(get("/api/v1/connexions/" + id)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.type").value("SMTP"))
@@ -103,7 +120,7 @@ class ConnexionSmtpApiTest {
 
     @Test
     void relaisSansCompteNiTlsAccepte() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
                         .content(corps(app.getId(), "relais", "relais.local", null, null, null, OPTIONS_CLAIR)))
                 .andExpect(status().isOk());
@@ -111,43 +128,43 @@ class ConnexionSmtpApiTest {
 
     @Test
     void sansExpediteurRefuse400() throws Exception {
-        refuse(application(), "smtp.local", null, null, null, "{\"starttls\":true}", "from");
-        refuse(application(), "smtp.local", null, null, null, "{}", "from");
-        refuse(application(), "smtp.local", null, null, null, null, "Options");
+        refuse(environnement(), "smtp.local", null, null, null, "{\"starttls\":true}", "from");
+        refuse(environnement(), "smtp.local", null, null, null, "{}", "from");
+        refuse(environnement(), "smtp.local", null, null, null, null, "Options");
     }
 
     @Test
     void expediteurInvalideRefuse400() throws Exception {
-        refuse(application(), "smtp.local", null, null, null, "{\"from\":\"pas une adresse\"}", "from");
-        refuse(application(), "smtp.local", null, null, null, "{\"from\":\"a@x.fr\\r\\nBcc: v@y.fr\"}", "from");
-        refuse(application(), "smtp.local", null, null, null, "{\"from\":\"Nom <a@x.fr>\"}", "from");
+        refuse(environnement(), "smtp.local", null, null, null, "{\"from\":\"pas une adresse\"}", "from");
+        refuse(environnement(), "smtp.local", null, null, null, "{\"from\":\"a@x.fr\\r\\nBcc: v@y.fr\"}", "from");
+        refuse(environnement(), "smtp.local", null, null, null, "{\"from\":\"Nom <a@x.fr>\"}", "from");
     }
 
     @Test
     void optionInconnueRefusee400() throws Exception {
-        refuse(application(), "smtp.local", null, null, null,
+        refuse(environnement(), "smtp.local", null, null, null,
                 "{\"from\":\"a@x.fr\",\"startTLS\":true}", "Option SMTP inconnue : startTLS");
-        refuse(application(), "smtp.local", null, null, null,
+        refuse(environnement(), "smtp.local", null, null, null,
                 "{\"from\":\"a@x.fr\",\"mail.smtp.ssl.trust\":\"*\"}", "Option SMTP inconnue");
     }
 
     @Test
     void booleensEtExclusionTlsRefuses400() throws Exception {
-        refuse(application(), "smtp.local", null, null, null, "{\"from\":\"a@x.fr\",\"starttls\":\"oui\"}", "starttls");
-        refuse(application(), "smtp.local", null, null, null, "{\"from\":\"a@x.fr\",\"ssl\":1}", "ssl");
-        refuse(application(), "smtp.local", null, null, null,
+        refuse(environnement(), "smtp.local", null, null, null, "{\"from\":\"a@x.fr\",\"starttls\":\"oui\"}", "starttls");
+        refuse(environnement(), "smtp.local", null, null, null, "{\"from\":\"a@x.fr\",\"ssl\":1}", "ssl");
+        refuse(environnement(), "smtp.local", null, null, null,
                 "{\"from\":\"a@x.fr\",\"ssl\":true,\"starttls\":true}", "ssl");
     }
 
     @Test
     void secretDansLesOptionsRefuse400() throws Exception {
-        refuse(application(), "smtp.local", null, null, null,
+        refuse(environnement(), "smtp.local", null, null, null,
                 "{\"from\":\"a@x.fr\",\"password\":\"mdp\"}", "secretRef");
     }
 
     @Test
     void hoteEtPortInvalidesRefuses400() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         refuse(app, null, null, null, null, OPTIONS_CLAIR, "hôte");
         refuse(app, "", null, null, null, OPTIONS_CLAIR, "hôte");
         refuse(app, "smtp local", null, null, null, OPTIONS_CLAIR, "hôte");
@@ -158,7 +175,7 @@ class ConnexionSmtpApiTest {
 
     @Test
     void compteExigeTls400() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         refuse(app, "smtp.local", null, "scheduler", app.getCode() + "-smtp/pwd", OPTIONS_CLAIR, "TLS");
         refuse(app, "smtp.local", null, "scheduler", app.getCode() + "-smtp/pwd",
                 "{\"from\":\"a@x.fr\",\"starttls\":false,\"ssl\":false}", "TLS");
@@ -170,19 +187,19 @@ class ConnexionSmtpApiTest {
 
     @Test
     void utilisateurEtSecretVontEnsemble400() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         refuse(app, "smtp.local", null, "scheduler", null, OPTIONS_TLS, "ensemble");
         refuse(app, "smtp.local", null, null, app.getCode() + "-smtp/pwd", OPTIONS_TLS, "ensemble");
     }
 
     @Test
-    void referenceDeSecretHorsDeLApplicationRefusee400() throws Exception {
-        refuse(application(), "smtp.local", null, "scheduler", "DB_PASSWORD", OPTIONS_TLS, "Référence de secret");
+    void referenceDeSecretHorsDeLEnvironnementRefusee400() throws Exception {
+        refuse(environnement(), "smtp.local", null, "scheduler", "DB_PASSWORD", OPTIONS_TLS, "Référence de secret");
     }
 
     @Test
     void modificationValideAussiLesOptions() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         long id = creer(app, "courrier");
         mockMvc.perform(put("/api/v1/connexions/" + id).contentType("application/json")
                         .content(corps(app.getId(), "courrier", "smtp.homelab.local", 587, "scheduler",
@@ -192,10 +209,10 @@ class ConnexionSmtpApiTest {
 
     @Test
     void suppressionRefuseeSiUnJobEmailLaReference409() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         long id = creer(app, "courrier");
         Job job = new Job();
-        job.setApplication(app);
+        rattacher(job, app);
         job.setName("rapport-mensuel");
         job.setType(JobType.EMAIL);
         job.setTaskPayload("{\"connexion\":\"courrier\",\"to\":[\"a@x.fr\"],\"subject\":\"s\"}");
@@ -210,7 +227,7 @@ class ConnexionSmtpApiTest {
 
     @Test
     void auditSansSecretNiOptions() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         long id = creer(app, "courrier");
         List<AuditLog> entrees = auditRepository.findAll().stream()
                 .filter(a -> ("connexion " + id).equals(a.getTarget())).toList();

@@ -123,7 +123,7 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
                     }
                 }
             }
-            Connexion connexion = connexions.resoudre(run.getJob().getApplication().getId(), nom);
+            Connexion connexion = connexions.resoudre(run, nom);
             if (connexion.getType() != ConnexionType.JDBC) {
                 fail(run, null, "La connexion « " + nom + " » n'est pas de type JDBC");
                 return;

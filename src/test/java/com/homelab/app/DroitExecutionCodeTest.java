@@ -168,12 +168,12 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     @Test
     void uneReferenceDeSecretNePeutPasDesignerUneVariableDeLOrdonnanceur() {
-        assertThat(ConnexionService.problemeDeReference("DB", "DB_PASSWORD")).contains("ordonnanceur");
-        assertThat(ConnexionService.problemeDeReference("SPRING", "SPRING_DATASOURCE_PASSWORD")).isNotNull();
-        assertThat(ConnexionService.problemeDeReference("SCHEDULER", "scheduler-security-x")).isNotNull();
-        // une référence Kubernetes « nom/clé » ou celle d'une autre application reste régie par la règle de préfixe
-        assertThat(ConnexionService.problemeDeReference("FIN", "FIN_DB_PWD")).isNull();
-        assertThat(ConnexionService.problemeDeReference("FIN", "fin-db-prod/pwd")).isNull();
-        assertThat(ConnexionService.problemeDeReference("FIN", "DB_PASSWORD")).isNotNull();
+        assertThat(ConnexionService.problemeDeReference("DB", null, "DB_PASSWORD")).contains("ordonnanceur");
+        assertThat(ConnexionService.problemeDeReference("SPRING", null, "SPRING_DATASOURCE_PASSWORD")).isNotNull();
+        assertThat(ConnexionService.problemeDeReference("SCHEDULER", null, "scheduler-security-x")).isNotNull();
+        // une référence Kubernetes « nom/clé » ou celle d'un autre environnement reste régie par la règle de préfixe
+        assertThat(ConnexionService.problemeDeReference("FIN", null, "FIN_DB_PWD")).isNull();
+        assertThat(ConnexionService.problemeDeReference("FIN", null, "fin-db-prod/pwd")).isNull();
+        assertThat(ConnexionService.problemeDeReference("FIN", null, "DB_PASSWORD")).isNotNull();
     }
 }

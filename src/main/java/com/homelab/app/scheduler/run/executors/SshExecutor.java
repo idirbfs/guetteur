@@ -111,7 +111,7 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
             }
             Map<String, String> variables = variables(run);
             // connexion de l'application du job, options saines, secret propre à l'application AVANT de le lire
-            AccesSsh.Cible cible = acces.preparer(run.getJob().getApplication().getId(), nom);
+            AccesSsh.Cible cible = acces.preparer(run, nom);
             if (cible.secret() != null) {
                 ajouterSecrets(run, Set.of(cible.secret())); // avant toute connexion
             }

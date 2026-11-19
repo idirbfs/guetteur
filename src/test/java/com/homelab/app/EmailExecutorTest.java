@@ -66,6 +66,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class EmailExecutorTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement du test (code = code de l'application de test, préfixe des secrets) : chaîne et connexions s'y résolvent. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return environnementD(app);
+    }
+
+    private com.homelab.app.domain.Environment environnementD(Application a) {
+        return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SECRET = "tr0p-secret";
@@ -110,6 +122,7 @@ class EmailExecutorTest {
         app = applicationRepository.save(a);
         Chain c = new Chain();
         c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName("chaine-mail-" + n);
         c = chainRepository.save(c);
         Production p = new Production();
@@ -164,7 +177,7 @@ class EmailExecutorTest {
 
     private Connexion connexion(String nom, String host, int port, String options, boolean compte) {
         Connexion c = new Connexion();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName(nom);
         c.setType(ConnexionType.SMTP);
         c.setHost(host);
@@ -446,7 +459,7 @@ class EmailExecutorTest {
     @Test
     void connexionInconnueOuDeMauvaisType() throws Exception {
         Connexion jdbc = new Connexion();
-        jdbc.setApplication(app);
+        jdbc.setEnvironment(environnementD());
         jdbc.setName("base");
         jdbc.setType(ConnexionType.JDBC);
         jdbc.setOptions("{\"url\":\"jdbc:h2:mem:x\"}");
@@ -460,13 +473,13 @@ class EmailExecutorTest {
     }
 
     @Test
-    void connexionDUneAutreApplicationRefusee() throws Exception {
+    void connexionDUnAutreEnvironnementRefusee() throws Exception {
         Application autre = new Application();
         autre.setCode("AUTRE" + System.nanoTime());
         autre.setName("Autre");
         autre = applicationRepository.save(autre);
         Connexion c = new Connexion();
-        c.setApplication(autre);
+        c.setEnvironment(environnementD(autre));
         c.setName("etrangere");
         c.setType(ConnexionType.SMTP);
         c.setHost("127.0.0.1");

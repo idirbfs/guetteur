@@ -6,6 +6,7 @@ import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.Run;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.scheduler.message.ConnexionKafka;
@@ -32,24 +33,39 @@ public class ConnexionService {
         this.jobRepository = jobRepository;
     }
 
-    /** @throws IllegalArgumentException si l'application n'a pas de connexion de ce nom */
+    /**
+     * Connexion nommée dans l'environnement de la chaîne du job du run (chaîne propriétaire du job, à défaut chaîne de
+     * la production du run : jobs hérités sans chaîne propriétaire).
+     *
+     * @throws IllegalArgumentException si l'environnement n'a pas de connexion de ce nom
+     */
     @Transactional(readOnly = true)
-    public Connexion resoudre(Long applicationId, String name) {
-        Connexion c = repository.findByApplicationIdAndName(applicationId, name)
+    public Connexion resoudre(Run run, String name) {
+        Long chainId = run.getJob() == null ? null : run.getJob().getChainId();
+        Long environnement = (chainId != null ? repository.environnementDeLaChaine(chainId) : java.util.Optional.<Long>empty())
+                .or(() -> repository.environnementDuRun(run.getId()))
+                .orElseThrow(() -> new IllegalArgumentException("Environnement du run introuvable : connexion " + name));
+        return resoudre(environnement, name);
+    }
+
+    /** @throws IllegalArgumentException si l'environnement n'a pas de connexion de ce nom */
+    @Transactional(readOnly = true)
+    public Connexion resoudre(Long environmentId, String name) {
+        Connexion c = repository.findByEnvironment_IdAndName(environmentId, name)
                 .orElseThrow(() -> new IllegalArgumentException("Connexion introuvable : " + name));
-        org.hibernate.Hibernate.initialize(c.getApplication()); // code de l'application lu hors transaction
+        org.hibernate.Hibernate.initialize(c.getEnvironment()); // code de l'environnement lu hors transaction
         return c;
     }
 
     /**
-     * Charge la connexion et son application dans une courte transaction, pour que le test réseau qui suit
+     * Charge la connexion et son environnement dans une courte transaction, pour que le test réseau qui suit
      * ne retienne aucune connexion à la base de l'ordonnanceur.
      */
     @Transactional(readOnly = true)
     public Connexion pourTest(Long id) {
         Connexion c = repository.findById(id).orElse(null);
         if (c != null) {
-            org.hibernate.Hibernate.initialize(c.getApplication());
+            org.hibernate.Hibernate.initialize(c.getEnvironment());
         }
         return c;
     }
@@ -236,19 +252,20 @@ public class ConnexionService {
             "DB_", "SPRING_", "SCHEDULER_", "KUBERNETES_", "JAVA_", "JDK_", "AWS_", "KEYCLOAK_");
 
     /**
-     * Une référence de secret n'est valable que pour l'application de la connexion : le nom du secret
-     * (variable d'environnement, ou partie avant « / » pour Kubernetes) commence par le code de l'application
-     * suivi de « - » ou « _ ». Sans cela, un opérateur d'une application pourrait lire le secret d'une autre.
+     * Une référence de secret n'est valable que pour l'environnement de la connexion : le nom du secret
+     * (variable d'environnement, ou partie avant « / » pour Kubernetes) commence par le code de l'environnement
+     * suivi de « - » ou « _ », ou par le préfixe hérité de l'ancien regroupement (si la connexion en porte un).
+     * Sans cela, un opérateur d'un environnement pourrait lire le secret d'un autre.
      */
-    public static String problemeDeReference(String codeApplication, String secretRef) {
+    public static String problemeDeReference(String codeEnvironnement, String prefixeHerite, String secretRef) {
         if (secretRef == null || secretRef.isBlank()) {
             return null;
         }
         int barre = secretRef.indexOf('/');
         String nom = (barre < 0 ? secretRef : secretRef.substring(0, barre)).toLowerCase(java.util.Locale.ROOT);
-        String code = codeApplication.toLowerCase(java.util.Locale.ROOT);
+        String code = codeEnvironnement.toLowerCase(java.util.Locale.ROOT);
         // référence de type « variable d'environnement » (sans « / ») : jamais une variable de l'ordonnanceur lui-même
-        // (une application de code « DB » ne doit pas pouvoir lire DB_PASSWORD, ni « SPRING » les réglages Spring)
+        // (un environnement de code « DB » ne doit pas pouvoir lire DB_PASSWORD, ni « SPRING » les réglages Spring)
         String env = nom.replace('-', '_').toUpperCase(java.util.Locale.ROOT);
         if (barre < 0 && PREFIXES_ENV_RESERVES.stream().anyMatch(env::startsWith)) {
             return "Référence de secret refusée : « " + secretRef + " » désigne une variable de l'ordonnanceur lui-même";
@@ -256,13 +273,19 @@ public class ConnexionService {
         if (nom.startsWith(code + "-") || nom.startsWith(code + "_")) {
             return null;
         }
-        return "Référence de secret hors de l'application : le nom du secret doit commencer par « "
-                + codeApplication + "- » ou « " + codeApplication + "_ » (" + secretRef + ")";
+        if (prefixeHerite != null && !prefixeHerite.isBlank()) {
+            String herite = prefixeHerite.toLowerCase(java.util.Locale.ROOT);
+            if (nom.startsWith(herite + "-") || nom.startsWith(herite + "_")) {
+                return null;
+            }
+        }
+        return "Référence de secret hors de l'environnement : le nom du secret doit commencer par « "
+                + codeEnvironnement + "- » ou « " + codeEnvironnement + "_ » (" + secretRef + ")";
     }
 
     /**
      * Contrôle d'usage, refait à CHAQUE run et test (une connexion peut avoir été créée hors de l'API) :
-     * options saines et référence de secret propre à l'application.
+     * options saines et référence de secret propre à l'environnement.
      *
      * @throws IllegalArgumentException avec le message du problème
      */
@@ -273,7 +296,8 @@ public class ConnexionService {
                     connexion.getUsername(), connexion.getSecretRef(), connexion.getOptions());
         }
         if (probleme == null) {
-            probleme = problemeDeReference(connexion.getApplication().getCode(), connexion.getSecretRef());
+            probleme = problemeDeReference(connexion.getEnvironment().getCode(), connexion.getPrefixeSecretHerite(),
+                    connexion.getSecretRef());
         }
         if (probleme == null) {
             probleme = problemeDeChamps(connexion.getType(), connexion.getHost(), connexion.getPort(),
@@ -288,10 +312,10 @@ public class ConnexionService {
     private static final java.util.Set<JobType> TYPES_A_CONNEXION = java.util.EnumSet.of(JobType.SQL_SCRIPT,
             JobType.SSH, JobType.MESSAGE, JobType.EMAIL, JobType.SFTP, JobType.FILE_WATCH);
 
-    /** Noms des jobs à connexion (SQL_SCRIPT, SSH, MESSAGE, EMAIL, SFTP, FILE_WATCH) de l'application dont le payload JSON désigne cette connexion. */
+    /** Noms des jobs à connexion (SQL_SCRIPT, SSH, MESSAGE, EMAIL, SFTP, FILE_WATCH) de l'environnement dont le payload JSON désigne cette connexion. */
     @Transactional(readOnly = true)
     public List<String> jobsReferencant(Connexion connexion) {
-        return jobRepository.findByApplicationIdOrderByName(connexion.getApplication().getId()).stream()
+        return jobRepository.findDeLEnvironnement(connexion.getEnvironment().getId()).stream()
                 .filter(j -> TYPES_A_CONNEXION.contains(j.getType()))
                 .filter(j -> reference(j, connexion.getName()))
                 .map(Job::getName)

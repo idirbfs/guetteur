@@ -60,6 +60,7 @@ class RechercheDroitsTest {
         droits.cataloguer(a, b);
         ea = environmentRepository.save(new Environment(("EA-" + m).toUpperCase()));
         eb = environmentRepository.save(new Environment(("EB-" + m).toUpperCase()));
+        droits.cataloguer(ea, eb);
         ca = remplir(a, ea, "a");
         cb = remplir(b, eb, "b");
     }
@@ -86,13 +87,11 @@ class RechercheDroitsTest {
         j.setType(JobType.SHELL);
         jobRepository.save(j);
         Connexion cx = new Connexion();
-        cx.setApplication(app);
         cx.setEnvironment(env);
         cx.setName("cx-" + l + "-" + m);
         cx.setType(ConnexionType.JDBC);
         connexionRepository.save(cx);
         Calendar cal = new Calendar();
-        cal.setApplication(app);
         cal.setEnvironment(env);
         cal.setName("cal-" + l + "-" + m);
         calendarRepository.save(cal);
@@ -114,7 +113,7 @@ class RechercheDroitsTest {
     void voitSeulementSonApplicationEtSonEnvironnement() throws Exception {
         var jeton = droits.utilisateur("lecteur-a-" + m,
                 a.getCode() + ":CHAINE:READ", a.getCode() + ":JOB:READ", a.getCode() + ":VARIABLE:READ",
-                a.getCode() + ":DECLENCHEUR:READ", a.getCode() + ":CONNEXION:READ", a.getCode() + ":CALENDRIER:READ");
+                a.getCode() + ":DECLENCHEUR:READ", "ENV:" + ea.getCode() + ":CONNEXION:READ", "ENV:" + ea.getCode() + ":CALENDRIER:READ");
         mvc.perform(get("/api/v1/search").param("q", m).with(jeton)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.environments", hasSize(1)))
                 .andExpect(jsonPath("$.environments[0].code", is(("EA-" + m).toUpperCase())))
@@ -189,7 +188,7 @@ class RechercheDroitsTest {
 
     @Test
     void listesParEnvironnementFiltreesParDroits() throws Exception {
-        var jeton = droits.utilisateur("envlec-" + m, a.getCode() + ":CONNEXION:READ", a.getCode() + ":CALENDRIER:READ");
+        var jeton = droits.utilisateur("envlec-" + m, "ENV:" + ea.getCode() + ":CONNEXION:READ", "ENV:" + ea.getCode() + ":CALENDRIER:READ");
         mvc.perform(get("/api/v1/connexions").param("environmentId", ea.getId().toString()).with(jeton))
                 .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)));
         mvc.perform(get("/api/v1/connexions").param("environmentId", eb.getId().toString()).with(jeton))

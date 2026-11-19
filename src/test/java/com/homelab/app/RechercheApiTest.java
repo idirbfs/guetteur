@@ -76,7 +76,6 @@ class RechercheApiTest {
         job(a, c, "porte-" + m, JobType.GATE); // les portes ne sont pas des jobs métier
         job(a, null, "orphelin-" + m, JobType.SHELL); // sans propriétaire : ignoré
         Connexion cx = new Connexion();
-        cx.setApplication(a);
         cx.setEnvironment(e);
         cx.setName("base-" + m);
         cx.setType(ConnexionType.JDBC);
@@ -84,7 +83,6 @@ class RechercheApiTest {
         cx.setOptions("{\"url\":\"jdbc:postgresql://hote-secret-zz/b\"}");
         connexionRepository.save(cx);
         Calendar cal = new Calendar();
-        cal.setApplication(a);
         cal.setEnvironment(e);
         cal.setName("ouvres-" + m);
         calendarRepository.save(cal);
@@ -202,14 +200,12 @@ class RechercheApiTest {
         Environment e2 = environmentRepository.save(new Environment("RE2-" + m));
         for (Environment e : new Environment[]{e1, e2}) {
             Connexion cx = new Connexion();
-            cx.setApplication(a);
             cx.setEnvironment(e);
             cx.setName("cx-" + e.getCode());
             cx.setType(ConnexionType.SSH);
             cx.setSecretRef("REF-SECRETE-ZZ");
             connexionRepository.save(cx);
             Calendar cal = new Calendar();
-            cal.setApplication(a);
             cal.setEnvironment(e);
             cal.setName("cal-" + e.getCode());
             calendarRepository.save(cal);
@@ -219,14 +215,11 @@ class RechercheApiTest {
                 .andExpect(jsonPath("$[0].name", is("cx-" + e1.getCode())));
         mvc.perform(get("/api/connexions").param("environmentId", e2.getId().toString()))
                 .andExpect(jsonPath("$[0].name", is("cx-" + e2.getCode())));
-        mvc.perform(get("/api/v1/connexions").param("applicationId", a.getId().toString()))
-                .andExpect(jsonPath("$", hasSize(2))); // ancien paramètre inchangé
         mvc.perform(get("/api/v1/connexions")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/calendars").param("environmentId", e1.getId().toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].name", is("cal-" + e1.getCode())));
-        mvc.perform(get("/api/v1/calendars").param("applicationId", a.getId().toString()))
-                .andExpect(jsonPath("$", hasSize(2)));
+        mvc.perform(get("/api/v1/calendars")).andExpect(status().isOk()); // sans filtre : toutes les lisibles
     }
 
     @Test

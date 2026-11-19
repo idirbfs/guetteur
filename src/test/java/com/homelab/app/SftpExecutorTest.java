@@ -54,6 +54,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class SftpExecutorTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement du test (code = code de l'application de test, préfixe des secrets) : chaîne et connexions s'y résolvent. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return environnementD(app);
+    }
+
+    private com.homelab.app.domain.Environment environnementD(Application a) {
+        return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String MDP = "tr0p-secret";
@@ -103,6 +115,7 @@ class SftpExecutorTest {
         app = applicationRepository.save(a);
         Chain c = new Chain();
         c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName("chaine-sftp-" + n);
         c = chainRepository.save(c);
         Production p = new Production();
@@ -129,7 +142,7 @@ class SftpExecutorTest {
 
     private Connexion connexion(String nom, String empreinte, String secretRef) throws Exception {
         Connexion c = new Connexion();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName(nom);
         c.setType(ConnexionType.SSH);
         c.setHost("127.0.0.1");
@@ -636,7 +649,7 @@ class SftpExecutorTest {
         assertThat(r1.getDetails()).contains("Connexion introuvable");
 
         Connexion jdbc = new Connexion();
-        jdbc.setApplication(app);
+        jdbc.setEnvironment(environnementD());
         jdbc.setName("base");
         jdbc.setType(ConnexionType.JDBC);
         jdbc.setOptions("{\"url\":\"jdbc:h2:mem:x\"}");

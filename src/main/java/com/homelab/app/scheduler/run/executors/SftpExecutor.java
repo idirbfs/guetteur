@@ -147,7 +147,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
             Demande demande = lireDemande(run.getJob().getTaskPayload(), variables);
             CheminsLocaux racine = CheminsLocaux.ouvrir(properties.getSftp().getLocalRoot());
             Path local = demande.local() == null ? null : racine.resoudre(demande.local()); // avant toute connexion
-            AccesSsh.Cible cible = acces.preparer(run.getJob().getApplication().getId(), demande.connexion());
+            AccesSsh.Cible cible = acces.preparer(run, demande.connexion());
             if (cible.secret() != null) {
                 ajouterSecrets(run, Set.of(cible.secret())); // avant toute connexion
             }

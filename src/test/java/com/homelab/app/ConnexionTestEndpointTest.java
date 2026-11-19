@@ -34,6 +34,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ConnexionTestEndpointTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement propre au test (code = code de l'application de test, préfixe des secrets). */
+    private com.homelab.app.domain.Environment environnementD(com.homelab.app.domain.Application a) {
+        return envRepoD.save(new com.homelab.app.domain.Environment(a.getCode()));
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SECRET = "tr0p-secret";
@@ -58,7 +66,7 @@ class ConnexionTestEndpointTest {
         a.setName("App test");
         a = applicationRepository.save(a);
         Connexion c = new Connexion();
-        c.setApplication(a);
+        c.setEnvironment(environnementD(a));
         c.setName("cible");
         c.setType(type);
         c.setUsername(type == ConnexionType.JDBC ? "sa" : "scheduler");

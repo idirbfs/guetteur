@@ -30,6 +30,14 @@ import static org.mockito.Mockito.when;
 @SpringBootTest
 class VerificationExterneTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement par défaut des chaînes de test ({@code _OLD_}) : celui où se résolvent connexions et calendriers. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return envRepoD.findByCode("_OLD_").orElseThrow();
+    }
+
     @Autowired VerificationExterne verification;
     @Autowired ApplicationRepository applications;
     @Autowired ChainRepository chains;
@@ -109,7 +117,7 @@ class VerificationExterneTest {
         Chain c = chaine("VE-CNX");
         for (String nom : List.of("bonne", "mauvaise")) {
             Connexion x = new Connexion();
-            x.setApplication(c.getApplication());
+            x.setEnvironment(environnementD());
             x.setName(nom);
             x.setType(ConnexionType.SSH);
             x.setUsername("u");
@@ -136,20 +144,20 @@ class VerificationExterneTest {
     void leTesteurDeConnexionTravailleDansUneSession() throws Exception {
         Chain c = chaine("VE-SESSION");
         Connexion x = new Connexion();
-        x.setApplication(c.getApplication());
+        x.setEnvironment(environnementD());
         x.setName("lazy");
         x.setType(ConnexionType.SSH);
         x.setUsername("u");
         x.setOptions("{}");
         connexions.save(x);
-        // le vrai testeur lit l'application de la connexion (relation paresseuse) : sans session, « no session »
+        // le vrai testeur lit l'environnement de la connexion (relation paresseuse) : sans session, « no session »
         when(testeur.tester(any())).thenAnswer(i -> {
             Connexion k = i.getArgument(0);
-            return new ConnexionTester.Resultat(true, "application " + k.getApplication().getCode());
+            return new ConnexionTester.Resultat(true, "environnement " + k.getEnvironment().getCode());
         });
         List<Controle> r = verifier(c, etape("a", "SSH", "{\"connexion\":\"lazy\",\"command\":\"ls\"}"));
         assertThat(r.get(0).ok()).as(r.get(0).message()).isTrue();
-        assertThat(r.get(0).message()).isEqualTo("application VE-SESSION");
+        assertThat(r.get(0).message()).isEqualTo("environnement _OLD_");
     }
 
     @Test

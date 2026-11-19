@@ -50,11 +50,11 @@ class RechercheVolumePostgresTest extends AbstractPostgresTest {
         j.update("insert into variable (scope, scope_id, name, var_value, secret) "
                 + "select 'CHAIN', (select min(id) from chain where name like 'Chaîne volume%') + (g % 200), 'VAR_' || g, 'v', false "
                 + "from generate_series(1, 20000) g");
-        j.update("insert into connexion (application_id, name, type, environment_id) "
-                + "select (select min(id) from application where code like 'VOL%'), 'cx-vol-' || g, 'JDBC', "
+        j.update("insert into connexion (name, type, environment_id) "
+                + "select 'cx-vol-' || g, 'JDBC', "
                 + "(select min(id) from environment where code like 'VENV%') from generate_series(1, 20000) g");
-        j.update("insert into calendar (application_id, name, kind, environment_id) "
-                + "select (select min(id) from application where code like 'VOL%'), 'cal-vol-' || g, 'STANDARD', "
+        j.update("insert into calendar (name, kind, environment_id) "
+                + "select 'cal-vol-' || g, 'STANDARD', "
                 + "(select min(id) from environment where code like 'VENV%') from generate_series(1, 5000) g");
         j.execute("analyze");
 

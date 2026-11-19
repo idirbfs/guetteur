@@ -235,7 +235,7 @@ public class FileWatchExecutor extends ExecutorSupport implements RunExecutor {
                     racine = CheminsLocaux.ouvrir(racineLocale());
                     local = racine.resoudre(demande.path());
                 } else {
-                    cible = acces.preparer(run.getJob().getApplication().getId(), demande.connexion());
+                    cible = acces.preparer(run, demande.connexion());
                     if (cible.secret() != null) {
                         ajouterSecrets(run, Set.of(cible.secret())); // avant toute connexion
                     }

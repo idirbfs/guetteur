@@ -23,6 +23,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class CalendarMaterializationTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement par défaut des chaînes de test ({@code _OLD_}) : celui où se résolvent connexions et calendriers. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return envRepoD.findByCode("_OLD_").orElseThrow();
+    }
+
     @Autowired CalendarMaterializationService materializer;
     @Autowired CalendarService calendarService;
     @Autowired CalendarRepository calendarRepository;
@@ -68,7 +76,7 @@ class CalendarMaterializationTest {
 
     private Calendar newCalendar(Application app) {
         Calendar c = new Calendar();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName("cal-" + System.nanoTime());
         c.setKind(CalendarKind.STANDARD);
         return c;

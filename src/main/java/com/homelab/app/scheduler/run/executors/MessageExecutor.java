@@ -165,7 +165,7 @@ public class MessageExecutor extends ExecutorSupport implements RunExecutor {
             }
             Message message = lireMessage(rendu);
 
-            Connexion connexion = connexions.resoudre(run.getJob().getApplication().getId(), message.connexion());
+            Connexion connexion = connexions.resoudre(run, message.connexion());
             if (connexion.getType() != ConnexionType.KAFKA) {
                 fail(run, null, "La connexion « " + message.connexion() + " » n'est pas de type KAFKA");
                 return;

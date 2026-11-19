@@ -50,6 +50,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class SshExecutorTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement du test (code = code de l'application de test, préfixe des secrets) : chaîne et connexions s'y résolvent. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return environnementD(app);
+    }
+
+    private com.homelab.app.domain.Environment environnementD(Application a) {
+        return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String MDP = "tr0p-secret";
@@ -113,6 +125,7 @@ class SshExecutorTest {
         app = applicationRepository.save(a);
         Chain c = new Chain();
         c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName("chaine-ssh-" + n);
         c = chainRepository.save(c);
         Production p = new Production();
@@ -131,7 +144,7 @@ class SshExecutorTest {
 
     private Connexion connexion(String nom, String hostKey, String auth, String secretRef) throws Exception {
         Connexion c = new Connexion();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName(nom);
         c.setType(ConnexionType.SSH);
         c.setHost("127.0.0.1");

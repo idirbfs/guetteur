@@ -5,7 +5,7 @@ import jakarta.persistence.*;
 import java.time.Instant;
 
 /**
- * Connexion réutilisable d'une application. Ne porte JAMAIS de valeur de secret : {@code secretRef}
+ * Connexion réutilisable d'un environnement. Ne porte JAMAIS de valeur de secret : {@code secretRef}
  * désigne où la lire (variable d'environnement ou {@code nomDuSecret/clé} Kubernetes).
  */
 @Entity
@@ -16,15 +16,27 @@ public class Connexion {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "application_id", nullable = false)
-    private Application application;
-
-    /** Environnement de rattachement (V20) ; {@code _OLD_} pour l'existant. Nul toléré pour les anciens écrans. */
-    @jakarta.persistence.ManyToOne(fetch = jakarta.persistence.FetchType.EAGER)
-    @jakarta.persistence.JoinColumn(name = "environment_id")
+    /** Environnement propriétaire (V42, obligatoire) : le nom de la connexion y est unique. */
+    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @JoinColumn(name = "environment_id", nullable = false)
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Environment environment;
+
+    /**
+     * Ancien code du regroupement supprimé (V42), encore accepté comme préfixe de {@code secretRef} pour ne casser
+     * aucune connexion existante. Nul pour les connexions créées ensuite ; jamais sérialisé.
+     */
+    @Column(name = "prefixe_secret_herite", length = 64)
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String prefixeSecretHerite;
+
+    public String getPrefixeSecretHerite() {
+        return prefixeSecretHerite;
+    }
+
+    public void setPrefixeSecretHerite(String prefixeSecretHerite) {
+        this.prefixeSecretHerite = prefixeSecretHerite;
+    }
 
     public Environment getEnvironment() {
         return environment;
@@ -36,6 +48,10 @@ public class Connexion {
 
     public Long getEnvironmentId() {
         return environment == null ? null : environment.getId();
+    }
+
+    public String getEnvironmentCode() {
+        return environment == null ? null : environment.getCode();
     }
 
     @Column(nullable = false, length = 128)
@@ -81,8 +97,6 @@ public class Connexion {
     }
 
     public Long getId() { return id; }
-    public Application getApplication() { return application; }
-    public void setApplication(Application application) { this.application = application; }
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
     public ConnexionType getType() { return type; }

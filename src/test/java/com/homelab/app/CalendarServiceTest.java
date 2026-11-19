@@ -21,6 +21,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class CalendarServiceTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement par défaut des chaînes de test ({@code _OLD_}) : celui où se résolvent connexions et calendriers. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return envRepoD.findByCode("_OLD_").orElseThrow();
+    }
+
     @Autowired
     CalendarService calendarService;
 
@@ -37,7 +45,7 @@ class CalendarServiceTest {
     void closedDayRollsBackToPreviousOpenDay() {
         Application app = applicationRepository.save(newApplication());
         Calendar calendar = new Calendar();
-        calendar.setApplication(app);
+        calendar.setEnvironment(environnementD());
         calendar.setName("cal-test-" + System.nanoTime());
         calendar.setKind(CalendarKind.STANDARD);
         calendar = calendarRepository.save(calendar);

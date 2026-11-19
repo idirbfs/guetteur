@@ -47,7 +47,7 @@ public class VerificationExterne {
     }
 
     /** Étape à vérifier : le job tel qu'il sera après la mise en production. */
-    private record Etape(String ref, String nom, JobType type, String payload, Long applicationId, Long agentId) {
+    private record Etape(String ref, String nom, JobType type, String payload, Long environnementId, Long agentId) {
     }
 
     private static final long DELAI_CONTROLE_S = 12;
@@ -149,15 +149,14 @@ public class VerificationExterne {
             // payload masqué par les droits (absent du brouillon) : celui du job existant
             String payload = f != null && f.hasNonNull("taskPayload") ? f.get("taskPayload").asText()
                     : base != null ? base.getTaskPayload() : null;
-            Long app = f != null && f.hasNonNull("applicationId") ? Long.valueOf(f.get("applicationId").asLong())
-                    : base != null ? base.getApplication().getId() : chaine.getApplication().getId();
+            Long environnement = chaine.getEnvironment().getId(); // les connexions se résolvent dans l'environnement de la chaîne
             Long agent = null;
             if (f != null && f.hasNonNull("agentId")) {
                 agent = f.get("agentId").asLong();
             } else if (base != null && base.getAgent() != null) {
                 agent = base.getAgent().getId();
             }
-            out.add(new Etape(s.path("ref").asText(""), s.path("name").asText(""), jt, payload, app, agent));
+            out.add(new Etape(s.path("ref").asText(""), s.path("name").asText(""), jt, payload, environnement, agent));
         }
         return out;
     }
@@ -217,9 +216,9 @@ public class VerificationExterne {
             if (nom.isBlank()) {
                 return fin(e, "", false, "Aucune connexion désignée dans le payload", debut);
             }
-            Connexion c = connexions.findByApplicationIdAndName(e.applicationId(), nom).orElse(null);
+            Connexion c = connexions.findByEnvironment_IdAndName(e.environnementId(), nom).orElse(null);
             if (c == null) {
-                return fin(e, nom, false, "Connexion « " + nom + " » introuvable dans l'application du job", debut);
+                return fin(e, nom, false, "Connexion « " + nom + " » introuvable dans l'environnement de la chaîne", debut);
             }
             ConnexionTester.Resultat r = testeur.tester(c);
             return fin(e, nom + " (" + c.getType() + ")", r.ok(), r.message(), debut);

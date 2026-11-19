@@ -133,9 +133,14 @@ class ChainDefinitionApiTest {
     @Test
     @Order(4)
     void createCalendarWithDays() throws Exception {
+        MvcResult env = mockMvc.perform(post("/api/v1/environments")
+                        .contentType("application/json")
+                        .content("{\"code\":\"CALENV\",\"description\":\"Calendriers\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
         MvcResult c = mockMvc.perform(post("/api/v1/calendars")
                         .contentType("application/json")
-                        .content(json(Map.of("applicationId", applicationId, "name", "jours-ouvres", "kind", "STANDARD"))))
+                        .content(json(Map.of("environmentId", extractId(env), "name", "jours-ouvres", "kind", "STANDARD"))))
                 .andExpect(status().isOk())
                 .andReturn();
         calendarId = extractId(c);

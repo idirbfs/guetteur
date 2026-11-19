@@ -118,14 +118,12 @@ class DroitsMatriceTest extends AbstractVersionsTest {
         etape.setName("E");
         stepRepository.save(etape);
         Connexion c = new Connexion();
-        c.setApplication(app);
         c.setEnvironment(env);
         c.setName("connexion-" + marque);
         c.setType(ConnexionType.JDBC);
         c.setOptions("{\"url\":\"jdbc:h2:mem:x\"}");
         c = connexionRepository.save(c);
         Calendar cal = new Calendar();
-        cal.setApplication(app);
         cal.setEnvironment(env);
         cal.setName("calendrier-" + marque);
         cal.setKind(CalendarKind.STANDARD);
@@ -178,8 +176,8 @@ class DroitsMatriceTest extends AbstractVersionsTest {
         String jobs = corps("/api/jobs", jeton);
         assertThat(jobs).contains("job-" + marqueA).doesNotContain("job-" + marqueB);
         assertThat(corps("/api/jobs?page=0&size=200&q=" + marqueB, jeton)).doesNotContain("job-" + marqueB);
-        assertThat(corps("/api/connexions?applicationId=" + a.getId(), jeton)).contains("connexion-" + marqueA);
-        mvc.perform(get("/api/connexions?applicationId=" + b.getId()).with(jeton)).andExpect(status().isForbidden());
+        assertThat(corps("/api/connexions?environmentId=" + envA.getId(), jeton)).contains("connexion-" + marqueA);
+        assertThat(corps("/api/connexions?environmentId=" + envB.getId(), jeton)).doesNotContain("connexion-" + marqueB);
         String calendriers = corps("/api/calendars", jeton);
         assertThat(calendriers).contains("calendrier-" + marqueA).doesNotContain("calendrier-" + marqueB);
         String declencheurs = corps("/api/triggers", jeton);

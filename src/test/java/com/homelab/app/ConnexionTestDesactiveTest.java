@@ -22,6 +22,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ConnexionTestDesactiveTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement propre au test (code = code de l'application de test, préfixe des secrets). */
+    private com.homelab.app.domain.Environment environnementD(com.homelab.app.domain.Application a) {
+        return envRepoD.save(new com.homelab.app.domain.Environment(a.getCode()));
+    }
+
     @Autowired MockMvc mockMvc;
     @Autowired ApplicationRepository applicationRepository;
     @Autowired ConnexionRepository connexionRepository;
@@ -32,7 +40,7 @@ class ConnexionTestDesactiveTest {
         a.setName("Off");
         a = applicationRepository.save(a);
         Connexion c = new Connexion();
-        c.setApplication(a);
+        c.setEnvironment(environnementD(a));
         c.setName("cible");
         c.setType(type);
         c.setOptions(switch (type) {

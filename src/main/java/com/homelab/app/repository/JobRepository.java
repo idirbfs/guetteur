@@ -23,6 +23,14 @@ public interface JobRepository extends JpaRepository<Job, Long> {
             + "and (lower(j.name) like :motif or lower(coalesce(j.description, '')) like :motif)")
     Page<Job> rechercher(@Param("appId") Long appId, @Param("motif") String motif, Pageable pageable);
 
+    /**
+     * Jobs d'un environnement : ceux dont la chaîne propriétaire y est, et (jobs hérités sans chaîne propriétaire, jusqu'à
+     * leur rattachement) ceux qu'une étape d'une chaîne de l'environnement utilise.
+     */
+    @Query("select j from Job j where j.chainId in (select c.id from Chain c where c.environment.id = :envId) "
+            + "or j.id in (select s.job.id from ChainStep s where s.chain.environment.id = :envId) order by j.name")
+    List<Job> findDeLEnvironnement(@Param("envId") Long envId);
+
     boolean existsByApplicationIdAndNameIgnoreCase(Long applicationId, String name);
 
     /** Verrou de ligne sur le job (SELECT ... FOR UPDATE) jusqu'à la fin de la transaction. */

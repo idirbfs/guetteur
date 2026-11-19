@@ -50,6 +50,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(Doubles.class)
 class MessageExecutorTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement du test (code = code de l'application de test, préfixe des secrets) : chaîne et connexions s'y résolvent. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return environnementD(app);
+    }
+
+    private com.homelab.app.domain.Environment environnementD(Application a) {
+        return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SECRET = KafkaTestSupport.SECRET;
@@ -79,6 +91,7 @@ class MessageExecutorTest {
         app = applicationRepository.save(a);
         Chain c = new Chain();
         c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName("chaine-msg-" + n);
         c = chainRepository.save(c);
         Production p = new Production();
@@ -92,7 +105,7 @@ class MessageExecutorTest {
 
     private Connexion connexionPlaintext(String nom) {
         Connexion c = new Connexion();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName(nom);
         c.setType(ConnexionType.KAFKA);
         c.setHost("kafka.homelab.local");
@@ -103,7 +116,7 @@ class MessageExecutorTest {
 
     private Connexion connexionSasl(String nom, String secretRef) {
         Connexion c = new Connexion();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName(nom);
         c.setType(ConnexionType.KAFKA);
         c.setHost("kafka.homelab.local");
@@ -328,7 +341,7 @@ class MessageExecutorTest {
         m.put("connexion", "kafka-sasl");
         Run r = lancer(payload(m));
         assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_KO);
-        assertThat(r.getDetails()).contains("hors de l'application");
+        assertThat(r.getDetails()).contains("hors de l'environnement");
         assertThat(secrets.lectures.get()).isZero();
         assertThat(fabrique.configurations).isEmpty();
     }
@@ -357,7 +370,7 @@ class MessageExecutorTest {
         assertThat(r.getDetails()).contains("absente");
 
         Connexion jdbc = new Connexion();
-        jdbc.setApplication(app);
+        jdbc.setEnvironment(environnementD());
         jdbc.setName("base");
         jdbc.setType(ConnexionType.JDBC);
         jdbc.setOptions("{\"url\":\"jdbc:h2:mem:x\"}");

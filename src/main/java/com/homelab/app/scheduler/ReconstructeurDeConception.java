@@ -224,7 +224,7 @@ class ReconstructeurDeConception {
                 ressourcesDeLInstantane(chain, ref, j, numeroSource, problemes),
                 // instantanés antérieurs à V27 : pas de champ ; vide = effacer (l'instantané est l'état voulu)
                 j.hasNonNull("sorties") ? j.get("sorties").asText() : "");
-        signalerConnexionAbsente(application, jobId, champs, jobsSignales, avertissements);
+        signalerConnexionAbsente(chain.getEnvironment().getId(), jobId, champs, jobsSignales, avertissements);
         if (courant == null) {
             return new JobDesign(null, champs, null, null);
         }
@@ -253,7 +253,7 @@ class ReconstructeurDeConception {
     }
 
     /** Job SQL_SCRIPT ou SSH dont la connexion nommée dans le payload n'existe pas (le moteur la résout au lancement). */
-    private void signalerConnexionAbsente(Long application, long jobId, JobRequest champs, Set<Long> signales,
+    private void signalerConnexionAbsente(Long environnement, long jobId, JobRequest champs, Set<Long> signales,
                                           List<String> avertissements) {
         if ((champs.type() != JobType.SQL_SCRIPT && champs.type() != JobType.SSH) || champs.taskPayload() == null
                 || !signales.add(jobId)) {
@@ -262,9 +262,9 @@ class ReconstructeurDeConception {
         try {
             JsonNode payload = json.readTree(champs.taskPayload());
             String nom = payload.path("connexion").asText("");
-            if (!nom.isBlank() && !connexionRepository.existsByApplicationIdAndName(application, nom)) {
+            if (!nom.isBlank() && !connexionRepository.existsByEnvironment_IdAndName(environnement, nom)) {
                 avertissements.add("Le job « " + champs.name() + " » référence la connexion « " + nom
-                        + " », qui n'existe pas dans l'application : à (re)créer avant la prochaine exécution");
+                        + " », qui n'existe pas dans l'environnement : à (re)créer avant la prochaine exécution");
             }
         } catch (Exception e) {
             // payload illisible : rien à signaler ici, le moteur le refusera à l'exécution
