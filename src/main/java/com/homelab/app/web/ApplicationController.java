@@ -83,7 +83,6 @@ public class ApplicationController {
         // les variables n'ont pas de clé étrangère : elles ne doivent pas survivre à leur propriétaire
         chainRepository.findByApplicationIdOrderByName(id)
                 .forEach(c -> variableRepository.deleteByScopeAndScopeId(VariableScope.CHAIN, c.getId()));
-        variableRepository.deleteByScopeAndScopeId(VariableScope.APPLICATION, id);
         trouver(id);
         repository.deleteById(id);
     }

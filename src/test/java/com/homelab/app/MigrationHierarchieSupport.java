@@ -131,7 +131,7 @@ final class MigrationHierarchieSupport {
         assertThat(j.queryForList("select name from job where chain_id is null order by name", String.class))
                 .containsExactly("orphelin1", "orphelin2");
 
-        // variables : copiées par chaîne, surcharge conservée, anciennes conservées
+        // variables : copiées par chaîne, surcharge conservée, anciennes supprimées
         assertThat(j.queryForObject("select var_value from variable where scope='CHAIN' and scope_id=? and name='DB_URL'", String.class, nuitFin))
                 .isEqualTo("jdbc:surcharge");
         assertThat(j.queryForObject("select var_value from variable where scope='CHAIN' and scope_id=? and name='DB_URL'", String.class, nuitRh))
@@ -139,7 +139,8 @@ final class MigrationHierarchieSupport {
         assertThat(j.queryForObject("select var_value from variable where scope='CHAIN' and scope_id=? and name='TOKEN'", String.class, mens))
                 .isEqualTo("valeur-secrete-fin");
         assertThat(j.queryForObject("select secret from variable where scope='CHAIN' and scope_id=? and name='TOKEN'", Boolean.class, mens)).isTrue();
-        assertThat(j.queryForObject("select count(*) from variable where scope='APPLICATION'", Integer.class)).isEqualTo(3);
+        // (V41 supprime ensuite les lignes de portée APPLICATION, déjà copiées)
+        assertThat(j.queryForObject("select count(*) from variable where scope='APPLICATION'", Integer.class)).isZero();
         assertThat(j.queryForObject("select count(*) from variable where scope='CHAIN'", Integer.class)).isEqualTo(5);
         // surcharge existante + TOKEN (nuit fin) + DB_URL et TOKEN (mensuelle) + DB_URL RH (nuit rh)
 

@@ -337,15 +337,15 @@ class AgentResultatsTest {
         FauxAgent fa = connecter(a);
         Job job = jobAgent(a.id(), 0, 0);
         String secret = "s3cr3t-" + UUID.randomUUID();
+        Run run = runPending(job);
         Variable v = new Variable();
-        v.setScope(VariableScope.APPLICATION);
-        v.setScopeId(job.getApplication().getId());
+        v.setScope(VariableScope.CHAIN);
+        v.setScopeId(run.getProduction().getChain().getId());
         v.setName("MOT_DE_PASSE");
         v.setValue(secret);
         v.setSecret(true);
         variables.save(v);
 
-        Run run = runPending(job);
         String l = remettre(a, fa, run);
         fa.envoyer(new Fini(l, 0, Instant.now(), "connexion avec " + secret + " réussie", null));
         assertThat(fa.attendre(MessageAgent.Acquitte.class, DELAI).lancementId()).isEqualTo(l);

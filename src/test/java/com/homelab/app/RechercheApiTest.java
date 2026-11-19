@@ -95,12 +95,6 @@ class RechercheApiTest {
         v.setValue("VALEUR-SECRETE-ZZ");
         v.setSecret(true);
         variableRepository.save(v);
-        Variable ancienne = new Variable();
-        ancienne.setScope(VariableScope.APPLICATION);
-        ancienne.setScopeId(a.getId());
-        ancienne.setName("ANCIENNE_" + m.toUpperCase());
-        ancienne.setValue("x");
-        variableRepository.save(ancienne);
         JobTrigger t = new JobTrigger();
         t.setTargetType(TargetType.CHAIN);
         t.setTargetId(c.getId());

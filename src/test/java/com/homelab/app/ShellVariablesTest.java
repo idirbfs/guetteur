@@ -134,18 +134,12 @@ class ShellVariablesTest {
         assertThat(run.getDetails()).contains("a=locale v=x h=defini");
     }
 
-    /** Crée application, variables (secrètes ou non, portée application), job, chaîne, et exécute. */
+    /** Crée application, variables (secrètes ou non, portée chaîne), job, chaîne, et exécute. */
     private Run executer(String script, Map<String, String> vars, Map<String, String> secrets) throws Exception {
         int n = SEQ.incrementAndGet();
         long appId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
                 .content(json(Map.of("code", "SHELLVAR" + n, "name", "Shell var " + n))))
                 .andExpect(status().isOk()).andReturn());
-        for (Map.Entry<String, String> v : vars.entrySet()) {
-            creerVariable(appId, v.getKey(), v.getValue(), false);
-        }
-        for (Map.Entry<String, String> v : secrets.entrySet()) {
-            creerVariable(appId, v.getKey(), v.getValue(), true);
-        }
         long jobId = id(mockMvc.perform(post("/api/v1/jobs").contentType("application/json")
                 .content(json(Map.of("applicationId", appId, "name", "shellvar-" + n, "type", "SHELL",
                         "taskPayload", script, "timeoutSeconds", 20, "retryCount", 0))))
@@ -153,6 +147,12 @@ class ShellVariablesTest {
         long chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
                 .content(json(Map.of("applicationId", appId, "name", "chaine-shellvar-" + n))))
                 .andExpect(status().isOk()).andReturn());
+        for (Map.Entry<String, String> v : vars.entrySet()) {
+            creerVariable(chainId, v.getKey(), v.getValue(), false);
+        }
+        for (Map.Entry<String, String> v : secrets.entrySet()) {
+            creerVariable(chainId, v.getKey(), v.getValue(), true);
+        }
         mockMvc.perform(post("/api/v1/chains/" + chainId + "/steps").contentType("application/json")
                 .content(json(Map.of("jobId", jobId, "name", "etape", "orderHint", 1))))
                 .andExpect(status().isOk());
@@ -175,9 +175,9 @@ class ShellVariablesTest {
         return runs.get(0);
     }
 
-    private void creerVariable(long appId, String name, String value, boolean secret) throws Exception {
+    private void creerVariable(long chainId, String name, String value, boolean secret) throws Exception {
         mockMvc.perform(post("/api/v1/variables").contentType("application/json")
-                .content(json(Map.of("scope", "APPLICATION", "scopeId", appId, "name", name,
+                .content(json(Map.of("scope", "CHAIN", "scopeId", chainId, "name", name,
                         "value", value, "secret", secret))))
                 .andExpect(status().isOk());
     }

@@ -313,12 +313,6 @@ class ChainDesignSectionsTest {
         variable(chain, "A", "1", false);
         variable(chain, "B", "2", true);
         Variable vAutre = variable(autre, "A", "1", false);
-        Variable vApp = new Variable();
-        vApp.setScope(VariableScope.APPLICATION);
-        vApp.setScopeId(app.getId());
-        vApp.setName("A");
-        vApp.setValue("app");
-        vApp = variableRepository.save(vApp);
 
         Map<String, Object> corps = corps(0);
         corps.put("triggers", List.of());
@@ -329,7 +323,6 @@ class ChainDesignSectionsTest {
         assertThat(variableRepository.findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, chain.getId())).isEmpty();
         assertThat(triggerRepository.findById(tAutre.getId())).isPresent();
         assertThat(variableRepository.findById(vAutre.getId())).isPresent();
-        assertThat(variableRepository.findById(vApp.getId())).isPresent();
         assertThat(changements(chain)).containsExactly(
                 "déclencheur supprimé : #" + t.getId(),
                 "variable supprimée : A",

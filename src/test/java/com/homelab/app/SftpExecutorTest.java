@@ -209,8 +209,8 @@ class SftpExecutorTest {
 
     private void variable(String nom, String valeur, boolean secret) {
         Variable v = new Variable();
-        v.setScope(VariableScope.APPLICATION);
-        v.setScopeId(app.getId());
+        v.setScope(VariableScope.CHAIN);
+        v.setScopeId(production.getChain().getId());
         v.setName(nom);
         v.setValue(valeur);
         v.setSecret(secret);

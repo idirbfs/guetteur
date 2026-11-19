@@ -158,8 +158,7 @@ public class RechercheService {
                 params(n, lim, codesCalendriers), (rs, i) -> new CalendrierTrouve(rs.getLong("id"), rs.getString("name"),
                         (Long) rs.getObject("environment_id")));
 
-        // Variables : seule la portée CHAIN (application) est renvoyée ; la portée APPLICATION est l'ancien
-        // regroupement, copié en CHAIN par V21. Ni la valeur ni le drapeau secret ne sont sélectionnés.
+        // Variables : portée CHAIN (application). Ni la valeur ni le drapeau secret ne sont sélectionnés.
         Set<String> codesVariables = inter(chaines, auth.applicationsLisibles(TypeDroit.VARIABLE));
         List<VariableTrouvee> variables = codesVariables.isEmpty() ? List.of() : jdbc.query(
                 volumineux("s.id, s.name, s.scope, s.scope_id", "variable s", "s.scope = 'CHAIN'" + droitsChaine("s.scope_id", codesVariables),

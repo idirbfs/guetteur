@@ -134,12 +134,6 @@ class HttpVariablesTest {
         long appId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
                 .content(json(Map.of("code", "HTTPVAR" + n, "name", "Http var " + n))))
                 .andExpect(status().isOk()).andReturn());
-        for (Map.Entry<String, String> v : vars.entrySet()) {
-            creerVariable(appId, v.getKey(), v.getValue(), false);
-        }
-        for (Map.Entry<String, String> v : secrets.entrySet()) {
-            creerVariable(appId, v.getKey(), v.getValue(), true);
-        }
         long jobId = id(mockMvc.perform(post("/api/v1/jobs").contentType("application/json")
                 .content(json(Map.of("applicationId", appId, "name", "httpvar-" + n, "type", "HTTP",
                         "taskPayload", payload, "timeoutSeconds", 10, "retryCount", 0))))
@@ -147,6 +141,12 @@ class HttpVariablesTest {
         long chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
                 .content(json(Map.of("applicationId", appId, "name", "chaine-httpvar-" + n))))
                 .andExpect(status().isOk()).andReturn());
+        for (Map.Entry<String, String> v : vars.entrySet()) {
+            creerVariable(chainId, v.getKey(), v.getValue(), false);
+        }
+        for (Map.Entry<String, String> v : secrets.entrySet()) {
+            creerVariable(chainId, v.getKey(), v.getValue(), true);
+        }
         mockMvc.perform(post("/api/v1/chains/" + chainId + "/steps").contentType("application/json")
                 .content(json(Map.of("jobId", jobId, "name", "etape", "orderHint", 1))))
                 .andExpect(status().isOk());
@@ -169,9 +169,9 @@ class HttpVariablesTest {
         return runs.get(0);
     }
 
-    private void creerVariable(long appId, String name, String value, boolean secret) throws Exception {
+    private void creerVariable(long chainId, String name, String value, boolean secret) throws Exception {
         mockMvc.perform(post("/api/v1/variables").contentType("application/json")
-                .content(json(Map.of("scope", "APPLICATION", "scopeId", appId, "name", name,
+                .content(json(Map.of("scope", "CHAIN", "scopeId", chainId, "name", name,
                         "value", value, "secret", secret))))
                 .andExpect(status().isOk());
     }

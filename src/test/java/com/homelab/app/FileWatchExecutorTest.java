@@ -285,8 +285,8 @@ class FileWatchExecutorTest {
 
     private void variable(String nom, String valeur) {
         Variable v = new Variable();
-        v.setScope(VariableScope.APPLICATION);
-        v.setScopeId(app.getId());
+        v.setScope(VariableScope.CHAIN);
+        v.setScopeId(production.getChain().getId());
         v.setName(nom);
         v.setValue(valeur);
         variableRepository.save(v);

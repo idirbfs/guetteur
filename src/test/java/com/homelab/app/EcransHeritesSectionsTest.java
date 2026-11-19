@@ -132,16 +132,12 @@ class EcransHeritesSectionsTest {
     }
 
     @Test
-    void variableDApplicationNIncrementeAucuneChaine() throws Exception {
+    void laPorteeApplicationDeLAncienRegroupementEstRefusee() throws Exception {
         Chain chain = chaine("EH-VARAPP");
-        Long appId = chain.getApplication().getId();
-        String reponse = mvc.perform(post("/api/v1/variables").contentType(MediaType.APPLICATION_JSON)
-                        .content(variable("APPLICATION", appId, "ENV", "dev", false)))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        long id = ((Number) com.jayway.jsonpath.JsonPath.read(reponse, "$.id")).longValue();
-
+        mvc.perform(post("/api/v1/variables").contentType(MediaType.APPLICATION_JSON)
+                        .content(variable("APPLICATION", chain.getApplication().getId(), "ENV", "dev", false)))
+                .andExpect(status().isBadRequest());
         assertThat(chainRepository.currentVersion(chain.getId())).isZero();
-        assertThat(audits("variable " + id)).extracting(AuditLog::getAction).containsExactly("CREATE_VARIABLE");
     }
 
     @Test
