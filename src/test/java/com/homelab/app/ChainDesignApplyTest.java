@@ -414,6 +414,42 @@ class ChainDesignApplyTest {
     }
 
     @Test
+    void permutationDeNomsEntreDeuxJobsEstAcceptee() throws Exception {
+        Environment app = application("DA-PERMUT");
+        Chain chain = chaine(app, "permut");
+        Job ja = jobDe(chain, "alpha");
+        Job jb = jobDe(chain, "beta");
+        ChainStep a = etape(chain, ja, "A");
+        ChainStep b = etape(chain, jb, "B");
+
+        publier(chain, 0, List.of(
+                        etapeExistante("a", a, "A", Map.of("id", ja.getId(), "fields", champs(app, "beta", "echo ok"))),
+                        etapeExistante("b", b, "B", Map.of("id", jb.getId(), "fields", champs(app, "alpha", "echo ok")))),
+                List.of())
+                .andExpect(status().isOk());
+
+        assertThat(jobRepository.findById(ja.getId()).orElseThrow().getName()).isEqualTo("beta");
+        assertThat(jobRepository.findById(jb.getId()).orElseThrow().getName()).isEqualTo("alpha");
+    }
+
+    @Test
+    void renommerUnJobVersLeNomDUnAutreQuiResteEstToujoursRefuse() throws Exception {
+        Environment app = application("DA-PERMUT-KO");
+        Chain chain = chaine(app, "permut-ko");
+        Job ja = jobDe(chain, "alpha");
+        Job jb = jobDe(chain, "beta");
+        ChainStep a = etape(chain, ja, "A");
+        ChainStep b = etape(chain, jb, "B");
+
+        publier(chain, 0, List.of(
+                        etapeExistante("a", a, "A", Map.of("id", ja.getId(), "fields", champs(app, "beta", "echo ok"))),
+                        etapeExistante("b", b, "B", jobParId(jb))),
+                List.of())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.problems[0].field").value("job.name"));
+    }
+
+    @Test
     void jobDUneAutreApplicationRefuse400() throws Exception {
         Environment app = application("DA-PARTAGE");
         Chain autre = chaine(app, "autre");

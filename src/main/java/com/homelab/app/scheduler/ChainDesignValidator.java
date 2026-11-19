@@ -213,6 +213,7 @@ class ChainDesignValidator {
         Set<Long> ids = new HashSet<>();
         Map<Long, JobRequest> modifications = new HashMap<>();
         Set<String> nomsDeJobs = new HashSet<>();
+        Map<Long, String> renommes = renommagesVoulus(steps);
         List<EtapeVoulue> etapes = new ArrayList<>();
 
         for (int i = 0; i < steps.size(); i++) {
@@ -253,7 +254,7 @@ class ChainDesignValidator {
             }
 
             boolean positionValide = validerPosition(ref, step.x(), step.y(), problemes);
-            ActionJob job = validerJob(chain, ref, step.job(), modifications, nomsDeJobs, problemes);
+            ActionJob job = validerJob(chain, ref, step.job(), modifications, nomsDeJobs, renommes, problemes);
             // -0.0 + 0.0 = 0.0 : un zéro négatif ne doit pas passer pour un déplacement
             etapes.add(new EtapeVoulue(ref, existante, nom, i, job,
                     positionValide && step.x() != null ? step.x() + 0.0 : null,
@@ -293,7 +294,7 @@ class ChainDesignValidator {
 
     /** Décide ce que la publication fait du job de l'étape (voir {@link ModeJob}) ; nul si invalide. */
     private ActionJob validerJob(Chain chain, String ref, JobDesign design, Map<Long, JobRequest> modifications,
-                                 Set<String> nomsDeJobs, List<Problem> problemes) {
+                                 Set<String> nomsDeJobs, Map<Long, String> renommes, List<Problem> problemes) {
         if (design == null || (design.id() == null && design.fields() == null)) {
             problemes.add(new Problem(ref, "job",
                     "L'étape doit avoir un job (id d'un job existant ou champs d'un nouveau job)"));
@@ -322,7 +323,7 @@ class ChainDesignValidator {
             return null;
         }
         if (existant == null) {
-            if (nomDeJobPris(chain, champs.name(), null, nomsDeJobs)) {
+            if (nomDeJobPris(chain, champs.name(), null, nomsDeJobs, renommes)) {
                 problemes.add(new Problem(ref, "job.name", "Un job « " + champs.name()
                         + " » existe déjà dans cette application : choisir un autre nom ou utiliser ce job"));
                 return null;
@@ -339,7 +340,7 @@ class ChainDesignValidator {
             return new ActionJob(ModeJob.DUPLIQUER, existant, champs);
         }
         if (!modifications.containsKey(existant.getId()) && !champs.name().equalsIgnoreCase(existant.getName())
-                && nomDeJobPris(chain, champs.name(), existant, nomsDeJobs)) {
+                && nomDeJobPris(chain, champs.name(), existant, nomsDeJobs, renommes)) {
             problemes.add(new Problem(ref, "job.name", "Un job « " + champs.name()
                     + " » existe déjà dans cette application : choisir un autre nom"));
             return null;
@@ -354,12 +355,27 @@ class ChainDesignValidator {
     }
 
     /** Nom (insensible à la casse) déjà porté par un autre job de la chaîne, ou déjà voulu par un autre job de cette conception. */
-    private boolean nomDeJobPris(Chain chain, String nom, Job sauf, Set<String> nomsDeJobs) {
+    private boolean nomDeJobPris(Chain chain, String nom, Job sauf, Set<String> nomsDeJobs, Map<Long, String> renommes) {
         if (!nomsDeJobs.add(nom.toLowerCase(Locale.ROOT))) {
             return true;
         }
+        // état final voulu : un job de la chaîne qui porte ce nom mais en change dans cette publication le libère
         return jobRepository.findByChainIdOrderByName(chain.getId()).stream()
-                .anyMatch(j -> j.getName().equalsIgnoreCase(nom) && (sauf == null || !j.getId().equals(sauf.getId())));
+                .anyMatch(j -> j.getName().equalsIgnoreCase(nom) && (sauf == null || !j.getId().equals(sauf.getId()))
+                        && !(renommes.containsKey(j.getId()) && !renommes.get(j.getId()).equalsIgnoreCase(nom)));
+    }
+
+    /** Nom final voulu des jobs existants modifiés en place par cette publication (hors duplication, qui crée un autre job). */
+    private static Map<Long, String> renommagesVoulus(List<StepDesign> steps) {
+        Map<Long, String> r = new HashMap<>();
+        for (StepDesign st : steps) {
+            JobDesign d = st == null ? null : st.job();
+            if (d != null && d.id() != null && d.fields() != null && d.fields().name() != null
+                    && !Boolean.TRUE.equals(d.duplicate())) {
+                r.putIfAbsent(d.id(), d.fields().name());
+            }
+        }
+        return r;
     }
 
     /** Mêmes règles que {@code JobRequest} (annotations de validation), en problèmes lisibles. */

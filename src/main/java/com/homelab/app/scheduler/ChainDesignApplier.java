@@ -97,6 +97,40 @@ class ChainDesignApplier {
                 .distinct()
                 .sorted()
                 .forEach(jobRepository::lockById);
+        liberLesNomsEchanges(plan);
+    }
+
+    /**
+     * Permutation de noms entre jobs modifiés (A prend le nom de B pendant que B prend celui de A) : l'index unique
+     * {@code (chain_id, name)} refuserait la première écriture. Les jobs concernés reçoivent d'abord un nom provisoire
+     * (écrit tout de suite), puis retrouvent leur nom en mémoire : l'écriture finale n'est qu'un UPDATE vers le nom voulu
+     * et l'état « avant » de l'audit reste le vrai.
+     */
+    private void liberLesNomsEchanges(PlanDePublication plan) {
+        java.util.Map<Long, Job> modifies = new java.util.LinkedHashMap<>();
+        for (EtapeVoulue e : plan.etapes()) {
+            ActionJob a = e.job();
+            if (a != null && a.mode() == PlanDePublication.ModeJob.MODIFIER) {
+                modifies.putIfAbsent(a.existant().getId(), a.existant());
+            }
+        }
+        java.util.Set<String> nomsActuels = new java.util.HashSet<>();
+        modifies.values().forEach(j -> nomsActuels.add(j.getName().toLowerCase(java.util.Locale.ROOT)));
+        java.util.Set<Long> traites = new java.util.HashSet<>();
+        for (EtapeVoulue e : plan.etapes()) {
+            ActionJob a = e.job();
+            if (a == null || a.mode() != PlanDePublication.ModeJob.MODIFIER || !traites.add(a.existant().getId())) {
+                continue;
+            }
+            Job j = a.existant();
+            String voulu = a.champs().name() == null ? null : a.champs().name().toLowerCase(java.util.Locale.ROOT);
+            if (voulu != null && !voulu.equals(j.getName().toLowerCase(java.util.Locale.ROOT)) && nomsActuels.contains(voulu)) {
+                String vrai = j.getName();
+                j.setName("~" + j.getId());
+                jobRepository.saveAndFlush(j);
+                j.setName(vrai);
+            }
+        }
     }
 
     /** Avant écriture : étape ajoutée, renommée, ou qui change de job. */
