@@ -171,27 +171,29 @@ class ChainDesignGuardTest {
     }
 
     @Test
-    void jobPartageUtiliseParChaineEnCoursRefuse409() throws Exception {
+    void uneProductionEnCoursDUneAutreChaineNeBloquePlusLaModificationDUnJob() throws Exception {
+        // un job n'appartient qu'à sa chaîne (V43) : la production en cours d'une autre chaîne ne gêne pas
         Application app = application("DG-PARTAGE");
-        Job partage = job(app, "job-partage");
+        Job propre = job(app, "job-propre");
         Chain editee = chaine(app, "editee");
         Chain autre = chaine(app, "autre");
-        etape(editee, partage, "E1");
-        etape(autre, partage, "A1");
-        Production prod = production(autre, ProductionStatus.RUNNING);
+        etape(editee, propre, "E1");
+        Job autreJob = new Job();
+        autreJob.setChainId(autre.getId());
+        autreJob.setName("job-autre");
+        autreJob.setType(JobType.SHELL);
+        autreJob.setTaskPayload("echo ok");
+        etape(autre, jobRepository.save(autreJob), "A1");
+        production(autre, ProductionStatus.RUNNING);
 
         mvc.perform(put("/api/v1/chains/" + editee.getId() + "/design")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"version\":0,\"steps\":[{\"ref\":\"s1\",\"name\":\"E1\",\"job\":{\"id\":"
-                                + partage.getId() + ",\"confirmShared\":true,\"fields\":{\"applicationId\":"
-                                + app.getId() + ",\"name\":\"job-partage\",\"type\":\"SHELL\","
+                                + propre.getId() + ",\"confirmShared\":true,\"fields\":{\"name\":\"job-propre\",\"type\":\"SHELL\","
                                 + "\"taskPayload\":\"echo modifie\"}}}]}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error").value(containsString("production " + prod.getId())))
-                .andExpect(jsonPath("$.error").value(containsString("« autre »")))
-                .andExpect(jsonPath("$.error").value(containsString("« job-partage »")));
+                .andExpect(status().isOk());
 
-        assertThat(version(editee)).isZero();
+        assertThat(version(editee)).isEqualTo(1);
     }
 
     @Test
@@ -344,15 +346,12 @@ class ChainDesignGuardTest {
     }
 
     private Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 
     private Job job(Application app, String nom) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");

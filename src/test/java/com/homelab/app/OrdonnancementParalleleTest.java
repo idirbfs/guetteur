@@ -50,7 +50,7 @@ class OrdonnancementParalleleTest extends AbstractPostgresTest {
         app.setName(app.getCode());
         app = applicationRepository.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + app.getCode());
         job.setType(JobType.SHELL);
         job.setTaskPayload(payload);

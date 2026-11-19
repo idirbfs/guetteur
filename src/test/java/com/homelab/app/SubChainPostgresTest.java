@@ -83,7 +83,7 @@ class SubChainPostgresTest extends AbstractPostgresTest {
         app = applicationRepository.save(app);
         Chain b = chaine(app, "fille");
         com.homelab.app.domain.Job jb = new com.homelab.app.domain.Job();
-        jb.setApplication(app);
+        jb.setChainId(b.getId());
         jb.setName("b1");
         jb.setType(com.homelab.app.domain.JobType.SHELL);
         jb.setTaskPayload("true");
@@ -126,7 +126,7 @@ class SubChainPostgresTest extends AbstractPostgresTest {
 
     private Production produireSousChaine(Chain parent, Application app, Chain cible) {
         com.homelab.app.domain.Job j = new com.homelab.app.domain.Job();
-        j.setApplication(app);
+        j.setChainId(parent.getId());
         j.setName(parent.getName() + "-sc");
         j.setType(com.homelab.app.domain.JobType.SUB_CHAIN);
         j.setTaskPayload("{\"chainId\": " + cible.getId() + "}");

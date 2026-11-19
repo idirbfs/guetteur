@@ -374,7 +374,7 @@ class ChainDesignLockTest {
             Chain chain = chaineAvecUneEtape(code, "E1");
             Job petit = etapes(chain).get(0).getJob();
             Job grand = new Job();
-            grand.setApplication(chain.getApplication());
+            grand.setChainId(JobsDeTest.chaineDe(chainRepository, chain.getApplication()));
             grand.setName("j2");
             grand.setType(JobType.SHELL);
             grand.setTaskPayload("echo ok");
@@ -442,7 +442,7 @@ class ChainDesignLockTest {
         }
 
         private static com.homelab.app.web.JobController.JobRequest champs(Chain chain, String nom, String payload) {
-            return new com.homelab.app.web.JobController.JobRequest(chain.getApplication().getId(), nom, null,
+            return new com.homelab.app.web.JobController.JobRequest(nom, null,
                     JobType.SHELL, payload, null, null, null, null, null);
         }
 
@@ -505,7 +505,7 @@ class ChainDesignLockTest {
          * thread : elle doit attendre le commit de la publication.
          */
         private <T> T pendantUnePublication(Chain chain, String nouvelle, Supplier<T> action) throws Exception {
-            Job job = jobRepository.findByApplicationIdOrderByName(chain.getApplication().getId()).get(0);
+            Job job = jobRepository.findByChainIdOrderByName(chain.getId()).get(0);
             DesignRequest req = new DesignRequest(0L, null,
                     List.of(new StepDesign("n", null, nouvelle, new JobDesign(job.getId(), null, null, null))),
                     List.of());
@@ -549,15 +549,12 @@ class ChainDesignLockTest {
             app.setName(code);
             app = applicationRepository.save(app);
             Job job = new Job();
-            job.setApplication(app);
+            job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
             job.setName("j");
             job.setType(JobType.SHELL);
             job.setTaskPayload("echo ok");
             job = jobRepository.save(job);
-            Chain chain = new Chain();
-            chain.setApplication(app);
-            chain.setName(code);
-            chain = chainRepository.save(chain);
+            Chain chain = JobsDeTest.chaineNommee(chainRepository, app, code);
             ChainStep step = new ChainStep();
             step.setChain(chain);
             step.setJob(job);

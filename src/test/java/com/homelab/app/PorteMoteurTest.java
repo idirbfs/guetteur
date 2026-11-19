@@ -140,13 +140,13 @@ class PorteMoteurTest {
         chain.setName("chaine-" + code);
         chain = chainRepository.save(chain);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + code);
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");
         job = jobRepository.save(job);
         Job porteJob = new Job();
-        porteJob.setApplication(app);
+        porteJob.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         porteJob.setName("porte-" + code);
         porteJob.setType(JobType.GATE);
         porteJob.setTaskPayload(payload);

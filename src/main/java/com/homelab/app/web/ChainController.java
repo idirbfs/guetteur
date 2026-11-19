@@ -228,6 +228,7 @@ public class ChainController {
         triggerRepository.deleteAll(triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, id));
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id));
         stepRepository.deleteAll(stepRepository.findByChainIdOrderByOrderHintAscNameAsc(id));
+        supprimerLesJobsDeLaChaine(id);
         variableRepository.deleteByScopeAndScopeId(VariableScope.CHAIN, id);
         // clé étrangère sans cascade : la règle d'alerte bloquerait sinon la suppression
         alertRuleRepository.deleteById(id);
@@ -276,6 +277,7 @@ public class ChainController {
         auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.WRITE);
         Job job = jobRepository.findById(req.jobId())
                 .orElseThrow(() -> new ResourceNotFoundException("Job introuvable : " + req.jobId()));
+        verifierJobDeLaChaine(chain, job);
         sousChaines.verifierEtape(chain, job); // job SUB_CHAIN : cible, droits, cycle, profondeur (400 sinon)
         ChainStep step = new ChainStep();
         step.setChain(chain);
@@ -303,6 +305,7 @@ public class ChainController {
         if (!step.getJob().getId().equals(req.jobId())) {
             Job job = jobRepository.findById(req.jobId())
                     .orElseThrow(() -> new ResourceNotFoundException("Job introuvable : " + req.jobId()));
+            verifierJobDeLaChaine(chain, job);
             sousChaines.verifierEtape(chain, job);
             step.setJob(job);
         }
@@ -467,5 +470,28 @@ public class ChainController {
             throw new ResourceNotFoundException("Étape " + stepId + " n'appartient pas à la chaîne " + chainId);
         }
         return step;
+    }
+
+    /**
+     * Les jobs appartiennent à la chaîne (V43) : ils partent avec elle, ainsi que leurs déclencheurs {@code JOB} (pas de
+     * clé étrangère) ; leurs ressources partent en cascade et les exemplaires qui en dérivent perdent leur origine.
+     */
+    private void supprimerLesJobsDeLaChaine(Long chaineId) {
+        List<Job> jobs = jobRepository.findByChainIdOrderByName(chaineId);
+        for (Job job : jobs) {
+            triggerRepository.deleteAll(triggerRepository.findByTargetTypeAndTargetId(TargetType.JOB, job.getId()));
+        }
+        if (!jobs.isEmpty()) {
+            jobRepository.oublierLOrigine(jobs.stream().map(Job::getId).toList());
+            jobRepository.deleteAll(jobs);
+        }
+    }
+
+    /** Un job appartient à une seule application : une étape ne vise que les jobs de sa propre chaîne (400 sinon). */
+    private static void verifierJobDeLaChaine(Chain chain, Job job) {
+        if (!chain.getId().equals(job.getChainId())) {
+            throw new IllegalArgumentException("Le job « " + job.getName()
+                    + " » appartient à une autre application : une étape ne peut utiliser que les jobs de sa propre application");
+        }
     }
 }

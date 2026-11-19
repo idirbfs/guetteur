@@ -151,7 +151,7 @@ class MessageExecutorTest {
 
     private Run demarrer(String payload, int timeoutSeconds) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("msg-" + SEQ.incrementAndGet());
         job.setType(JobType.MESSAGE);
         job.setTaskPayload(payload);

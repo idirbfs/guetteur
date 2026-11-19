@@ -324,7 +324,7 @@ class AgentRemiseALHeureTest {
         app.setName("App remise à l'heure");
         app = applications.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-alheure-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setTaskPayload(payload);
@@ -338,7 +338,7 @@ class AgentRemiseALHeureTest {
     /** Étape de tête WAITING d'une production anticipée (PENDING, créneau {@code t}) : une chaîne par appel. */
     private Run tete(Job job, Instant t) {
         Chain chain = new Chain();
-        chain.setApplication(job.getApplication());
+        chain.setApplication(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-alheure-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         chain = chains.save(chain);
         ChainStep etape = new ChainStep();

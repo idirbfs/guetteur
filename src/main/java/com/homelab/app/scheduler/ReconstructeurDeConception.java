@@ -59,7 +59,7 @@ import java.util.stream.Collectors;
 @Component
 class ReconstructeurDeConception {
 
-    /** Que faire d'un job partagé avec une autre chaîne dont les champs ont changé depuis la version. */
+    /** Politique d'un job partagé : sans objet depuis V43 (un job n'appartient qu'à une application), acceptée pour le contrat JSON. */
     enum JobsPartages {
         REFUSE, MODIFY, DUPLICATE;
 
@@ -212,10 +212,17 @@ class ReconstructeurDeConception {
             }
             agentId = agent.getId();
         }
+        final String nomInstantane = j.path("name").asText();
         Job courant = jobRepository.findById(jobId).orElse(null);
-        Long application = courant == null ? chain.getApplication().getId() : courant.getApplication().getId();
+        if (courant != null && !chain.getId().equals(courant.getChainId())) {
+            // job d'une autre application (instantané antérieur à la séparation des jobs partagés, V43) : le job de même
+            // nom de CETTE application le remplace, à défaut il est recréé
+            courant = jobRepository.findByChainIdOrderByName(chain.getId()).stream()
+                    .filter(autre -> autre.getName().equalsIgnoreCase(nomInstantane)).findFirst().orElse(null);
+            jobId = courant == null ? jobId : courant.getId();
+        }
         // description et enabled ne sont pas dans l'instantané : valeurs actuelles gardées (job recréé : défauts)
-        JobRequest champs = new JobRequest(application, j.path("name").asText(), courant == null ? null
+        JobRequest champs = new JobRequest(j.path("name").asText(), courant == null ? null
                 : courant.getDescription(), type, j.hasNonNull("taskPayload") ? j.get("taskPayload").asText() : null,
                 entier(j, "timeoutSeconds"), entier(j, "retryCount"), entier(j, "retryDelaySeconds"), null, agentId,
                 // instantanés antérieurs à V18 : pas de champ, donc comportement historique (vrai)
@@ -231,25 +238,8 @@ class ReconstructeurDeConception {
         if (!champs.differeDe(courant)) {
             return new JobDesign(jobId, null, null, null);
         }
-        List<Long> autres = stepRepository.findChainIdsUsingJob(jobId).stream()
-                .filter(id -> !id.equals(chain.getId())).toList();
-        if (autres.isEmpty()) {
-            return new JobDesign(jobId, champs, null, null);
-        }
-        return switch (politique) {
-            case MODIFY -> new JobDesign(jobId, champs, true, null);
-            case DUPLICATE -> new JobDesign(jobId, champs, null, true);
-            case REFUSE -> {
-                String noms = chainRepository.findAllById(autres).stream()
-                        .map(c -> "« " + c.getName() + " » (id " + c.getId() + ")").sorted()
-                        .collect(Collectors.joining(", "));
-                problemes.add(new Problem(ref, "job.sharedJobs", "Le job « " + courant.getName() + " » (id " + jobId
-                        + ") a été modifié depuis la version " + numeroSource + " et est utilisé par d'autres chaînes : "
-                        + noms + " ; choisir sharedJobs = MODIFY (rétablir pour toutes les chaînes) ou DUPLICATE"
-                        + " (une copie rétablie pour cette étape)"));
-                yield null;
-            }
-        };
+        // un job n'appartient qu'à sa chaîne (V43) : la politique sharedJobs est acceptée mais sans objet
+        return new JobDesign(jobId, champs, null, null);
     }
 
     /** Job SQL_SCRIPT ou SSH dont la connexion nommée dans le payload n'existe pas (le moteur la résout au lancement). */

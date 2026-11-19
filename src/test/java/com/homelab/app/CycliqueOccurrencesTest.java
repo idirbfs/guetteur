@@ -55,7 +55,7 @@ class CycliqueOccurrencesTest {
             app.setName(app.getCode());
             app = applicationRepository.save(app);
             job = new Job();
-            job.setApplication(app);
+            job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
             job.setName("job-" + app.getCode());
             job.setType(JobType.SHELL);
             job.setTaskPayload("sleep 3");

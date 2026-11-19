@@ -47,12 +47,13 @@ class ErreurApplicationConceptionTest {
         champs.put("propagerErreur", false);
         publier(chain, List.of(etape("a", "A", new LinkedHashMap<>(Map.of("fields", champs)))), List.of())
                 .andExpect(status().isOk());
-        Job cree = jobRepository.findByApplicationIdOrderByName(app.getId()).get(0);
+        Job cree = JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId()).get(0);
         assertThat(cree.getPropagerErreur()).isFalse();
         mvc.perform(get("/api/v1/jobs/" + cree.getId())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.propagerErreur").value(false));
         // absent de la requête : vrai par défaut à la création, inchangé à la modification
         Map<String, Object> sans = champs(app, "critique", "SHELL", "true");
+        sans.put("chainId", chain.getId());
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(sans)))
                 .andExpect(status().is2xxSuccessful()).andExpect(jsonPath("$.propagerErreur").value(true));
     }
@@ -64,11 +65,11 @@ class ErreurApplicationConceptionTest {
         Map<String, Object> e = new LinkedHashMap<>(Map.of("fields",
                 champs(app, "erreur-1", "ERREUR_APPLICATION", "{\"message\":\"Incident {{CHAINE}}\"}")));
         publier(chain, List.of(etape("e", "E", e)), List.of()).andExpect(status().isOk());
-        assertThat(jobRepository.findByApplicationIdOrderByName(app.getId())).extracting(Job::getType)
+        assertThat(JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId())).extracting(Job::getType)
                 .contains(JobType.ERREUR_APPLICATION);
-        mvc.perform(get("/api/v1/jobs").param("applicationId", String.valueOf(app.getId())))
+        mvc.perform(get("/api/v1/jobs").param("chainId", String.valueOf(chain.getId())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
-        mvc.perform(get("/api/v1/jobs").param("page", "0").param("applicationId", String.valueOf(app.getId())))
+        mvc.perform(get("/api/v1/jobs").param("page", "0").param("chainId", String.valueOf(chain.getId())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
     }
 
@@ -136,9 +137,6 @@ class ErreurApplicationConceptionTest {
     }
 
     private Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 }

@@ -193,10 +193,10 @@ class ChainDesignValidator {
     /** Le job de l'étape tel qu'il sera après la publication (type, payload, application de rattachement). */
     private static VueJob vueVoulue(Chain chain, ActionJob action) {
         return switch (action.mode()) {
-            case UTILISER -> VueJob.de(action.existant());
+            case UTILISER -> VueJob.de(action.existant(), chain.getApplication());
             case CREER -> new VueJob(action.champs().type(), action.champs().taskPayload(), chain.getApplication());
             case MODIFIER, DUPLIQUER -> new VueJob(action.champs().type(), action.champs().taskPayload(),
-                    action.existant().getApplication());
+                    chain.getApplication());
         };
     }
 
@@ -212,6 +212,7 @@ class ChainDesignValidator {
         Set<String> noms = new HashSet<>();
         Set<Long> ids = new HashSet<>();
         Map<Long, JobRequest> modifications = new HashMap<>();
+        Set<String> nomsDeJobs = new HashSet<>();
         List<EtapeVoulue> etapes = new ArrayList<>();
 
         for (int i = 0; i < steps.size(); i++) {
@@ -252,7 +253,7 @@ class ChainDesignValidator {
             }
 
             boolean positionValide = validerPosition(ref, step.x(), step.y(), problemes);
-            ActionJob job = validerJob(chain, ref, step.job(), modifications, problemes);
+            ActionJob job = validerJob(chain, ref, step.job(), modifications, nomsDeJobs, problemes);
             // -0.0 + 0.0 = 0.0 : un zéro négatif ne doit pas passer pour un déplacement
             etapes.add(new EtapeVoulue(ref, existante, nom, i, job,
                     positionValide && step.x() != null ? step.x() + 0.0 : null,
@@ -292,7 +293,7 @@ class ChainDesignValidator {
 
     /** Décide ce que la publication fait du job de l'étape (voir {@link ModeJob}) ; nul si invalide. */
     private ActionJob validerJob(Chain chain, String ref, JobDesign design, Map<Long, JobRequest> modifications,
-                                 List<Problem> problemes) {
+                                 Set<String> nomsDeJobs, List<Problem> problemes) {
         if (design == null || (design.id() == null && design.fields() == null)) {
             problemes.add(new Problem(ref, "job",
                     "L'étape doit avoir un job (id d'un job existant ou champs d'un nouveau job)"));
@@ -307,6 +308,12 @@ class ChainDesignValidator {
                 problemes.add(new Problem(ref, "job.id", "Job introuvable : " + design.id()));
                 return null;
             }
+            if (!chain.getId().equals(existant.getChainId())) {
+                // un job appartient à une seule application : une étape ne vise que les jobs de sa propre chaîne
+                problemes.add(new Problem(ref, "job.id", "Le job « " + existant.getName()
+                        + " » appartient à une autre application : une étape ne peut utiliser que les jobs de sa propre application"));
+                return null;
+            }
         }
         if (champs == null) {
             return new ActionJob(ModeJob.UTILISER, existant, null);
@@ -315,28 +322,26 @@ class ChainDesignValidator {
             return null;
         }
         if (existant == null) {
+            if (nomDeJobPris(chain, champs.name(), null, nomsDeJobs)) {
+                problemes.add(new Problem(ref, "job.name", "Un job « " + champs.name()
+                        + " » existe déjà dans cette application : choisir un autre nom ou utiliser ce job"));
+                return null;
+            }
             return new ActionJob(ModeJob.CREER, null, champs);
         }
         if (!champs.differeDe(existant) && !liensRessources.differe(existant.getId(), champs.ressources())) {
             // renvoyé tel quel : ce n'est pas une modification (ni confirmation ni copie nécessaire)
             return new ActionJob(ModeJob.UTILISER, existant, null);
         }
-        if (!existant.getApplication().getId().equals(chain.getApplication().getId())) {
-            problemes.add(new Problem(ref, "job.id", "Le job « " + existant.getName()
-                    + " » appartient à une autre application : il ne peut pas être modifié depuis cette chaîne"));
-            return null;
-        }
         if (Boolean.TRUE.equals(design.duplicate())) {
             // « dupliquer pour cette étape » : copie même si aucune autre chaîne n'utilise le job (il peut
             // servir à d'autres étapes de cette chaîne, qui ne doivent pas changer)
             return new ActionJob(ModeJob.DUPLIQUER, existant, champs);
         }
-        long autresChaines = stepRepository.findChainIdsUsingJob(existant.getId()).stream()
-                .filter(id -> !id.equals(chain.getId())).count();
-        if (autresChaines > 0 && !Boolean.TRUE.equals(design.confirmShared())) {
-            problemes.add(new Problem(ref, "job.confirmShared", "Le job « " + existant.getName()
-                    + " » est utilisé par " + autresChaines + " autre(s) chaîne(s) : confirmer la modification"
-                    + " pour toutes (confirmShared) ou dupliquer le job pour cette étape (duplicate)"));
+        if (!modifications.containsKey(existant.getId()) && !champs.name().equalsIgnoreCase(existant.getName())
+                && nomDeJobPris(chain, champs.name(), existant, nomsDeJobs)) {
+            problemes.add(new Problem(ref, "job.name", "Un job « " + champs.name()
+                    + " » existe déjà dans cette application : choisir un autre nom"));
             return null;
         }
         JobRequest deja = modifications.putIfAbsent(existant.getId(), champs);
@@ -348,7 +353,16 @@ class ChainDesignValidator {
         return new ActionJob(ModeJob.MODIFIER, existant, champs);
     }
 
-    /** Mêmes règles que {@code JobController.JobRequest} (annotations de validation), en problèmes lisibles. */
+    /** Nom (insensible à la casse) déjà porté par un autre job de la chaîne, ou déjà voulu par un autre job de cette conception. */
+    private boolean nomDeJobPris(Chain chain, String nom, Job sauf, Set<String> nomsDeJobs) {
+        if (!nomsDeJobs.add(nom.toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        return jobRepository.findByChainIdOrderByName(chain.getId()).stream()
+                .anyMatch(j -> j.getName().equalsIgnoreCase(nom) && (sauf == null || !j.getId().equals(sauf.getId())));
+    }
+
+    /** Mêmes règles que {@code JobRequest} (annotations de validation), en problèmes lisibles. */
     private boolean validerChamps(Chain chain, String ref, JobRequest f, List<Problem> problemes) {
         int avant = problemes.size();
         if (vide(f.name())) {

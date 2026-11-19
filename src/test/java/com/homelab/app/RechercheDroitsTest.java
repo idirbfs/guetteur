@@ -81,7 +81,7 @@ class RechercheDroitsTest {
         c.setName("chaine-" + l + "-" + m);
         c = chainRepository.save(c);
         Job j = new Job();
-        j.setApplication(app);
+        j.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         j.setChainId(c.getId());
         j.setName("job-" + l + "-" + m);
         j.setType(JobType.SHELL);

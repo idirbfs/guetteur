@@ -126,7 +126,7 @@ class AgentRemiseIsolementTest {
         app.setName("App isolement agents");
         app = applications.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-isolement-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setTaskPayload("{\"script\": \"/opt/scripts/x.sh\"}");
@@ -136,7 +136,7 @@ class AgentRemiseIsolementTest {
 
     private Run runPending(Job job, String marque) {
         Chain chain = new Chain();
-        chain.setApplication(job.getApplication());
+        chain.setApplication(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-" + marque + "-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         chain = chains.save(chain);
         Production p = new Production();

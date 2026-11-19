@@ -185,7 +185,7 @@ class JobAgentTest {
                         champsAgent(app, "job-conception", SCRIPT, agent.getId())))))
                 .andExpect(status().isOk());
 
-        Job job = jobRepository.findByApplicationIdOrderByName(app.getId()).stream()
+        Job job = JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId()).stream()
                 .filter(j -> j.getName().equals("job-conception")).findFirst().orElseThrow();
         assertThat(job.getType()).isEqualTo(JobType.AGENT);
         assertThat(job.getAgentId()).isEqualTo(agent.getId());
@@ -229,7 +229,7 @@ class JobAgentTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.problems[0].field").value("job.agentId"));
         // rien n'a été écrit
-        assertThat(jobRepository.findByApplicationIdOrderByName(app.getId())).isEmpty();
+        assertThat(JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId())).isEmpty();
         assertThat(chainRepository.findById(chain.getId()).orElseThrow().getVersion()).isZero();
     }
 
@@ -241,7 +241,7 @@ class JobAgentTest {
         Chain chain = chaine(app);
         publier(chain, 0, List.of(etapeNouvelle("a", "A", Map.of("fields",
                 champsAgent(app, "bascule-conception", SCRIPT, a1.getId()))))).andExpect(status().isOk());
-        Job job = jobRepository.findByApplicationIdOrderByName(app.getId()).get(0);
+        Job job = JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId()).get(0);
 
         publier(chain, 1, List.of(etapeExistante(chain, "a", "A", Map.of("id", job.getId(), "fields",
                 champsAgent(app, "bascule-conception", SCRIPT, a2.getId()))))).andExpect(status().isOk());
@@ -261,7 +261,7 @@ class JobAgentTest {
         Application app = application();
         Agent agent = agent("srv-test");
         Job origine = new Job();
-        origine.setApplication(app);
+        origine.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         origine.setName("origine-agent");
         origine.setType(JobType.AGENT);
         origine.setTaskPayload(SCRIPT);
@@ -274,7 +274,7 @@ class JobAgentTest {
         publier(chain, 0, List.of(etapeNouvelle("a", "A",
                 Map.of("id", origine.getId(), "fields", champs, "duplicate", true)))).andExpect(status().isOk());
 
-        Job copie = jobRepository.findByApplicationIdOrderByName(app.getId()).stream()
+        Job copie = JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId()).stream()
                 .filter(j -> j.getName().startsWith("origine-agent (copie")).findFirst().orElseThrow();
         assertThat(copie.getType()).isEqualTo(JobType.AGENT);
         assertThat(copie.getAgentId()).isEqualTo(agent.getId());
@@ -316,7 +316,7 @@ class JobAgentTest {
         Chain chain = chaine(app);
         publier(chain, 0, List.of(etapeNouvelle("a", "A", Map.of("fields",
                 champsAgent(app, "restaure", SCRIPT, a1.getId()))))).andExpect(status().isOk());
-        Job job = jobRepository.findByApplicationIdOrderByName(app.getId()).get(0);
+        Job job = JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId()).get(0);
         publier(chain, 1, List.of(etapeExistante(chain, "a", "A", Map.of("id", job.getId(), "fields",
                 champsAgent(app, "restaure", SCRIPT, a2.getId()))))).andExpect(status().isOk());
         assertThat(jobRepository.findById(job.getId()).orElseThrow().getAgentId()).isEqualTo(a2.getId());
@@ -340,7 +340,7 @@ class JobAgentTest {
         Chain chain = chaine(app);
         publier(chain, 0, List.of(etapeNouvelle("a", "A", Map.of("fields",
                 champsAgent(app, "orphelin", SCRIPT, a1.getId()))))).andExpect(status().isOk());
-        Job job = jobRepository.findByApplicationIdOrderByName(app.getId()).get(0);
+        Job job = JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId()).get(0);
         publier(chain, 1, List.of(etapeExistante(chain, "a", "A", Map.of("id", job.getId(), "fields",
                 champsAgent(app, "orphelin", SCRIPT, a2.getId()))))).andExpect(status().isOk());
         agentRepository.delete(a1); // plus aucun job ne le vise
@@ -375,15 +375,12 @@ class JobAgentTest {
     }
 
     private Chain chaine(Application app) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName("chaine-agent-" + SEQ.incrementAndGet());
-        return chainRepository.save(chain);
+        return JobsDeTest.chaineNommee(chainRepository, app, "chaine-agent-" + SEQ.incrementAndGet());
     }
 
     private String corpsJob(Application app, String nom, String type, String payload, Long agentId) throws Exception {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("applicationId", app.getId());
+        m.put("chainId", JobsDeTest.chaineDe(chainRepository, app));
         m.put("name", nom);
         m.put("type", type);
         m.put("taskPayload", payload);

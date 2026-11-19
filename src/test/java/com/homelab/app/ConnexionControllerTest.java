@@ -60,7 +60,6 @@ class ConnexionControllerTest {
         chaine.setEnvironment(env);
         chaine.setName("chaine-" + SEQ.incrementAndGet());
         chaine = chainRepository.save(chaine);
-        job.setApplication(legacy);
         job.setChainId(chaine.getId());
     }
 

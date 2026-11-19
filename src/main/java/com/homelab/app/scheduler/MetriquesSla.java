@@ -368,7 +368,7 @@ public class MetriquesSla {
         if (chain != null && chain.getApplication() != null) {
             return chain.getApplication().getCode();
         }
-        return run.getJob().getApplication() == null ? "inconnue" : run.getJob().getApplication().getCode();
+        return "inconnue";
     }
 
     private static String nomChaine(Chain chain) {

@@ -288,7 +288,7 @@ class ForceOkTest extends AbstractPostgresTest {
 
         ChainStep step(String nom, String commande) {
             Job job = new Job();
-            job.setApplication(app);
+            job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
             job.setName(chain.getName() + "-" + nom);
             job.setType(JobType.SHELL);
             job.setTaskPayload(commande);

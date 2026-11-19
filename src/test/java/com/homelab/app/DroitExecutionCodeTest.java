@@ -52,7 +52,6 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     private ResultActions creerJob(RequestPostProcessor jeton, Chain c, JobType type, String payload) throws Exception {
         Map<String, Object> corps = new LinkedHashMap<>();
-        corps.put("applicationId", c.getApplication().getId());
         corps.put("chainId", c.getId());
         corps.put("name", "j-" + type + "-" + System.nanoTime());
         corps.put("type", type.name());
@@ -63,7 +62,7 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     private ResultActions modifierJob(RequestPostProcessor jeton, Job j, JobType type, String payload) throws Exception {
         Map<String, Object> corps = new LinkedHashMap<>();
-        corps.put("applicationId", j.getApplication().getId());
+        corps.put("chainId", j.getChainId());
         corps.put("name", j.getName());
         corps.put("type", type.name());
         corps.put("taskPayload", payload);

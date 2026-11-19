@@ -11,10 +11,6 @@ public class Job {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(optional = false)
-    @JoinColumn(name = "application_id", nullable = false)
-    private Application application;
-
     @Column(nullable = false, length = 128)
     private String name;
 
@@ -50,8 +46,8 @@ public class Job {
     @JoinColumn(name = "agent_id")
     private Agent agent;
 
-    /** Chaîne propriétaire (V21) ; nul pour un job sans propriétaire (jamais utilisé par une étape à la migration, ou créé par l'écran hérité). */
-    @Column(name = "chain_id")
+    /** Application (chaîne) propriétaire : obligatoire, un job n'est pas partagé (V43). */
+    @Column(name = "chain_id", nullable = false, updatable = false)
     private Long chainId;
 
     /** Job d'origine dont celui-ci est un exemplaire (migration V21), nul sinon. */
@@ -99,14 +95,6 @@ public class Job {
 
     public Long getId() {
         return id;
-    }
-
-    public Application getApplication() {
-        return application;
-    }
-
-    public void setApplication(Application application) {
-        this.application = application;
     }
 
     public String getName() {

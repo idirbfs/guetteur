@@ -178,36 +178,29 @@ class SubChainDesignTest extends SubChainTestBase {
     }
 
     @Test
-    void modifierUnJobPartageQuiFermeraitUnCycleSurUneAutreChaineEstRefuse() throws Exception {
+    void publierUnJobQuiFermeraitUnCycleEstRefuse() throws Exception {
         Application app = app("SCD-PART");
         Chain a = chain(app, "a");
         Chain b = chain(app, "b");
-        Chain c = chain(app, "c");
-        shell(c, "c1", "true");
         sub(a, "vers-b", b);                       // A -> B
-        ChainStep partage = shell(b, "partage", "echo"); // le job SHELL est partagé par B et C
-        ChainStep chezC = stepRepository.save(nouvelleEtape(c, partage.getJob(), "partage-c"));
-        Job job = partage.getJob();
+        ChainStep chezB = shell(b, "partage", "echo");
+        Job job = chezB.getJob();
 
-        // C publie : le job partagé devient une sous-chaîne vers A ; B (qui l'utilise) irait alors vers A : A -> B -> A
+        // B publie : son job devient une sous-chaîne vers A : A -> B -> A
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", app.getId());
         champs.put("name", job.getName());
         champs.put("type", "SUB_CHAIN");
         champs.put("taskPayload", payload(a));
         Map<String, Object> jobModifie = new LinkedHashMap<>();
         jobModifie.put("id", job.getId());
         jobModifie.put("fields", champs);
-        jobModifie.put("confirmShared", true);
         Map<String, Object> etape = new LinkedHashMap<>();
         etape.put("ref", "p");
-        etape.put("id", chezC.getId());
-        etape.put("name", "partage-c");
+        etape.put("id", chezB.getId());
+        etape.put("name", "partage");
         etape.put("job", jobModifie);
-        Map<String, Object> autre = Map.of("ref", "x", "name", "autre", "job", Map.of("fields", Map.of(
-                "applicationId", app.getId(), "name", "c-autre", "type", "SHELL", "taskPayload", "true")));
 
-        publier("/api/v1", c, 0, List.of(etape, autre))
+        publier("/api/v1", b, 0, List.of(etape))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.problems[0].ref").value("p"))
                 .andExpect(jsonPath("$.problems[0].message").value(org.hamcrest.Matchers.containsString("Cycle")));
@@ -255,22 +248,24 @@ class SubChainDesignTest extends SubChainTestBase {
     @Test
     void creerUnJobSubChainInvalideEstRefuse() throws Exception {
         Application app = app("SCD-JOB");
+        Chain hote = chain(app, "hote");
 
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("applicationId", app.getId(), "name", "sc",
+                        .content(json.writeValueAsString(Map.of("chainId", hote.getId(), "name", "sc",
                                 "type", "SUB_CHAIN", "taskPayload", "{}"))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("chainId")));
-        assertThat(jobRepository.findByApplicationIdOrderByName(app.getId())).isEmpty();
+        assertThat(JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId())).isEmpty();
     }
 
     @Test
     void creerUnJobSubChainValideFonctionne() throws Exception {
         Application app = app("SCD-JOB2");
         Chain cible = chain(app, "cible");
+        Chain hote = chain(app, "hote");
 
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("applicationId", app.getId(), "name", "sc",
+                        .content(json.writeValueAsString(Map.of("chainId", hote.getId(), "name", "sc",
                                 "type", "SUB_CHAIN", "taskPayload", payload(cible)))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.type").value("SUB_CHAIN"));
@@ -323,7 +318,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     private Job jobSubChain(Application app, String nom, String payload) {
         Job j = new Job();
-        j.setApplication(app);
+        j.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         j.setName(nom);
         j.setType(JobType.SUB_CHAIN);
         j.setTaskPayload(payload);

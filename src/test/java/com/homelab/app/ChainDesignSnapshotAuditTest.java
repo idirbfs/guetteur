@@ -157,8 +157,6 @@ class ChainDesignSnapshotAuditTest {
         Application app = application("DS-AUDIT2");
         Job j1 = job(app, "j1", 60);
         Job partage = job(app, "partage", 60);
-        Chain autre = chaine(app, "autre-chaine");
-        etape(autre, partage, "X");
         Chain chain = chaine(app, "audit2");
         ChainStep a = etape(chain, j1, "A");
         ChainStep b = etape(chain, j1, "B");
@@ -180,8 +178,7 @@ class ChainDesignSnapshotAuditTest {
 
         assertThat(textes(lire(auditUnique(chain).getDetails()).get("changes"))).containsExactly(
                 "étape renommée : A → A2",
-                "job modifié pour toutes les chaînes : partage (timeoutSeconds 60 → 90) ; autres chaînes : autre-chaine"
-                        + " (id " + autre.getId() + ")",
+                "job modifié : partage (timeoutSeconds 60 → 90)",
                 "étape ajoutée : P",
                 "job créé : neuf",
                 "étape ajoutée : N",
@@ -439,15 +436,12 @@ class ChainDesignSnapshotAuditTest {
     }
 
     private Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 
     private Job job(Application app, String nom, int timeout) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");

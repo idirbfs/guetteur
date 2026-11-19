@@ -58,8 +58,7 @@ class RechercheApiTest {
 
     private Job job(Application a, Chain c, String nom, JobType type) {
         Job j = new Job();
-        j.setApplication(a);
-        j.setChainId(c == null ? null : c.getId());
+        j.setChainId(c.getId());
         j.setName(nom);
         j.setType(type);
         j.setTaskPayload("echo SECRET-PAYLOAD-ZZ");
@@ -74,7 +73,6 @@ class RechercheApiTest {
         Chain c = chaine(a, e, "Chargement " + m);
         job(a, c, "extraction-" + m, JobType.SHELL);
         job(a, c, "porte-" + m, JobType.GATE); // les portes ne sont pas des jobs métier
-        job(a, null, "orphelin-" + m, JobType.SHELL); // sans propriétaire : ignoré
         Connexion cx = new Connexion();
         cx.setEnvironment(e);
         cx.setName("base-" + m);

@@ -60,8 +60,8 @@ public class SousChaineService {
 
     /** Un job tel qu'il sera après l'écriture en cours : type, payload et application de rattachement. */
     public record VueJob(JobType type, String payload, Application application) {
-        public static VueJob de(Job job) {
-            return new VueJob(job.getType(), job.getTaskPayload(), job.getApplication());
+        public static VueJob de(Job job, Application application) {
+            return new VueJob(job.getType(), job.getTaskPayload(), application);
         }
     }
 
@@ -173,7 +173,7 @@ public class SousChaineService {
     public Map<Long, Set<Long>> arcs(Map<Long, VueJob> surcharges, Long chaineRemplacee, Set<Long> ciblesVoulues) {
         Map<Long, Set<Long>> arcs = new HashMap<>();
         for (ChainStep s : stepRepository.findActiveByJobType(JobType.SUB_CHAIN)) {
-            VueJob vue = surcharges.getOrDefault(s.getJob().getId(), VueJob.de(s.getJob()));
+            VueJob vue = surcharges.getOrDefault(s.getJob().getId(), VueJob.de(s.getJob(), s.getChain().getApplication()));
             ajouter(arcs, s.getChain().getId(), vue);
         }
         for (Map.Entry<Long, VueJob> surcharge : surcharges.entrySet()) {
@@ -261,7 +261,7 @@ public class SousChaineService {
             return;
         }
         verrouillerLeGraphe();
-        Chain cible = controlerJob(job.getApplication(), job.getTaskPayload());
+        Chain cible = controlerJob(chain.getApplication(), job.getTaskPayload());
         Map<Long, Set<Long>> arcs = arcs(Map.of(), null, null);
         arcs.computeIfAbsent(chain.getId(), k -> new HashSet<>()).add(cible.getId());
         refuser(problemes(arcs, List.of(chain.getId())));

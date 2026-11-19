@@ -22,7 +22,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     /** Runs avec tout ce que la mesure de SLA lit (production, chaîne, application, étape, job), en une requête. */
     @Query("select r from Run r join fetch r.production p join fetch p.chain c left join fetch c.application"
-            + " left join fetch r.chainStep join fetch r.job j left join fetch j.application where r.id in :ids")
+            + " left join fetch r.chainStep join fetch r.job j where r.id in :ids")
     List<Run> pourMesureSla(@Param("ids") java.util.Collection<Long> ids);
 
     /** (production, étape, fin) des runs terminés de ces productions : fins des prédécesseurs pour la mesure de SLA. */
@@ -244,7 +244,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     List<Object[]> compterActifsParTypeEtStatut(@Param("statuts") List<RunStatus> statuts);
 
     /** Runs de plusieurs productions avec job, application, étape et production, en une seule requête. */
-    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "job.application", "chainStep", "production", "production.chain"})
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "chainStep", "production", "production.chain"})
     @Query("select r from Run r where r.production.id in :productionIds order by r.id")
     List<Run> chargerDesProductions(@Param("productionIds") java.util.Collection<Long> productionIds);
 
@@ -259,7 +259,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
                                         @Param("now") Instant now);
 
     /** Runs d'une production avec leur job, l'application du job et leur étape (une seule requête, sans lectures une à une). */
-    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "job.application", "chainStep", "production", "production.chain"})
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "chainStep", "production", "production.chain"})
     @Query("select r from Run r where r.production.id = :productionId order by r.id")
     List<Run> chargerDeLaProduction(@Param("productionId") Long productionId);
 

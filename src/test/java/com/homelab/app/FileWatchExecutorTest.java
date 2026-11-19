@@ -225,7 +225,7 @@ class FileWatchExecutorTest {
 
     private Job job(String payloadJson, int timeoutSeconds, int retries) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("fw-" + SEQ.incrementAndGet());
         job.setType(JobType.FILE_WATCH);
         job.setTaskPayload(payloadJson);

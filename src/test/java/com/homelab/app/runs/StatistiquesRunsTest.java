@@ -241,7 +241,7 @@ class StatistiquesRunsTest {
         var autreJob = fixtures.run(a, RunStatus.RUNNING);
         // un second job dans la même chaîne
         com.homelab.app.domain.Job j2 = new com.homelab.app.domain.Job();
-        j2.setApplication(a.application());
+        j2.setChainId(a.chaine().getId());
         j2.setName("job2-" + System.nanoTime());
         j2.setType(JobType.SHELL);
         j2.setTaskPayload("true");

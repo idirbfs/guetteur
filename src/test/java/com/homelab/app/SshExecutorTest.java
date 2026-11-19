@@ -161,7 +161,7 @@ class SshExecutorTest {
 
     private Run demarrer(String connexion, String commande, int timeoutSeconds) throws Exception {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("ssh-" + SEQ.incrementAndGet());
         job.setType(JobType.SSH);
         job.setTaskPayload(MAPPER.writeValueAsString(Map.of("connexion", connexion, "command", commande)));

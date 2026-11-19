@@ -123,9 +123,8 @@ final class ChangementsDePublication {
 
     /**
      * Job modifié en place : chaque champ changé avec ancienne et nouvelle valeur, sauf le payload (masqué).
-     * {@code autresChaines} non vide = job partagé modifié pour toutes les chaînes (avec confirmation).
      */
-    void jobModifie(EtatJob avant, Job apres, List<String> autresChaines, String ressources) {
+    void jobModifie(EtatJob avant, Job apres, String ressources) {
         jobsEcrits = true;
         String champs = new AuditDiff()
                 .champ("name", avant.name(), apres.getName())
@@ -142,12 +141,7 @@ final class ChangementsDePublication {
                 .champ("priorite", avant.priorite(), apres.getPriorite())
                 .champMasque("ressources " + ressources, null, ressources)
                 .resume();
-        if (autresChaines.isEmpty()) {
-            libelles.add("job modifié : " + avant.name() + " (" + champs + ")");
-        } else {
-            libelles.add("job modifié pour toutes les chaînes : " + avant.name() + " (" + champs + ")"
-                    + " ; autres chaînes : " + String.join(", ", autresChaines));
-        }
+        libelles.add("job modifié : " + avant.name() + " (" + champs + ")");
     }
 
     /** Nouveau déclencheur : son type, et son expression ou son intervalle (jamais secrets). */

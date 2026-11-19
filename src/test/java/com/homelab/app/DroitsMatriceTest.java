@@ -214,7 +214,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
     void lectureSeuleNePeutRienEcrire() throws Exception {
         RequestPostProcessor jeton = lecteurA();
         mvc.perform(post("/api/jobs").with(jeton).contentType(JSON)
-                        .content("{\"applicationId\":" + a.getId() + ",\"chainId\":" + da.chaine().getId()
+                        .content("{\"chainId\":" + da.chaine().getId()
                                 + ",\"name\":\"x\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("Droit manquant : " + appA("JOB:WRITE")));
@@ -297,7 +297,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
         mvc.perform(get("/api/environments").with(jeton)).andExpect(status().isOk());
 
         mvc.perform(post("/api/jobs").with(jeton).contentType(JSON)
-                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"x\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
+                        .content("{\"chainId\":" + da.chaine().getId() + ",\"name\":\"x\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
                 .andExpect(status().isForbidden());
         mvc.perform(delete("/api/chains/" + db.chaine().getId()).with(jeton)).andExpect(status().isForbidden());
         mvc.perform(post("/api/productions/" + db.production().getId() + "/resume").with(jeton))
@@ -314,13 +314,13 @@ class DroitsMatriceTest extends AbstractVersionsTest {
         RequestPostProcessor jeton = droits.utilisateur("redacteurA-" + suffixe, appA("JOB:WRITE"), appA("JOB:EXECUTE_CODE"));
         mvc.perform(get("/api/jobs/" + da.job().getId()).with(jeton)).andExpect(status().isOk());
         mvc.perform(post("/api/jobs").with(jeton).contentType(JSON)
-                        .content("{\"applicationId\":" + a.getId() + ",\"chainId\":" + da.chaine().getId()
+                        .content("{\"chainId\":" + da.chaine().getId()
                                 + ",\"name\":\"ecrit" + suffixe + "\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
                 .andExpect(status().isOk());
-        // un job sans chaîne propriétaire n'a aucun droit (rattachement obligatoire par une tranche suivante)
+        // un job se crée dans une application : chainId obligatoire
         mvc.perform(post("/api/jobs").with(jeton).contentType(JSON)
-                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"orphelin" + suffixe + "\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
-                .andExpect(status().isForbidden());
+                        .content("{\"name\":\"orphelin" + suffixe + "\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
+                .andExpect(status().isBadRequest());
         // modifier un job d'une autre application exige le droit sur sa chaîne
         mvc.perform(put("/api/jobs/" + db.job().getId()).with(jeton).contentType(JSON)
                         .content("{\"applicationId\":" + b.getId() + ",\"name\":\"deplace\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
@@ -353,7 +353,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("Droit manquant : " + appA("JOB:WRITE")));
         assertThat(chainRepository.currentVersion(da.chaine().getId())).isEqualTo(version);
-        assertThat(jobRepository.findByApplicationIdOrderByName(a.getId())).extracting(Job::getName)
+        assertThat(JobsDeTest.jobsDe(jobRepository, chainRepository, a.getId())).extracting(Job::getName)
                 .doesNotContain("job-neuf");
 
         RequestPostProcessor complet = droits.utilisateur("concepteur2-" + suffixe, appA("CHAINE:WRITE"), appA("MEP:EXECUTE"),

@@ -48,7 +48,7 @@ class RetentionFixtures {
         c.setName("chaine-" + code);
         this.chain = chains.save(c);
         Job j = new Job();
-        j.setApplication(app);
+        j.setChainId(JobsDeTest.chaineDe(chains, app));
         j.setName("job-" + code);
         j.setType(JobType.SHELL);
         j.setTaskPayload("echo ok");

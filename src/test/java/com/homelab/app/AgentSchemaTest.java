@@ -66,7 +66,7 @@ class AgentSchemaTest {
 
     private Job jobAgent(Application app, Agent agent) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-agent-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setAgent(agent);

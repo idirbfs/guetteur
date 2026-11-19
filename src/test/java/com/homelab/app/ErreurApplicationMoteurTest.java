@@ -150,7 +150,7 @@ class ErreurApplicationMoteurTest {
 
     private Job job(Scene s, String nom, JobType type, String payload, boolean propage) {
         Job j = new Job();
-        j.setApplication(s.app);
+        j.setChainId(JobsDeTest.chaineDe(chainRepository, s.app));
         j.setName(nom);
         j.setType(type);
         j.setTaskPayload(payload);

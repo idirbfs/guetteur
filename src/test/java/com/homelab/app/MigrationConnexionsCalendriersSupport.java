@@ -81,7 +81,7 @@ final class MigrationConnexionsCalendriersSupport {
         j.update(job, rh, "j-illisible", "SQL_SCRIPT", "pas du json", c2);       // non JSON : intact
         j.update(job, rh, "j-autre", "SQL_SCRIPT", "{\"connexion\":\"autre\",\"sql\":\"x\"}", c2); // autre nom : intact
 
-        flyway(ds, null).migrate();
+        flyway(ds, "42").migrate(); // V43 supprime ensuite le job sans propriétaire ni étape (j-heritage)
 
         // 1. environnements
         assertThat(id(j, "select environment_id from connexion where id = ?", a)).isEqualTo(ancien);

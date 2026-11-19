@@ -615,15 +615,12 @@ class ChainDesignSectionsTest {
     }
 
     private Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 
     private Job job(Application app, String nom) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");

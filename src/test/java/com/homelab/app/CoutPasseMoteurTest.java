@@ -135,7 +135,7 @@ class CoutPasseMoteurTest {
         List<Job> jobs = new ArrayList<>();
         for (int i = 0; i < racines + dependants; i++) {
             Job job = new Job();
-            job.setApplication(app);
+            job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
             job.setName("job-" + code + "-" + i);
             job.setType(JobType.SHELL);
             job.setTaskPayload("true");

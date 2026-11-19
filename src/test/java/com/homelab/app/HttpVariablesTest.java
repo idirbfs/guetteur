@@ -134,12 +134,13 @@ class HttpVariablesTest {
         long appId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
                 .content(json(Map.of("code", "HTTPVAR" + n, "name", "Http var " + n))))
                 .andExpect(status().isOk()).andReturn());
-        long jobId = id(mockMvc.perform(post("/api/v1/jobs").contentType("application/json")
-                .content(json(Map.of("applicationId", appId, "name", "httpvar-" + n, "type", "HTTP",
-                        "taskPayload", payload, "timeoutSeconds", 10, "retryCount", 0))))
-                .andExpect(status().isOk()).andReturn());
         long chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
                 .content(json(Map.of("applicationId", appId, "name", "chaine-httpvar-" + n))))
+                .andExpect(status().isOk()).andReturn());
+
+        long jobId = id(mockMvc.perform(post("/api/v1/jobs").contentType("application/json")
+                .content(json(Map.of("chainId", chainId, "name", "httpvar-" + n, "type", "HTTP",
+                        "taskPayload", payload, "timeoutSeconds", 10, "retryCount", 0))))
                 .andExpect(status().isOk()).andReturn());
         for (Map.Entry<String, String> v : vars.entrySet()) {
             creerVariable(chainId, v.getKey(), v.getValue(), false);

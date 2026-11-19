@@ -50,7 +50,7 @@ class OrphanReconciliationTest {
         chain = chainRepository.save(chain);
 
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("orphan-shell");
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo never");
@@ -94,7 +94,7 @@ class OrphanReconciliationTest {
         chain = chainRepository.save(chain);
 
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("long-shell");
         job.setType(JobType.SHELL);
         job.setTaskPayload("sleep 9999");
@@ -135,7 +135,7 @@ class OrphanReconciliationTest {
         chain.setName("chaine-orphan-retry");
         chain = chainRepository.save(chain);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("retry-shell");
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");

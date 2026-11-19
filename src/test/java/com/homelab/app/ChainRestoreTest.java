@@ -466,7 +466,8 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
         // pas de règle avant, pas de règle après : la section n'est pas touchée
         Chain autre = chaine(app, "sansregle2");
-        publierOk(autre, corps(0, null, List.of(etape("a", null, "A", jobParId(job))), List.of()));
+        Job jobAutre = jobDe(autre, "j-autre", "echo ok", 60);
+        publierOk(autre, corps(0, null, List.of(etape("a", null, "A", jobParId(jobAutre))), List.of()));
         restaurer(autre, 1, retour(1)).andExpect(status().isOk()).andExpect(jsonPath("$.warnings.length()").value(0));
         assertThat(alertRuleRepository.findById(autre.getId())).isEmpty();
     }
@@ -474,73 +475,47 @@ class ChainRestoreTest extends AbstractVersionsTest {
     // ---- Jobs ----
 
     @Test
-    void jobPartageModifieDepuisSelonLaPolitique() throws Exception {
+    void jobModifieDepuisEstRetabliQuelleQueSoitLaPolitiqueSharedJobs() throws Exception {
+        // un job n'appartient qu'à sa chaîne (V43) : sharedJobs est accepté mais sans effet, le job est rétabli en place
         Application app = application("RT-PARTAGE");
-        Job partage = job(app, "partage", "echo P1", 60);
-        Chain chain = chaine(app, "partage");
-        Chain autre = chaine(app, "autre-chaine");
-        publierOk(autre, corps(0, null, List.of(etape("x", null, "X", jobParId(partage))), List.of()));
-        publierOk(chain, corps(0, "v1", List.of(etape("a", null, "A", jobParId(partage))), List.of()));
-        // l'autre chaîne (ou un écran) modifie le job partagé : P2
-        partage.setTaskPayload("echo P2");
-        jobRepository.save(partage);
+        Job job = job(app, "propre", "echo P1", 60);
+        Chain chain = chaine(app, "propre");
+        publierOk(chain, corps(0, "v1", List.of(etape("a", null, "A", jobParId(job))), List.of()));
+        job.setTaskPayload("echo P2");
+        jobRepository.save(job);
         publierOk(chain, corps(1, "v2", List.of(etape("a", etapesActives(chain).get(0).getId(), "A",
-                jobParId(partage))), List.of()));
+                jobParId(job))), List.of()));
 
-        // défaut : refus qui nomme le job et l'autre chaîne, rien n'est écrit
-        restaurer(chain, 1, retour(2)).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.problems[0].field").value("job.sharedJobs"))
-                .andExpect(jsonPath("$.problems[0].message").value(org.hamcrest.Matchers.containsString("partage")))
-                .andExpect(jsonPath("$.problems[0].message").value(org.hamcrest.Matchers.containsString("autre-chaine")));
-        assertAucunEffet(chain, 2, 2);
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P2");
+        restaurer(chain, 1, retour(2)).andExpect(status().isOk());
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P1");
+        assertThat(etapesActives(chain).get(0).getJob().getId()).isEqualTo(job.getId());
 
-        // DUPLICATE : une copie rétablie sert cette étape, le job partagé reste intact
-        restaurer(chain, 1, retour(2, "sharedJobs", "DUPLICATE")).andExpect(status().isOk());
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P2");
-        Job copie = etapesActives(chain).get(0).getJob();
-        assertThat(copie.getId()).isNotEqualTo(partage.getId());
-        assertThat(copie.getName()).isEqualTo("partage (copie)");
-        assertThat(copie.getTaskPayload()).isEqualTo("echo P1");
-        assertThat(textes(arbre(audits(chain, "RESTORE_CHAIN_VERSION").get(0).getDetails()).get("changes")))
-                .contains("job dupliqué : partage → partage (copie)");
-
-        // MODIFY : le job partagé est rétabli pour toutes les chaînes (v3 : le job de l'étape est la copie ;
-        // on rejoue sur une autre chaîne dont l'étape garde le job partagé)
-        Chain troisieme = chaine(app, "troisieme");
-        publierOk(troisieme, corps(0, "v1", List.of(etape("a", null, "A", jobParId(partage))), List.of()));
-        partage.setTaskPayload("echo P3");
-        jobRepository.save(partage);
-        publierOk(troisieme, corps(1, "v2", List.of(etape("a", etapesActives(troisieme).get(0).getId(), "A",
-                jobParId(partage))), List.of()));
-        // le job est utilisé par « autre-chaine » ET « troisieme » : P3 -> rétabli à P3 ? la v1 de « troisieme »
-        // portait P2 (valeur au moment de sa publication) : MODIFY le remet à P2 pour toutes les chaînes
-        restaurer(troisieme, 1, retour(2, "sharedJobs", "MODIFY")).andExpect(status().isOk());
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P2");
-        assertThat(textes(arbre(audits(troisieme, "RESTORE_CHAIN_VERSION").get(0).getDetails()).get("changes")))
-                .anyMatch(l -> l.startsWith("job modifié pour toutes les chaînes : partage"));
+        job.setTaskPayload("echo P3");
+        jobRepository.save(job);
+        publierOk(chain, corps(3, "v4", List.of(etape("a", etapesActives(chain).get(0).getId(), "A",
+                jobParId(job))), List.of()));
+        restaurer(chain, 1, retour(4, "sharedJobs", "DUPLICATE")).andExpect(status().isOk());
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P1");
+        assertThat(etapesActives(chain).get(0).getJob().getId()).isEqualTo(job.getId());
     }
 
     @Test
-    void jobPartageModifieEtAutreChaineEnCoursRefuse409() throws Exception {
-        Application app = application("RT-PARTAGE-EC");
-        Job partage = job(app, "partage", "echo P1", 60);
-        Chain chain = chaine(app, "partage-ec");
-        Chain autre = chaine(app, "autre-ec");
-        publierOk(autre, corps(0, null, List.of(etape("x", null, "X", jobParId(partage))), List.of()));
-        ChainStep x = etapesActives(autre).get(0);
-        publierOk(chain, corps(0, "v1", List.of(etape("a", null, "A", jobParId(partage))), List.of()));
-        partage.setTaskPayload("echo P2");
-        jobRepository.save(partage);
+    void ancienInstantaneDUnJobDevenuCelDUneAutreApplicationUtiliseLeJobDeMemeNom() throws Exception {
+        // migration V43 : l'instantané désigne l'id de l'original, aujourd'hui propriété d'une autre chaîne
+        Application app = application("RT-MIGRE");
+        Chain chain = chaine(app, "migree");
+        Chain autre = chaine(app, "autre-chaine");
+        Job original = jobDe(chain, "partage", "echo P1", 60);
+        publierOk(chain, corps(0, "v1", List.of(etape("a", null, "A", jobParId(original))), List.of()));
+        // l'original passe à une autre chaîne ; la chaîne reçoit un exemplaire de même nom
+        jdbc.update("update job set chain_id = ? where id = ?", autre.getId(), original.getId());
+        Job copie = jobDe(chain, "partage", "echo P1", 60);
         publierOk(chain, corps(1, "v2", List.of(etape("a", etapesActives(chain).get(0).getId(), "A",
-                jobParId(partage))), List.of()));
-        historique(autre, ProductionStatus.RUNNING, x);
+                jobParId(copie))), List.of()));
 
-        restaurer(chain, 1, retour(2, "sharedJobs", "MODIFY")).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("autre-ec")));
+        restaurer(chain, 1, retour(2)).andExpect(status().isOk());
 
-        assertAucunEffet(chain, 2, 2);
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P2");
+        assertThat(etapesActives(chain).get(0).getJob().getId()).isEqualTo(copie.getId());
     }
 
     @Test
@@ -561,7 +536,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
         assertThat(recree.getName()).isEqualTo("ancien-job");
         assertThat(recree.getTaskPayload()).isEqualTo("echo ancien");
         assertThat(recree.getTimeoutSeconds()).isEqualTo(77);
-        assertThat(recree.getApplication().getId()).isEqualTo(app.getId());
+        assertThat(recree.getChainId()).isEqualTo(chain.getId());
         assertThat(textes(arbre(audits(chain, "RESTORE_CHAIN_VERSION").get(0).getDetails()).get("changes")))
                 .contains("job créé : ancien-job");
     }

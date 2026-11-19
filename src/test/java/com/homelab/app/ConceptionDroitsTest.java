@@ -148,7 +148,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         assertThat(clair.get(0).get("job").get("taskPayload").asText()).isEqualTo(SECRET);
         // le masquage ne modifie jamais la base
-        assertThat(jobRepository.findAll().stream().filter(j -> j.getApplication().getId().equals(app.getId()))
+        assertThat(jobRepository.findAll().stream().filter(j -> JobsDeTest.applicationDe(chainRepository, j).getId().equals(app.getId()))
                 .findFirst().orElseThrow().getTaskPayload()).isEqualTo(SECRET);
     }
 
@@ -209,7 +209,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         job.put("id", j.getId());
         if (avecChamps) {
             Map<String, Object> champs = new LinkedHashMap<>();
-            champs.put("applicationId", j.getApplication().getId());
+            champs.put("chainId", j.getChainId());
             champs.put("name", j.getName());
             champs.put("type", j.getType().name());
             champs.put("taskPayload", payload);

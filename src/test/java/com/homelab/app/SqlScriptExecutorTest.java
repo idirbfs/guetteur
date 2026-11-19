@@ -131,7 +131,7 @@ class SqlScriptExecutorTest {
 
     private Run demarrer(String payload, int timeoutSeconds) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("sql-" + SEQ.incrementAndGet());
         job.setType(JobType.SQL_SCRIPT);
         job.setTaskPayload(payload);

@@ -277,7 +277,7 @@ class K8sDispatchCasTest {
         chain = chainRepository.save(chain);
 
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + code);
         job.setType(JobType.K8S_JOB);
         job.setTaskPayload("{\"image\":\"busybox:1\",\"command\":[\"/bin/sh\",\"-c\"],\"args\":[\"echo ok\"]}");

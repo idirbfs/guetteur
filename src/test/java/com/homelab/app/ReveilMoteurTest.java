@@ -196,7 +196,7 @@ class ReveilMoteurTest {
         chain.setName("chaine-" + code);
         chain = chainRepository.save(chain);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + code);
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");

@@ -302,7 +302,7 @@ class AgentOperateurTest {
         app.setName("App opérateur agents");
         app = applications.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-operateur-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setTaskPayload("{\"script\": \"/opt/scripts/traitement.sh\"}");
@@ -312,7 +312,7 @@ class AgentOperateurTest {
 
     private Chain chain(Job job) {
         Chain chain = new Chain();
-        chain.setApplication(job.getApplication());
+        chain.setApplication(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-operateur-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         return chains.save(chain);
     }

@@ -62,23 +62,24 @@ class EngineFlowTest {
                         .content("{\"code\":\"TEST-ENGINE\",\"name\":\"Moteur\"}"))
                 .andExpect(status().isOk()).andReturn());
 
+        chainId = extractId(mockMvc.perform(post("/api/v1/chains")
+                        .contentType("application/json")
+                        .content(json(Map.of("applicationId", appId, "name", "chaine-moteur"))))
+                .andExpect(status().isOk()).andReturn());
+
         koJobId = extractId(mockMvc.perform(post("/api/v1/jobs")
                         .contentType("application/json")
-                        .content(json(Map.of("applicationId", appId, "name", "echo-ko",
+                        .content(json(Map.of("chainId", chainId, "name", "echo-ko",
                                 "type", "SHELL", "taskPayload", "echo plante; exit 1",
                                 "retryCount", 1, "retryDelaySeconds", 1))))
                 .andExpect(status().isOk()).andReturn());
 
         okJobId = extractId(mockMvc.perform(post("/api/v1/jobs")
                         .contentType("application/json")
-                        .content(json(Map.of("applicationId", appId, "name", "echo-ok",
+                        .content(json(Map.of("chainId", chainId, "name", "echo-ok",
                                 "type", "SHELL", "taskPayload", "echo tout-va-bien"))))
                 .andExpect(status().isOk()).andReturn());
 
-        chainId = extractId(mockMvc.perform(post("/api/v1/chains")
-                        .contentType("application/json")
-                        .content(json(Map.of("applicationId", appId, "name", "chaine-moteur"))))
-                .andExpect(status().isOk()).andReturn());
 
         step1Id = extractId(mockMvc.perform(post("/api/v1/chains/" + chainId + "/steps")
                         .contentType("application/json")

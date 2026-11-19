@@ -108,7 +108,8 @@ final class MigrationHierarchieSupport {
         long nuitFin = id(j, "select id from chain where description='nuit fin'");
         long nuitRh = id(j, "select id from chain where description='nuit rh'");
         long mens = id(j, "select id from chain where name='Mensuelle'");
-        assertThat(j.queryForObject("select count(*) from job", Integer.class)).isEqualTo(7);
+        // (V43 supprime ensuite les deux orphelins sans étape ni run : 7 - 2)
+        assertThat(j.queryForObject("select count(*) from job", Integer.class)).isEqualTo(5);
         assertThat(j.queryForObject("select count(*) from job where copie_de is not null", Integer.class)).isEqualTo(2);
         // l'original reste à la chaîne de plus petit id, les runs n'ont pas bougé
         long extractOrigine = id(j, "select id from job where copie_de is null and chain_id=? and description='partagé'", nuitFin);
@@ -127,9 +128,9 @@ final class MigrationHierarchieSupport {
                 .containsExactly("extract", "load", "extract (Nuit)");
         assertThat(j.queryForObject("select count(*) from (select chain_id, name from job where chain_id is not null"
                 + " group by chain_id, name having count(*) > 1) t", Integer.class)).isZero();
-        // orphelins conservés, sans propriétaire
-        assertThat(j.queryForList("select name from job where chain_id is null order by name", String.class))
-                .containsExactly("orphelin1", "orphelin2");
+        // orphelins : V21 les conservait sans propriétaire, V43 (chain_id obligatoire) supprime ceux sans étape ni run
+        assertThat(j.queryForObject("select count(*) from job where chain_id is null", Integer.class)).isZero();
+        assertThat(j.queryForObject("select count(*) from job where name like 'orphelin%'", Integer.class)).isZero();
 
         // variables : copiées par chaîne, surcharge conservée, anciennes supprimées
         assertThat(j.queryForObject("select var_value from variable where scope='CHAIN' and scope_id=? and name='DB_URL'", String.class, nuitFin))
@@ -161,7 +162,8 @@ final class MigrationHierarchieSupport {
 
         // audit : trace sans valeur secrète
         List<String> actions = j.queryForList("select action from audit_log where action like 'MIGRATION_%' order by id", String.class);
-        assertThat(actions).containsExactly("MIGRATION_ENVIRONNEMENTS", "MIGRATION_JOBS_PROPRES", "MIGRATION_JOBS_ORPHELINS");
+        assertThat(actions).containsExactly("MIGRATION_ENVIRONNEMENTS", "MIGRATION_JOBS_PROPRES", "MIGRATION_JOBS_ORPHELINS",
+                "MIGRATION_SANS_REGROUPEMENT");
         assertThat(j.queryForList("select details from audit_log where action like 'MIGRATION_%'", String.class))
                 .noneMatch(d -> d.contains("valeur-secrete") || d.contains("echo "));
 

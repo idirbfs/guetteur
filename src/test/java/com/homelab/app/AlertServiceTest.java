@@ -575,7 +575,7 @@ class AlertServiceTest {
 
     private Job nouveauJob(Application app) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + app.getCode() + "-" + SEQ.incrementAndGet());
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");
@@ -604,7 +604,7 @@ class AlertServiceTest {
     /** {@code n} runs DONE_OK du job, d'une durée de {@code dureeMs}, dans une chaîne à part. */
     private void historique(Job job, int n, long dureeMs) {
         Chain autre = new Chain();
-        autre.setApplication(job.getApplication());
+        autre.setApplication(JobsDeTest.applicationDe(chainRepository, job));
         autre.setName("historique-" + SEQ.incrementAndGet());
         autre = chainRepository.save(autre);
         for (int i = 0; i < n; i++) {

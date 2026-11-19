@@ -97,7 +97,7 @@ class DispatchGuardTest {
         chain = chainRepository.save(chain);
 
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + code);
         job.setType(type);
         job.setTaskPayload(payload);

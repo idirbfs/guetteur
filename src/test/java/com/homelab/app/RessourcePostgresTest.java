@@ -172,7 +172,7 @@ class RessourcePostgresTest extends AbstractPostgresTest {
 
     private Job job(Scene s, String nom, Ressource... ressources) {
         Job j = new Job();
-        j.setApplication(s.app);
+        j.setChainId(JobsDeTest.chaineDe(chainRepository, s.app));
         j.setName(nom + "-" + SEQ.incrementAndGet());
         j.setType(JobType.SHELL);
         j.setTaskPayload("true");

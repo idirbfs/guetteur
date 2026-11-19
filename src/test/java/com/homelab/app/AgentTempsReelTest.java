@@ -375,7 +375,7 @@ class AgentTempsReelTest {
         app.setName("App temps réel agents");
         app = applications.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-tr-" + SEQ.incrementAndGet());
         job.setType(type);
         job.setTimeoutSeconds(60);
@@ -384,7 +384,7 @@ class AgentTempsReelTest {
 
     private Run runPending(Job job) {
         Chain chain = new Chain();
-        chain.setApplication(job.getApplication());
+        chain.setApplication(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-tr-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         chain = chains.save(chain);
         Production p = new Production();

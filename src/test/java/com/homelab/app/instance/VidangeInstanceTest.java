@@ -183,7 +183,7 @@ class VidangeInstanceTest {
         chain.setName("chaine-" + code);
         chain = chains.save(chain);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(chain.getId());
         job.setName("job-" + code);
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");

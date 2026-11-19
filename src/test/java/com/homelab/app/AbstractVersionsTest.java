@@ -57,6 +57,7 @@ abstract class AbstractVersionsTest {
     private static final AtomicInteger COMPTEUR = new AtomicInteger();
 
     @Autowired protected MockMvc mvc;
+    @Autowired protected org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired protected ObjectMapper json;
     @Autowired protected ApplicationRepository applicationRepository;
     @Autowired protected ChainRepository chainRepository;
@@ -82,15 +83,23 @@ abstract class AbstractVersionsTest {
     }
 
     protected Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
+    }
+
+    /** Job créé directement dans la chaîne donnée. */
+    protected Job jobDe(Chain chain, String nom, String payload, int timeout) {
+        Job job = new Job();
+        job.setChainId(chain.getId());
+        job.setName(nom);
+        job.setType(JobType.SHELL);
+        job.setTaskPayload(payload);
+        job.setTimeoutSeconds(timeout);
+        return jobRepository.save(job);
     }
 
     protected Job job(Application app, String nom, String payload, int timeout) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);
         job.setType(JobType.SHELL);
         job.setTaskPayload(payload);

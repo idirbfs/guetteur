@@ -60,7 +60,7 @@ class ChainVersionCompareTest extends AbstractVersionsTest {
                 variableVoulue(null, "NOUVELLE", "x", false)));
         v2.put("alertRule", alerte(false, true, "3.0", "https://hooks.exemple/W"));
         publierOk(chain, v2);
-        Job neuf = jobRepository.findByApplicationIdOrderByName(app.getId()).stream()
+        Job neuf = JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId()).stream()
                 .filter(x -> x.getName().equals("neuf")).findFirst().orElseThrow();
 
         JsonNode c = lireOk(versions(chain) + "/compare?from=1&to=2");

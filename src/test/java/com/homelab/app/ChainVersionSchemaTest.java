@@ -51,7 +51,7 @@ class ChainVersionSchemaTest {
     void etapeNonRetireeParDefaut() {
         Chain chain = nouvelleChaine("SCHEMA-RET");
         Job job = new Job();
-        job.setApplication(chain.getApplication());
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, chain.getApplication()));
         job.setName("job-schema");
         job.setType(JobType.SHELL);
         job = jobRepository.save(job);

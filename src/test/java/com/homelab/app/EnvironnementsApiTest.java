@@ -54,7 +54,7 @@ class EnvironnementsApiTest {
 
     private Job job(Application a, String nom, String description, JobType type) {
         Job j = new Job();
-        j.setApplication(a);
+        j.setChainId(JobsDeTest.chaineDe(chainRepository, a));
         j.setName(nom);
         j.setDescription(description);
         j.setType(type);

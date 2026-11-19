@@ -40,12 +40,13 @@ class ShellTimeoutTest {
         Long appId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
                 .content("{\"code\":\"TEST-TIMEOUT\",\"name\":\"Timeout\"}"))
                 .andExpect(status().isOk()).andReturn());
-        Long jobId = id(mockMvc.perform(post("/api/v1/jobs").contentType("application/json")
-                .content(json(Map.of("applicationId", appId, "name", "sleep-long", "type", "SHELL",
-                        "taskPayload", "sleep 30", "timeoutSeconds", 2, "retryCount", 0))))
-                .andExpect(status().isOk()).andReturn());
         Long chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
                 .content(json(Map.of("applicationId", appId, "name", "chaine-timeout"))))
+                .andExpect(status().isOk()).andReturn());
+
+        Long jobId = id(mockMvc.perform(post("/api/v1/jobs").contentType("application/json")
+                .content(json(Map.of("chainId", chainId, "name", "sleep-long", "type", "SHELL",
+                        "taskPayload", "sleep 30", "timeoutSeconds", 2, "retryCount", 0))))
                 .andExpect(status().isOk()).andReturn());
         mockMvc.perform(post("/api/v1/chains/" + chainId + "/steps").contentType("application/json")
                 .content(json(Map.of("jobId", jobId, "name", "etape-sleep", "orderHint", 1))))

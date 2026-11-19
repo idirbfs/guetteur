@@ -16,9 +16,6 @@ public interface ConnexionRepository extends JpaRepository<Connexion, Long> {
 
     boolean existsByEnvironment_IdAndName(Long environmentId, String name);
 
-    /** Environnement de la chaîne d'une production (repli quand le job n'a pas de chaîne propriétaire). */
-    @Query("select ch.environment.id from Run r join r.production p join p.chain ch where r.id = :runId")
-    Optional<Long> environnementDuRun(@Param("runId") Long runId);
 
     /** Environnement d'une chaîne. */
     @Query("select ch.environment.id from Chain ch where ch.id = :chainId")

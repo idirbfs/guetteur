@@ -417,12 +417,11 @@ class PlacementPublicationTest extends PlacementTestBase {
     @Test
     void deuxDeplacementsSimultanesUnSeulPasseLAutreRecoit409() throws Exception {
         Application app = application("PP-CONCUR");
-        Job job = job(app, "j");
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             for (int tour = 0; tour < 8; tour++) {
                 Chain chain = chaine(app, "concur-" + tour);
-                ChainStep a = etape(chain, job, "A", 0.0, 0.0);
+                ChainStep a = etape(chain, jobDe(chain, "j"), "A", 0.0, 0.0);
                 production(chain, ProductionStatus.RUNNING);
                 CyclicBarrier depart = new CyclicBarrier(2);
                 List<Future<Integer>> appels = new ArrayList<>();

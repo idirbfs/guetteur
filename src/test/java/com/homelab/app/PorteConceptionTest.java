@@ -46,10 +46,10 @@ class PorteConceptionTest {
                         etape("p", "Porte", porte(app, "porte-1", "{\"operateur\":\"OU\"}"))),
                 List.of(lien("a", "p"), lien("b", "p")))
                 .andExpect(status().isOk());
-        assertThat(jobRepository.findByApplicationIdOrderByName(app.getId())).extracting(Job::getType).contains(JobType.GATE);
-        mvc.perform(get("/api/v1/jobs").param("applicationId", String.valueOf(app.getId())))
+        assertThat(JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId())).extracting(Job::getType).contains(JobType.GATE);
+        mvc.perform(get("/api/v1/jobs").param("chainId", String.valueOf(chain.getId())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
-        mvc.perform(get("/api/v1/jobs").param("page", "0").param("applicationId", String.valueOf(app.getId())))
+        mvc.perform(get("/api/v1/jobs").param("page", "0").param("chainId", String.valueOf(chain.getId())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
     }
 
@@ -135,7 +135,7 @@ class PorteConceptionTest {
 
     private Job job(Application app, String nom) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");
@@ -143,9 +143,6 @@ class PorteConceptionTest {
     }
 
     private Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 }

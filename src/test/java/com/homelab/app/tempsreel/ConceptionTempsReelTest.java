@@ -65,7 +65,7 @@ class ConceptionTempsReelTest extends AbstractTempsReelTest {
     void lesEcransHeritesQuiBumpentLaVersionEmettent() throws Exception {
         long app = application();
         long chaine = creer("/chains", Map.of("applicationId", app, "name", "heritage"));
-        long job = creer("/jobs", Map.of("applicationId", app, "name", "j", "type", "SHELL", "taskPayload", "true"));
+        long job = creer("/jobs", Map.of("chainId", chaine, "name", "j", "type", "SHELL", "taskPayload", "true"));
         ClientWs client = connecter();
         try {
             client.envoyer("{\"action\":\"subscribe\",\"chainIds\":[" + chaine + "]}");
@@ -94,7 +94,7 @@ class ConceptionTempsReelTest extends AbstractTempsReelTest {
         long app = application();
         long chaine = creer("/chains", Map.of("applicationId", app, "name", "utilisatrice"));
         long autre = creer("/chains", Map.of("applicationId", app, "name", "etrangere"));
-        long job = creer("/jobs", Map.of("applicationId", app, "name", "j", "type", "SHELL", "taskPayload", "true"));
+        long job = creer("/jobs", Map.of("chainId", chaine, "name", "j", "type", "SHELL", "taskPayload", "true"));
         creer("/chains/" + chaine + "/steps", Map.of("jobId", job, "name", "etape"));
         ClientWs client = connecter();
         try {
@@ -104,7 +104,7 @@ class ConceptionTempsReelTest extends AbstractTempsReelTest {
             long avant = rest().get().uri("/chains/{id}", chaine).retrieve().body(JsonNode.class).get("version").asLong();
 
             rest().put().uri("/jobs/{id}", job)
-                    .body(Map.of("applicationId", app, "name", "j2", "type", "SHELL", "taskPayload", "false"))
+                    .body(Map.of("chainId", chaine, "name", "j2", "type", "SHELL", "taskPayload", "false"))
                     .retrieve().toBodilessEntity();
 
             assertThat(chaineMiseAJour(client, chaine)).as("chaîne utilisatrice").isNotNull();

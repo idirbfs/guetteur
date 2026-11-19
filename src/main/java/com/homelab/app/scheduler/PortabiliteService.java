@@ -361,7 +361,7 @@ public class PortabiliteService {
             }
             JobRequest f = jd.fields();
             ObjectNode champs = job.putObject("fields");
-            champs.put("applicationId", f.applicationId() != null ? f.applicationId() : chain.getApplication().getId());
+            champs.put("applicationId", chain.getApplication().getId()); // format du brouillon du front (ignoré à la lecture)
             champs.put("name", f.name());
             ecrire(champs, "description", f.description());
             champs.put("type", f.type() == null ? null : f.type().name());
@@ -513,7 +513,7 @@ public class PortabiliteService {
                     problemes.add(new Problem("step:" + ref, "type", "Type de job inconnu : " + j.type()));
                 }
             }
-            JobRequest champs = new JobRequest(null, j.name(), j.description(), type, j.taskPayload(),
+            JobRequest champs = new JobRequest(j.name(), j.description(), type, j.taskPayload(),
                     j.timeoutSeconds(), j.retryCount(), j.retryDelaySeconds(), j.enabled(), agentId, j.propagerErreur());
             ChainStep etape = etapesActives.get(e.name());
             Job jobExistant = miseAJour ? (etape != null ? etape.getJob() : jobsConnus.get(j.name())) : null;

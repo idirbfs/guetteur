@@ -44,8 +44,8 @@ class RechercheVolumePostgresTest extends AbstractPostgresTest {
         j.update("insert into chain (application_id, name, environment_id, groupe) "
                 + "select (select min(id) from application where code like 'VOL%') + (g % 5), 'Chaîne volume ' || g, "
                 + "(select min(id) from environment where code like 'VENV%') + (g % 20), 'VOL' || (g % 5) from generate_series(1, 200) g");
-        j.update("insert into job (application_id, name, type, task_payload, timeout_seconds, retry_count, retry_delay_seconds, enabled, chain_id) "
-                + "select (select min(id) from application where code like 'VOL%'), 'job-vol-' || g, 'SHELL', 'echo ' || g, 60, 0, 10, true, "
+        j.update("insert into job (name, type, task_payload, timeout_seconds, retry_count, retry_delay_seconds, enabled, chain_id) "
+                + "select 'job-vol-' || g, 'SHELL', 'echo ' || g, 60, 0, 10, true, "
                 + "(select min(id) from chain where name like 'Chaîne volume%') + (g % 200) from generate_series(1, 40000) g");
         j.update("insert into variable (scope, scope_id, name, var_value, secret) "
                 + "select 'CHAIN', (select min(id) from chain where name like 'Chaîne volume%') + (g % 200), 'VAR_' || g, 'v', false "

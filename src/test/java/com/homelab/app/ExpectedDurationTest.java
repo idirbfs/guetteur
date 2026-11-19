@@ -57,7 +57,7 @@ class ExpectedDurationTest {
         app.setName(code);
         app = applicationRepository.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + code);
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");
@@ -68,7 +68,7 @@ class ExpectedDurationTest {
 
     /** Run terminé commençant à BASE+rang heures, d'une durée en millisecondes (null = pas de date). */
     private Run run(Job job, RunStatus statut, int rang, Long dureeMs, boolean avecDebut, boolean avecFin) {
-        Application app = job.getApplication();
+        Application app = JobsDeTest.applicationDe(chainRepository, job);
         Chain chain = new Chain();
         chain.setApplication(app);
         chain.setName("chaine-" + app.getCode() + "-" + (jour++));

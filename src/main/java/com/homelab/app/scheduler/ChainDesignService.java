@@ -276,7 +276,7 @@ public class ChainDesignService {
             // une étape SUB_CHAIN inchangée (même job, même cible) ne revérifie pas sa cible : déplacer des boîtes
             // reste possible ; seules une étape nouvelle ou dont la cible change sont contrôlées
             Application cible = applicationCibleDeSousChaine(chain, job);
-            if (cible != null && ciblesChangee(step, job, cible)) {
+            if (cible != null && ciblesChangee(chain, step, job, cible)) {
                 Chain chaineCible = chaineCibleDeSousChaine(job);
                 if (chaineCible != null) {
                     auth.assertDroit(chaineCible, TypeDroit.CHAINE, ActionDroit.READ); // règle (a, b) de la chaîne désignée
@@ -293,7 +293,7 @@ public class ChainDesignService {
     }
 
     /** Vrai si l'étape est nouvelle, ou si son job est nouveau/dupliqué, ou si la cible diffère de l'actuelle. */
-    private boolean ciblesChangee(StepDesign step, JobDesign job, Application cible) {
+    private boolean ciblesChangee(Chain chain, StepDesign step, JobDesign job, Application cible) {
         if (step.id() == null || job.id() == null || Boolean.TRUE.equals(job.duplicate())) {
             return true;
         }
@@ -307,7 +307,7 @@ public class ChainDesignService {
             if (actuelle.chainId() != null) {
                 actuelleApp = chainRepository.findById(actuelle.chainId()).map(Chain::getApplication).orElse(null);
             } else {
-                actuelleApp = actuelle.application() == null ? existant.getApplication()
+                actuelleApp = actuelle.application() == null ? chain.getApplication()
                         : applicationRepository.findByCode(actuelle.application()).orElse(null);
             }
             return actuelleApp == null || !actuelleApp.getId().equals(cible.getId());
@@ -354,12 +354,11 @@ public class ChainDesignService {
         if (job.fields() != null) {
             type = job.fields().type();
             payload = job.fields().taskPayload();
-            appDuJob = existant != null && !Boolean.TRUE.equals(job.duplicate())
-                    ? existant.getApplication() : chain.getApplication();
+            appDuJob = chain.getApplication();
         } else if (existant != null) {
             type = existant.getType();
             payload = existant.getTaskPayload();
-            appDuJob = existant.getApplication();
+            appDuJob = chain.getApplication();
         } else {
             return null;
         }
@@ -394,7 +393,7 @@ public class ChainDesignService {
                 Job existant = jobRepository.findById(j.id()).orElse(null);
                 if (existant != null && existant.getTaskPayload() != null) {
                     JobRequest f = j.fields();
-                    JobRequest garde = new JobRequest(f.applicationId(), f.name(), f.description(), f.type(),
+                    JobRequest garde = new JobRequest(f.name(), f.description(), f.type(),
                             existant.getTaskPayload(), f.timeoutSeconds(), f.retryCount(), f.retryDelaySeconds(),
                             f.enabled(), f.agentId(), f.propagerErreur(), f.priorite(), f.ressources(), f.sorties());
                     s = new StepDesign(s.ref(), s.id(), s.name(),
@@ -498,8 +497,7 @@ public class ChainDesignService {
 
     /**
      * Tout est validé avant la première écriture de conception ; une erreur annule aussi le CAS.
-     * Validation avant la garde des jobs partagés : un job d'une autre application qu'on tenterait de
-     * modifier donne 400 (job.id) et non un 409 nommant une chaîne de cette autre application.
+     * Un job d'une autre application donne 400 (job.id) : une étape ne vise que les jobs de sa propre chaîne.
      * Problèmes des étapes, des liens et des sections réunis dans une seule réponse 400.
      */
     private Appliquee validerEtAppliquer(Chain chain, DesignRequest req, Optional<Production> enCours) {
@@ -515,7 +513,6 @@ public class ChainDesignService {
         if (!problemes.isEmpty()) {
             throw new DesignValidationException(problemes);
         }
-        refuserSiJobPartageEnCours(chain, req.steps());
         ChangementsDePublication changements = new ChangementsDePublication();
         List<StepRef> etapes = etapesInchangees ? List.of() : applier.appliquer(chain, plan, changements);
         ApplicateurDesSections.Identifiants ids = applicateurDesSections.appliquer(chain, sections, changements);
@@ -595,35 +592,6 @@ public class ChainDesignService {
         return new ConflictException("Publication refusée : la production " + p.getId() + " de la chaîne « "
                 + chain.getName() + " » (id " + chain.getId() + ") est en cours (" + p.getStatus()
                 + ") ; attendre sa fin ou l'arrêter (POST /productions/" + p.getId() + "/abort)");
-    }
-
-    /**
-     * Un job existant réellement modifié par la publication (champs différents de l'existant, pas en copie)
-     * ne doit pas servir à une autre chaîne en cours d'exécution.
-     */
-    private void refuserSiJobPartageEnCours(Chain chain, List<StepDesign> steps) {
-        Set<Long> jobsModifies = new LinkedHashSet<>();
-        for (StepDesign step : steps) {
-            if (step != null && validator.modifieReellementUnJob(step.job())) {
-                jobsModifies.add(step.job().id());
-            }
-        }
-        for (Long jobId : jobsModifies) {
-            for (Long autreChaineId : stepRepository.findChainIdsUsingJob(jobId)) {
-                if (autreChaineId.equals(chain.getId())) {
-                    continue;
-                }
-                premiereEnCours(autreChaineId).ifPresent(p -> {
-                    String nomJob = jobRepository.findById(jobId).map(Job::getName).orElse("?");
-                    Chain autre = p.getChain();
-                    throw new ConflictException("Publication refusée : le job « " + nomJob + " » (id " + jobId
-                            + ") est aussi utilisé par la chaîne « " + autre.getName() + " » (id " + autre.getId()
-                            + ") dont la production " + p.getId() + " est en cours (" + p.getStatus()
-                            + ") ; attendre sa fin, l'arrêter (POST /productions/" + p.getId()
-                            + "/abort) ou dupliquer le job pour cette étape");
-                });
-            }
-        }
     }
 
     private Optional<Production> premiereEnCours(Long chainId) {

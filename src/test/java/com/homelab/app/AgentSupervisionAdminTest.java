@@ -103,7 +103,7 @@ class AgentSupervisionAdminTest {
         app.setName("App supervision");
         app = applications.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-sup-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setTaskPayload("{\"script\": \"/opt/x.sh\"}");

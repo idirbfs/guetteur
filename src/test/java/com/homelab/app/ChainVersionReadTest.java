@@ -151,7 +151,7 @@ class ChainVersionReadTest extends AbstractVersionsTest {
         lire(versions(chain) + "/compare?from=42&to=1").andExpect(status().isNotFound());
         // la version d'une autre chaîne n'est pas lisible par ici
         Chain autre = chaine(app, "autre");
-        publierABC(autre, job);
+        publierABC(autre, jobDe(autre, "j-autre", "echo ok", 60));
         lire(versions(autre) + "/1").andExpect(status().isOk());
         Chain vide = chaine(app, "vide");
         lire(versions(vide) + "/1").andExpect(status().isNotFound());

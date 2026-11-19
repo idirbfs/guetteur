@@ -391,7 +391,7 @@ class ChainDesignApplyTest {
         Job cree = jobRepository.findById(jobId).orElseThrow();
         assertThat(cree.getName()).isEqualTo("nouveau-job");
         assertThat(cree.getTaskPayload()).isEqualTo("echo neuf");
-        assertThat(cree.getApplication().getId()).isEqualTo(app.getId());
+        assertThat(cree.getChainId()).isEqualTo(chain.getId());
         ChainStep etape = stepRepository.findById(reponse.at("/steps/0/id").asLong()).orElseThrow();
         assertThat(etape.getJob().getId()).isEqualTo(jobId);
     }
@@ -415,42 +415,40 @@ class ChainDesignApplyTest {
     }
 
     @Test
-    void jobPartageSansConfirmationRefuse400() throws Exception {
+    void jobDUneAutreApplicationRefuse400() throws Exception {
         Application app = application("DA-PARTAGE");
-        Job partage = job(app, "job-partage");
-        Chain editee = chaine(app, "editee");
         Chain autre = chaine(app, "autre");
-        ChainStep e1 = etape(editee, partage, "E1");
-        etape(autre, partage, "A1");
+        Job etranger = job(app, "job-etranger"); // créé avec la chaîne « autre » (première chaîne de l'application)
+        Chain editee = chaine(app, "editee");
+        ChainStep e1 = etape(editee, jobDe(editee, "propre"), "E1");
         String avant = etatDeLaBase(editee, app);
 
         publier(editee, 0, List.of(etapeExistante("s1", e1, "E1",
-                        Map.of("id", partage.getId(), "fields", champs(app, "job-partage", "echo modifie")))),
+                        Map.of("id", etranger.getId(), "fields", champs(app, "job-etranger", "echo modifie")))),
                 List.of())
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.problems[0].ref").value("s1"))
-                .andExpect(jsonPath("$.problems[0].field").value("job.confirmShared"));
+                .andExpect(jsonPath("$.problems[0].field").value("job.id"));
 
         assertThat(etatDeLaBase(editee, app)).isEqualTo(avant);
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo ok");
+        assertThat(jobRepository.findById(etranger.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo ok");
+        assertThat(etranger.getChainId()).isEqualTo(autre.getId());
     }
 
     @Test
-    void jobPartageConfirmeModifiePourToutes() throws Exception {
+    void confirmSharedEstAccepteMaisSansObjet() throws Exception {
         Application app = application("DA-PARTAGE-OK");
-        Job partage = job(app, "job-partage");
+        Job job = job(app, "job-propre");
         Chain editee = chaine(app, "editee");
-        Chain autre = chaine(app, "autre");
-        ChainStep e1 = etape(editee, partage, "E1");
-        etape(autre, partage, "A1");
+        ChainStep e1 = etape(editee, job, "E1");
 
-        publier(editee, 0, List.of(etapeExistante("s1", e1, "E1", Map.of("id", partage.getId(),
-                        "confirmShared", true, "fields", champs(app, "job-partage", "echo modifie")))),
+        publier(editee, 0, List.of(etapeExistante("s1", e1, "E1", Map.of("id", job.getId(),
+                        "confirmShared", true, "fields", champs(app, "job-propre", "echo modifie")))),
                 List.of())
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.steps[0].jobId").value(partage.getId()));
+                .andExpect(jsonPath("$.steps[0].jobId").value(job.getId()));
 
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo modifie");
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo modifie");
     }
 
     @Test
@@ -458,9 +456,7 @@ class ChainDesignApplyTest {
         Application app = application("DA-COPIE");
         Job partage = job(app, "job-partage");
         Chain editee = chaine(app, "editee");
-        Chain autre = chaine(app, "autre");
         ChainStep e1 = etape(editee, partage, "E1");
-        ChainStep a1 = etape(autre, partage, "A1");
 
         JsonNode reponse = publier(editee, 0, List.of(etapeExistante("s1", e1, "E1", Map.of("id", partage.getId(),
                         "duplicate", true, "fields", champs(app, "job-partage", "echo copie")))),
@@ -473,12 +469,11 @@ class ChainDesignApplyTest {
         Job copie = jobRepository.findById(copieId).orElseThrow();
         assertThat(copie.getName()).isEqualTo("job-partage (copie)");
         assertThat(copie.getTaskPayload()).isEqualTo("echo copie");
-        assertThat(copie.getApplication().getId()).isEqualTo(app.getId());
+        assertThat(copie.getChainId()).isEqualTo(editee.getId());
         Job origine = jobRepository.findById(partage.getId()).orElseThrow();
         assertThat(origine.getName()).isEqualTo("job-partage");
         assertThat(origine.getTaskPayload()).isEqualTo("echo ok");
         assertThat(stepRepository.findById(e1.getId()).orElseThrow().getJob().getId()).isEqualTo(copieId);
-        assertThat(stepRepository.findById(a1.getId()).orElseThrow().getJob().getId()).isEqualTo(partage.getId());
     }
 
     @Test
@@ -487,9 +482,7 @@ class ChainDesignApplyTest {
         Job partage = job(app, "job-partage");
         job(app, "job-partage (copie)");
         Chain editee = chaine(app, "editee");
-        Chain autre = chaine(app, "autre");
         ChainStep e1 = etape(editee, partage, "E1");
-        etape(autre, partage, "A1");
 
         JsonNode reponse = publier(editee, 0, List.of(etapeExistante("s1", e1, "E1", Map.of("id", partage.getId(),
                         "duplicate", true, "fields", champs(app, "job-partage", "echo copie")))),
@@ -634,7 +627,7 @@ class ChainDesignApplyTest {
                 .sorted(java.util.Comparator.comparing(ChainDependency::getId))
                 .forEach(d -> lignes.add("dep " + d.getId() + " " + d.getDependsOnStep().getId() + ">"
                         + d.getStep().getId() + " " + d.getCondition()));
-        jobRepository.findByApplicationIdOrderByName(app.getId())
+        JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId())
                 .forEach(j -> lignes.add("job " + j.getId() + " " + j.getName() + " " + j.getType() + " "
                         + j.getTaskPayload() + " " + j.getTimeoutSeconds() + " " + j.getRetryCount() + " "
                         + j.getRetryDelaySeconds() + " " + j.getEnabled()));
@@ -653,15 +646,22 @@ class ChainDesignApplyTest {
     }
 
     private Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
+    }
+
+    /** Job créé directement dans la chaîne donnée. */
+    private Job jobDe(Chain chain, String nom) {
+        Job job = new Job();
+        job.setChainId(chain.getId());
+        job.setName(nom);
+        job.setType(JobType.SHELL);
+        job.setTaskPayload("echo ok");
+        return jobRepository.save(job);
     }
 
     private Job job(Application app, String nom) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");

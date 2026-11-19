@@ -228,7 +228,7 @@ class AgentVidangeTest {
         app.setName("App vidange");
         app = applications.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-vid-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setTaskPayload("{\"script\": \"/opt/x.sh\"}");

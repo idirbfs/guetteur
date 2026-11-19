@@ -75,7 +75,7 @@ class SftpFileWatchDesactivesTest {
 
     private Run run(Application a, Production p, JobType type, String payload) {
         Job job = new Job();
-        job.setApplication(a);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, a));
         job.setName("off-" + type + "-" + System.nanoTime());
         job.setType(type);
         job.setTaskPayload(payload);

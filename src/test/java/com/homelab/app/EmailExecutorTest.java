@@ -225,7 +225,7 @@ class EmailExecutorTest {
 
     private Run demarrer(String payload, int timeoutSeconds, int retries) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("mail-" + SEQ.incrementAndGet());
         job.setType(JobType.EMAIL);
         job.setTaskPayload(payload);

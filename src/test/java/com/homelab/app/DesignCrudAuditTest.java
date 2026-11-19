@@ -35,7 +35,7 @@ class DesignCrudAuditTest {
     @Test
     void modifierUnJobTraceAncienneEtNouvelleValeur() throws Exception {
         Application app = application("DA-JOB");
-        String corps = "{\"applicationId\":" + app.getId() + ",\"name\":\"extraction\",\"type\":\"SHELL\","
+        String corps = "{\"chainId\":" + chaine(app, "chaine-da-job").getId() + ",\"name\":\"extraction\",\"type\":\"SHELL\","
                 + "\"taskPayload\":\"echo 1\",\"timeoutSeconds\":60}";
         String reponse = mvc.perform(post("/api/v1/jobs").header("X-Operator", "alice")
                         .contentType(MediaType.APPLICATION_JSON).content(corps))
@@ -168,7 +168,7 @@ class DesignCrudAuditTest {
     @Test
     void modifierUnJobNeJournalisePasLePayload() throws Exception {
         Application app = application("DA-PAY");
-        String base = "{\"applicationId\":" + app.getId() + ",\"name\":\"appel\",\"type\":\"SHELL\",\"taskPayload\":\"";
+        String base = "{\"chainId\":" + chaine(app, "chaine-da-pay").getId() + ",\"name\":\"appel\",\"type\":\"SHELL\",\"taskPayload\":\"";
         String reponse = mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
                         .content(base + "curl -H 'Authorization: Bearer ANCIEN456' x\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
@@ -207,7 +207,7 @@ class DesignCrudAuditTest {
         chain.setName("chaine-DA-JOBUSED");
         chain = chainRepository.save(chain);
         String reponse = mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + app.getId() + ",\"name\":\"utilise\",\"type\":\"SHELL\"}"))
+                        .content("{\"chainId\":" + chain.getId() + ",\"name\":\"utilise\",\"type\":\"SHELL\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         long id = ((Number) com.jayway.jsonpath.JsonPath.read(reponse, "$.id")).longValue();
         mvc.perform(post("/api/v1/chains/" + chain.getId() + "/steps").contentType(MediaType.APPLICATION_JSON)
@@ -220,10 +220,7 @@ class DesignCrudAuditTest {
     }
 
     private Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 
     private String variable(Chain chaine, String nom, String valeur, boolean secret) {

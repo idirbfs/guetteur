@@ -428,7 +428,7 @@ class MoteurTempsReelTest extends AbstractTempsReelTest {
 
         ChainStep step(String nom, String commande) {
             Job job = new Job();
-            job.setApplication(app);
+            job.setChainId(chain.getId());
             job.setName(chain.getName() + "-" + nom);
             job.setType(JobType.SHELL);
             job.setTaskPayload(commande);

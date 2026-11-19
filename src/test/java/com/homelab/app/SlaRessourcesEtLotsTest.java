@@ -111,7 +111,7 @@ class SlaRessourcesEtLotsTest {
 
     private Job job(Scene s, JobType type) {
         Job j = new Job();
-        j.setApplication(s.app());
+        j.setChainId(JobsDeTest.chaineDe(chains, s.app()));
         j.setName("job-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         j.setType(type);
         j.setTaskPayload(type == JobType.AGENT ? "{\"script\": \"/x.sh\"}" : "true");

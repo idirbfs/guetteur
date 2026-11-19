@@ -119,7 +119,7 @@ class PropositionTest {
     void publierDepuisUneProposition_laMarquePubliee() throws Exception {
         Chain c = chaine("PR-PUB");
         Job j = new Job();
-        j.setApplication(c.getApplication());
+        j.setChainId(JobsDeTest.chaineDe(chainRepository, c.getApplication()));
         j.setName("j-PR-PUB");
         j.setType(JobType.SHELL);
         j.setTaskPayload("true");

@@ -182,7 +182,7 @@ class SftpExecutorTest {
 
     private Run demarrer(SftpExecutor cible, String payloadJson, int timeoutSeconds) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("sftp-" + SEQ.incrementAndGet());
         job.setType(JobType.SFTP);
         job.setTaskPayload(payloadJson);

@@ -267,7 +267,7 @@ class SurveillanceAgentsTest {
         app.setName("App surveillance");
         app = applications.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-surv-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setTaskPayload("{\"script\": \"/bin/true\"}");

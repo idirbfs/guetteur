@@ -133,7 +133,7 @@ class PlacementPostgresTest extends AbstractPostgresTest {
 
     private ChainStep etape(Chain chain, String nom) {
         Job job = new Job();
-        job.setApplication(chain.getApplication());
+        job.setChainId(chain.getId());
         job.setName("job-" + nom + "-" + chain.getId());
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");

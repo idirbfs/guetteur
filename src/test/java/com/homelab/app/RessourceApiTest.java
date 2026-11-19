@@ -43,6 +43,7 @@ class RessourceApiTest {
     @Autowired EnvironmentRepository environmentRepository;
     @Autowired ApplicationRepository applicationRepository;
     @Autowired JobRepository jobRepository;
+    @Autowired com.homelab.app.repository.ChainRepository chains;
     @Autowired JobRessourceRepository jobRessourceRepository;
     @Autowired AuditLogRepository auditLogRepository;
 
@@ -119,7 +120,7 @@ class RessourceApiTest {
         app.setName(app.getCode());
         app = applicationRepository.save(app);
         Job j = new Job();
-        j.setApplication(app);
+        j.setChainId(JobsDeTest.chaineDe(chains, app));
         j.setName("gros-job");
         j.setType(JobType.SHELL);
         j.setTaskPayload("true");

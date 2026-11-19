@@ -189,7 +189,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
         mvc.perform(post(url).with(concepteur(app.getCode())).contentType("application/json").content(corps))
                 .andExpect(status().isOk());
         assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(3);
-        assertThat(jobRepository.findByApplicationIdOrderByName(app.getId()).get(0).getTaskPayload())
+        assertThat(JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId()).get(0).getTaskPayload())
                 .isEqualTo(PAYLOAD1);
         assertThat(audits(chain, "RESTORE_CHAIN_VERSION")).hasSize(1);
     }

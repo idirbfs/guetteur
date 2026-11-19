@@ -70,7 +70,7 @@ class VariableApiTest {
         production.setDateProduction(date);
         production = productionRepository.save(production);
         Job job = new Job();
-        job.setApplication(chain.getApplication());
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, chain.getApplication()));
         job.setName("job-var-" + SEQ.incrementAndGet());
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");

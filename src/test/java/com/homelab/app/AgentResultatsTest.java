@@ -537,7 +537,7 @@ class AgentResultatsTest {
         app.setName("App résultats agents");
         app = applications.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-resultats-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setTaskPayload(PAYLOAD);
@@ -549,7 +549,7 @@ class AgentResultatsTest {
 
     private Run runPending(Job job) {
         Chain chain = new Chain();
-        chain.setApplication(job.getApplication());
+        chain.setApplication(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-resultats-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         chain = chains.save(chain);
         Production p = new Production();

@@ -18,7 +18,7 @@ class DroitExecutionCodeDesactiveTest extends SubChainTestBase {
     void creerUnJobShellSansSecuriteReste200() throws Exception {
         Application a = app("XC-OFF");
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"applicationId\":" + a.getId() + ",\"name\":\"s\",\"type\":\"SHELL\",\"taskPayload\":\"id\"}"))
+                .content("{\"chainId\":" + JobsDeTest.chaineNommee(chainRepository, a, "chaine-xc").getId() + ",\"name\":\"s\",\"type\":\"SHELL\",\"taskPayload\":\"id\"}"))
                 .andExpect(status().isOk());
     }
 }
