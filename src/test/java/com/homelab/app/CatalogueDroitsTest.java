@@ -39,8 +39,7 @@ class CatalogueDroitsTest {
     void nettoyer() {
         // base H2 partagée entre contextes : ne pas laisser d'objets qui gêneraient d'autres tests
         chainRepository.findAll().stream().filter(c -> c.getName().startsWith("cd-")).forEach(chainRepository::delete);
-        environmentRepository.findAll().stream().filter(e -> e.getCode().startsWith("CD")).forEach(environmentRepository::delete);
-        environmentRepository.findAll().stream().filter(a -> Set.of("CDFIN", "NEW", "VERS").contains(a.getCode()))
+        environmentRepository.findAll().stream().filter(e -> Set.of("CDENV", "CDVERS", "CDFIN", "NEW", "VERS").contains(e.getCode()))
                 .forEach(environmentRepository::delete);
     }
 
