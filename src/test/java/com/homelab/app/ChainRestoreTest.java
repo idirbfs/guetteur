@@ -573,7 +573,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
         // connexion recréée : plus d'avertissement
         Connexion c = new Connexion();
-        c.setEnvironment(environnementD());
+        c.setEnvironment(chain.getEnvironment());
         c.setName("base-absente");
         c.setType(ConnexionType.JDBC);
         c.setOptions("{\"url\":\"jdbc:h2:mem:x\"}");

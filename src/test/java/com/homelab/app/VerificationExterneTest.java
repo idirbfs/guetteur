@@ -29,14 +29,6 @@ import static org.mockito.Mockito.when;
 @SpringBootTest
 class VerificationExterneTest {
 
-    @org.springframework.beans.factory.annotation.Autowired
-    private com.homelab.app.repository.EnvironmentRepository envRepoD;
-
-    /** Environnement par défaut des chaînes de test ({@code _OLD_}) : celui où se résolvent connexions et calendriers. */
-    private com.homelab.app.domain.Environment environnementD() {
-        return envRepoD.findByCode("_OLD_").orElseThrow();
-    }
-
     @Autowired VerificationExterne verification;
     @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
@@ -115,7 +107,7 @@ class VerificationExterneTest {
         Chain c = chaine("VE-CNX");
         for (String nom : List.of("bonne", "mauvaise")) {
             Connexion x = new Connexion();
-            x.setEnvironment(environnementD());
+            x.setEnvironment(c.getEnvironment());
             x.setName(nom);
             x.setType(ConnexionType.SSH);
             x.setUsername("u");
@@ -142,7 +134,7 @@ class VerificationExterneTest {
     void leTesteurDeConnexionTravailleDansUneSession() throws Exception {
         Chain c = chaine("VE-SESSION");
         Connexion x = new Connexion();
-        x.setEnvironment(environnementD());
+        x.setEnvironment(c.getEnvironment());
         x.setName("lazy");
         x.setType(ConnexionType.SSH);
         x.setUsername("u");
@@ -155,7 +147,7 @@ class VerificationExterneTest {
         });
         List<Controle> r = verifier(c, etape("a", "SSH", "{\"connexion\":\"lazy\",\"command\":\"ls\"}"));
         assertThat(r.get(0).ok()).as(r.get(0).message()).isTrue();
-        assertThat(r.get(0).message()).isEqualTo("environnement _OLD_");
+        assertThat(r.get(0).message()).isEqualTo("environnement " + c.getEnvironment().getCode());
     }
 
     @Test

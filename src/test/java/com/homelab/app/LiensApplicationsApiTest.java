@@ -44,13 +44,16 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
         return DroitsDeTest.jeton("chef-test");
     }
 
-    private RequestPostProcessor ecrivain(Environment... apps) {
-        String[] codes = new String[apps.length * 2];
-        for (int i = 0; i < apps.length; i++) {
-            codes[2 * i] = apps[i].getCode() + ":CHAINE:WRITE";
-            codes[2 * i + 1] = apps[i].getCode() + ":CHAINE:READ";
+    /** Droits CHAINE WRITE et READ sur ces applications seulement (portée APP:<id>). */
+    private RequestPostProcessor ecrivain(Chain... chaines) {
+        String[] codes = new String[chaines.length * 2];
+        StringBuilder nom = new StringBuilder("ecrivain");
+        for (int i = 0; i < chaines.length; i++) {
+            codes[2 * i] = "APP:" + chaines[i].getId() + ":CHAINE:WRITE";
+            codes[2 * i + 1] = "APP:" + chaines[i].getId() + ":CHAINE:READ";
+            nom.append('-').append(chaines[i].getId());
         }
-        return new DroitsDeTest(contexte).utilisateur("ecrivain-" + apps[0].getCode(), codes);
+        return new DroitsDeTest(contexte).utilisateur(nom.toString(), codes);
     }
 
     private String corps(Chain a, Chain b, String cond) {
@@ -66,7 +69,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
     void cycleDoublonEtAutoLienRefuses() throws Exception {
         Environment app = application("LK");
         Chain a = chaine(app, "a"), b = chaine(app, "b"), c = chaine(app, "c");
-        RequestPostProcessor u = ecrivain(app);
+        RequestPostProcessor u = ecrivain(a, b, c);
         JsonNode lien = creer(u, a, b, "ON_SUCCESS");
         assertThat(lien.get("fromId").asLong()).isEqualTo(a.getId());
         assertThat(lien.get("condition").asText()).isEqualTo("ON_SUCCESS");
@@ -91,20 +94,20 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
 
     @Test
     void ecritureExigeLesDeuxExtremites() throws Exception {
-        Environment a1 = application("LK"), a2 = application("LK");
-        Chain a = chaine(a1, "a"), b = chaine(a2, "b");
-        mvc.perform(post("/api/links").with(ecrivain(a1)).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
+        Environment app = application("LK");
+        Chain a = chaine(app, "a"), b = chaine(app, "b");
+        mvc.perform(post("/api/links").with(ecrivain(a)).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/links").with(ecrivain(a2)).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
+        mvc.perform(post("/api/links").with(ecrivain(b)).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
                 .andExpect(status().isForbidden());
-        creer(ecrivain(a1, a2), a, b, "ALWAYS");
+        creer(ecrivain(a, b), a, b, "ALWAYS");
     }
 
     @Test
     void listeFiltreeParChaineIdsEtParDroitDeLecture() throws Exception {
-        Environment a1 = application("LK"), a2 = application("LK");
-        Chain a = chaine(a1, "a"), b = chaine(a2, "b"), c = chaine(a1, "c");
-        RequestPostProcessor admin = ecrivain(a1, a2);
+        Environment app = application("LK");
+        Chain a = chaine(app, "a"), b = chaine(app, "b"), c = chaine(app, "c");
+        RequestPostProcessor admin = ecrivain(a, b, c);
         JsonNode ab = creer(admin, a, b, "ALWAYS");
         JsonNode ac = creer(admin, a, c, "ON_SUCCESS");
         JsonNode tous = arbre(mvc.perform(get("/api/v1/links").with(admin)).andExpect(status().isOk())
@@ -113,8 +116,9 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
         JsonNode filtre = arbre(mvc.perform(get("/api/v1/links").param("chainIds", a.getId() + "," + c.getId()).with(admin))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         assertThat(ids(filtre)).containsExactly(ac.get("id").asLong());
-        // un lecteur de a1 seulement ne voit pas le lien a -> b (b est dans a2)
-        RequestPostProcessor lecteur = new DroitsDeTest(contexte).utilisateur("lecteur-" + a1.getCode(), a1.getCode() + ":CHAINE:READ");
+        // un lecteur de a et c seulement ne voit pas le lien a -> b
+        RequestPostProcessor lecteur = new DroitsDeTest(contexte).utilisateur("lecteur-" + a.getId(),
+                "APP:" + a.getId() + ":CHAINE:READ", "APP:" + c.getId() + ":CHAINE:READ");
         JsonNode vus = arbre(mvc.perform(get("/api/v1/links").with(lecteur)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString());
         assertThat(ids(vus)).contains(ac.get("id").asLong()).doesNotContain(ab.get("id").asLong());
@@ -124,7 +128,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
     void modificationSuppressionEtAudit() throws Exception {
         Environment app = application("LK");
         Chain a = chaine(app, "a"), b = chaine(app, "b");
-        RequestPostProcessor u = ecrivain(app);
+        RequestPostProcessor u = ecrivain(a, b);
         long id = creer(u, a, b, "ON_SUCCESS").get("id").asLong();
         JsonNode maj = arbre(mvc.perform(put("/api/v1/links/" + id).with(u).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"condition\":\"ALWAYS\"}")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
@@ -148,14 +152,14 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
     void lienEntreEnvironnementsDifferentsRefuse() throws Exception {
         Environment app = application("LK");
         Chain a = dansEnvironnement(app, "a", environnement()), b = dansEnvironnement(app, "b", environnement());
-        String msg = mvc.perform(post("/api/v1/links").with(ecrivain(app)).contentType(MediaType.APPLICATION_JSON)
+        String msg = mvc.perform(post("/api/v1/links").with(ecrivain(a, b)).contentType(MediaType.APPLICATION_JSON)
                         .content(corps(a, b, "ALWAYS")))
                 .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
         assertThat(msg).contains("même environnement");
         // même environnement : accepté
         com.homelab.app.domain.Environment e = environnement();
         Chain c = dansEnvironnement(app, "c", e), d = dansEnvironnement(app, "d", e);
-        creer(ecrivain(app), c, d, "ALWAYS"); // droits convertis après la création des chaînes
+        creer(ecrivain(c, d), c, d, "ALWAYS");
     }
 
     @Test
@@ -163,7 +167,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
         Environment app = application("LK");
         com.homelab.app.domain.Environment origine = environnement(), destination = environnement();
         Chain a = dansEnvironnement(app, "a", origine), b = dansEnvironnement(app, "b", origine);
-        JsonNode lien = creer(ecrivain(app), a, b, "ALWAYS");
+        JsonNode lien = creer(ecrivain(a, b), a, b, "ALWAYS");
         RequestPostProcessor admin = admin();
         String corpsMaj = "{\"name\":\"a\",\"environmentId\":" + destination.getId() + "}";
         String msg = mvc.perform(put("/api/v1/chains/" + a.getId()).with(admin).contentType(MediaType.APPLICATION_JSON)
@@ -172,7 +176,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
         assertThat(msg).contains("lien " + lien.get("id").asLong()).contains("« a » → « b »");
         assertThat(chainRepository.findById(a.getId()).orElseThrow().getEnvironmentId()).isEqualTo(origine.getId());
         // le lien supprimé, le déplacement passe
-        mvc.perform(delete("/api/v1/links/" + lien.get("id").asLong()).with(ecrivain(app))).andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/links/" + lien.get("id").asLong()).with(ecrivain(a, b))).andExpect(status().isOk());
         mvc.perform(put("/api/v1/chains/" + a.getId()).with(admin).contentType(MediaType.APPLICATION_JSON)
                 .content(corpsMaj)).andExpect(status().isOk());
         assertThat(chainRepository.findById(a.getId()).orElseThrow().getEnvironmentId()).isEqualTo(destination.getId());

@@ -43,8 +43,6 @@ class RechercheDroitsTest {
 
     DroitsDeTest droits;
     String m;
-    Environment a;
-    Environment b;
     Environment ea;
     Environment eb;
     Chain ca;
@@ -54,30 +52,20 @@ class RechercheDroitsTest {
     void preparer() {
         droits = new DroitsDeTest(contexte);
         m = "zr" + N.incrementAndGet() + Long.toString(System.nanoTime() % 100000, 36);
-        a = application("RA" + m);
-        b = application("RB" + m);
-        droits.cataloguer(a, b);
         ea = environmentRepository.save(new Environment(("EA-" + m).toUpperCase()));
         eb = environmentRepository.save(new Environment(("EB-" + m).toUpperCase()));
         droits.cataloguer(ea, eb);
-        ca = remplir(a, ea, "a");
-        cb = remplir(b, eb, "b");
-    }
-
-    private Environment application(String code) {
-        Environment x = new Environment();
-        x.setCode(code);
-        return environmentRepository.save(x);
+        ca = remplir(ea, "a");
+        cb = remplir(eb, "b");
     }
 
     /** Un exemplaire de chaque type d'objet recherchable, tous nommés « <lettre>-<m> ». */
-    private Chain remplir(Environment app, Environment env, String l) {
+    private Chain remplir(Environment env, String l) {
         Chain c = new Chain();
         c.setEnvironment(env);
         c.setName("chaine-" + l + "-" + m);
         c = chainRepository.save(c);
         Job j = new Job();
-        j.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         j.setChainId(c.getId());
         j.setName("job-" + l + "-" + m);
         j.setType(JobType.SHELL);
@@ -108,8 +96,8 @@ class RechercheDroitsTest {
     @Test
     void voitSeulementSonApplicationEtSonEnvironnement() throws Exception {
         var jeton = droits.utilisateur("lecteur-a-" + m,
-                a.getCode() + ":CHAINE:READ", a.getCode() + ":JOB:READ", a.getCode() + ":VARIABLE:READ",
-                a.getCode() + ":DECLENCHEUR:READ", "ENV:" + ea.getCode() + ":CONNEXION:READ", "ENV:" + ea.getCode() + ":CALENDRIER:READ");
+                "APP:" + ca.getId() + ":CHAINE:READ", "APP:" + ca.getId() + ":JOB:READ", "APP:" + ca.getId() + ":VARIABLE:READ",
+                "APP:" + ca.getId() + ":DECLENCHEUR:READ", "ENV:" + ea.getCode() + ":CONNEXION:READ", "ENV:" + ea.getCode() + ":CALENDRIER:READ");
         mvc.perform(get("/api/v1/search").param("q", m).with(jeton)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.environments", hasSize(1)))
                 .andExpect(jsonPath("$.environments[0].code", is(("EA-" + m).toUpperCase())))
@@ -146,7 +134,7 @@ class RechercheDroitsTest {
     @Test
     void droitParTypeRespecte() throws Exception {
         // lecture de la chaîne et du job seulement : ni variables, ni déclencheurs, ni connexions, ni calendriers
-        var jeton = droits.utilisateur("partiel-" + m, a.getCode() + ":CHAINE:READ", a.getCode() + ":JOB:READ");
+        var jeton = droits.utilisateur("partiel-" + m, "APP:" + ca.getId() + ":CHAINE:READ", "APP:" + ca.getId() + ":JOB:READ");
         mvc.perform(get("/api/v1/search").param("q", m).with(jeton)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.applications", hasSize(1)))
                 .andExpect(jsonPath("$.jobs", hasSize(1)))
@@ -155,7 +143,7 @@ class RechercheDroitsTest {
                 .andExpect(jsonPath("$.connexions", hasSize(0)))
                 .andExpect(jsonPath("$.calendars", hasSize(0)));
         // droit JOB sans droit sur la chaîne : rien
-        var sansChaine = droits.utilisateur("sanschaine-" + m, a.getCode() + ":JOB:READ", a.getCode() + ":VARIABLE:READ");
+        var sansChaine = droits.utilisateur("sanschaine-" + m, "APP:" + ca.getId() + ":JOB:READ", "APP:" + ca.getId() + ":VARIABLE:READ");
         mvc.perform(get("/api/v1/search").param("q", m).with(sansChaine)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.applications", hasSize(0)))
                 .andExpect(jsonPath("$.jobs", hasSize(0)))
@@ -175,7 +163,7 @@ class RechercheDroitsTest {
 
     @Test
     void droitGlobalEnvironnementVoitTousLesEnvironnementsMaisPasLesApplications() throws Exception {
-        var jeton = droits.utilisateur("globenv-" + m, "GLOBAL:ENVIRONNEMENT:READ", a.getCode() + ":CHAINE:READ");
+        var jeton = droits.utilisateur("globenv-" + m, "GLOBAL:ENVIRONNEMENT:READ", "APP:" + ca.getId() + ":CHAINE:READ");
         mvc.perform(get("/api/v1/search").param("q", m).with(jeton)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.environments", hasSize(2)))
                 .andExpect(jsonPath("$.applications", hasSize(1)))

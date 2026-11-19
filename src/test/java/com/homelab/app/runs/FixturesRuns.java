@@ -29,6 +29,7 @@ class FixturesRuns {
 
     @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
+    @Autowired com.homelab.app.securite.CatalogueDroits catalogue;
     @Autowired ChainStepRepository steps;
     @Autowired JobRepository jobs;
     @Autowired ProductionRepository productions;
@@ -42,10 +43,12 @@ class FixturesRuns {
         Environment app = new Environment();
         app.setCode(code);
         app = environmentRepository.save(app);
+        catalogue.environnementCree(app); // droits de l'environnement (profil ADMIN inclus)
         Chain chain = new Chain();
         chain.setEnvironment(app);
         chain.setName("chaine-" + code);
         chain = chains.save(chain);
+        catalogue.chaineCreee(chain);
         Job job = new Job();
         job.setChainId(chain.getId());
         job.setName("job-" + code);

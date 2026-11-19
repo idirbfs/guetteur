@@ -28,7 +28,7 @@ class ConnexionTestAclTest {
 
     /** Environnement propre au test (code = code de l'application de test, préfixe des secrets). */
     private com.homelab.app.domain.Environment environnementD(com.homelab.app.domain.Environment a) {
-        return envRepoD.save(new com.homelab.app.domain.Environment(a.getCode()));
+        return a;
     }
 
     @MockitoBean JwtDecoder jwtDecoder;
