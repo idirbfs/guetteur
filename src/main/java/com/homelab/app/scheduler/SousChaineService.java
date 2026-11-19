@@ -97,15 +97,16 @@ public class SousChaineService {
 
     /**
      * Environnement visé par une cible désignée par nom : {@code environment} (code), sinon {@code application} lu comme un
-     * code d'environnement s'il en désigne un (payloads antérieurs à la suppression de l'ancien regroupement), sinon
-     * l'environnement de la chaîne parente. Nul si un {@code environment} explicite est inconnu.
+     * code d'environnement (payloads antérieurs à la suppression de l'ancien regroupement ; V43 les réécrit en
+     * {@code chainId}), sinon l'environnement de la chaîne parente. Nul si {@code environment} ou {@code application}
+     * ne désigne aucun environnement (refus, même message que cible inconnue).
      */
     public Environment environnementDeCible(SousChaineCible cible, Environment parDefaut) {
         if (cible.environment() != null) {
             return environmentRepository.findByCode(cible.environment()).orElse(null);
         }
         if (cible.application() != null) {
-            return environmentRepository.findByCode(cible.application()).orElse(parDefaut);
+            return environmentRepository.findByCode(cible.application()).orElse(null);
         }
         return parDefaut;
     }
@@ -122,7 +123,7 @@ public class SousChaineService {
         }
         Environment environnement = environnementDeCible(cible, envDuJob);
         if (environnement == null) {
-            throw new SousChaineInvalide(introuvable + " (environnement « " + cible.environment() + " »)");
+            throw new SousChaineInvalide(introuvable + " (environnement « " + (cible.environment() != null ? cible.environment() : cible.application()) + " »)");
         }
         List<Chain> trouvees = chainRepository.findByEnvironmentIdAndName(environnement.getId(), cible.chain());
         if (avecDroits) {

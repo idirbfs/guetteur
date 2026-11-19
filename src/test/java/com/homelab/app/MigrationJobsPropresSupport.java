@@ -54,6 +54,12 @@ final class MigrationJobsPropresSupport {
 
         String job = "insert into job (application_id, name, description, type, task_payload, timeout_seconds, retry_count,"
                 + " retry_delay_seconds, enabled, priorite, sorties, chain_id) values (?, ?, ?, 'SHELL', ?, 77, 2, 33, true, 9, 'X=a', ?)";
+        j.update(job, fin, "sub-nom", "d", "x", c1);
+        j.update("update job set type = 'SUB_CHAIN', task_payload = ? where name = 'sub-nom'",
+                "{\"chain\":\"c2\",\"application\":\"FIN\",\"offsetDays\":-1}");
+        j.update(job, fin, "sub-inconnu", "d", "x", c1);
+        j.update("update job set type = 'SUB_CHAIN', task_payload = ? where name = 'sub-inconnu'",
+                "{\"chain\":\"nexistepas\",\"application\":\"FIN\"}");
         j.update(job, fin, "partage-null", "d", "echo partage", null);      // sans propriétaire, utilisé par c2 et c3
         j.update(job, fin, "propre", "d", "echo propre", c1);               // propre à c1
         j.update(job, fin, "partage-post", "d", "echo post", c1);           // propriétaire c1, utilisé aussi par c2
@@ -137,8 +143,16 @@ final class MigrationJobsPropresSupport {
                 .isInstanceOf(DataAccessException.class);
         // 5. audit : compteurs et noms supprimés, jamais de payload
         List<String> audits = j.queryForList("select details from audit_log where action = 'MIGRATION_SANS_REGROUPEMENT'"
-                + " and who = 'migration V43'", String.class);
+                + " and who = 'migration V43' and target = 'jobs'", String.class);
         assertThat(audits).hasSize(1);
         assertThat(audits.get(0)).contains("« orphelin-supprime »").doesNotContain("echo").doesNotContain("orphelin-run");
+        // 6. sous-chaînes par nom : réécrites en chainId (autres champs gardés), introuvable laissée et listée
+        String reecrit = j.queryForObject("select task_payload from job where name = 'sub-nom'", String.class);
+        assertThat(reecrit).contains("\"chainId\":" + c2).contains("\"offsetDays\":-1")
+                .doesNotContain("\"chain\":").doesNotContain("application");
+        assertThat(j.queryForObject("select task_payload from job where name = 'sub-inconnu'", String.class))
+                .contains("nexistepas");
+        assertThat(j.queryForList("select details from audit_log where target = 'sous-chaines'", String.class))
+                .singleElement().satisfies(d -> assertThat(d).contains("cible introuvable"));
     }
 }

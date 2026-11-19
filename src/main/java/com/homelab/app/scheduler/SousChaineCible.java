@@ -16,8 +16,7 @@ import java.util.Set;
  * </pre>
  * Soit {@code chainId}, soit {@code chain} (nom) dans un environnement : {@code environment} (code ; défaut :
  * environnement de la chaîne qui contient le job). Compatibilité des payloads existants : {@code application}
- * est lu comme un code d'environnement s'il en désigne un, sinon ignoré (la chaîne est cherchée par son nom dans
- * l'environnement de la chaîne parente) ; {@code environment} et {@code application} ensemble sont refusés.
+ * est lu comme un code d'environnement ; s'il n'en désigne aucun la cible est refusée ; {@code environment} et {@code application} ensemble sont refusés.
  * Tout champ inconnu est refusé. Pas de variables {@code {{NOM}}} : la cible doit être connue statiquement
  * pour détecter les cycles.
  *

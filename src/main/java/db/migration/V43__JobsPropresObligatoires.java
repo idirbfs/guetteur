@@ -1,5 +1,8 @@
 package db.migration;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.flywaydb.core.api.migration.BaseJavaMigration;
 import org.flywaydb.core.api.migration.Context;
 
@@ -32,6 +35,10 @@ import java.util.TreeSet;
  *   <li>{@code chain_id NOT NULL}, suppression de {@code application_id} ;</li>
  *   <li>audit {@code MIGRATION_SANS_REGROUPEMENT} global (compteurs et noms des jobs supprimés, jamais de payload).</li>
  * </ol>
+ * Avant tout, les payloads {@code SUB_CHAIN} désignant la cible par nom et ancien regroupement
+ * ({@code {"chain":"x","application":"CODE"}}) sont réécrits en {@code {"chainId":<id>, …}} (les autres champs sont
+ * gardés) : la colonne {@code chain.application_id} disparaît en V44. Cible introuvable ou ambiguë : payload laissé tel
+ * quel et listé dans l'audit {@code MIGRATION_SANS_REGROUPEMENT} (cible {@code sous-chaines}).
  * Les {@code run.job_id} ne sont jamais modifiés. Java (et non SQL) : copie de toutes les colonnes et noms uniques
  * portables H2 / PostgreSQL. Pas de classe imbriquée : le test PostgresMigrationsTest compte les classes V*.class.
  */
@@ -42,6 +49,7 @@ public class V43__JobsPropresObligatoires extends BaseJavaMigration {
     @Override
     public void migrate(Context context) throws Exception {
         Connection c = context.getConnection();
+        reecrireSousChainesParNom(c);
 
         // état : jobs (id -> {nom, chaîne}), noms pris par chaîne, noms de chaînes
         Map<Long, String> nomJob = new LinkedHashMap<>();
@@ -175,6 +183,66 @@ public class V43__JobsPropresObligatoires extends BaseJavaMigration {
             try (PreparedStatement ps = c.prepareStatement("INSERT INTO audit_log (ts, action, target, who, details) "
                     + "VALUES (CURRENT_TIMESTAMP, 'MIGRATION_SANS_REGROUPEMENT', 'jobs', 'migration V43', ?)")) {
                 ps.setString(1, d.toString());
+                ps.executeUpdate();
+            }
+        }
+    }
+
+    /** Réécrit en {@code chainId} les cibles de sous-chaîne désignées par nom + code de l'ancien regroupement. */
+    private static void reecrireSousChainesParNom(Connection c) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        List<Long> ids = new ArrayList<>();
+        List<String> payloads = new ArrayList<>();
+        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery(
+                "SELECT id, task_payload FROM job WHERE type = 'SUB_CHAIN' AND task_payload IS NOT NULL")) {
+            while (rs.next()) {
+                ids.add(rs.getLong(1));
+                payloads.add(rs.getString(2));
+            }
+        }
+        List<String> laisses = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i++) {
+            try {
+                JsonNode n = mapper.readTree(payloads.get(i));
+                if (!(n instanceof ObjectNode objet) || !objet.path("chain").isTextual()
+                        || !objet.path("application").isTextual()) {
+                    continue;
+                }
+                List<Long> trouvees = new ArrayList<>();
+                try (PreparedStatement ps = c.prepareStatement("SELECT ch.id FROM chain ch JOIN application a "
+                        + "ON a.id = ch.application_id WHERE ch.name = ? AND a.code = ?")) {
+                    ps.setString(1, objet.get("chain").asText());
+                    ps.setString(2, objet.get("application").asText());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            trouvees.add(rs.getLong(1));
+                        }
+                    }
+                }
+                if (trouvees.size() != 1) {
+                    laisses.add("job " + ids.get(i) + " (" + (trouvees.isEmpty() ? "cible introuvable" : "cible ambiguë") + ")");
+                    continue;
+                }
+                ObjectNode neuf = mapper.createObjectNode();
+                neuf.put("chainId", trouvees.get(0));
+                objet.fields().forEachRemaining(e -> {
+                    if (!e.getKey().equals("chain") && !e.getKey().equals("application")) {
+                        neuf.set(e.getKey(), e.getValue());
+                    }
+                });
+                try (PreparedStatement ps = c.prepareStatement("UPDATE job SET task_payload = ? WHERE id = ?")) {
+                    ps.setString(1, mapper.writeValueAsString(neuf));
+                    ps.setLong(2, ids.get(i));
+                    ps.executeUpdate();
+                }
+            } catch (Exception e) {
+                // payload non JSON : laissé tel quel (la conception le signalera)
+            }
+        }
+        if (!laisses.isEmpty()) {
+            try (PreparedStatement ps = c.prepareStatement("INSERT INTO audit_log (ts, action, target, who, details) "
+                    + "VALUES (CURRENT_TIMESTAMP, 'MIGRATION_SANS_REGROUPEMENT', 'sous-chaines', 'migration V43', ?)")) {
+                ps.setString(1, "Cibles de sous-chaîne par nom non réécrites en chainId, à corriger : " + String.join(" ; ", laisses));
                 ps.executeUpdate();
             }
         }

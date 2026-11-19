@@ -178,6 +178,18 @@ class SubChainDesignTest extends SubChainTestBase {
     }
 
     @Test
+    void champApplicationSansEnvironnementCorrespondantEstRefuse() throws Exception {
+        Environment app1 = app("SCD-INCONNU");
+        Chain a = chain(app1, "a");
+        chain(app1, "b");
+
+        publier("/api/v1", a, 0, List.of(etapeSousChaine("s", "vers-b", app1,
+                "{\"chain\": \"b\", \"application\": \"N-EXISTE-PAS\"}")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.problems[0].message").value(org.hamcrest.Matchers.containsString("introuvable")));
+    }
+
+    @Test
     void publierUnJobQuiFermeraitUnCycleEstRefuse() throws Exception {
         Environment app = app("SCD-PART");
         Chain a = chain(app, "a");
