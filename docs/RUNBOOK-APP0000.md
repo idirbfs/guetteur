@@ -71,7 +71,7 @@ passe `PENDING → RUNNING` que s'il obtient tous ses jetons (tout ou rien) ; si
 
 ## Connexions (SQL_SCRIPT, SSH, EMAIL) et secrets
 
-Une **connexion** (`/api/v1/connexions`) décrit une base JDBC ou une machine SSH d'une application. Elle ne
+Une **connexion** (`/api/v1/connexions`) décrit une base JDBC, une machine SSH, un serveur SMTP ou un cluster Kafka d'un **environnement** (nom unique dans l'environnement ; un job la résout dans l'environnement de son application). Elle ne
 contient **jamais** de mot de passe : seulement `secretRef`, la référence de l'endroit où le lire. Les jobs la
 désignent par son nom dans leur `taskPayload` : `{"connexion":"prod-db","sql":"…"}` (SQL_SCRIPT) ou
 `{"connexion":"srv-batch","command":"…"}` (SSH) ou `{"connexion":"smtp","to":["…"],"subject":"…"}` (EMAIL).
@@ -86,15 +86,17 @@ Fournisseur de secrets : `scheduler.secrets.provider`.
   (`k8s/rbac.yaml`, lecture seule). Un secret renouvelé est pris en compte au run suivant, sans redémarrage.
 
 **Règle de nommage obligatoire** : le nom du secret (variable d'environnement, ou partie avant `/` d'un Secret
-Kubernetes) doit commencer par le **code de l'application** suivi de `-` ou `_` (insensible à la casse). Une
-connexion de l'application `FIN` ne peut référencer que `fin-…` / `FIN_…` : un opérateur ne peut pas lire le
-secret d'une autre application. Contrôlé à la création, et refait à chaque run et test.
+Kubernetes) doit commencer par le **code de l'environnement** de la connexion suivi de `-` ou `_` (insensible à la casse). Une
+connexion de l'environnement `FIN` ne peut référencer que `fin-…` / `FIN_…` : un opérateur ne peut pas lire le
+secret d'un autre environnement. Les connexions migrées par V42 gardent en plus, dans `prefixe_secret_herite`, l'ancien code
+d'application (non exposé par l'API) : leurs secrets existants restent lisibles sans renommage ; les connexions créées ensuite
+n'ont que le préfixe d'environnement. Contrôlé à la création, et refait à chaque run et test.
 
 **Créer un secret de connexion** (commande à exécuter par l'exploitant, la valeur n'entre jamais dans le dépôt) :
 
 ```bash
 kubectl create secret generic fin-db-prod -n app0000 --from-literal=pwd='<mot de passe>'
-# connexion de l'application FIN : "secretRef": "fin-db-prod/pwd"
+# connexion de l'environnement FIN : "secretRef": "fin-db-prod/pwd"
 ```
 
 Puis, avec le provider `k8s` : **ajouter le nom du secret** (`fin-db-prod`) dans `resourceNames` du `Role` `scheduler-secrets`
@@ -103,7 +105,7 @@ Puis, avec le provider `k8s` : **ajouter le nom du secret** (`fin-db-prod`) dans
 les Secrets). Avec le provider `env` (production actuelle), le Secret est injecté en variable d'environnement dans
 `k8s/deployment.yaml` (`secretKeyRef`) et le `Role` n'est pas utilisé. Une référence `env` ne peut jamais désigner une variable de
 l'ordonnanceur (préfixes `DB_`, `SPRING_`, `SCHEDULER_`, `KUBERNETES_`, `JAVA_`, `JDK_`, `AWS_`, `KEYCLOAK_`), même si le code
-de l'application y ressemble.
+de l'environnement y ressemble.
 
 Les options ne doivent contenir aucun secret (champ `password`, `?password=`, `user:mdp@hôte` refusés) ni option de pilote
 dangereuse (`allowLoadLocalInfile`, `autoDeserialize`, `socketFactory`, `sslFactory`, intercepteurs, `INIT`…) ; seules les
@@ -538,15 +540,17 @@ Mesuré en production (800 chaînes CYCLIC à 30 s, 2 agents de 300 places, agen
 
 ## Métriques de SLA d'ordonnancement
 
-Mesure seule (aucun effet sur le moteur), exposée sur `/actuator/prometheus`, tableau de bord Grafana `k8s/grafana-dashboard-app0000.yaml` (rangées SLA, Exécution, Moteur ; variables `application`, `chaine`, `type`).
+L'étiquette `environnement` (code de l'environnement de l'application) remplace l'ancienne étiquette `application` (code de l'ancien regroupement, supprimé) ; `chaine` reste le nom de l'application. Mettre à jour les requêtes et alertes personnalisées (le tableau de bord du dépôt l'est). `scheduler_cycles_sautes_total{environnement,chaine}` suit la même règle.
+
+Mesure seule (aucun effet sur le moteur), exposée sur `/actuator/prometheus`, tableau de bord Grafana `k8s/grafana-dashboard-app0000.yaml` (rangées SLA, Exécution, Moteur ; variables `environnement`, `chaine`, `type`).
 
 | Métrique | Tags | Sens |
 |---|---|---|
-| `scheduler_run_retard_demarrage_seconds` (histogramme) | `application`, `chaine`, `type`, `origine`, `position` | retard de démarrage d'un run (premier essai) |
-| `scheduler_sla_demarrages_total` | `application`, `chaine`, `origine` | runs mesurés (dénominateur du SLA) |
-| `scheduler_sla_depasse_total` | `application`, `chaine`, `origine` | runs démarrés au-delà de `scheduler.metriques.sla-demarrage-ms` (défaut 1000) |
-| `scheduler_run_duree_seconds` (histogramme) | `application`, `chaine`, `type`, `statut` | durée de la dernière tentative d'un run terminé |
-| `scheduler_run_depassement_fin_seconds` (histogramme) | `application`, `chaine`, `type` | durée réelle moins durée prévue, bornée à 0 ; absent si durée prévue inconnue |
+| `scheduler_run_retard_demarrage_seconds` (histogramme) | `environnement`, `chaine`, `type`, `origine`, `position` | retard de démarrage d'un run (premier essai) |
+| `scheduler_sla_demarrages_total` | `environnement`, `chaine`, `origine` | runs mesurés (dénominateur du SLA) |
+| `scheduler_sla_depasse_total` | `environnement`, `chaine`, `origine` | runs démarrés au-delà de `scheduler.metriques.sla-demarrage-ms` (défaut 1000) |
+| `scheduler_run_duree_seconds` (histogramme) | `environnement`, `chaine`, `type`, `statut` | durée de la dernière tentative d'un run terminé |
+| `scheduler_run_depassement_fin_seconds` (histogramme) | `environnement`, `chaine`, `type` | durée réelle moins durée prévue, bornée à 0 ; absent si durée prévue inconnue |
 
 - **Retard** : `startedAt` moins l'instant où le run pouvait partir. Étape de tête (`position="tete"`) : le créneau du déclencheur (`scheduledAt`). Étape en aval (`position="aval"`) : la fin du dernier prédécesseur de la production (ou le créneau s'il est plus tardif) ; l'attente des prédécesseurs n'est pas un retard d'ordonnancement. **L'attente de jetons de ressources est exclue** : l'instant de référence est repoussé au dernier `ressource_jeton.acquis_le` du run (un run sans ressource est inchangé). La mesure des paquets (CAS par lot) est faite après le commit, hors du fil critique (file bornée) ; une mesure refusée par file pleine est comptée dans `scheduler_sla_mesures_perdues_total`.
 - **Retries exclus** : seul le premier essai est mesuré (le délai d'un retry est un backoff voulu).
@@ -620,6 +624,26 @@ est levée à la fin de la mise à jour. Pour désactiver ou désinstaller un ag
 `POST /api/v1/agents/{id}/desactiver` avec `{"vidange": true}` (l'arrêt est livré à zéro run ; `forcer` reste immédiat).
 `systemctl --user stop|restart app0000-agent` ou l'arrêt du service Windows vident aussi l'agent (message `VIDANGE`,
 agent ≥ PR agent #10) ; la suspension posée est levée à son retour.
+
+## Suppression de l'ancien regroupement « application » (V39 à V44)
+
+Spec `docs/superpowers/specs/2026-11-19-suppression-regroupement-design.md`. Il n'existe plus que trois niveaux : environnement, application (la chaîne), job. La table `application` et toutes les colonnes `application_id` disparaissent ; **aucune notion de groupe ne les remplace**.
+
+**Avant de déployer (obligatoire)**
+1. **Sauvegarder la base** (dump PostgreSQL ou snapshot CloudNativePG) : les migrations V39 à V44 ne se rejouent pas en arrière.
+2. Savoir que **V43 supprime** les jobs sans propriétaire qui n'ont ni étape ni run (leurs noms sont dans l'audit `MIGRATION_SANS_REGROUPEMENT`) et que V42 renomme les connexions et calendriers en doublon dans un même environnement (`<nom> (<ancien code>)`).
+3. Le changement d'API n'est **pas rétrocompatible** pour le front (`/applications`, `application.code`, `applicationId`, `groupe`, `applicationCode`, filtre et répartition `application` de la page Runs). Ordre : sauvegarde, fusion et déploiement du **back**, puis fusion et déploiement du **front aussitôt** (fenêtre courte où certains écrans s'affichent mal). Les migrations sont transactionnelles ; sur la base de production le démarrage peut durer plus longtemps (sonde de démarrage : voir « Déploiement : migrations longues »).
+
+**Contrôle après la migration**
+- Audit `MIGRATION_SANS_REGROUPEMENT` (écran Audit ou `GET /audit?q=MIGRATION_SANS_REGROUPEMENT`) : **droits élargis** (un droit d'ancien regroupement sur `CONNEXION`, `CALENDRIER` ou `RESSOURCE` devient un droit sur **tout l'environnement** : un profil qui n'avait la connexion que de `FIN` dans `_OLD_` les voit toutes), jobs supprimés, connexions et calendriers renommés. **L'administrateur doit relire les profils listés** (écran Administration) et resserrer au besoin.
+- Les droits d'application d'un ancien regroupement sont devenus `APP:<id>` sur chaque application qui en était issue (aucun élargissement pour les types d'application).
+- Connexions renommées : relire les jobs concernés (le champ `connexion` du `taskPayload` a été réécrit) ; une version de conception antérieure à la migration, restaurée, peut demander de corriger le nom de connexion (la validation le signale).
+- Secrets : inchangés. Les connexions migrées acceptent encore leur ancien préfixe (`prefixe_secret_herite`) ; les nouvelles utilisent le code d'environnement.
+- Sous-chaînes : le payload `{"chain":"nom","application":"CODE"}` est lu comme un code d'environnement s'il en désigne un, sinon la chaîne est cherchée dans l'environnement de l'application parente ; préférer `{"chain":"nom","environment":"CODE"}` ou `{"chainId":12}`.
+- Export/import (`schedctl`) : l'archive désigne l'environnement par son code ; le champ `groupe` des archives antérieures est ignoré.
+- Métriques : étiquette `application` remplacée par `environnement` (voir « Métriques de SLA d'ordonnancement »).
+
+**Retour arrière** : restaurer la sauvegarde puis redéployer l'image précédente (back et front ensemble).
 
 ## Page Runs : migrations et réglages
 

@@ -60,12 +60,19 @@ Type global `APPLICATION` : conservé, sens « toutes les applications » (`READ
 - `audit_log` : `application_code` remplacée par `environment_code` (+ `chain_id` quand la cible est une chaîne ou un de ses éléments). Reprise des lignes existantes : `chain <id>` → chaîne et son environnement ; `job <id>` → chaîne propriétaire ; sinon environnement de même code que l'ancien code s'il existe, sinon `_OLD_`. Filtre d'accès : `AUDIT:READ` sur l'application (`APP:<id>`) ou l'environnement (`ENV:<code>`) ; lignes sans environnement = `GLOBAL:AUDIT:READ` (ou `ADMINISTRATION`) seulement.
 - `realtime_event` : `application_code` supprimée ; filtre par `environment_code` et identifiant de chaîne (déjà présents ou ajoutés). Contrat WebSocket inchangé (aucun champ de trame ne change).
 
-## 6. API (contrat après la suppression)
+## 6. API (contrat final après la suppression, V44)
 
-- Champs JSON retirés : `application` (objet de l'ancien regroupement) sur `Chain`, `Job`, `Calendar`, `Connexion` ; `groupe` sur `Chain` et `GET /environments/{id}/applications` ; `applicationId` dans les corps de création de chaîne, calendrier, connexion. `applicationCode` des vues (planning, propositions, brouillons) remplacé par `environmentCode`.
-- Ajoutés ou rendus obligatoires : `environmentId` (calendrier, connexion, chaîne), `chainId` (création de job). Champs `environment` `{id, code}` exposés sur `Chain`, `Calendar`, `Connexion` ; `chainId` sur `Job`.
-- Listes : `GET /jobs?chainId=&environmentId=`, `GET /chains?environmentId=`, `GET /connexions?environmentId=` (obligatoire), `GET /calendars?environmentId=`, productions filtrées par `environmentId`/`chainId`.
-- Export/import/promotion (`PortabiliteService`, `schedctl`) : l'archive désigne l'environnement par son code, plus de code d'application.
+Retiré :
+- Champs JSON : `application` (objet de l'ancien regroupement) sur `Chain`, `Job`, `Calendar`, `Connexion` ; `groupe` sur `Chain`, sur `GET /environments/{id}/applications` et sur les résultats de recherche d'application ; `applicationId` dans les corps de création de chaîne, de job (champ ignoré dans `fields` des conceptions), de calendrier et de connexion ; `applicationCode` des vues planning (`ChainPlan`, `Difference`), propositions et brouillons ; champ `application` des lignes de la page Runs (et filtre `applications`, répartition `repartitions.application` des statistiques) ; `DroitVue.application` de `GET /admin/droits` renommé `portee`.
+- Routes `/api/v1/applications` et `/api/applications` (CRUD de l'ancien regroupement). Paramètres `applicationId` de `GET /chains` et de `GET /productions` (remplacés par `environmentId`).
+- Portée de variable `APPLICATION` (400), droits `<CODE>:<TYPE>:<ACTION>` (portées restantes `GLOBAL`, `ENV:<code>`, `APP:<id>`), étiquette de métrique `application` (devient `environnement`).
+
+Ajouté ou rendu obligatoire :
+- `environmentId` (corps de `POST /chains`, **obligatoire**, 400 sinon ; `PUT /chains/{id}` : absent = inchangé), `chainId` (création de job, obligatoire). Les champs sont **à plat**, pas d'objet `environment` : `environmentId` et `environmentCode` sur `Chain`, `Calendar`, `Connexion` ; `chainId` sur `Job`.
+- Listes : `GET /chains?environmentId=`, `GET /jobs?chainId=&environmentId=`, `GET /connexions?environmentId=` (obligatoire), `GET /calendars?environmentId=`, `GET /productions?environmentId=&chainId=`, `GET /runs?environnements=&chaines=`.
+- Vues : `environmentCode` (planning `ChainPlan`/`Difference`, propositions, brouillons, compteurs d'exploitation) ; `GET /environments/{id}/applications` : `[{id,name,etat,x,y,environmentCode}]`.
+- Sous-chaînes : payload `{"chain":"nom","environment":"CODE"}` (défaut : environnement de la chaîne parente) ; `application` (ancien nom du champ) est lu comme un code d'environnement s'il en désigne un, sinon ignoré ; `environment` et `application` ensemble sont refusés.
+- Export/import/promotion (`PortabiliteService`, `schedctl`) : l'archive désigne l'environnement par son code ; le champ `groupe` des archives antérieures est ignoré à la lecture ; l'instantané de proposition d'un import n'écrit plus `applicationId` dans les champs de job.
 
 ## 7. Déploiement
 
