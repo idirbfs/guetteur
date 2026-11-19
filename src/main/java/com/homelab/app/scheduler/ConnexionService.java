@@ -34,13 +34,14 @@ public class ConnexionService {
     }
 
     /**
-     * Connexion nommée dans l'environnement de la chaîne propriétaire du job du run.
+     * Connexion nommée dans l'environnement de la chaîne de la production du run (et non celle du job : un run en vol
+     * garde l'environnement de l'application qui l'exécute).
      *
      * @throws IllegalArgumentException si l'environnement n'a pas de connexion de ce nom
      */
     @Transactional(readOnly = true)
     public Connexion resoudre(Run run, String name) {
-        Long environnement = repository.environnementDeLaChaine(run.getJob().getChainId())
+        Long environnement = repository.environnementDeLaProduction(run.getProduction().getId())
                 .orElseThrow(() -> new IllegalArgumentException("Environnement du run introuvable : connexion " + name));
         return resoudre(environnement, name);
     }

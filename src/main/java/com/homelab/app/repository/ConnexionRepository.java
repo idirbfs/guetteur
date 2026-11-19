@@ -20,4 +20,8 @@ public interface ConnexionRepository extends JpaRepository<Connexion, Long> {
     /** Environnement d'une chaîne. */
     @Query("select ch.environment.id from Chain ch where ch.id = :chainId")
     Optional<Long> environnementDeLaChaine(@Param("chainId") Long chainId);
+
+    /** Environnement de la chaîne d'une production (celle qui exécute le run, fiable même si le job a été copié ou déplacé). */
+    @Query("select p.chain.environment.id from Production p where p.id = :productionId")
+    Optional<Long> environnementDeLaProduction(@Param("productionId") Long productionId);
 }

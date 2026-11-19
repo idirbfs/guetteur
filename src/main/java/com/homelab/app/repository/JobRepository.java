@@ -55,4 +55,16 @@ public interface JobRepository extends JpaRepository<Job, Long> {
     @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true, clearAutomatically = false)
     @Query(value = "update job set copie_de = null where copie_de in (:ids)", nativeQuery = true)
     void oublierLOrigine(@Param("ids") List<Long> ids);
+
+    /** Vrai si au moins un run désigne ce job ({@code run.job_id} sans cascade : le job n'est alors pas supprimable). */
+    @Query("select count(r) > 0 from Run r where r.job.id = :jobId")
+    boolean aDesRuns(@Param("jobId") Long jobId);
+
+    /** Parmi les jobs donnés, noms de ceux qu'un run d'une AUTRE application désigne (copies faites avant V43). */
+    @Query("select distinct j.name from Job j, Run r where r.job.id = j.id and j.id in :ids and r.production.chain.id <> :chainId order by j.name")
+    List<String> nomsDesJobsUtilisesAilleurs(@Param("ids") List<Long> ids, @Param("chainId") Long chainId);
+
+    /** Parmi les jobs donnés, noms de ceux que n'importe quel run désigne. */
+    @Query("select distinct j.name from Job j, Run r where r.job.id = j.id and j.id in :ids order by j.name")
+    List<String> nomsDesJobsAvecRuns(@Param("ids") List<Long> ids);
 }

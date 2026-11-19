@@ -53,6 +53,9 @@ final class MigrationConnexionsCalendriersSupport {
         j.update(chaine, rh, ancien, "c2");
         long c1 = id(j, "select id from chain where name = 'c1'");
         long c2 = id(j, "select id from chain where name = 'c2'");
+        // chaîne déjà déplacée dans un autre environnement que celui de ses connexions
+        j.update(chaine, fin, envExt, "c3");
+        long c3 = id(j, "select id from chain where name = 'c3'");
 
         // connexions : environnement nul (écrans hérités) ; FIN et RH relèvent de _OLD_ (pas d'environnement de même code)
         String cx = "insert into connexion (application_id, environment_id, name, type, host, secret_ref) values (?, ?, ?, 'JDBC', 'h', ?)";
@@ -60,6 +63,7 @@ final class MigrationConnexionsCalendriersSupport {
         j.update(cx, rh, null, "base", "RH_PWD");
         j.update(cx, rh, ancien, "base (RH)", null);
         j.update(cx, ext, null, "base", "EXT_PWD");
+        j.update(cx, fin, null, "unique", "FIN_UNIQUE_PWD");
         long a = id(j, "select id from connexion where application_id = ? and name = 'base'", fin);
         long b = id(j, "select id from connexion where application_id = ? and name = 'base'", rh);
         long cc = id(j, "select id from connexion where name = 'base (RH)'");
@@ -81,6 +85,9 @@ final class MigrationConnexionsCalendriersSupport {
         j.update(job, rh, "j-illisible", "SQL_SCRIPT", "pas du json", c2);       // non JSON : intact
         j.update(job, rh, "j-autre", "SQL_SCRIPT", "{\"connexion\":\"autre\",\"sql\":\"x\"}", c2); // autre nom : intact
 
+        j.update(job, fin, "j-cross", "SQL_SCRIPT", payload, c3);                // chaîne de EXT : nom pris (EXT) -> copie renommée
+        j.update(job, fin, "j-cross2", "SQL_SCRIPT", "{\"connexion\":\"unique\",\"sql\":\"x\"}", c3); // copie sans conflit
+
         flyway(ds, "42").migrate(); // V43 supprime ensuite le job sans propriétaire ni étape (j-heritage)
 
         // 1. environnements
@@ -100,6 +107,16 @@ final class MigrationConnexionsCalendriersSupport {
         assertThat(payload(j, "j-shell")).isEqualTo(payload);
         assertThat(payload(j, "j-illisible")).isEqualTo("pas du json");
         assertThat(payload(j, "j-autre")).contains("\"connexion\":\"autre\"");
+        // chaîne d'un autre environnement : la connexion est copiée dans cet environnement (même secret_ref, même préfixe)
+        assertThat(id(j, "select count(*) from connexion where environment_id = ? and name = 'base (FIN)'"
+                + " and secret_ref = 'FIN_PWD' and prefixe_secret_herite = 'FIN'", envExt)).isEqualTo(1);
+        assertThat(id(j, "select count(*) from connexion where environment_id = ? and name = 'base'"
+                + " and secret_ref = 'EXT_PWD'", envExt)).isEqualTo(1);
+        assertThat(id(j, "select count(*) from connexion where environment_id = ? and name = 'unique'"
+                + " and secret_ref = 'FIN_UNIQUE_PWD' and prefixe_secret_herite = 'FIN'", envExt)).isEqualTo(1);
+        assertThat(id(j, "select count(*) from connexion where environment_id = ? and name = 'unique'", ancien)).isEqualTo(1);
+        assertThat(payload(j, "j-cross")).contains("\"connexion\":\"base (FIN)\"").contains("\"sql\":\"SELECT 1\"");
+        assertThat(payload(j, "j-cross2")).contains("\"connexion\":\"unique\"");
         // 3. préfixe hérité
         assertThat(j.queryForObject("select prefixe_secret_herite from connexion where id = ?", String.class, a)).isEqualTo("FIN");
         assertThat(j.queryForObject("select prefixe_secret_herite from connexion where id = ?", String.class, b)).isEqualTo("RH");
@@ -118,11 +135,13 @@ final class MigrationConnexionsCalendriersSupport {
         // 5. audit : noms seulement, ni payload ni secret
         List<String> audits = j.queryForList("select details from audit_log where action = 'MIGRATION_SANS_REGROUPEMENT'"
                 + " and who = 'migration V42'", String.class);
-        assertThat(audits).hasSize(1);
-        assertThat(audits.get(0)).contains("base #" + b).contains("ouvres (RH)")
-                .doesNotContain("RH_PWD").doesNotContain("SELECT");
-        assertThat(j.queryForObject("select target from audit_log where who = 'migration V42'", String.class))
-                .isEqualTo("environment " + ancien);
+        assertThat(audits).hasSize(2);
+        assertThat(audits).anySatisfy(a1 -> assertThat(a1).contains("base #" + b).contains("ouvres (RH)")
+                .doesNotContain("RH_PWD").doesNotContain("SELECT"));
+        assertThat(audits).anySatisfy(a1 -> assertThat(a1).contains("« base » copiée").contains("« unique » copiée")
+                .contains("base (FIN)").doesNotContain("FIN_PWD"));
+        assertThat(j.queryForList("select target from audit_log where who = 'migration V42'", String.class))
+                .containsExactlyInAnyOrder("environment " + ancien, "environment " + envExt);
     }
 
     private static String payload(JdbcTemplate j, String nom) {

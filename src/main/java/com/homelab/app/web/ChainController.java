@@ -429,6 +429,19 @@ public class ChainController {
             triggerRepository.deleteAll(triggerRepository.findByTargetTypeAndTargetId(TargetType.JOB, job.getId()));
         }
         if (!jobs.isEmpty()) {
+            // run.job_id n'a pas de cascade : des runs d'une autre application peuvent désigner un job original de cette chaîne
+            List<Long> ids = jobs.stream().map(Job::getId).toList();
+            List<String> ailleurs = jobRepository.nomsDesJobsUtilisesAilleurs(ids, chaineId);
+            if (!ailleurs.isEmpty()) {
+                throw new ConflictException("Suppression impossible : des exécutions d'une autre application font référence "
+                        + "au job « " + ailleurs.get(0) + " » de cette application"
+                        + (ailleurs.size() > 1 ? " (et à " + (ailleurs.size() - 1) + " autre(s) job(s))" : ""));
+            }
+            List<String> avecRuns = jobRepository.nomsDesJobsAvecRuns(ids);
+            if (!avecRuns.isEmpty()) {
+                throw new ConflictException("Suppression impossible : des exécutions font référence au job « "
+                        + avecRuns.get(0) + " » de cette application");
+            }
             jobRepository.oublierLOrigine(jobs.stream().map(Job::getId).toList());
             jobRepository.deleteAll(jobs);
         }

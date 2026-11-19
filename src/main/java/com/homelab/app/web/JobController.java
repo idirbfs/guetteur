@@ -349,6 +349,10 @@ public class JobController {
         auth.assertDroit(job, TypeDroit.JOB, ActionDroit.WRITE);
         String nom = job.getName();
         AuditService.Contexte contexte = audit.contexteDe(cible(id)); // avant la suppression
+        if (jobRepository.aDesRuns(id)) {
+            throw new ConflictException("Suppression impossible : des exécutions font référence au job « " + nom + " »");
+        }
+        jobRepository.oublierLOrigine(List.of(id)); // simple trace d'origine des copies
         jobRepository.deleteById(id);
         audit.record("DELETE_JOB", cible(id), OperatorIdentity.resolve(who),
                 "job « " + nom + " » supprimé (id " + id + ")", contexte);
