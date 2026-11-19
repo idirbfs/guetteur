@@ -1,12 +1,13 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.repository.EnvironmentRepository;
+
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Calendar;
 import com.homelab.app.domain.CalendarDay;
 import com.homelab.app.domain.CalendarKind;
 import com.homelab.app.domain.CalendarDayStatus;
 import com.homelab.app.scheduler.CalendarService;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.CalendarDayRepository;
 import com.homelab.app.repository.CalendarRepository;
 import org.junit.jupiter.api.Test;
@@ -39,11 +40,11 @@ class CalendarServiceTest {
     CalendarDayRepository dayRepository;
 
     @Autowired
-    ApplicationRepository applicationRepository;
+    EnvironmentRepository environmentRepository;
 
     @Test
     void closedDayRollsBackToPreviousOpenDay() {
-        Application app = applicationRepository.save(newApplication());
+        Environment app = environmentRepository.save(newApplication());
         Calendar calendar = new Calendar();
         calendar.setEnvironment(environnementD());
         calendar.setName("cal-test-" + System.nanoTime());
@@ -63,10 +64,9 @@ class CalendarServiceTest {
         assertThat(resolved).isEqualTo(LocalDate.of(2026, 1, 4));
     }
 
-    private Application newApplication() {
-        Application app = new Application();
+    private Environment newApplication() {
+        Environment app = new Environment();
         app.setCode("TEST-CAL-" + System.nanoTime());
-        app.setName("Calendriers");
         return app;
     }
 }

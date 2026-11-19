@@ -1,8 +1,8 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
@@ -22,7 +22,6 @@ import com.homelab.app.domain.TargetType;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
 import com.homelab.app.repository.AlertRuleRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.JobTriggerRepository;
 import com.homelab.app.repository.VariableRepository;
 import com.homelab.app.repository.AuditLogRepository;
@@ -81,7 +80,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ChainDesignPostgresTest extends AbstractPostgresTest {
 
     @Autowired MockMvc mvc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -102,7 +101,7 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
 
     @Test
     void doublePublicationSimultanee() throws Exception {
-        ChainDesignGuardTest.verifierDoublePublication(mvc, applicationRepository, chainRepository, "DG-PG-DOUBLE");
+        ChainDesignGuardTest.verifierDoublePublication(mvc, environmentRepository, chainRepository, "DG-PG-DOUBLE");
     }
 
     @Test
@@ -132,10 +131,9 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
 
     @Test
     void publicationCreeRetireSupprimeEtRelie() {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("DA-PG");
-        app.setName("DA-PG");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("j");
@@ -189,10 +187,9 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
 
     @Test
     void publicationEnregistreInstantaneEtAudit() throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("DS-PG");
-        app.setName("DS-PG");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("appel");
@@ -246,10 +243,9 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
 
     @Test
     void sectionsPublieesSurPostgres() throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("DSEC-PG");
-        app.setName("DSEC-PG");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("j");
@@ -326,10 +322,9 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
      */
     @Test
     void unTickConcurrentNEcrasePasLeDeclencheurPublie() throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("DSEC-PG-TICK");
-        app.setName("DSEC-PG-TICK");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("j");

@@ -96,7 +96,7 @@ public class SousChaineLanceur {
         Chain chaineCible;
         try {
             cible = SousChaineCible.analyser(run.getJob().getTaskPayload());
-            chaineCible = sousChaines.resoudreALExecution(cible, run.getProduction().getChain().getApplication());
+            chaineCible = sousChaines.resoudreALExecution(cible, run.getProduction().getChain().getEnvironment());
             sousChaines.verifierALExecution(run.getProduction().getChain(), chaineCible);
         } catch (SousChaineInvalide e) {
             return new Resultat(Issue.ECHEC_DEFINITIF, null, e.getMessage());

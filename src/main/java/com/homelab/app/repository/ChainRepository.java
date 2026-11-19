@@ -13,14 +13,13 @@ import java.util.Optional;
 
 public interface ChainRepository extends JpaRepository<Chain, Long>, ChainRepositoryParDefaut {
 
-    List<Chain> findByApplicationIdOrderByName(Long applicationId);
-
     /** Identifiants de toutes les chaînes (réconciliation du catalogue de droits : aucune entité chargée). */
     @Query("select c.id from Chain c")
     List<Long> findAllIds();
 
-    /** Chaînes d'une application portant ce nom exact (le nom n'est pas unique en base). */
-    List<Chain> findByApplicationIdAndName(Long applicationId, String name);
+    /** Chaînes d'un environnement portant ce nom exact (l'unicité est appliquée par les contrôleurs, pas par un index). */
+    @Query("select c from Chain c where c.environment.id = :environmentId and c.name = :name order by c.id")
+    List<Chain> findByEnvironmentIdAndName(@Param("environmentId") Long environmentId, @Param("name") String name);
 
     /**
      * Verrou de ligne sur la chaîne (SELECT ... FOR UPDATE) jusqu'à la fin de la transaction. Pris en

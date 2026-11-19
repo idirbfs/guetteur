@@ -1,10 +1,10 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.homelab.app.agent.AgentRegistry;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.agent.RemiseDesRuns;
 import com.homelab.app.agent.protocole.MessageAgent;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobRessource;
@@ -17,7 +17,6 @@ import com.homelab.app.domain.RessourceType;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.JobRessourceRepository;
@@ -74,7 +73,7 @@ class SlaRessourcesEtLotsTest {
     @Autowired AgentRepository agents;
     @Autowired RunRepository runs;
     @Autowired JobRepository jobs;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired ProductionRepository productions;
     @Autowired RessourceRepository ressources;
@@ -90,16 +89,15 @@ class SlaRessourcesEtLotsTest {
         ouverts.forEach(FauxAgent::close);
     }
 
-    private record Scene(Application app, Chain chain, Production production) {
+    private record Scene(Environment app, Chain chain, Production production) {
     }
 
     private Scene scene() {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("SLR" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("sla ressources");
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-" + app.getCode());
         chain = chains.save(chain);
         Production p = new Production();
@@ -142,7 +140,7 @@ class SlaRessourcesEtLotsTest {
 
     private Timer retard(Scene s, String type) {
         return registry.find("scheduler_run_retard_demarrage")
-                .tags("application", s.app().getCode(), "chaine", s.chain().getName(), "type", type).timer();
+                .tags("environnement", s.app().getCode(), "chaine", s.chain().getName(), "type", type).timer();
     }
 
     // ------------------------------------------------------------------ SLA et ressources
@@ -162,7 +160,7 @@ class SlaRessourcesEtLotsTest {
         assertThat(t).isNotNull();
         assertThat(t.count()).isEqualTo(1);
         assertThat(t.totalTime(TimeUnit.MILLISECONDS)).isBetween(300.0, 30_000.0);
-        assertThat(registry.find("scheduler_run_retard_demarrage").tags("application", s.app().getCode(),
+        assertThat(registry.find("scheduler_run_retard_demarrage").tags("environnement", s.app().getCode(),
                 "origine", "reprise").timer()).as("pas classé en reprise : l'attente de jetons est exclue").isNull();
     }
 

@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
@@ -13,7 +13,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
@@ -73,7 +72,7 @@ class FileWatchExecutorTest {
         return environnementD(app);
     }
 
-    private com.homelab.app.domain.Environment environnementD(Application a) {
+    private com.homelab.app.domain.Environment environnementD(Environment a) {
         return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
     }
 
@@ -114,7 +113,7 @@ class FileWatchExecutorTest {
         }
     }
 
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ConnexionRepository connexionRepository;
     @Autowired JobRepository jobRepository;
@@ -134,7 +133,7 @@ class FileWatchExecutorTest {
     private Path distant;
     private Path racineLocale;
     private String sousRepertoire;
-    private Application app;
+    private Environment app;
     private Production production;
 
     @BeforeEach
@@ -145,12 +144,10 @@ class FileWatchExecutorTest {
         racineLocale = Files.createDirectories(Path.of(racineConfiguree));
         sousRepertoire = "fw-" + n + "-" + System.nanoTime();
         Files.createDirectories(racineLocale.resolve(sousRepertoire));
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("FW" + n + "_" + System.nanoTime());
-        a.setName("App FW");
-        app = applicationRepository.save(a);
+        app = environmentRepository.save(a);
         Chain c = new Chain();
-        c.setApplication(app);
         c.setEnvironment(environnementD());
         c.setName("chaine-fw-" + n);
         c = chainRepository.save(c);

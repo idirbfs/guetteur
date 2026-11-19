@@ -37,11 +37,11 @@ class ShellTimeoutTest {
 
     @Test
     void jobSilencieuxQuiDepasseSonTimeoutPasseEnKo() throws Exception {
-        Long appId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
+        Long appId = id(mockMvc.perform(post("/api/v1/environments").contentType("application/json")
                 .content("{\"code\":\"TEST-TIMEOUT\",\"name\":\"Timeout\"}"))
                 .andExpect(status().isOk()).andReturn());
         Long chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
-                .content(json(Map.of("applicationId", appId, "name", "chaine-timeout"))))
+                .content(json(Map.of("environmentId", appId, "name", "chaine-timeout"))))
                 .andExpect(status().isOk()).andReturn());
 
         Long jobId = id(mockMvc.perform(post("/api/v1/jobs").contentType("application/json")

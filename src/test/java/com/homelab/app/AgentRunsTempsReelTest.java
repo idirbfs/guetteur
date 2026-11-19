@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -10,7 +10,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -59,7 +58,7 @@ class AgentRunsTempsReelTest {
 
     @Autowired AgentService agentService;
     @Autowired AgentRepository agents;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired JobRepository jobs;
     @Autowired ProductionRepository productions;
@@ -196,10 +195,9 @@ class AgentRunsTempsReelTest {
     }
 
     private Job job(JobType type) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("RR" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App runs agents");
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-rr-" + SEQ.incrementAndGet());
@@ -210,7 +208,7 @@ class AgentRunsTempsReelTest {
 
     private Run runPending(Job job) {
         Chain chain = new Chain();
-        chain.setApplication(JobsDeTest.applicationDe(chains, job));
+        chain.setEnvironment(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-rr-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         chain = chains.save(chain);
         Production p = new Production();

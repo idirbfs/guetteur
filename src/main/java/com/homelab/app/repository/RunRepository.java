@@ -20,8 +20,8 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("select new com.homelab.app.scheduler.run.AvantDemarrage(r.id, r.job.id, r.attempt) from Run r where r.id in :ids")
     List<com.homelab.app.scheduler.run.AvantDemarrage> avantDemarrage(@Param("ids") java.util.Collection<Long> ids);
 
-    /** Runs avec tout ce que la mesure de SLA lit (production, chaîne, application, étape, job), en une requête. */
-    @Query("select r from Run r join fetch r.production p join fetch p.chain c left join fetch c.application"
+    /** Runs avec tout ce que la mesure de SLA lit (production, chaîne, environnement, étape, job), en une requête. */
+    @Query("select r from Run r join fetch r.production p join fetch p.chain c"
             + " left join fetch r.chainStep join fetch r.job j where r.id in :ids")
     List<Run> pourMesureSla(@Param("ids") java.util.Collection<Long> ids);
 
@@ -64,8 +64,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
      * Run remis à un agent sous cet identifiant de lancement (unique) : RECU, DEMARRE, FINI et reprise de session le
      * retrouvent par là. Job, production, chaîne et application sont chargés (secrets du run lus hors transaction).
      */
-    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
-            "production.chain.application"})
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain"})
     Optional<Run> findByLancementId(String lancementId);
 
     /**
@@ -82,7 +81,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
             + "      or exists (select 1 from RessourceJeton t where t.runId = r.id))"
             + " order by r.id")
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
-            "production.chain.application", "production.chain.environment", "chainStep"})
+            "production.chain.environment", "chainStep"})
     List<Run> pendingsPourAgent(@Param("agentId") Long agentId, @Param("now") Instant now);
 
     /**
@@ -102,7 +101,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     /** Têtes remettables d'un agent dont le créneau est exactement {@code creneau} et échu ({@code creneau <= now}). */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
-            "production.chain.application", "production.chain.environment", "chainStep"})
+            "production.chain.environment", "chainStep"})
     @Query("select r from Run r where " + TETE_REMETTABLE
             + " and r.production.scheduledAt = :creneau and r.production.scheduledAt <= :now order by r.id")
     List<Run> tetesDuesPourAgents(@Param("agentIds") java.util.Collection<Long> agentIds,
@@ -110,7 +109,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     /** Têtes remettables de ces agents dont le créneau est dans {@code ]now ; horizon]} (préparation anticipée). */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "production", "production.chain",
-            "production.chain.application", "production.chain.environment", "chainStep"})
+            "production.chain.environment", "chainStep"})
     @Query("select r from Run r where " + TETE_REMETTABLE
             + " and r.production.scheduledAt > :now and r.production.scheduledAt <= :horizon order by r.id")
     List<Run> tetesAnticipeesPourAgents(@Param("agentIds") java.util.Collection<Long> agentIds,
@@ -243,7 +242,7 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("select r.job.type, r.status, count(r) from Run r where r.status in :statuts group by r.job.type, r.status")
     List<Object[]> compterActifsParTypeEtStatut(@Param("statuts") List<RunStatus> statuts);
 
-    /** Runs de plusieurs productions avec job, application, étape et production, en une seule requête. */
+    /** Runs de plusieurs productions avec job, environnement, étape et production, en une seule requête. */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "chainStep", "production", "production.chain"})
     @Query("select r from Run r where r.production.id in :productionIds order by r.id")
     List<Run> chargerDesProductions(@Param("productionIds") java.util.Collection<Long> productionIds);

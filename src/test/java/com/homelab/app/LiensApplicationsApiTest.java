@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,7 +33,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
         return environmentRepository.save(new com.homelab.app.domain.Environment("LK-ENV-" + ENV.incrementAndGet()));
     }
 
-    private Chain dansEnvironnement(Application app, String nom, com.homelab.app.domain.Environment e) {
+    private Chain dansEnvironnement(Environment app, String nom, com.homelab.app.domain.Environment e) {
         Chain c = chaine(app, nom);
         c.setEnvironment(e);
         return chainRepository.save(c);
@@ -44,7 +44,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
         return DroitsDeTest.jeton("chef-test");
     }
 
-    private RequestPostProcessor ecrivain(Application... apps) {
+    private RequestPostProcessor ecrivain(Environment... apps) {
         String[] codes = new String[apps.length * 2];
         for (int i = 0; i < apps.length; i++) {
             codes[2 * i] = apps[i].getCode() + ":CHAINE:WRITE";
@@ -64,7 +64,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
 
     @Test
     void cycleDoublonEtAutoLienRefuses() throws Exception {
-        Application app = application("LK");
+        Environment app = application("LK");
         Chain a = chaine(app, "a"), b = chaine(app, "b"), c = chaine(app, "c");
         RequestPostProcessor u = ecrivain(app);
         JsonNode lien = creer(u, a, b, "ON_SUCCESS");
@@ -91,7 +91,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
 
     @Test
     void ecritureExigeLesDeuxExtremites() throws Exception {
-        Application a1 = application("LK"), a2 = application("LK");
+        Environment a1 = application("LK"), a2 = application("LK");
         Chain a = chaine(a1, "a"), b = chaine(a2, "b");
         mvc.perform(post("/api/links").with(ecrivain(a1)).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
                 .andExpect(status().isForbidden());
@@ -102,7 +102,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
 
     @Test
     void listeFiltreeParChaineIdsEtParDroitDeLecture() throws Exception {
-        Application a1 = application("LK"), a2 = application("LK");
+        Environment a1 = application("LK"), a2 = application("LK");
         Chain a = chaine(a1, "a"), b = chaine(a2, "b"), c = chaine(a1, "c");
         RequestPostProcessor admin = ecrivain(a1, a2);
         JsonNode ab = creer(admin, a, b, "ALWAYS");
@@ -122,7 +122,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
 
     @Test
     void modificationSuppressionEtAudit() throws Exception {
-        Application app = application("LK");
+        Environment app = application("LK");
         Chain a = chaine(app, "a"), b = chaine(app, "b");
         RequestPostProcessor u = ecrivain(app);
         long id = creer(u, a, b, "ON_SUCCESS").get("id").asLong();
@@ -146,7 +146,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
 
     @Test
     void lienEntreEnvironnementsDifferentsRefuse() throws Exception {
-        Application app = application("LK");
+        Environment app = application("LK");
         Chain a = dansEnvironnement(app, "a", environnement()), b = dansEnvironnement(app, "b", environnement());
         String msg = mvc.perform(post("/api/v1/links").with(ecrivain(app)).contentType(MediaType.APPLICATION_JSON)
                         .content(corps(a, b, "ALWAYS")))
@@ -160,7 +160,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
 
     @Test
     void deplacementRefuseSiLiensAvecLEnvironnementDOrigine() throws Exception {
-        Application app = application("LK");
+        Environment app = application("LK");
         com.homelab.app.domain.Environment origine = environnement(), destination = environnement();
         Chain a = dansEnvironnement(app, "a", origine), b = dansEnvironnement(app, "b", origine);
         JsonNode lien = creer(ecrivain(app), a, b, "ALWAYS");
@@ -180,7 +180,7 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
 
     @Test
     void liensExistantsInterEnvironnementsSignalesSansEtreSupprimes() {
-        Application app = application("LK");
+        Environment app = application("LK");
         Chain a = dansEnvironnement(app, "a", environnement()), b = dansEnvironnement(app, "b", environnement());
         com.homelab.app.domain.ChainLink l = linkRepository.save(
                 new com.homelab.app.domain.ChainLink(a.getId(), b.getId(), com.homelab.app.domain.DependencyCondition.ALWAYS));

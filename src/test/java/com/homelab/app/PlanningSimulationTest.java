@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Calendar;
 import com.homelab.app.domain.CalendarDay;
 import com.homelab.app.domain.CalendarDayStatus;
@@ -9,7 +9,6 @@ import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.JobTrigger;
 import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.domain.TargetType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.CalendarDayRepository;
 import com.homelab.app.repository.CalendarRepository;
 import com.homelab.app.repository.ChainRepository;
@@ -48,7 +47,7 @@ class PlanningSimulationTest {
 
     @Autowired PlanningService planning;
     @Autowired MockMvc mvc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired CalendarRepository calendarRepository;
     @Autowired CalendarDayRepository dayRepository;
@@ -62,12 +61,10 @@ class PlanningSimulationTest {
     private record Cadre(Chain chain, Calendar calendar) {}
 
     private Cadre cadre(String code, int offset, LocalDate jourFermeReel) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain chain = new Chain();
-        chain.setApplication(app);
         chain.setName("chaine-" + code);
         chain = chainRepository.save(chain);
         Calendar cal = new Calendar();

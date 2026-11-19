@@ -1,11 +1,11 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.homelab.app.agent.AgentRegistry;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.agent.SessionAgent;
 import com.homelab.app.agent.protocole.MessageAgent;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -14,7 +14,6 @@ import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -80,7 +79,7 @@ class AgentTempsReelTest {
     @Autowired AgentRepository agents;
     @Autowired AgentRegistry registre;
     @Autowired PublicateurTempsReel publicateur;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired JobRepository jobs;
     @Autowired ProductionRepository productions;
@@ -370,10 +369,9 @@ class AgentTempsReelTest {
     }
 
     private Job job(JobType type) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("TR" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App temps réel agents");
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-tr-" + SEQ.incrementAndGet());
@@ -384,7 +382,7 @@ class AgentTempsReelTest {
 
     private Run runPending(Job job) {
         Chain chain = new Chain();
-        chain.setApplication(JobsDeTest.applicationDe(chains, job));
+        chain.setEnvironment(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-tr-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         chain = chains.save(chain);
         Production p = new Production();

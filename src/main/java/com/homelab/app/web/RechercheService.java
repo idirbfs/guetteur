@@ -37,7 +37,7 @@ public class RechercheService {
     public record Environnement(Long id, String code, String description) {
     }
 
-    public record ApplicationTrouvee(Long id, String name, String groupe, Long environmentId) {
+    public record ApplicationTrouvee(Long id, String name, Long environmentId) {
     }
 
     public record JobTrouve(Long id, String name, String type, Long applicationId, Long environmentId) {
@@ -127,11 +127,10 @@ public class RechercheService {
         }
 
         List<ApplicationTrouvee> applications = chaines.isEmpty() ? List.of() : jdbc.query(
-                "select * from (select c.id, c.name, c.groupe, c.environment_id, " + sql("c.name") + " as n, "
-                        + sql("coalesce(c.groupe, '')") + " as g from chain c "
+                "select * from (select c.id, c.name, c.environment_id, " + sql("c.name") + " as n from chain c "
                         + jointure("c", chaines, "a") + " where 1 = 1" + filtre(chaines, "a") + ") t"
-                        + " where (n like :contient escape '!' or g like :contient escape '!')" + ordre(),
-                params(n, lim, chaines), (rs, i) -> new ApplicationTrouvee(rs.getLong("id"), rs.getString("name"), rs.getString("groupe"),
+                        + " where n like :contient escape '!'" + ordre(),
+                params(n, lim, chaines), (rs, i) -> new ApplicationTrouvee(rs.getLong("id"), rs.getString("name"),
                         rs.getLong("environment_id")));
 
         // Jobs, connexions, calendriers, variables : tables volumineuses. Le filtre de droits est un semi-join sur
@@ -172,7 +171,7 @@ public class RechercheService {
                         + " c.environment_id, " + sql("c.name") + " as n, " + sql("coalesce(d.cron_expression, '')") + " as g"
                         + " from job_trigger d join chain c on c.id = d.target_id " + jointure("c", codesDeclencheurs, "a")
                         + " where d.target_type = 'CHAIN'" + filtre(codesDeclencheurs, "a") + ") t"
-                        + " where (n like :contient escape '!' or g like :contient escape '!')" + ordre(),
+                        + " where n like :contient escape '!'" + ordre(),
                 params(n, lim, codesDeclencheurs), (rs, i) -> new DeclencheurTrouve(rs.getLong("id"), rs.getLong("target_id"), rs.getLong("target_id"),
                         rs.getLong("environment_id"), etiquette(rs.getString("chain_name"), rs.getString("schedule_type"),
                                 rs.getString("cron_expression"), (Integer) rs.getObject("cycle_seconds"))));

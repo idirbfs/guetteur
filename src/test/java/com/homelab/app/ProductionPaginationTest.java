@@ -1,10 +1,9 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ProductionRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -27,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ProductionPaginationTest {
 
     @Autowired MockMvc mockMvc;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired ProductionRepository productions;
 
@@ -38,17 +37,16 @@ class ProductionPaginationTest {
     void nettoyer() {
         creees.forEach(c -> productions.deleteAll(productions.findByChainIdOrderByDateProductionDesc(c.getId())));
         chains.deleteAll(creees);
-        applications.deleteById(appId);
+        environmentRepository.deleteById(appId);
     }
 
     private static final LocalDate BASE = LocalDate.of(2031, 1, 1);
 
     @BeforeEach
     void reset() {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("PAG" + System.nanoTime());
-        app.setName("Pagination");
-        applications.save(app);
+        environmentRepository.save(app);
         appId = app.getId();
         Chain chain = chain(app, "Alpha-Compta");
         Chain autre = chain(app, "Beta-Stock");
@@ -58,9 +56,9 @@ class ProductionPaginationTest {
         prod(autre, BASE, ProductionStatus.RUNNING);
     }
 
-    private Chain chain(Application app, String name) {
+    private Chain chain(Environment app, String name) {
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName(name);
         chains.save(c);
         creees.add(c);
@@ -77,51 +75,51 @@ class ProductionPaginationTest {
 
     @Test
     void pagineEtBorneLaTaille() throws Exception {
-        mockMvc.perform(get("/api/v1/productions?applicationId="+appId+"&page=0&size=50"))
+        mockMvc.perform(get("/api/v1/productions?environmentId="+appId+"&page=0&size=50"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(50))
                 .andExpect(jsonPath("$.total").value(121))
                 .andExpect(jsonPath("$.page").value(0))
                 .andExpect(jsonPath("$.size").value(50));
-        mockMvc.perform(get("/api/productions?applicationId="+appId+"&page=0&size=100000"))
+        mockMvc.perform(get("/api/productions?environmentId="+appId+"&page=0&size=100000"))
                 .andExpect(jsonPath("$.size").value(200))
                 .andExpect(jsonPath("$.items.length()").value(121));
-        mockMvc.perform(get("/api/v1/productions?applicationId="+appId+"&page=0"))
+        mockMvc.perform(get("/api/v1/productions?environmentId="+appId+"&page=0"))
                 .andExpect(jsonPath("$.size").value(50));
     }
 
     @Test
     void taillesInvalides() throws Exception {
-        mockMvc.perform(get("/api/v1/productions?applicationId="+appId+"&page=0&size=0")).andExpect(status().isBadRequest());
-        mockMvc.perform(get("/api/v1/productions?applicationId="+appId+"&page=0&size=-1")).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/productions?environmentId="+appId+"&page=0&size=0")).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/productions?environmentId="+appId+"&page=0&size=-1")).andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/v1/productions?page=-1")).andExpect(status().isBadRequest());
     }
 
     @Test
     void filtreParStatutEtRecherche() throws Exception {
-        mockMvc.perform(get("/api/v1/productions?applicationId="+appId+"&page=0&status=DONE_KO"))
+        mockMvc.perform(get("/api/v1/productions?environmentId="+appId+"&page=0&status=DONE_KO"))
                 .andExpect(jsonPath("$.total").value(10));
-        mockMvc.perform(get("/api/v1/productions?applicationId="+appId+"&page=0&q=STOCK"))
+        mockMvc.perform(get("/api/v1/productions?environmentId="+appId+"&page=0&q=STOCK"))
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].status").value("RUNNING"));
-        mockMvc.perform(get("/api/v1/productions?applicationId="+appId+"&page=0&from=2031-01-01&to=2031-01-03"))
+        mockMvc.perform(get("/api/v1/productions?environmentId="+appId+"&page=0&from=2031-01-01&to=2031-01-03"))
                 .andExpect(jsonPath("$.total").value(4))
                 .andExpect(jsonPath("$.items[0].dateProduction").value("2031-01-03"));
         // Caractères spéciaux LIKE : une chaîne dont le nom contient réellement « _ » et « % ».
         // .param() évite le double encodage de « %25 » par MockMvc.
-        Chain speciale = chain(applications.findById(appId).orElseThrow(), "Gamma_50%");
+        Chain speciale = chain(environmentRepository.findById(appId).orElseThrow(), "Gamma_50%");
         prod(speciale, BASE, ProductionStatus.DONE_OK);
         // positifs : seul le nom contenant le caractère littéral est retourné
-        mockMvc.perform(get("/api/v1/productions").param("applicationId", appId.toString()).param("page", "0").param("q", "%"))
+        mockMvc.perform(get("/api/v1/productions").param("environmentId", appId.toString()).param("page", "0").param("q", "%"))
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].chain.name").value("Gamma_50%"));
-        mockMvc.perform(get("/api/v1/productions").param("applicationId", appId.toString()).param("page", "0").param("q", "_"))
+        mockMvc.perform(get("/api/v1/productions").param("environmentId", appId.toString()).param("page", "0").param("q", "_"))
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].chain.name").value("Gamma_50%"));
         // négatifs : « % » et « _ » ne sont pas des jokers
-        mockMvc.perform(get("/api/v1/productions").param("applicationId", appId.toString()).param("page", "0").param("q", "Alpha%Compta"))
+        mockMvc.perform(get("/api/v1/productions").param("environmentId", appId.toString()).param("page", "0").param("q", "Alpha%Compta"))
                 .andExpect(jsonPath("$.total").value(0));
-        mockMvc.perform(get("/api/v1/productions").param("applicationId", appId.toString()).param("page", "0").param("q", "G_mma"))
+        mockMvc.perform(get("/api/v1/productions").param("environmentId", appId.toString()).param("page", "0").param("q", "G_mma"))
                 .andExpect(jsonPath("$.total").value(0));
     }
 

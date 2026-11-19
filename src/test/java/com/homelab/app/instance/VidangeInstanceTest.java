@@ -1,6 +1,6 @@
 package com.homelab.app.instance;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -9,7 +9,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
@@ -49,7 +48,7 @@ class VidangeInstanceTest {
     @Autowired RunScheduler runScheduler;
     @Autowired RunRepository runs;
     @Autowired JobRepository jobs;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired ChainStepRepository steps;
     @Autowired ProductionRepository productions;
@@ -174,12 +173,11 @@ class VidangeInstanceTest {
     /** Run SHELL passé RUNNING par le CAS du moteur (sans exécution réelle). */
     private Run lance() {
         String code = "VIDI" + SEQ.incrementAndGet() + "_" + System.nanoTime();
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-" + code);
         chain = chains.save(chain);
         Job job = new Job();

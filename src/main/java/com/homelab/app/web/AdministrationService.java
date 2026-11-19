@@ -42,7 +42,7 @@ public class AdministrationService {
                             List<String> droits) {
     }
 
-    public record DroitVue(String code, String type, String action, String libelle, String application) {
+    public record DroitVue(String code, String type, String action, String libelle, String portee) {
     }
 
     /**

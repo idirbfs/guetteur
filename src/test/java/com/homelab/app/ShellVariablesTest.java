@@ -137,11 +137,11 @@ class ShellVariablesTest {
     /** Crée application, variables (secrètes ou non, portée chaîne), job, chaîne, et exécute. */
     private Run executer(String script, Map<String, String> vars, Map<String, String> secrets) throws Exception {
         int n = SEQ.incrementAndGet();
-        long appId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
+        long appId = id(mockMvc.perform(post("/api/v1/environments").contentType("application/json")
                 .content(json(Map.of("code", "SHELLVAR" + n, "name", "Shell var " + n))))
                 .andExpect(status().isOk()).andReturn());
         long chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
-                .content(json(Map.of("applicationId", appId, "name", "chaine-shellvar-" + n))))
+                .content(json(Map.of("environmentId", appId, "name", "chaine-shellvar-" + n))))
                 .andExpect(status().isOk()).andReturn());
 
         long jobId = id(mockMvc.perform(post("/api/v1/jobs").contentType("application/json")

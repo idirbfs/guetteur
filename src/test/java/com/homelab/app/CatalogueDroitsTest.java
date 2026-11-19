@@ -1,9 +1,7 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Environment;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.securite.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,7 +29,7 @@ class CatalogueDroitsTest {
     @Autowired CatalogueDroits catalogue;
     @Autowired DroitRepository droitRepository;
     @Autowired ProfilRepository profilRepository;
-    @Autowired ApplicationRepository applicationRepository;
+
     @Autowired com.homelab.app.repository.ChainRepository chainRepository;
     @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired VersionSecuriteRepository versionRepository;
@@ -42,8 +40,8 @@ class CatalogueDroitsTest {
         // base H2 partagée entre contextes : ne pas laisser d'objets qui gêneraient d'autres tests
         chainRepository.findAll().stream().filter(c -> c.getName().startsWith("cd-")).forEach(chainRepository::delete);
         environmentRepository.findAll().stream().filter(e -> e.getCode().startsWith("CD")).forEach(environmentRepository::delete);
-        applicationRepository.findAll().stream().filter(a -> Set.of("CDFIN", "NEW", "VERS").contains(a.getCode()))
-                .forEach(applicationRepository::delete);
+        environmentRepository.findAll().stream().filter(a -> Set.of("CDFIN", "NEW", "VERS").contains(a.getCode()))
+                .forEach(environmentRepository::delete);
     }
 
     private static long nombreDroits(java.util.function.Predicate<TypeDroit> typeRetenu, boolean seulementLecture) {
@@ -64,11 +62,7 @@ class CatalogueDroitsTest {
     @Test
     void reconcilierCreeLesDroitsDesEnvironnementsEtApplicationsExistants() {
         Environment env = environmentRepository.save(new Environment("CDENV"));
-        Application regroupement = new Application();
-        regroupement.setCode("CDFIN");
-        regroupement.setName("Finance");
         Chain chaine = new Chain();
-        chaine.setApplication(applicationRepository.save(regroupement)); // colonne encore obligatoire, sans effet sur les droits
         chaine.setName("cd-chaine");
         chaine.setEnvironment(env);
         Chain c = chainRepository.save(chaine);
@@ -117,19 +111,6 @@ class CatalogueDroitsTest {
         catalogue.reconcilier();
 
         assertThat(codesDuProfil("ADMIN", "GLOBAL")).hasSize(8);
-    }
-
-    @Test
-    void lAncienRegroupementNeCreePlusAucunDroit() throws Exception {
-        long avant = droitRepository.count();
-        mockMvc.perform(post("/api/applications").contentType("application/json")
-                        .content("{\"code\":\"NEW\",\"name\":\"Nouvelle\"}"))
-                .andExpect(status().isOk());
-
-        assertThat(droitRepository.count()).isEqualTo(avant);
-        assertThat(droitsDe("NEW")).isEmpty();
-        catalogue.reconcilier();
-        assertThat(droitsDe("NEW")).isEmpty();
     }
 
     @Test

@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,8 +51,8 @@ class BrouillonsDroitsTest extends SubChainTestBase {
     @Test
     void sansEcritureSurLaChaineLaLigneEstAbsente() throws Exception {
         String s = "BD" + N.incrementAndGet() + (System.nanoTime() % 100000);
-        Application a = app("W" + s);
-        Application b = app("R" + s);
+        Environment a = app("W" + s);
+        Environment b = app("R" + s);
         Chain ecrite = chain(a, "ecrite" + s);
         Chain lue = chain(b, "lue" + s);
         String sujet = "bd-" + s;
@@ -71,7 +71,7 @@ class BrouillonsDroitsTest extends SubChainTestBase {
     @Test
     void avecEcritureSurLApplicationLaLigneApparait() throws Exception {
         String s = "BD" + N.incrementAndGet() + (System.nanoTime() % 100000);
-        Application a = app("W" + s);
+        Environment a = app("W" + s);
         Chain c = chain(a, "c" + s);
         RequestPostProcessor jeton = utilisateur("bd-" + s, "APP:" + c.getId() + ":CHAINE:WRITE", "APP:" + c.getId() + ":CHAINE:READ");
         deposer(c, jeton);

@@ -51,10 +51,10 @@ class VariableApiTest {
 
     private void creerApplicationEtChaine() throws Exception {
         int n = SEQ.incrementAndGet();
-        applicationId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
+        applicationId = id(mockMvc.perform(post("/api/v1/environments").contentType("application/json")
                 .content(json(Map.of("code", "VAR" + n, "name", "Variables " + n)))).andReturn());
         chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
-                .content(json(Map.of("applicationId", applicationId, "name", "chaine-var-" + n)))).andReturn());
+                .content(json(Map.of("environmentId", applicationId, "name", "chaine-var-" + n)))).andReturn());
     }
 
     private MvcResult creer(String scope, long scopeId, String name, String value, boolean secret) throws Exception {
@@ -70,7 +70,7 @@ class VariableApiTest {
         production.setDateProduction(date);
         production = productionRepository.save(production);
         Job job = new Job();
-        job.setChainId(JobsDeTest.chaineDe(chainRepository, chain.getApplication()));
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, chain.getEnvironment()));
         job.setName("job-var-" + SEQ.incrementAndGet());
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");

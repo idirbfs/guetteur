@@ -37,11 +37,11 @@ class SortiesJobApiTest {
 
     @Test
     void creerModifierEffacerEtRefuserLesNomsInvalides() throws Exception {
-        long app = MAPPER.readTree(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
+        long app = MAPPER.readTree(mockMvc.perform(post("/api/v1/environments").contentType("application/json")
                 .content("{\"code\":\"SJ" + System.nanoTime() % 100000 + "\",\"name\":\"n\"}")).andReturn()
                 .getResponse().getContentAsString()).get("id").asLong();
         long chaine = MAPPER.readTree(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
-                .content("{\"applicationId\":" + app + ",\"name\":\"chaine-sorties\"}")).andReturn()
+                .content("{\"environmentId\":" + app + ",\"name\":\"chaine-sorties\"}")).andReturn()
                 .getResponse().getContentAsString()).get("id").asLong();
 
         String cree = mockMvc.perform(post("/api/v1/jobs").contentType("application/json")

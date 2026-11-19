@@ -1,6 +1,5 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Environment;
 import com.homelab.app.repository.EnvironmentRepository;
@@ -35,7 +34,7 @@ class DroitsEnvironnementApplicationTest extends AbstractVersionsTest {
 
     DroitsDeTest droits;
     String suffixe;
-    Application app;
+    Environment app;
     Chain chaineA;
     Chain chaineB;
 

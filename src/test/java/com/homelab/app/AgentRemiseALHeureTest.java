@@ -1,11 +1,11 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.homelab.app.agent.AgentRegistry;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.agent.CacheLancers;
 import com.homelab.app.agent.RemiseDesRuns;
 import com.homelab.app.agent.protocole.MessageAgent;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
@@ -18,7 +18,6 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -73,7 +72,7 @@ class AgentRemiseALHeureTest {
     @Autowired CacheLancers cache;
     @Autowired VariableService variablesService;
     @Autowired VariableRepository variables;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired ChainStepRepository etapes;
     @Autowired ChainDependencyRepository dependances;
@@ -319,10 +318,9 @@ class AgentRemiseALHeureTest {
     }
 
     private Job jobAgent(Decl a, String payload, Integer timeout, Integer priorite) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("ALH" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App remise à l'heure");
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-alheure-" + SEQ.incrementAndGet());
@@ -338,7 +336,7 @@ class AgentRemiseALHeureTest {
     /** Étape de tête WAITING d'une production anticipée (PENDING, créneau {@code t}) : une chaîne par appel. */
     private Run tete(Job job, Instant t) {
         Chain chain = new Chain();
-        chain.setApplication(JobsDeTest.applicationDe(chains, job));
+        chain.setEnvironment(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-alheure-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         chain = chains.save(chain);
         ChainStep etape = new ChainStep();

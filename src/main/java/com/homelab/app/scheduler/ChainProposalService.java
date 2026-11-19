@@ -33,7 +33,7 @@ public class ChainProposalService {
     static final int CONTENU_MAX = 2_000_000;
 
     /** Proposition vue de l'extérieur ; {@code state} n'est renseigné que pour la lecture d'une seule proposition. */
-    public record Vue(long id, long chainId, String chainName, String applicationCode, String author, long baseVersion,
+    public record Vue(long id, long chainId, String chainName, String environmentCode, String author, long baseVersion,
                       String comment, Statut status, Instant createdAt, String decidedBy, Instant decidedAt,
                       String decisionComment, Long publishedVersion, boolean stale, JsonNode state,
                       JsonNode controles, Instant verifieLe, boolean verificationsVertes) {
@@ -103,7 +103,7 @@ public class ChainProposalService {
                 if (!ctl.path("ok").asBoolean(false)) { vertes = false; }
             }
         }
-        return new Vue(p.getId(), c.getId(), c.getName(), c.getApplication().getCode(), p.getAuthor(), p.getBaseVersion(),
+        return new Vue(p.getId(), c.getId(), c.getName(), c.getEnvironmentCode(), p.getAuthor(), p.getBaseVersion(),
                 p.getComment(), p.getStatus(), p.getCreatedAt(), p.getDecidedBy(), p.getDecidedAt(), p.getDecisionComment(),
                 p.getPublishedVersion(), p.getStatus() == Statut.PROPOSED && p.getBaseVersion() != courante, state,
                 controles, p.getCheckedAt(), vertes);
@@ -159,8 +159,8 @@ public class ChainProposalService {
     public List<Vue> aPublier() {
         AppAuth.Acces mep = auth.acces(TypeDroit.MEP, ActionDroit.EXECUTE);
         List<Vue> out = new ArrayList<>();
-        // les propositions en attente sont peu nombreuses : filtrées ici par la règle (environnement, application, regroupement)
-        for (ChainProposal p : propositions.enAttente(Statut.PROPOSED, true, List.of(""))) {
+        // les propositions en attente sont peu nombreuses : filtrées ici par la règle (environnement, application)
+        for (ChainProposal p : propositions.findByStatusOrderByCreatedAtDescIdDesc(Statut.PROPOSED)) {
             Chain c = chaine(p.getChainId());
             if (mep.permet(c)) {
                 out.add(vue(p, c, false));

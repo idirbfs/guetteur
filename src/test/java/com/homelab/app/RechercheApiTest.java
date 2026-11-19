@@ -1,7 +1,6 @@
 package com.homelab.app;
 
 import com.homelab.app.domain.*;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Calendar;
 import com.homelab.app.repository.*;
 import org.junit.jupiter.api.Test;
@@ -27,7 +26,7 @@ class RechercheApiTest {
     private static final AtomicInteger N = new AtomicInteger();
 
     @Autowired MockMvc mvc;
-    @Autowired ApplicationRepository applicationRepository;
+
     @Autowired EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
@@ -40,23 +39,20 @@ class RechercheApiTest {
         return "zq" + N.incrementAndGet() + Long.toString(System.nanoTime() % 100000, 36);
     }
 
-    private Application app(String code) {
-        Application a = new Application();
+    private Environment app(String code) {
+        Environment a = new Environment();
         a.setCode(code);
-        a.setName(code);
-        return applicationRepository.save(a);
+        return environmentRepository.save(a);
     }
 
-    private Chain chaine(Application a, Environment e, String nom) {
+    private Chain chaine(Environment a, Environment e, String nom) {
         Chain c = new Chain();
-        c.setApplication(a);
         c.setEnvironment(e);
-        c.setGroupe(a.getCode());
         c.setName(nom);
         return chainRepository.save(c);
     }
 
-    private Job job(Application a, Chain c, String nom, JobType type) {
+    private Job job(Environment a, Chain c, String nom, JobType type) {
         Job j = new Job();
         j.setChainId(c.getId());
         j.setName(nom);
@@ -68,7 +64,7 @@ class RechercheApiTest {
     @Test
     void contratCompletEtSecretsAbsents() throws Exception {
         String m = marque();
-        Application a = app("RA" + m);
+        Environment a = app("RA" + m);
         Environment e = environmentRepository.save(new Environment("ENV-" + m));
         Chain c = chaine(a, e, "Chargement " + m);
         job(a, c, "extraction-" + m, JobType.SHELL);
@@ -103,7 +99,7 @@ class RechercheApiTest {
                 .andExpect(jsonPath("$.environments[0].code", is("ENV-" + m)))
                 .andExpect(jsonPath("$.applications[0].id", is(c.getId().intValue())))
                 .andExpect(jsonPath("$.applications[0].environmentId", is(e.getId().intValue())))
-                .andExpect(jsonPath("$.applications[0].groupe", is("RA" + m)))
+                .andExpect(jsonPath("$.applications[0].groupe").doesNotExist())
                 .andExpect(jsonPath("$.jobs", hasSize(1)))
                 .andExpect(jsonPath("$.jobs[0].name", is("extraction-" + m)))
                 .andExpect(jsonPath("$.jobs[0].type", is("SHELL")))
@@ -134,7 +130,7 @@ class RechercheApiTest {
     @Test
     void insensibleALaCasseEtAuxAccents() throws Exception {
         String m = marque();
-        Application a = app("RB" + m);
+        Environment a = app("RB" + m);
         Environment e = environmentRepository.save(new Environment("Écôle-" + m));
         Chain c = chaine(a, e, "Clôture Été " + m);
         job(a, c, "Générer RÉSUMÉ " + m, JobType.SHELL);
@@ -146,15 +142,12 @@ class RechercheApiTest {
                 .andExpect(jsonPath("$.jobs", hasSize(1)));
         mvc.perform(get("/api/v1/search").param("q", "ecole-" + m))
                 .andExpect(jsonPath("$.environments[?(@.id==" + e.getId() + ")]", hasSize(1)));
-        // recherche par le groupe d'une application
-        mvc.perform(get("/api/v1/search").param("q", "rb" + m))
-                .andExpect(jsonPath("$.applications[?(@.id==" + c.getId() + ")]", hasSize(1)));
     }
 
     @Test
     void caracteresJokersLittéraux() throws Exception {
         String m = marque();
-        Application a = app("RC" + m);
+        Environment a = app("RC" + m);
         Environment e = environmentRepository.save(new Environment("RC-" + m));
         chaine(a, e, "a_b " + m);
         chaine(a, e, "axb " + m);
@@ -166,7 +159,7 @@ class RechercheApiTest {
     @Test
     void triParPertinenceEtLimite() throws Exception {
         String m = marque();
-        Application a = app("RD" + m);
+        Environment a = app("RD" + m);
         Environment e = environmentRepository.save(new Environment("RD-" + m));
         chaine(a, e, "zz contient " + m);
         chaine(a, e, m + " prefixe");
@@ -193,7 +186,7 @@ class RechercheApiTest {
     @Test
     void listesParEnvironnement() throws Exception {
         String m = marque();
-        Application a = app("RE" + m);
+        Environment a = app("RE" + m);
         Environment e1 = environmentRepository.save(new Environment("RE1-" + m));
         Environment e2 = environmentRepository.save(new Environment("RE2-" + m));
         for (Environment e : new Environment[]{e1, e2}) {
@@ -223,7 +216,7 @@ class RechercheApiTest {
     @Test
     void paginationRetroCompatibleDesVariablesEtDeclencheurs() throws Exception {
         String m = marque();
-        Application a = app("RF" + m);
+        Environment a = app("RF" + m);
         Environment e = environmentRepository.save(new Environment("RF-" + m));
         Chain c = chaine(a, e, "pg " + m);
         for (int i = 0; i < 5; i++) {

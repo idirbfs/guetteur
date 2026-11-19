@@ -1,9 +1,8 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,19 +25,18 @@ class ConnexionTestDesactiveTest {
     private com.homelab.app.repository.EnvironmentRepository envRepoD;
 
     /** Environnement propre au test (code = code de l'application de test, préfixe des secrets). */
-    private com.homelab.app.domain.Environment environnementD(com.homelab.app.domain.Application a) {
+    private com.homelab.app.domain.Environment environnementD(com.homelab.app.domain.Environment a) {
         return envRepoD.save(new com.homelab.app.domain.Environment(a.getCode()));
     }
 
     @Autowired MockMvc mockMvc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ConnexionRepository connexionRepository;
 
     private Connexion connexion(ConnexionType type) {
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("OFF" + System.nanoTime());
-        a.setName("Off");
-        a = applicationRepository.save(a);
+        a = environmentRepository.save(a);
         Connexion c = new Connexion();
         c.setEnvironment(environnementD(a));
         c.setName("cible");

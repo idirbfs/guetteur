@@ -1,7 +1,6 @@
 package com.homelab.app;
 
 import com.homelab.app.domain.*;
-import com.homelab.app.domain.Application;
 import com.homelab.app.repository.*;
 import com.homelab.app.scheduler.TriggerScheduler;
 import com.homelab.app.scheduler.run.RunScheduler;
@@ -27,7 +26,7 @@ class CorrectionsRevuePerfTest {
 
     @Autowired RunScheduler runScheduler;
     @Autowired TriggerScheduler triggerScheduler;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired JobRepository jobRepository;
@@ -42,10 +41,9 @@ class CorrectionsRevuePerfTest {
     }
 
     private Run run(String payload, RunStatus statut, int attempt) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("REV-" + N.incrementAndGet());
-        app.setName(app.getCode());
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + app.getCode());
@@ -53,7 +51,7 @@ class CorrectionsRevuePerfTest {
         job.setTaskPayload(payload);
         job = jobRepository.save(job);
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName("c-" + app.getCode());
         c = chainRepository.save(c);
         ChainStep s = new ChainStep();

@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Production;
@@ -37,7 +37,7 @@ class VariablesSortieTest extends SubChainTestBase {
 
     @Test
     void sortieStdoutVisibleDeLAvalEtPrioritaireSurLaChaine() throws Exception {
-        Application app = app("VS-STDOUT");
+        Environment app = app("VS-STDOUT");
         Chain c = chain(app, "c");
         variable(VariableScope.CHAIN, c.getId(), "VAL", "valeur-chaine", false);
         ChainStep a = shell(c, "a", "echo 'bruit'; echo '##sortie VAL=sortie-a'; echo '##sortie AUTRE=42'");
@@ -55,7 +55,7 @@ class VariablesSortieTest extends SubChainTestBase {
 
     @Test
     void sortieParFichierDedie() throws Exception {
-        Application app = app("VS-FICHIER");
+        Environment app = app("VS-FICHIER");
         Chain c = chain(app, "c");
         ChainStep a = shell(c, "a", "echo \"FICHIER_VAL=depuis-fichier\" >> \"$APP0000_SORTIES\"");
         ChainStep b = shell(c, "b", "test \"$FICHIER_VAL\" = depuis-fichier");
@@ -69,7 +69,7 @@ class VariablesSortieTest extends SubChainTestBase {
 
     @Test
     void secretJamaisEcritDansUneSortie() throws Exception {
-        Application app = app("VS-SECRET");
+        Environment app = app("VS-SECRET");
         Chain c = chain(app, "c");
         variable(VariableScope.CHAIN, c.getId(), "MDP", "tres-secret-123", true);
         ChainStep a = shell(c, "a", "echo \"##sortie COPIE=$MDP\"");
@@ -87,7 +87,7 @@ class VariablesSortieTest extends SubChainTestBase {
 
     @Test
     void sortieDUnRunQuiEchoueNEstPasVisible() throws Exception {
-        Application app = app("VS-KO");
+        Environment app = app("VS-KO");
         Chain c = chain(app, "c");
         ChainStep a = shell(c, "a", "echo '##sortie X=1'; exit 2");
         Production p = produire(c, LocalDate.of(2031, 4, 4));
@@ -100,7 +100,7 @@ class VariablesSortieTest extends SubChainTestBase {
 
     @Test
     void lAvalNeVoitPasLesSortiesTantQueLAmontNEstPasOk() throws Exception {
-        Application app = app("VS-ORDRE");
+        Environment app = app("VS-ORDRE");
         Chain c = chain(app, "c");
         ChainStep a = shell(c, "a", "echo '##sortie VERS=2'");
         Production p = produire(c, LocalDate.of(2031, 4, 5));
@@ -113,7 +113,7 @@ class VariablesSortieTest extends SubChainTestBase {
 
     @Test
     void sousChaineTransmetEtRemonteDesVariables() throws Exception {
-        Application app = app("VS-SUB");
+        Environment app = app("VS-SUB");
         Chain fille = chain(app, "fille");
         ChainStep f1 = shell(fille, "f1", "test \"$ENTREE_FILLE\" = 7 && echo '##sortie RESULTAT=ok-fille'");
         Chain parent = chain(app, "parent");
@@ -136,7 +136,7 @@ class VariablesSortieTest extends SubChainTestBase {
 
     @Test
     void sousChaineRefuseDeTransmettreUnSecret() throws Exception {
-        Application app = app("VS-SUBSEC");
+        Environment app = app("VS-SUBSEC");
         Chain fille = chain(app, "fille");
         shell(fille, "f1", "true");
         Chain parent = chain(app, "parent");
@@ -154,7 +154,7 @@ class VariablesSortieTest extends SubChainTestBase {
 
     @Test
     void sousChaineSortieAbsenteDeLaFilleFaitEchouerLEtape() throws Exception {
-        Application app = app("VS-SUBABS");
+        Environment app = app("VS-SUBABS");
         Chain fille = chain(app, "fille");
         shell(fille, "f1", "true");
         Chain parent = chain(app, "parent");

@@ -1,12 +1,13 @@
 package com.homelab.app;
 
+import com.homelab.app.repository.EnvironmentRepository;
+
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -40,18 +41,17 @@ class ChainRestoreConcurrencyTest extends AbstractVersionsTest {
 
     @Test
     void deuxRestaurationsSimultaneesUneSeuleGagne() throws Exception {
-        verifier(mvc, json, applicationRepository, chainRepository, jobRepository, stepRepository,
+        verifier(mvc, json, environmentRepository, chainRepository, jobRepository, stepRepository,
                 versionRepository, auditLogRepository, "RC-H2");
     }
 
-    static void verifier(MockMvc mvc, ObjectMapper json, ApplicationRepository applicationRepository,
+    static void verifier(MockMvc mvc, ObjectMapper json, EnvironmentRepository environmentRepository,
                          ChainRepository chainRepository, JobRepository jobRepository,
                          ChainStepRepository stepRepository, ChainVersionRepository versionRepository,
                          AuditLogRepository auditLogRepository, String prefixe) throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(prefixe);
-        app.setName(prefixe);
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             for (int tour = 0; tour < 6; tour++) {

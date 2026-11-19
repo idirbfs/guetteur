@@ -1,9 +1,9 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.AlertRule;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -12,7 +12,6 @@ import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.AlertRuleRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -73,7 +72,7 @@ class AlertServiceTest {
     @Autowired AlertRuleRepository ruleRepository;
     @Autowired RunRepository runRepository;
     @Autowired JobRepository jobRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ProductionRepository productionRepository;
 
@@ -122,7 +121,7 @@ class AlertServiceTest {
     void alerteSurEchec() throws Exception {
         Chain chain = nouvelleChaine();
         regle(chain, true, false, base + "/regle");
-        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        Run run = runEnCours(chain, nouveauJob(chain.getEnvironment()), DEBUT);
 
         runState.markTerminal(run, RunStatus.DONE_KO, 3, null, "boom");
 
@@ -145,7 +144,7 @@ class AlertServiceTest {
         properties.getNotifications().setWebhookUrl(base + "/global");
         Chain chain = nouvelleChaine();
         regle(chain, true, false, "  ");
-        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        Run run = runEnCours(chain, nouveauJob(chain.getEnvironment()), DEBUT);
 
         runState.markTerminal(run, RunStatus.DONE_KO, 1, null, null);
 
@@ -161,7 +160,7 @@ class AlertServiceTest {
         properties.getNotifications().setWebhookUrl(base + "/global");
         Chain chain = nouvelleChaine();
         regle(chain, false, true, base + "/regle");
-        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        Run run = runEnCours(chain, nouveauJob(chain.getEnvironment()), DEBUT);
 
         runState.markTerminal(run, RunStatus.DONE_KO, 1, null, null);
 
@@ -173,7 +172,7 @@ class AlertServiceTest {
     void chaineSansRegleComportementHistorique() throws Exception {
         properties.getNotifications().setWebhookUrl(base + "/global");
         Chain chain = nouvelleChaine();
-        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        Run run = runEnCours(chain, nouveauJob(chain.getEnvironment()), DEBUT);
 
         runState.markTerminal(run, RunStatus.DONE_KO, 7, null, null);
 
@@ -189,7 +188,7 @@ class AlertServiceTest {
     @Test
     void chaineSansRegleNiWebhookGlobalNEnvoieRien() {
         Chain chain = nouvelleChaine();
-        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        Run run = runEnCours(chain, nouveauJob(chain.getEnvironment()), DEBUT);
 
         runState.markTerminal(run, RunStatus.DONE_KO, 1, null, null);
 
@@ -201,7 +200,7 @@ class AlertServiceTest {
     void echecDeProductionPorteLeCorpsStructure() throws Exception {
         properties.getNotifications().setWebhookUrl(base + "/global");
         Chain chain = nouvelleChaine();
-        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        Run run = runEnCours(chain, nouveauJob(chain.getEnvironment()), DEBUT);
         Production prod = run.getProduction(); // entité encore RUNNING : le statut final est passé à part
 
         alertService.productionFailed(prod, ProductionStatus.DONE_KO);
@@ -220,7 +219,7 @@ class AlertServiceTest {
     void arretDuDernierRunAlerteLEchecDeProduction() throws Exception {
         Chain chain = nouvelleChaine();
         regle(chain, true, false, base + "/regle");
-        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        Run run = runEnCours(chain, nouveauJob(chain.getEnvironment()), DEBUT);
         Long prodId = run.getProduction().getId();
 
         operatorService.abortRun(run.getId(), "alice");
@@ -235,7 +234,7 @@ class AlertServiceTest {
     void arretDuDernierRunSansRegleNotifieLeWebhookGlobal() throws Exception {
         properties.getNotifications().setWebhookUrl(base + "/global");
         Chain chain = nouvelleChaine();
-        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        Run run = runEnCours(chain, nouveauJob(chain.getEnvironment()), DEBUT);
         Long prodId = run.getProduction().getId();
 
         operatorService.abortRun(run.getId(), "alice");
@@ -251,7 +250,7 @@ class AlertServiceTest {
     void forcageQuiClotLaProductionEnEchecAlerte() throws Exception {
         Chain chain = nouvelleChaine();
         regle(chain, true, false, base + "/regle");
-        Job job = nouveauJob(chain.getApplication());
+        Job job = nouveauJob(chain.getEnvironment());
         Run a = runEnCours(chain, job, DEBUT);
         Production prod = a.getProduction();
         a.setStatus(RunStatus.DONE_KO);
@@ -280,7 +279,7 @@ class AlertServiceTest {
         // production doivent toutes deux partir
         Chain chain = nouvelleChaine();
         regle(chain, true, false, base + "/regle");
-        Job job = nouveauJob(chain.getApplication());
+        Job job = nouveauJob(chain.getEnvironment());
         job.setType(JobType.K8S_JOB);
         job = jobRepository.save(job);
         Run source = runEnCours(chain, job, DEBUT);
@@ -365,7 +364,7 @@ class AlertServiceTest {
     void unSeulEnvoiParDepassement() throws Exception {
         Chain chain = nouvelleChaine();
         regle(chain, false, true, base + "/depassement");
-        Job job = nouveauJob(chain.getApplication());
+        Job job = nouveauJob(chain.getEnvironment());
         historique(job, 3, 10_000); // durée prévue 10 s, facteur 2 -> seuil 20 s
         Run run = runEnCours(chain, job, DEBUT);
 
@@ -391,7 +390,7 @@ class AlertServiceTest {
     void leTickDetecteLeDepassement() throws Exception {
         Chain chain = nouvelleChaine();
         regle(chain, false, true, base + "/tick");
-        Job job = nouveauJob(chain.getApplication());
+        Job job = nouveauJob(chain.getEnvironment());
         historique(job, 3, 10_000);
         Run run = runEnCours(chain, job, Instant.now().minusSeconds(120));
 
@@ -408,7 +407,7 @@ class AlertServiceTest {
     void pasDAlerteSansHistorique() {
         Chain chain = nouvelleChaine();
         regle(chain, false, true, base + "/depassement");
-        Job job = nouveauJob(chain.getApplication());
+        Job job = nouveauJob(chain.getEnvironment());
         historique(job, 2, 10_000); // 2 échantillons : pas de durée prévue
         Run run = runEnCours(chain, job, DEBUT);
 
@@ -423,7 +422,7 @@ class AlertServiceTest {
     void pasDAlerteSiDureePrevueNulle() {
         Chain chain = nouvelleChaine();
         regle(chain, false, true, base + "/depassement");
-        Job job = nouveauJob(chain.getApplication());
+        Job job = nouveauJob(chain.getEnvironment());
         historique(job, 3, 100); // 0,1 s arrondi à 0 s
         Run run = runEnCours(chain, job, DEBUT);
 
@@ -438,7 +437,7 @@ class AlertServiceTest {
     void pasDAlerteSansOnOverrun() {
         Chain chain = nouvelleChaine();
         regle(chain, true, false, base + "/depassement");
-        Job job = nouveauJob(chain.getApplication());
+        Job job = nouveauJob(chain.getEnvironment());
         historique(job, 3, 10_000);
         runEnCours(chain, job, DEBUT);
 
@@ -454,7 +453,7 @@ class AlertServiceTest {
         AlertRule r = regle(chain, false, true, base + "/depassement");
         r.setOverrunFactor(new BigDecimal("3.5"));
         ruleRepository.save(r);
-        Job job = nouveauJob(chain.getApplication());
+        Job job = nouveauJob(chain.getEnvironment());
         historique(job, 3, 10_000); // seuil 35 s
         runEnCours(chain, job, DEBUT);
 
@@ -481,7 +480,7 @@ class AlertServiceTest {
         for (String webhook : webhooks) {
             Chain chain = nouvelleChaine();
             regle(chain, false, true, webhook);
-            Job job = nouveauJob(chain.getApplication());
+            Job job = nouveauJob(chain.getEnvironment());
             historique(job, 3, 1_000);
             runs.add(runEnCours(chain, job, DEBUT));
         }
@@ -504,7 +503,7 @@ class AlertServiceTest {
     void reservationRefuseeSurRunQuiNEstPlusEnCours() {
         // un run terminé entre la lecture des RUNNING et la réservation n'est pas alerté
         Chain chain = nouvelleChaine();
-        Run run = runEnCours(chain, nouveauJob(chain.getApplication()), DEBUT);
+        Run run = runEnCours(chain, nouveauJob(chain.getEnvironment()), DEBUT);
         run.setStatus(RunStatus.DONE_OK);
         run.setEndedAt(DEBUT.plusSeconds(30));
         runRepository.save(run);
@@ -516,7 +515,7 @@ class AlertServiceTest {
     @Test
     void repriseEtReouvertureRearmentLAlerteDeDepassement() {
         Chain chain = nouvelleChaine();
-        Job job = nouveauJob(chain.getApplication());
+        Job job = nouveauJob(chain.getEnvironment());
         Run enEchec = runEnCours(chain, job, DEBUT);
         Run saute = runEnCours(chain, job, DEBUT);
         for (Run r : List.of(enEchec, saute)) {
@@ -563,17 +562,16 @@ class AlertServiceTest {
 
     private Chain nouvelleChaine() {
         String code = "ALERT-" + SEQ.incrementAndGet();
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-" + code);
         return chainRepository.save(chain);
     }
 
-    private Job nouveauJob(Application app) {
+    private Job nouveauJob(Environment app) {
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + app.getCode() + "-" + SEQ.incrementAndGet());
@@ -604,7 +602,7 @@ class AlertServiceTest {
     /** {@code n} runs DONE_OK du job, d'une durée de {@code dureeMs}, dans une chaîne à part. */
     private void historique(Job job, int n, long dureeMs) {
         Chain autre = new Chain();
-        autre.setApplication(JobsDeTest.applicationDe(chainRepository, job));
+        autre.setEnvironment(JobsDeTest.applicationDe(chainRepository, job));
         autre.setName("historique-" + SEQ.incrementAndGet());
         autre = chainRepository.save(autre);
         for (int i = 0; i < n; i++) {

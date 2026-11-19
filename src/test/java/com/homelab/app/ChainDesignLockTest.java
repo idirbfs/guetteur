@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.AlertRule;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -14,7 +14,6 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.domain.TargetType;
 import com.homelab.app.repository.AlertRuleRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
@@ -107,7 +106,7 @@ class ChainDesignLockTest {
         /** Durée pendant laquelle la publication garde le verrou après avoir écrit. */
         private static final long TENUE_MS = 600;
 
-        @Autowired ApplicationRepository applicationRepository;
+        @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
         @Autowired ChainRepository chainRepository;
         @Autowired JobRepository jobRepository;
         @Autowired ChainStepRepository stepRepository;
@@ -374,7 +373,7 @@ class ChainDesignLockTest {
             Chain chain = chaineAvecUneEtape(code, "E1");
             Job petit = etapes(chain).get(0).getJob();
             Job grand = new Job();
-            grand.setChainId(JobsDeTest.chaineDe(chainRepository, chain.getApplication()));
+            grand.setChainId(JobsDeTest.chaineDe(chainRepository, chain.getEnvironment()));
             grand.setName("j2");
             grand.setType(JobType.SHELL);
             grand.setTaskPayload("echo ok");
@@ -544,10 +543,9 @@ class ChainDesignLockTest {
         }
 
         private Chain chaineAvecUneEtape(String code, String nomEtape) {
-            Application app = new Application();
+            Environment app = new Environment();
             app.setCode(code);
-            app.setName(code);
-            app = applicationRepository.save(app);
+            app = environmentRepository.save(app);
             Job job = new Job();
             job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
             job.setName("j");

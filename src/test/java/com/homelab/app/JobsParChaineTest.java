@@ -33,7 +33,7 @@ class JobsParChaineTest {
     }
 
     private long chaine(long app, String nom) throws Exception {
-        return post("/api/v1/chains", Map.of("applicationId", app, "name", nom)).get("id").asLong();
+        return post("/api/v1/chains", Map.of("environmentId", app, "name", nom)).get("id").asLong();
     }
 
     private Map<String, Object> job(Long chainId, String nom) {
@@ -49,7 +49,7 @@ class JobsParChaineTest {
 
     @Test
     void creationExigeUneChaineEtExposeChainId() throws Exception {
-        long app = post("/api/v1/applications", Map.of("code", "JPC1", "name", "n")).get("id").asLong();
+        long app = post("/api/v1/environments", Map.of("code", "JPC1")).get("id").asLong();
         long c1 = chaine(app, "c1");
 
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/jobs")
@@ -59,6 +59,7 @@ class JobsParChaineTest {
         JsonNode cree = post("/api/v1/jobs", job(c1, "j1"));
         assertThat(cree.get("chainId").asLong()).isEqualTo(c1);
         assertThat(cree.has("application")).isFalse();
+        assertThat(cree.has("environmentId")).isFalse(); // le job n'expose que son application (chainId)
 
         // nom unique par application, insensible à la casse
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/jobs")
@@ -71,7 +72,7 @@ class JobsParChaineTest {
 
     @Test
     void unJobNeChangePasDeChaine() throws Exception {
-        long app = post("/api/v1/applications", Map.of("code", "JPC2", "name", "n")).get("id").asLong();
+        long app = post("/api/v1/environments", Map.of("code", "JPC2")).get("id").asLong();
         long c1 = chaine(app, "c1");
         long c2 = chaine(app, "c2");
         long id = post("/api/v1/jobs", job(c1, "j1")).get("id").asLong();
@@ -90,7 +91,7 @@ class JobsParChaineTest {
 
     @Test
     void uneEtapeNeVisePasUnJobDUneAutreChaine() throws Exception {
-        long app = post("/api/v1/applications", Map.of("code", "JPC3", "name", "n")).get("id").asLong();
+        long app = post("/api/v1/environments", Map.of("code", "JPC3")).get("id").asLong();
         long c1 = chaine(app, "c1");
         long c2 = chaine(app, "c2");
         long jobC1 = post("/api/v1/jobs", job(c1, "j1")).get("id").asLong();
@@ -112,7 +113,7 @@ class JobsParChaineTest {
 
     @Test
     void listesParChaineEtParEnvironnementEtSuppressionAvecLaChaine() throws Exception {
-        long app = post("/api/v1/applications", Map.of("code", "JPC4", "name", "n")).get("id").asLong();
+        long app = post("/api/v1/environments", Map.of("code", "JPC4")).get("id").asLong();
         long c1 = chaine(app, "c1");
         long c2 = chaine(app, "c2");
         post("/api/v1/jobs", job(c1, "a1"));

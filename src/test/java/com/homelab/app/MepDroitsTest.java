@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.CatalogueDroits;
@@ -66,7 +66,7 @@ class MepDroitsTest extends SubChainTestBase {
 
     @Test
     void publierExigeMepEnPlusDeChaineWrite() throws Exception {
-        Application a = app("MEP-A");
+        Environment a = app("MEP-A");
         Chain c = chain(a, "c");
         long avant = chainRepository.currentVersion(c.getId());
         RequestPostProcessor editeur = utilisateur("mep-ed", "MEP-A:CHAINE:WRITE", "MEP-A:CHAINE:READ");
@@ -86,8 +86,8 @@ class MepDroitsTest extends SubChainTestBase {
 
     @Test
     void proposerSeulementAvecChaineWrite_etVisibiliteParMep() throws Exception {
-        Application a = app("MEP-C");
-        Application b = app("MEP-D");
+        Environment a = app("MEP-C");
+        Environment b = app("MEP-D");
         Chain c = chain(a, "c");
         Chain autre = chain(b, "autre");
         RequestPostProcessor alice = utilisateur("mep-alice", "MEP-C:CHAINE:WRITE");
@@ -104,13 +104,13 @@ class MepDroitsTest extends SubChainTestBase {
         mvc.perform(get("/api/v1/chains/" + c.getId() + "/proposals").with(alice)).andExpect(jsonPath("$.length()").value(1));
         mvc.perform(get("/api/v1/chains/" + c.getId() + "/proposals").with(chef)).andExpect(jsonPath("$.length()").value(1));
         // « à publier » : seulement pour les applications où l'on a MEP
-        mvc.perform(get("/api/v1/proposals").with(chef)).andExpect(jsonPath("$[?(@.applicationCode=='MEP-C')]").exists());
+        mvc.perform(get("/api/v1/proposals").with(chef)).andExpect(jsonPath("$[?(@.environmentCode=='MEP-C')]").exists());
         mvc.perform(get("/api/v1/proposals").with(bob)).andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
     void refuserEtPublierDepuisUnePropositionExigentMep() throws Exception {
-        Application a = app("MEP-E");
+        Environment a = app("MEP-E");
         Chain c = chain(a, "c");
         RequestPostProcessor alice = utilisateur("mep-alice2", "MEP-E:CHAINE:WRITE");
         RequestPostProcessor chef = utilisateur("mep-chef2", "MEP-E:MEP:EXECUTE", "MEP-E:CHAINE:WRITE");
@@ -139,7 +139,7 @@ class MepDroitsTest extends SubChainTestBase {
     /** Mise en place du droit : les profils qui peuvent déjà modifier les chaînes d'une application reçoivent MEP, une seule fois. */
     @Test
     void retroattributionAuxProfilsQuiEcrivent() throws Exception {
-        Application a = app("MEP-G");
+        Environment a = app("MEP-G");
         String portee = "APP:" + chain(a, "c").getId();
         utilisateur("mep-ecrit", "MEP-G:CHAINE:WRITE");
         utilisateur("mep-lit", "MEP-G:CHAINE:READ");

@@ -131,11 +131,11 @@ class HttpVariablesTest {
 
     private Run executer(String payload, Map<String, String> vars, Map<String, String> secrets) throws Exception {
         int n = SEQ.incrementAndGet();
-        long appId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
+        long appId = id(mockMvc.perform(post("/api/v1/environments").contentType("application/json")
                 .content(json(Map.of("code", "HTTPVAR" + n, "name", "Http var " + n))))
                 .andExpect(status().isOk()).andReturn());
         long chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
-                .content(json(Map.of("applicationId", appId, "name", "chaine-httpvar-" + n))))
+                .content(json(Map.of("environmentId", appId, "name", "chaine-httpvar-" + n))))
                 .andExpect(status().isOk()).andReturn());
 
         long jobId = id(mockMvc.perform(post("/api/v1/jobs").contentType("application/json")

@@ -26,7 +26,7 @@ import java.util.Set;
 @RequestMapping({"/api/v1/drafts", "/api/drafts"})
 public class MesBrouillonsController {
 
-    public record BrouillonResume(long chainId, String chainName, String applicationCode, long baseVersion, Instant savedAt,
+    public record BrouillonResume(long chainId, String chainName, String environmentCode, long baseVersion, Instant savedAt,
                                   boolean stale) {
     }
 
@@ -51,7 +51,7 @@ public class MesBrouillonsController {
             if (c == null || !ecriture.permet(c)) {
                 continue;
             }
-            out.add(new BrouillonResume(c.getId(), c.getName(), c.getApplication().getCode(), d.getBaseVersion(), d.getSavedAt(),
+            out.add(new BrouillonResume(c.getId(), c.getName(), c.getEnvironmentCode(), d.getBaseVersion(), d.getSavedAt(),
                     d.getBaseVersion() != chains.currentVersion(c.getId())));
         }
         return out;

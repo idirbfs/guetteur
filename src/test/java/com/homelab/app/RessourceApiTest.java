@@ -7,8 +7,6 @@ import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobRessource;
 import com.homelab.app.domain.JobType;
-import com.homelab.app.domain.Application;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.EnvironmentRepository;
 import com.homelab.app.repository.JobRepository;
@@ -41,7 +39,7 @@ class RessourceApiTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired EnvironmentRepository environmentRepository;
-    @Autowired ApplicationRepository applicationRepository;
+
     @Autowired JobRepository jobRepository;
     @Autowired com.homelab.app.repository.ChainRepository chains;
     @Autowired JobRessourceRepository jobRessourceRepository;
@@ -115,10 +113,9 @@ class RessourceApiTest {
     void uneRessourceUtiliseeParUnJobNePeutPasEtreSupprimeeNiRetrecie() throws Exception {
         Environment env = env();
         long id = id(creer("/api/v1", env, "pool", "QUOTA", 5, null));
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("RA-" + SEQ.incrementAndGet());
-        app.setName(app.getCode());
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job j = new Job();
         j.setChainId(JobsDeTest.chaineDe(chains, app));
         j.setName("gros-job");

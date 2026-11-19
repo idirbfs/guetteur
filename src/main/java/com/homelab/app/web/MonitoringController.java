@@ -57,12 +57,13 @@ public class MonitoringController {
                               @RequestParam(required = false) ProductionStatus status,
                               @RequestParam(required = false) LocalDate from,
                               @RequestParam(required = false) LocalDate to,
-                              @RequestParam(required = false) Long applicationId,
+                              @RequestParam(required = false) Long environmentId,
                               @RequestParam(required = false) String q) {
         if (page == null) {
             return filterAllowed(productionRepository.findAll().stream()
                     .filter(p -> date == null || date.equals(p.getDateProduction()))
                     .filter(p -> chainId == null || chainId.equals(p.getChain().getId()))
+                    .filter(p -> environmentId == null || environmentId.equals(p.getChain().getEnvironmentId()))
                     .toList());
         }
         Pageable pageable = PageResponse.pageable(page, size,
@@ -73,8 +74,8 @@ public class MonitoringController {
             if (from != null) preds.add(cb.greaterThanOrEqualTo(root.get("dateProduction"), from));
             if (to != null) preds.add(cb.lessThanOrEqualTo(root.get("dateProduction"), to));
             if (status != null) preds.add(cb.equal(root.get("status"), status));
+            if (environmentId != null) preds.add(cb.equal(root.get("chain").get("environment").get("id"), environmentId));
             if (chainId != null) preds.add(cb.equal(root.get("chain").get("id"), chainId));
-            if (applicationId != null) preds.add(cb.equal(root.get("chain").get("application").get("id"), applicationId));
             if (q != null && !q.isBlank()) {
                 String motif = "%" + q.trim().toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
                 preds.add(cb.like(cb.lower(root.get("chain").get("name")), motif, '\\'));

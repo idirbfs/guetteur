@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
@@ -16,7 +16,7 @@ class DroitExecutionCodeDesactiveTest extends SubChainTestBase {
 
     @Test
     void creerUnJobShellSansSecuriteReste200() throws Exception {
-        Application a = app("XC-OFF");
+        Environment a = app("XC-OFF");
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"chainId\":" + JobsDeTest.chaineNommee(chainRepository, a, "chaine-xc").getId() + ",\"name\":\"s\",\"type\":\"SHELL\",\"taskPayload\":\"id\"}"))
                 .andExpect(status().isOk());

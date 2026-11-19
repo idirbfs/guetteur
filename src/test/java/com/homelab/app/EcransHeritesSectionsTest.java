@@ -1,12 +1,11 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.JobTrigger;
 import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.domain.TargetType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobTriggerRepository;
@@ -37,7 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class EcransHeritesSectionsTest {
 
     @Autowired MockMvc mvc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobTriggerRepository triggerRepository;
     @Autowired AuditLogRepository auditLogRepository;
@@ -135,7 +134,7 @@ class EcransHeritesSectionsTest {
     void laPorteeApplicationDeLAncienRegroupementEstRefusee() throws Exception {
         Chain chain = chaine("EH-VARAPP");
         mvc.perform(post("/api/v1/variables").contentType(MediaType.APPLICATION_JSON)
-                        .content(variable("APPLICATION", chain.getApplication().getId(), "ENV", "dev", false)))
+                        .content(variable("APPLICATION", chain.getEnvironment().getId(), "ENV", "dev", false)))
                 .andExpect(status().isBadRequest());
         assertThat(chainRepository.currentVersion(chain.getId())).isZero();
     }
@@ -157,12 +156,11 @@ class EcransHeritesSectionsTest {
     }
 
     private Chain chaine(String code) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName(code);
         return chainRepository.save(chain);
     }

@@ -28,7 +28,6 @@ import com.homelab.app.repository.AlertRuleRepository;
 import com.homelab.app.repository.CalendarRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
-import com.homelab.app.repository.ChainRepositoryParDefautImpl;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.EnvironmentRepository;
 import com.homelab.app.repository.JobTriggerRepository;
@@ -241,7 +240,7 @@ public class PortabiliteService {
                 .toList();
         AlerteDoc alerte = alertRuleRepository.findById(chain.getId())
                 .map(r -> new AlerteDoc(r.isOnFailure(), r.isOnOverrun(), r.getOverrunFactor())).orElse(null);
-        return new ChaineDoc(chain.getName(), chain.getDescription(), chain.getGroupe(), steps, liens, declencheurs,
+        return new ChaineDoc(chain.getName(), chain.getDescription(), steps, liens, declencheurs,
                 variables, alerte);
     }
 
@@ -293,13 +292,11 @@ public class PortabiliteService {
                                         boolean dryRun, boolean proposition) {
         Chain existante = chainRepository.findByEnvironmentIdOrderByName(env.getId()).stream()
                 .filter(c -> c.getName().equals(doc.name()))
-                .filter(c -> !ChainRepositoryParDefautImpl.ENVIRONNEMENT_ANCIEN.equals(env.getCode())
-                        || doc.groupe() == null || Objects.equals(doc.groupe(), c.getGroupe()))
                 .findFirst().orElse(null);
         boolean creation = existante == null;
         Chain chain = creation
-                ? chainController.create(new ChainController.ChainRequest(null, doc.name(), doc.description(),
-                        env.getId(), doc.groupe()), who)
+                ? chainController.create(new ChainController.ChainRequest(doc.name(), doc.description(),
+                        env.getId()), who)
                 : existante;
         // verrou et version sont pris par la publication ; la version lue ici n'est qu'un point de départ sous la même transaction
         long version = chainRepository.currentVersion(chain.getId());
@@ -361,7 +358,6 @@ public class PortabiliteService {
             }
             JobRequest f = jd.fields();
             ObjectNode champs = job.putObject("fields");
-            champs.put("applicationId", chain.getApplication().getId()); // format du brouillon du front (ignoré à la lecture)
             champs.put("name", f.name());
             ecrire(champs, "description", f.description());
             champs.put("type", f.type() == null ? null : f.type().name());

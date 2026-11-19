@@ -54,10 +54,10 @@ public class SchedulerMetrics {
     }
 
     /** Créneau d'un déclencheur CYCLIC ignoré parce que le cycle précédent de la chaîne n'est pas terminé. */
-    public void cycleSaute(String application, String chaine) {
+    public void cycleSaute(String environnement, String chaine) {
         Counter.builder("scheduler_cycles_sautes_total")
                 .description("Créneaux cycliques ignorés : cycle précédent encore actif")
-                .tags("application", application, "chaine", chaine)
+                .tags("environnement", environnement, "chaine", chaine)
                 .register(registry).increment();
     }
 

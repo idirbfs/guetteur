@@ -32,18 +32,18 @@ data:
             }
           },
           {
-            "name": "application",
-            "label": "Application",
+            "name": "environnement",
+            "label": "Environnement",
             "type": "query",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
             },
             "query": {
-              "query": "label_values(scheduler_sla_demarrages_total, application)",
-              "refId": "vapplication"
+              "query": "label_values(scheduler_sla_demarrages_total, environnement)",
+              "refId": "venvironnement"
             },
-            "definition": "label_values(scheduler_sla_demarrages_total, application)",
+            "definition": "label_values(scheduler_sla_demarrages_total, environnement)",
             "refresh": 2,
             "includeAll": true,
             "allValue": ".*",
@@ -63,10 +63,10 @@ data:
               "uid": "${datasource}"
             },
             "query": {
-              "query": "label_values(scheduler_sla_demarrages_total{application=~\"$application\"}, chaine)",
+              "query": "label_values(scheduler_sla_demarrages_total{environnement=~\"$environnement\"}, chaine)",
               "refId": "vchaine"
             },
-            "definition": "label_values(scheduler_sla_demarrages_total{application=~\"$application\"}, chaine)",
+            "definition": "label_values(scheduler_sla_demarrages_total{environnement=~\"$environnement\"}, chaine)",
             "refresh": 2,
             "includeAll": true,
             "allValue": ".*",
@@ -86,10 +86,10 @@ data:
               "uid": "${datasource}"
             },
             "query": {
-              "query": "label_values(scheduler_run_duree_seconds_count{application=~\"$application\"}, type)",
+              "query": "label_values(scheduler_run_duree_seconds_count{environnement=~\"$environnement\"}, type)",
               "refId": "vtype"
             },
-            "definition": "label_values(scheduler_run_duree_seconds_count{application=~\"$application\"}, type)",
+            "definition": "label_values(scheduler_run_duree_seconds_count{environnement=~\"$environnement\"}, type)",
             "refresh": 2,
             "includeAll": true,
             "allValue": ".*",
@@ -126,7 +126,7 @@ data:
           },
           "targets": [
             {
-              "expr": "100 * (1 - sum(increase(scheduler_sla_depasse_total{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range])) / sum(increase(scheduler_sla_demarrages_total{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range])))",
+              "expr": "100 * (1 - sum(increase(scheduler_sla_depasse_total{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range])) / sum(increase(scheduler_sla_demarrages_total{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range])))",
               "refId": "A",
               "datasource": {
                 "type": "prometheus",
@@ -182,7 +182,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum(increase(scheduler_sla_depasse_total{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range]))",
+              "expr": "sum(increase(scheduler_sla_depasse_total{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range]))",
               "refId": "A",
               "datasource": {
                 "type": "prometheus",
@@ -234,7 +234,7 @@ data:
           },
           "targets": [
             {
-              "expr": "histogram_quantile(0.95, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range])))",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range])))",
               "refId": "A",
               "datasource": {
                 "type": "prometheus",
@@ -290,7 +290,7 @@ data:
           },
           "targets": [
             {
-              "expr": "histogram_quantile(0.5, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.5, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
               "legendFormat": "p50",
               "refId": "A",
               "datasource": {
@@ -299,7 +299,7 @@ data:
               }
             },
             {
-              "expr": "histogram_quantile(0.95, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
               "legendFormat": "p95",
               "refId": "B",
               "datasource": {
@@ -308,7 +308,7 @@ data:
               }
             },
             {
-              "expr": "histogram_quantile(0.99, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.99, sum by (le) (rate(scheduler_run_retard_demarrage_seconds_bucket{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
               "legendFormat": "p99",
               "refId": "C",
               "datasource": {
@@ -360,7 +360,7 @@ data:
           },
           "targets": [
             {
-              "expr": "histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_retard_demarrage_seconds_bucket{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
               "legendFormat": "{{chaine}}",
               "refId": "A",
               "datasource": {
@@ -411,7 +411,7 @@ data:
           },
           "targets": [
             {
-              "expr": "histogram_quantile(0.95, sum by (le, position) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (le, position) (rate(scheduler_run_retard_demarrage_seconds_bucket{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval])))",
               "legendFormat": "{{position}}",
               "refId": "A",
               "datasource": {
@@ -463,7 +463,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum by (le) (increase(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__interval]))",
+              "expr": "sum by (le) (increase(scheduler_run_retard_demarrage_seconds_bucket{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__interval]))",
               "legendFormat": "{{le}}",
               "format": "heatmap",
               "refId": "A",
@@ -507,7 +507,7 @@ data:
           },
           "targets": [
             {
-              "expr": "topk(10, histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_retard_demarrage_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range]))))",
+              "expr": "topk(10, histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_retard_demarrage_seconds_bucket{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__range]))))",
               "legendFormat": "{{chaine}}",
               "instant": true,
               "refId": "A",
@@ -566,7 +566,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum by (chaine) (increase(scheduler_sla_depasse_total{application=~\"$application\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval]))",
+              "expr": "sum by (chaine) (increase(scheduler_sla_depasse_total{environnement=~\"$environnement\", chaine=~\"$chaine\", origine!=\"reprise\"}[$__rate_interval]))",
               "legendFormat": "{{chaine}}",
               "refId": "A",
               "datasource": {
@@ -617,7 +617,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum by (origine) (increase(scheduler_sla_demarrages_total{application=~\"$application\", chaine=~\"$chaine\"}[$__rate_interval]))",
+              "expr": "sum by (origine) (increase(scheduler_sla_demarrages_total{environnement=~\"$environnement\", chaine=~\"$chaine\"}[$__rate_interval]))",
               "legendFormat": "{{origine}}",
               "refId": "A",
               "datasource": {
@@ -682,7 +682,7 @@ data:
           },
           "targets": [
             {
-              "expr": "histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_duree_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_duree_seconds_bucket{environnement=~\"$environnement\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])))",
               "legendFormat": "{{chaine}}",
               "refId": "A",
               "datasource": {
@@ -733,7 +733,7 @@ data:
           },
           "targets": [
             {
-              "expr": "histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_depassement_fin_seconds_bucket{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])))",
+              "expr": "histogram_quantile(0.95, sum by (le, chaine) (rate(scheduler_run_depassement_fin_seconds_bucket{environnement=~\"$environnement\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])))",
               "legendFormat": "{{chaine}}",
               "refId": "A",
               "datasource": {
@@ -785,7 +785,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum by (statut) (rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])) * 60",
+              "expr": "sum by (statut) (rate(scheduler_run_duree_seconds_count{environnement=~\"$environnement\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])) * 60",
               "legendFormat": "{{statut}}",
               "refId": "A",
               "datasource": {
@@ -836,7 +836,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum(rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\", statut=\"DONE_KO\"}[$__rate_interval])) / sum(rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval]))",
+              "expr": "sum(rate(scheduler_run_duree_seconds_count{environnement=~\"$environnement\", chaine=~\"$chaine\", type=~\"$type\", statut=\"DONE_KO\"}[$__rate_interval])) / sum(rate(scheduler_run_duree_seconds_count{environnement=~\"$environnement\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval]))",
               "legendFormat": "échec",
               "refId": "A",
               "datasource": {
@@ -845,7 +845,7 @@ data:
               }
             },
             {
-              "expr": "sum by (chaine) (rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\", statut=\"DONE_KO\"}[$__rate_interval])) / sum by (chaine) (rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval]))",
+              "expr": "sum by (chaine) (rate(scheduler_run_duree_seconds_count{environnement=~\"$environnement\", chaine=~\"$chaine\", type=~\"$type\", statut=\"DONE_KO\"}[$__rate_interval])) / sum by (chaine) (rate(scheduler_run_duree_seconds_count{environnement=~\"$environnement\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval]))",
               "legendFormat": "{{chaine}}",
               "refId": "B",
               "datasource": {
@@ -896,7 +896,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum by (chaine) (rate(scheduler_run_depassement_fin_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])) * 60",
+              "expr": "sum by (chaine) (rate(scheduler_run_depassement_fin_seconds_count{environnement=~\"$environnement\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])) * 60",
               "legendFormat": "{{chaine}}",
               "refId": "A",
               "datasource": {
@@ -948,7 +948,7 @@ data:
           },
           "targets": [
             {
-              "expr": "sum by (type) (rate(scheduler_run_duree_seconds_sum{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])) / sum by (type) (rate(scheduler_run_duree_seconds_count{application=~\"$application\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval]))",
+              "expr": "sum by (type) (rate(scheduler_run_duree_seconds_sum{environnement=~\"$environnement\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval])) / sum by (type) (rate(scheduler_run_duree_seconds_count{environnement=~\"$environnement\", chaine=~\"$chaine\", type=~\"$type\"}[$__rate_interval]))",
               "legendFormat": "{{type}}",
               "refId": "A",
               "datasource": {

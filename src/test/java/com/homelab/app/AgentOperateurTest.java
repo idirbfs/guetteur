@@ -1,11 +1,11 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.homelab.app.agent.AgentRegistry;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.agent.RemiseDesRuns;
 import com.homelab.app.agent.protocole.MessageAgent;
 import com.homelab.app.domain.AgentOrdreEnAttente;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -16,7 +16,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.AgentOrdreEnAttenteRepository;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
@@ -69,7 +68,7 @@ class AgentOperateurTest {
     @Autowired OperatorService operateur;
     @Autowired AgentOrdreEnAttenteRepository ordres;
     @Autowired LeaseService lease;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired ChainStepRepository steps;
     @Autowired JobRepository jobs;
@@ -297,10 +296,9 @@ class AgentOperateurTest {
     }
 
     private Job jobAgent(Long agentId) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("OPE" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App opérateur agents");
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-operateur-" + SEQ.incrementAndGet());
@@ -312,7 +310,7 @@ class AgentOperateurTest {
 
     private Chain chain(Job job) {
         Chain chain = new Chain();
-        chain.setApplication(JobsDeTest.applicationDe(chains, job));
+        chain.setEnvironment(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-operateur-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         return chains.save(chain);
     }

@@ -35,7 +35,7 @@ class ConceptionTempsReelTest extends AbstractTempsReelTest {
 
     private long application() {
         String code = "CONC" + idUnique();
-        return creer("/applications", Map.of("code", code, "name", code));
+        return creer("/environments", Map.of("code", code));
     }
 
     @Test
@@ -43,14 +43,14 @@ class ConceptionTempsReelTest extends AbstractTempsReelTest {
         long app = application();
         ClientWs client = connecter();
         try {
-            long chaine = creer("/chains", Map.of("applicationId", app, "name", "c1"));
+            long chaine = creer("/chains", Map.of("environmentId", app, "name", "c1"));
             JsonNode creation = chaineMiseAJour(client, chaine);
             assertThat(creation).as("création").isNotNull();
             assertThat(creation.get("productionId").isNull()).isTrue();
             assertThat(creation.get("runId").isNull()).isTrue();
             assertThat(creation.get("status").isNull()).isTrue();
 
-            rest().put().uri("/chains/{id}", chaine).body(Map.of("applicationId", app, "name", "c2"))
+            rest().put().uri("/chains/{id}", chaine).body(Map.of("environmentId", app, "name", "c2"))
                     .retrieve().toBodilessEntity();
             assertThat(chaineMiseAJour(client, chaine)).as("renommage").isNotNull();
 
@@ -64,7 +64,7 @@ class ConceptionTempsReelTest extends AbstractTempsReelTest {
     @Test
     void lesEcransHeritesQuiBumpentLaVersionEmettent() throws Exception {
         long app = application();
-        long chaine = creer("/chains", Map.of("applicationId", app, "name", "heritage"));
+        long chaine = creer("/chains", Map.of("environmentId", app, "name", "heritage"));
         long job = creer("/jobs", Map.of("chainId", chaine, "name", "j", "type", "SHELL", "taskPayload", "true"));
         ClientWs client = connecter();
         try {
@@ -92,8 +92,8 @@ class ConceptionTempsReelTest extends AbstractTempsReelTest {
     @Test
     void laModificationDUnJobAnnonceLesChainesQuiLUtilisent() throws Exception {
         long app = application();
-        long chaine = creer("/chains", Map.of("applicationId", app, "name", "utilisatrice"));
-        long autre = creer("/chains", Map.of("applicationId", app, "name", "etrangere"));
+        long chaine = creer("/chains", Map.of("environmentId", app, "name", "utilisatrice"));
+        long autre = creer("/chains", Map.of("environmentId", app, "name", "etrangere"));
         long job = creer("/jobs", Map.of("chainId", chaine, "name", "j", "type", "SHELL", "taskPayload", "true"));
         creer("/chains/" + chaine + "/steps", Map.of("jobId", job, "name", "etape"));
         ClientWs client = connecter();
@@ -120,7 +120,7 @@ class ConceptionTempsReelTest extends AbstractTempsReelTest {
     @Test
     void laPublicationDeConceptionEstAnnonceeApresSonCommit() throws Exception {
         long app = application();
-        long chaine = creer("/chains", Map.of("applicationId", app, "name", "publiee"));
+        long chaine = creer("/chains", Map.of("environmentId", app, "name", "publiee"));
         ClientWs client = connecter();
         try {
             client.envoyer("{\"action\":\"subscribe\",\"chainIds\":[" + chaine + "]}");
@@ -144,7 +144,7 @@ class ConceptionTempsReelTest extends AbstractTempsReelTest {
     void unePublicationRefuseeNEmetRien() throws Exception {
         long app = application();
         ClientWs temoin = connecter();
-        long chaine = creer("/chains", Map.of("applicationId", app, "name", "refusee"));
+        long chaine = creer("/chains", Map.of("environmentId", app, "name", "refusee"));
         assertThat(chaineMiseAJour(temoin, chaine)).as("création, déjà livrée avant de commencer").isNotNull();
         ClientWs client = connecter();
         try {

@@ -1,6 +1,5 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Calendar;
 import com.homelab.app.domain.CalendarKind;
 import com.homelab.app.domain.Chain;
@@ -71,8 +70,6 @@ class DroitsMatriceTest extends AbstractVersionsTest {
 
     DroitsDeTest droits;
     String suffixe;
-    Application a;
-    Application b;
     Environment envA;
     Environment envB;
     Donnees da;
@@ -87,12 +84,10 @@ class DroitsMatriceTest extends AbstractVersionsTest {
     void preparer() {
         droits = new DroitsDeTest(contexte);
         suffixe = "M" + N.incrementAndGet() + (System.nanoTime() % 100000);
-        a = application("MA" + suffixe);
-        b = application("MB" + suffixe);
         envA = environnement("EA" + suffixe.toUpperCase());
         envB = environnement("EB" + suffixe.toUpperCase());
-        da = donnees(a, envA, "a" + suffixe);
-        db = donnees(b, envB, "b" + suffixe);
+        da = donnees(envA, "a" + suffixe);
+        db = donnees(envB, "b" + suffixe);
         droits.cataloguer(envA, envB);
         droits.cataloguer(da.chaine(), db.chaine());
     }
@@ -103,15 +98,12 @@ class DroitsMatriceTest extends AbstractVersionsTest {
         return environnementRepository.save(new Environment(code));
     }
 
-    private Donnees donnees(Application app, Environment env, String marque) {
+    private Donnees donnees(Environment env, String marque) {
         Chain chaine = new Chain();
-        chaine.setApplication(app);
         chaine.setEnvironment(env);
         chaine.setName("chaine-" + marque);
         chaine = chainRepository.save(chaine);
-        Job job = job(app, "job-" + marque);
-        job.setChainId(chaine.getId()); // un job se juge sur sa chaîne propriétaire
-        job = jobRepository.save(job);
+        Job job = jobDe(chaine, "job-" + marque, "echo ok", 60); // un job se juge sur sa chaîne propriétaire
         ChainStep etape = new ChainStep();
         etape.setChain(chaine);
         etape.setJob(job);
@@ -185,11 +177,9 @@ class DroitsMatriceTest extends AbstractVersionsTest {
                 .doesNotContain("\"targetId\":" + db.chaine().getId() + ",");
         String productions = corps("/api/productions", jeton);
         assertThat(productions).contains("chaine-" + marqueA).doesNotContain("chaine-" + marqueB);
-        assertThat(corps("/api/planning", jeton)).doesNotContain(b.getCode());
+        assertThat(corps("/api/planning", jeton)).doesNotContain(envB.getCode());
         String audits = corps("/api/audit?page=0&size=200&q=marqueur-", jeton);
         assertThat(audits).contains("marqueur-" + marqueA).doesNotContain("marqueur-" + marqueB);
-        // l'ancien regroupement n'est visible qu'avec GLOBAL:APPLICATION:READ
-        assertThat(corps("/api/applications", jeton)).doesNotContain(a.getCode()).doesNotContain(b.getCode());
     }
 
     @Test
@@ -201,8 +191,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
                 "/api/chains/" + db.chaine().getId() + "/dependencies", "/api/connexions/" + db.connexion().getId(),
                 "/api/calendars/" + db.calendrier().getId(), "/api/calendars/" + db.calendrier().getId() + "/days",
                 "/api/triggers/" + db.declencheur().getId(),
-                "/api/chains/" + db.chaine().getId() + "/alert-rule", "/api/applications/" + b.getId(),
-                "/api/applications/" + a.getId())) {
+                "/api/chains/" + db.chaine().getId() + "/alert-rule")) {
             mvc.perform(get(url).with(jeton)).andExpect(status().isForbidden());
         }
         // et A reste lisible
@@ -219,7 +208,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("Droit manquant : " + appA("JOB:WRITE")));
         mvc.perform(post("/api/chains").with(jeton).contentType(JSON)
-                        .content("{\"applicationId\":" + a.getId() + ",\"environmentId\":" + envA.getId() + ",\"name\":\"x\"}"))
+                        .content("{\"environmentId\":" + envA.getId() + ",\"name\":\"x\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("Droit manquant : " + envA("CHAINE:WRITE")));
         mvc.perform(post("/api/chains/" + da.chaine().getId() + "/steps").with(jeton).contentType(JSON)
@@ -241,10 +230,10 @@ class DroitsMatriceTest extends AbstractVersionsTest {
                 .andExpect(status().isForbidden());
         mvc.perform(put("/api/chains/" + da.chaine().getId() + "/alert-rule").with(jeton).contentType(JSON).content("{}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/applications").with(jeton).contentType(JSON)
+        mvc.perform(post("/api/environments").with(jeton).contentType(JSON)
                         .content("{\"code\":\"ZZ" + suffixe + "\",\"name\":\"z\"}"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error").value("Droit manquant : GLOBAL:APPLICATION:WRITE"));
+                .andExpect(jsonPath("$.error").value("Droit manquant : GLOBAL:ENVIRONNEMENT:WRITE"));
         mvc.perform(post("/api/agents").with(jeton).contentType(JSON).content("{\"nom\":\"ag" + suffixe + "\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("Droit manquant : GLOBAL:AGENT:WRITE"));
@@ -264,7 +253,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
         // EXECUTE implique READ sur les productions
         mvc.perform(get("/api/productions/" + da.production().getId() + "/runs").with(jeton)).andExpect(status().isOk());
         mvc.perform(put("/api/jobs/" + da.job().getId()).with(jeton).contentType(JSON)
-                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"renomme\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
+                        .content("{\"name\":\"renomme\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("Droit manquant : " + appA("JOB:WRITE")));
         // pas de lecture des jobs : EXECUTE ne couvre que les productions
@@ -289,7 +278,6 @@ class DroitsMatriceTest extends AbstractVersionsTest {
 
         assertThat(corps("/api/chains", jeton)).contains("chaine-a" + suffixe).contains("chaine-b" + suffixe);
         assertThat(corps("/api/jobs", jeton)).contains("job-a" + suffixe).contains("job-b" + suffixe);
-        assertThat(corps("/api/applications", jeton)).contains(a.getCode()).contains(b.getCode());
         assertThat(corps("/api/audit?page=0&size=200&q=marqueur-", jeton)).contains("marqueur-a" + suffixe)
                 .contains("marqueur-b" + suffixe);
         mvc.perform(get("/api/chains/" + db.chaine().getId()).with(jeton)).andExpect(status().isOk());
@@ -323,7 +311,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
                 .andExpect(status().isBadRequest());
         // modifier un job d'une autre application exige le droit sur sa chaîne
         mvc.perform(put("/api/jobs/" + db.job().getId()).with(jeton).contentType(JSON)
-                        .content("{\"applicationId\":" + b.getId() + ",\"name\":\"deplace\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
+                        .content("{\"name\":\"deplace\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("Droit manquant : APP:" + db.chaine().getId() + ":JOB:WRITE"));
     }
@@ -347,13 +335,13 @@ class DroitsMatriceTest extends AbstractVersionsTest {
                 .andExpect(jsonPath("$.error").value("Droit manquant : " + appA("ALERTE:WRITE")));
         // un nouveau job exige JOB:WRITE ; le refus annule toute la publication
         String avecJob = "{\"version\":" + version + ",\"steps\":[{\"ref\":\"s\",\"name\":\"nouveau\",\"job\":{\"fields\":"
-                + "{\"applicationId\":" + a.getId() + ",\"name\":\"job-neuf\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}}}],"
+                + "{\"name\":\"job-neuf\",\"type\":\"SHELL\",\"taskPayload\":\"echo\"}}}],"
                 + "\"dependencies\":[]}";
         mvc.perform(put(url).with(chaineSeule).contentType(JSON).content(avecJob))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("Droit manquant : " + appA("JOB:WRITE")));
         assertThat(chainRepository.currentVersion(da.chaine().getId())).isEqualTo(version);
-        assertThat(JobsDeTest.jobsDe(jobRepository, chainRepository, a.getId())).extracting(Job::getName)
+        assertThat(JobsDeTest.jobsDe(jobRepository, chainRepository, envA.getId())).extracting(Job::getName)
                 .doesNotContain("job-neuf");
 
         RequestPostProcessor complet = droits.utilisateur("concepteur2-" + suffixe, appA("CHAINE:WRITE"), appA("MEP:EXECUTE"),
@@ -422,16 +410,16 @@ class DroitsMatriceTest extends AbstractVersionsTest {
     }
 
     @Test
-    void creerEtSupprimerUneApplicationExigeLeDroitGlobalEtInvalideLaSecurite() throws Exception {
-        RequestPostProcessor gestionnaire = droits.utilisateur("gestionnaire-" + suffixe, "GLOBAL:APPLICATION:WRITE");
-        String reponse = mvc.perform(post("/api/applications").with(gestionnaire).contentType(JSON)
-                        .content("{\"code\":\"ZA" + suffixe + "\",\"name\":\"z\"}"))
+    void creerEtSupprimerUnEnvironnementExigeLeDroitGlobalEtInvalideLaSecurite() throws Exception {
+        RequestPostProcessor gestionnaire = droits.utilisateur("gestionnaire-" + suffixe, "GLOBAL:ENVIRONNEMENT:WRITE");
+        String reponse = mvc.perform(post("/api/environments").with(gestionnaire).contentType(JSON)
+                        .content("{\"code\":\"ZA" + suffixe + "\",\"description\":\"z\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         long id = json.readTree(reponse).get("id").asLong();
-        mvc.perform(delete("/api/applications/" + id).with(lecteurA())).andExpect(status().isForbidden());
-        mvc.perform(delete("/api/applications/" + id).with(gestionnaire)).andExpect(status().isOk());
-        // WRITE implique READ : la liste complète des applications est visible
-        assertThat(corps("/api/applications", gestionnaire)).contains(a.getCode()).contains(b.getCode());
+        mvc.perform(delete("/api/environments/" + id).with(lecteurA())).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/environments/" + id).with(gestionnaire)).andExpect(status().isOk());
+        // WRITE implique READ : la liste complète des environnements est visible
+        assertThat(corps("/api/environments", gestionnaire)).contains(envA.getCode()).contains(envB.getCode());
     }
 
     @Test

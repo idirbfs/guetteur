@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
@@ -117,7 +117,6 @@ class PlacementPublicationTest extends PlacementTestBase {
         Fixture f = fixture("PP-JOB");
         production(f.chain, ProductionStatus.RUNNING);
         Map<String, Object> champsIdentiques = new LinkedHashMap<>();
-        champsIdentiques.put("applicationId", f.app.getId());
         champsIdentiques.put("name", "j");
         champsIdentiques.put("type", "SHELL");
         champsIdentiques.put("taskPayload", "echo ok");
@@ -145,7 +144,7 @@ class PlacementPublicationTest extends PlacementTestBase {
 
     @Test
     void premierPlacementDUneEtapeSansPosition() throws Exception {
-        Application app = application("PP-PLACE");
+        Environment app = application("PP-PLACE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "place");
         ChainStep a = etape(chain, job, "A", null, null);
@@ -219,7 +218,6 @@ class PlacementPublicationTest extends PlacementTestBase {
         Fixture f = fixture("PP-JOBMOD");
         production(f.chain, ProductionStatus.RUNNING);
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", f.app.getId());
         champs.put("name", "j");
         champs.put("type", "SHELL");
         champs.put("taskPayload", "echo modifie");
@@ -305,7 +303,7 @@ class PlacementPublicationTest extends PlacementTestBase {
 
     @Test
     void auditDuDeplacementDistinctEtLisible() throws Exception {
-        Application app = application("PP-AUDIT");
+        Environment app = application("PP-AUDIT");
         Job job = job(app, "j");
         Chain chain = chaine(app, "audit");
         ChainStep a = etape(chain, job, "A", 12.0, 40.0);
@@ -355,7 +353,7 @@ class PlacementPublicationTest extends PlacementTestBase {
 
     @Test
     void auditBorneA200Libelles() throws Exception {
-        Application app = application("PP-MANY");
+        Environment app = application("PP-MANY");
         Job job = job(app, "j");
         Chain chain = chaine(app, "many");
         List<Map<String, Object>> etapes = new ArrayList<>();
@@ -375,7 +373,7 @@ class PlacementPublicationTest extends PlacementTestBase {
 
     @Test
     void instantaneDUnePublicationDeContenuPorteLesPositions() throws Exception {
-        Application app = application("PP-SNAP");
+        Environment app = application("PP-SNAP");
         Job job = job(app, "j");
         Chain chain = chaine(app, "snap");
 
@@ -416,7 +414,7 @@ class PlacementPublicationTest extends PlacementTestBase {
 
     @Test
     void deuxDeplacementsSimultanesUnSeulPasseLAutreRecoit409() throws Exception {
-        Application app = application("PP-CONCUR");
+        Environment app = application("PP-CONCUR");
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             for (int tour = 0; tour < 8; tour++) {
@@ -452,7 +450,7 @@ class PlacementPublicationTest extends PlacementTestBase {
 
     /** Chaîne A (10 ; 20) → B (30 ; 40), un job partagé, sans production. */
     private Fixture fixture(String code) {
-        Application app = application(code);
+        Environment app = application(code);
         Job job = job(app, "j");
         Chain chain = chaine(app, "chaine-" + code);
         ChainStep a = etape(chain, job, "A", 10.0, 20.0);
@@ -461,7 +459,7 @@ class PlacementPublicationTest extends PlacementTestBase {
         return new Fixture(app, job, chain, a, b);
     }
 
-    private record Fixture(Application app, Job job, Chain chain, ChainStep a, ChainStep b) {
+    private record Fixture(Environment app, Job job, Chain chain, ChainStep a, ChainStep b) {
     }
 
     private static String refDe(ChainStep step) {

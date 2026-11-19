@@ -1,11 +1,10 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import org.junit.jupiter.api.Test;
@@ -33,13 +32,13 @@ class PorteConceptionTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
 
     @Test
     void publieUnePorteOuEtLaCacheDuCatalogue() throws Exception {
-        Application app = application("PC-OK");
+        Environment app = application("PC-OK");
         Job job = job(app, "j");
         Chain chain = chaine(app, "c");
         publier(chain, List.of(etape("a", "A", Map.of("id", job.getId())), etape("b", "B", Map.of("id", job.getId())),
@@ -55,7 +54,7 @@ class PorteConceptionTest {
 
     @Test
     void refuseUnePorteEtAvecUneSeuleEntree() throws Exception {
-        Application app = application("PC-ARITE");
+        Environment app = application("PC-ARITE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "c");
         publier(chain, List.of(etape("a", "A", Map.of("id", job.getId())),
@@ -68,7 +67,7 @@ class PorteConceptionTest {
 
     @Test
     void refuseUnePorteNonAvecDeuxEntreesEtUnOperateurInconnu() throws Exception {
-        Application app = application("PC-NON");
+        Environment app = application("PC-NON");
         Job job = job(app, "j");
         Chain chain = chaine(app, "c");
         publier(chain, List.of(etape("a", "A", Map.of("id", job.getId())), etape("b", "B", Map.of("id", job.getId())),
@@ -82,7 +81,7 @@ class PorteConceptionTest {
 
     @Test
     void refuseLaCreationDirecteDUnJobPorteInvalide() throws Exception {
-        Application app = application("PC-JOB");
+        Environment app = application("PC-JOB");
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/jobs")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(porte(app, "porte-5", "n'importe quoi").get("fields"))))
@@ -106,9 +105,8 @@ class PorteConceptionTest {
         return e;
     }
 
-    private static Map<String, Object> porte(Application app, String nom, String payload) {
+    private static Map<String, Object> porte(Environment app, String nom, String payload) {
         Map<String, Object> f = new LinkedHashMap<>();
-        f.put("applicationId", app.getId());
         f.put("name", nom);
         f.put("type", "GATE");
         f.put("taskPayload", payload);
@@ -126,14 +124,13 @@ class PorteConceptionTest {
         return l;
     }
 
-    private Application application(String code) {
-        Application app = new Application();
+    private Environment application(String code) {
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    private Job job(Application app, String nom) {
+    private Job job(Environment app, String nom) {
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);
@@ -142,7 +139,7 @@ class PorteConceptionTest {
         return jobRepository.save(job);
     }
 
-    private Chain chaine(Application app, String nom) {
+    private Chain chaine(Environment app, String nom) {
         return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 }

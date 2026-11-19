@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.ChainVersion;
@@ -21,7 +21,7 @@ class ChainVersionReadTest extends AbstractVersionsTest {
 
     @Test
     void listeDeLaPlusRecenteALaPlusAncienne() throws Exception {
-        Application app = application("VR-LISTE");
+        Environment app = application("VR-LISTE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "liste");
         List<ChainStep> abc = publierABC(chain, job); // v1
@@ -67,7 +67,7 @@ class ChainVersionReadTest extends AbstractVersionsTest {
 
     @Test
     void paginationEtBornes() throws Exception {
-        Application app = application("VR-PAGE");
+        Environment app = application("VR-PAGE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "pages");
         for (long v = 0; v < 3; v++) {
@@ -92,7 +92,7 @@ class ChainVersionReadTest extends AbstractVersionsTest {
 
     @Test
     void changesBornesADixDansLaListeEtCompletsDansLeDetail() throws Exception {
-        Application app = application("VR-DIX");
+        Environment app = application("VR-DIX");
         Job job = job(app, "j");
         Chain chain = chaine(app, "dix");
         List<Map<String, Object>> etapes = new ArrayList<>();
@@ -111,7 +111,7 @@ class ChainVersionReadTest extends AbstractVersionsTest {
 
     @Test
     void detailDUneVersionPorteLInstantane() throws Exception {
-        Application app = application("VR-DETAIL");
+        Environment app = application("VR-DETAIL");
         Job job = job(app, "extraire", "echo hello", 90);
         Chain chain = chaine(app, "detail");
         List<ChainStep> abc = publierABC(chain, job);
@@ -137,7 +137,7 @@ class ChainVersionReadTest extends AbstractVersionsTest {
 
     @Test
     void chaineOuVersionInconnue404() throws Exception {
-        Application app = application("VR-404");
+        Environment app = application("VR-404");
         Job job = job(app, "j");
         Chain chain = chaine(app, "inconnue");
         publierABC(chain, job);
@@ -161,7 +161,7 @@ class ChainVersionReadTest extends AbstractVersionsTest {
 
     @Test
     void parametresDeComparaisonObligatoires() throws Exception {
-        Application app = application("VR-PARAM");
+        Environment app = application("VR-PARAM");
         Chain chain = chaine(app, "param");
         lire(versions(chain) + "/compare?from=1").andExpect(status().isBadRequest());
         lire(versions(chain) + "/compare?to=1").andExpect(status().isBadRequest());
@@ -170,7 +170,7 @@ class ChainVersionReadTest extends AbstractVersionsTest {
 
     @Test
     void doubleMappingDesRoutes() throws Exception {
-        Application app = application("VR-MAP");
+        Environment app = application("VR-MAP");
         Job job = job(app, "j");
         Chain chain = chaine(app, "mapping");
         publierABC(chain, job);
@@ -187,7 +187,7 @@ class ChainVersionReadTest extends AbstractVersionsTest {
 
     @Test
     void numerotationATrousApresUnEcranHerite() throws Exception {
-        Application app = application("VR-TROUS");
+        Environment app = application("VR-TROUS");
         Job job = job(app, "j");
         Chain chain = chaine(app, "trous");
         publierABC(chain, job); // v1

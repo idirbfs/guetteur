@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
@@ -13,7 +13,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
@@ -58,7 +57,7 @@ class SshExecutorTest {
         return environnementD(app);
     }
 
-    private com.homelab.app.domain.Environment environnementD(Application a) {
+    private com.homelab.app.domain.Environment environnementD(Environment a) {
         return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
     }
 
@@ -91,7 +90,7 @@ class SshExecutorTest {
     }
 
     @Autowired SshExecutor executor;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ConnexionRepository connexionRepository;
     @Autowired JobRepository jobRepository;
@@ -100,7 +99,7 @@ class SshExecutorTest {
     @Autowired VariableRepository variableRepository;
 
     private SshServer serveur;
-    private Application app;
+    private Environment app;
     private Production production;
     private String empreinte;
 
@@ -119,12 +118,10 @@ class SshExecutorTest {
         empreinte = SshExecutor.empreinte(cleHote);
 
         int n = SEQ.incrementAndGet();
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("SSH" + n + "_" + System.nanoTime());
-        a.setName("App SSH");
-        app = applicationRepository.save(a);
+        app = environmentRepository.save(a);
         Chain c = new Chain();
-        c.setApplication(app);
         c.setEnvironment(environnementD());
         c.setName("chaine-ssh-" + n);
         c = chainRepository.save(c);

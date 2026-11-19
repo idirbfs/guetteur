@@ -1,12 +1,12 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.homelab.app.agent.AgentRegistry;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.agent.RemiseDesRuns;
 import com.homelab.app.agent.ResultatsAgent;
 import com.homelab.app.agent.protocole.MessageAgent;
 import com.homelab.app.agent.protocole.MessageAgent.Fini;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
@@ -20,7 +20,6 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -100,7 +99,7 @@ class AgentResultatsTest {
     @Autowired RunScheduler runScheduler;
     @Autowired LeaseService lease;
     @Autowired ClockService horloge;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired ChainStepRepository steps;
     @Autowired ChainDependencyRepository dependances;
@@ -532,10 +531,9 @@ class AgentResultatsTest {
     }
 
     private Job jobAgent(Long agentId, int relances, int delaiRelance) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("RES" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App résultats agents");
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-resultats-" + SEQ.incrementAndGet());
@@ -549,7 +547,7 @@ class AgentResultatsTest {
 
     private Run runPending(Job job) {
         Chain chain = new Chain();
-        chain.setApplication(JobsDeTest.applicationDe(chains, job));
+        chain.setEnvironment(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-resultats-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         chain = chains.save(chain);
         Production p = new Production();
@@ -572,12 +570,11 @@ class AgentResultatsTest {
         int ordre;
 
         Fixture() {
-            Application app = new Application();
+            Environment app = new Environment();
             app.setCode("RESF" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-            app.setName("App résultats chaîne");
-            app = applications.save(app);
+            app = environmentRepository.save(app);
             Chain c = new Chain();
-            c.setApplication(app);
+            c.setEnvironment(app);
             c.setName("chaine-resultats-f-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
             chain = chains.save(c);
             Production p = new Production();

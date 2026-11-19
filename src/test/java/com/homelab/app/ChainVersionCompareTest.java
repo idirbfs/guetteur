@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.ChainVersion;
@@ -26,7 +26,7 @@ class ChainVersionCompareTest extends AbstractVersionsTest {
 
     @Test
     void comparaisonDeToutesLesSections() throws Exception {
-        Application app = application("VC-TOUT");
+        Environment app = application("VC-TOUT");
         Job j = job(app, "extraire", "echo ok", 60);
         Chain chain = chaine(app, "tout");
 
@@ -141,7 +141,7 @@ class ChainVersionCompareTest extends AbstractVersionsTest {
 
     @Test
     void memeVersionDeuxFoisEstIdentique() throws Exception {
-        Application app = application("VC-MEME");
+        Environment app = application("VC-MEME");
         Chain chain = chaine(app, "meme");
         publierABC(chain, job(app, "j"));
 
@@ -158,7 +158,7 @@ class ChainVersionCompareTest extends AbstractVersionsTest {
 
     @Test
     void publicationSansChangementDonneDeuxVersionsIdentiques() throws Exception {
-        Application app = application("VC-NEUTRE");
+        Environment app = application("VC-NEUTRE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "neutre");
         List<ChainStep> abc = publierABC(chain, job);
@@ -173,7 +173,7 @@ class ChainVersionCompareTest extends AbstractVersionsTest {
 
     @Test
     void ancienInstantaneSansSectionsDeclareLesSectionsNonComparables() throws Exception {
-        Application app = application("VC-ANCIEN");
+        Environment app = application("VC-ANCIEN");
         Job job = job(app, "j");
         Chain chain = chaine(app, "ancien");
         // v1 au format E0 (avant les sections) : ni triggers, ni variables, ni alertRule
@@ -197,7 +197,7 @@ class ChainVersionCompareTest extends AbstractVersionsTest {
 
     @Test
     void etapeSupprimeeEtRecreeApparaitCommeRetireeEtAjoutee() throws Exception {
-        Application app = application("VC-RECREE");
+        Environment app = application("VC-RECREE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "recree");
         List<ChainStep> abc = publierABC(chain, job);
@@ -217,7 +217,7 @@ class ChainVersionCompareTest extends AbstractVersionsTest {
 
     @Test
     void renommageDeLaChaineEstDansLaSectionChain() throws Exception {
-        Application app = application("VC-NOM");
+        Environment app = application("VC-NOM");
         Job job = job(app, "j");
         Chain chain = chaine(app, "ancien-nom");
         publierABC(chain, job);

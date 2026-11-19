@@ -1,6 +1,5 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.*;
 import com.homelab.app.repository.*;
 import com.homelab.app.scheduler.Engine;
@@ -80,7 +79,7 @@ class AnticipationTest {
     @Autowired Engine engine;
     @Autowired TriggerScheduler triggerScheduler;
     @Autowired SchedulerProperties properties;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired JobRepository jobRepository;
@@ -93,7 +92,7 @@ class AnticipationTest {
     @Autowired MockMvc mvc;
     @Autowired TransactionTemplate tx;
 
-    private Application app;
+    private Environment app;
     private Job job;
     private final List<Chain> creees = new java.util.ArrayList<>();
 
@@ -105,10 +104,9 @@ class AnticipationTest {
             t.setEnabled(false);
             triggerRepository.save(t);
         });
-        app = new Application();
+        app = new Environment();
         app.setCode("ANT-" + N.incrementAndGet());
-        app.setName(app.getCode());
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + app.getCode());
@@ -142,7 +140,7 @@ class AnticipationTest {
 
     private Chain chaine() {
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName("chaine-" + N.incrementAndGet());
         c = chainRepository.save(c);
         ChainStep s = new ChainStep();

@@ -97,10 +97,13 @@ final class MigrationHierarchieSupport {
         long ancien = id(j, "select id from environment where code='_OLD_'");
         assertThat(j.queryForObject("select count(*) from environment where code='PROD'", Integer.class)).isEqualTo(1);
 
-        // chaînes : toutes dans _OLD_, groupe = ancien code, doublon de nom résolu
+        // chaînes : toutes dans _OLD_, doublon de nom résolu (V20) ; V44 retire groupe et application_id, puis la table application
         assertThat(j.queryForObject("select count(*) from chain where environment_id <> ?", Integer.class, ancien)).isZero();
-        List<Map<String, Object>> chaines = j.queryForList("select name, groupe, description from chain order by id");
-        assertThat(chaines).extracting(m -> m.get("groupe")).containsExactly("FIN", "RH", "FIN");
+        List<Map<String, Object>> chaines = j.queryForList("select name, description from chain order by id");
+        assertThat(j.queryForObject("select count(*) from information_schema.columns where lower(table_name) = 'chain'"
+                + " and lower(column_name) in ('groupe', 'application_id')", Integer.class)).isZero();
+        assertThat(j.queryForObject("select count(*) from information_schema.tables where lower(table_name) = 'application'",
+                Integer.class)).isZero();
         assertThat(chaines).extracting(m -> m.get("name")).containsExactly("Nuit", "Nuit (RH)", "Mensuelle");
         assertThat(j.queryForObject("select count(*) from chain where env_x is not null", Integer.class)).isZero();
 

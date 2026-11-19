@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
@@ -12,7 +12,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
@@ -44,7 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ChainCrudAuditTest {
 
     @Autowired MockMvc mvc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -122,7 +121,7 @@ class ChainCrudAuditTest {
         assertThat(unique(f.chain, "DELETE_STEP").getDetails()).contains("B2");
 
         // chaîne : création, modification, suppression (pas de bump, audit seul)
-        String corps = "{\"applicationId\":" + f.chain.getApplication().getId() + ",\"name\":\"nouvelle\"}";
+        String corps = "{\"environmentId\":" + f.chain.getEnvironment().getId() + ",\"name\":\"nouvelle\"}";
         String reponse = mvc.perform(post("/api/v1/chains").header("X-Operator", "dave")
                         .contentType(MediaType.APPLICATION_JSON).content(corps))
                 .andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsString();
@@ -181,21 +180,20 @@ class ChainCrudAuditTest {
     @Test
     void modifierUneChaineTraceLesAnciennesEtNouvellesValeurs() throws Exception {
         Fixture f = fixture("CA-RENOM");
-        Application autre = new Application();
+        Environment autre = new Environment();
         autre.setCode("CA-RENOM-2");
-        autre.setName("CA-RENOM-2");
-        autre = applicationRepository.save(autre);
-        Long ancienneApp = f.chain.getApplication().getId();
+        autre = environmentRepository.save(autre);
+        Long ancienneApp = f.chain.getEnvironment().getId();
 
         mvc.perform(put("/api/v1/chains/" + f.chain.getId()).header("X-Operator", "frank")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + autre.getId() + ",\"name\":\"chaine-renommee\","
+                        .content("{\"environmentId\":" + autre.getId() + ",\"name\":\"chaine-renommee\","
                                 + "\"description\":\"desc\"}"))
                 .andExpect(status().isOk());
 
         assertThat(unique(f.chain, "UPDATE_CHAIN").getDetails())
                 .contains("name chaine-CA-RENOM → chaine-renommee")
-                .contains("applicationId " + ancienneApp + " → " + autre.getId())
+                .contains("environmentId " + ancienneApp + " → " + autre.getId())
                 .contains("description null → desc");
     }
 
@@ -232,12 +230,11 @@ class ChainCrudAuditTest {
     private record Fixture(Chain chain, Job job, ChainStep a, ChainStep b) { }
 
     private Fixture fixture(String code) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-" + code);
         chain = chainRepository.save(chain);
         Job job = new Job();

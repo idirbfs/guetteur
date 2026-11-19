@@ -1,10 +1,10 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.KafkaTestSupport.Doubles;
 import com.homelab.app.KafkaTestSupport.FabriqueDeTest;
 import com.homelab.app.KafkaTestSupport.SecretsDeTest;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
@@ -16,7 +16,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
@@ -58,7 +57,7 @@ class MessageExecutorTest {
         return environnementD(app);
     }
 
-    private com.homelab.app.domain.Environment environnementD(Application a) {
+    private com.homelab.app.domain.Environment environnementD(Environment a) {
         return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
     }
 
@@ -69,7 +68,7 @@ class MessageExecutorTest {
     @Autowired MessageExecutor executor;
     @Autowired FabriqueDeTest fabrique;
     @Autowired SecretsDeTest secrets;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ConnexionRepository connexionRepository;
     @Autowired JobRepository jobRepository;
@@ -77,7 +76,7 @@ class MessageExecutorTest {
     @Autowired RunRepository runRepository;
     @Autowired VariableRepository variableRepository;
 
-    private Application app;
+    private Environment app;
     private Production production;
 
     @BeforeEach
@@ -85,12 +84,10 @@ class MessageExecutorTest {
         fabrique.reinitialiser();
         secrets.lectures.set(0);
         int n = SEQ.incrementAndGet();
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("MSG" + n + "_" + System.nanoTime());
-        a.setName("App message");
-        app = applicationRepository.save(a);
+        app = environmentRepository.save(a);
         Chain c = new Chain();
-        c.setApplication(app);
         c.setEnvironment(environnementD());
         c.setName("chaine-msg-" + n);
         c = chainRepository.save(c);

@@ -266,7 +266,7 @@ public class JobController {
             throw new ConflictException("Un job « " + req.name() + " » existe déjà dans cette application");
         }
         // job SUB_CHAIN : payload, cible et droits contrôlés avant toute écriture (400 sinon)
-        sousChaines.verifierJob(null, new SousChaineService.VueJob(req.type(), req.taskPayload(), proprietaire.getApplication()));
+        sousChaines.verifierJob(null, new SousChaineService.VueJob(req.type(), req.taskPayload(), proprietaire.getEnvironment()));
         verifierAgent(req);
         verifierPorte(req);
         verifierErreurApplication(req);
@@ -299,7 +299,7 @@ public class JobController {
             auth.assertDroit(job, TypeDroit.JOB, ActionDroit.EXECUTE_CODE);
         }
         // job SUB_CHAIN : cible, droits, cycle et profondeur (chaînes qui l'utilisent) contrôlés avant toute écriture
-        sousChaines.verifierJob(id, new SousChaineService.VueJob(req.type(), req.taskPayload(), proprietaire.getApplication()));
+        sousChaines.verifierJob(id, new SousChaineService.VueJob(req.type(), req.taskPayload(), proprietaire.getEnvironment()));
         verifierAgent(req);
         verifierPorte(req);
         verifierErreurApplication(req);

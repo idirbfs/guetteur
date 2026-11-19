@@ -1,7 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
-import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.securite.CatalogueDroits;
 import com.homelab.app.securite.DroitRepository;
 import org.junit.jupiter.api.Test;
@@ -18,18 +17,16 @@ class CatalogueDroitsPostgresTest extends AbstractPostgresTest {
 
     @Autowired CatalogueDroits catalogue;
     @Autowired DroitRepository droitRepository;
-    @Autowired ApplicationRepository applicationRepository;
+
     @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired com.homelab.app.repository.ChainRepository chainRepository;
 
     @Test
     void deuxReconciliationsConcurrentesNeDupliquentRien() throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("CONC");
-        app.setName("Concurrence");
         com.homelab.app.domain.Environment env = environmentRepository.save(new com.homelab.app.domain.Environment("CONC"));
         com.homelab.app.domain.Chain chaine = new com.homelab.app.domain.Chain();
-        chaine.setApplication(applicationRepository.save(app));
         chaine.setEnvironment(env);
         chaine.setName("concurrence");
         Long idChaine = chainRepository.save(chaine).getId();

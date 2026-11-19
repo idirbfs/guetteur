@@ -159,7 +159,7 @@ class ChainDesignValidator {
         for (Map.Entry<String, VueJob> v : vues.entrySet()) {
             try {
                 cibleParRef.put(v.getKey(),
-                        sousChaines.controlerJobSansDroit(v.getValue().application(), v.getValue().payload()).getId());
+                        sousChaines.controlerJobSansDroit(v.getValue().environment(), v.getValue().payload()).getId());
             } catch (SousChaineInvalide e) {
                 problemes.add(new Problem(v.getKey(), "job.taskPayload", e.getMessage()));
             }
@@ -193,10 +193,10 @@ class ChainDesignValidator {
     /** Le job de l'étape tel qu'il sera après la publication (type, payload, application de rattachement). */
     private static VueJob vueVoulue(Chain chain, ActionJob action) {
         return switch (action.mode()) {
-            case UTILISER -> VueJob.de(action.existant(), chain.getApplication());
-            case CREER -> new VueJob(action.champs().type(), action.champs().taskPayload(), chain.getApplication());
+            case UTILISER -> VueJob.de(action.existant(), chain.getEnvironment());
+            case CREER -> new VueJob(action.champs().type(), action.champs().taskPayload(), chain.getEnvironment());
             case MODIFIER, DUPLIQUER -> new VueJob(action.champs().type(), action.champs().taskPayload(),
-                    chain.getApplication());
+                    chain.getEnvironment());
         };
     }
 

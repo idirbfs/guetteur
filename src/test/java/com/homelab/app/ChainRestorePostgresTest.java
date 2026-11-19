@@ -1,7 +1,6 @@
 package com.homelab.app;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -18,7 +17,7 @@ class ChainRestorePostgresTest extends AbstractPostgresTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -27,7 +26,7 @@ class ChainRestorePostgresTest extends AbstractPostgresTest {
 
     @Test
     void deuxRestaurationsSimultaneesUneSeuleGagne() throws Exception {
-        ChainRestoreConcurrencyTest.verifier(mvc, json, applicationRepository, chainRepository, jobRepository,
+        ChainRestoreConcurrencyTest.verifier(mvc, json, environmentRepository, chainRepository, jobRepository,
                 stepRepository, versionRepository, auditLogRepository, "RC-PG");
     }
 }

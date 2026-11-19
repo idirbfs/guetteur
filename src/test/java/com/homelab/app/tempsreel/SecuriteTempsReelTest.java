@@ -1,10 +1,8 @@
 package com.homelab.app.tempsreel;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Environment;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,7 +50,6 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
         };
     }
 
-    @Autowired ApplicationRepository applicationRepository;
     @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired org.springframework.context.ApplicationContext contexte;
@@ -85,12 +82,11 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
     }
 
     private long chaineDeLApplication(String code) {
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode(code);
-        a.setName(code);
-        a = applicationRepository.save(a);
+        a = environmentRepository.save(a);
         Chain c = new Chain();
-        c.setApplication(a);
+        c.setEnvironment(a);
         c.setName("chaine-" + code);
         c = chainRepository.save(c);
         new com.homelab.app.DroitsDeTest(contexte).cataloguer(c); // le profil ADMIN couvre les applications du catalogue

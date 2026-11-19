@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -93,7 +93,7 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     @Test
     void modifierOuTransformerUnJobDeCodeExigeLeDroit() throws Exception {
-        Application a = app("XC-C");
+        Environment a = app("XC-C");
         Chain c = chain(a, "c");
         Job shell = etape(c, "s", JobType.SHELL, "echo 1", 0, 60).getJob();
         Job http = etape(c, "h", JobType.HTTP, "http://192.168.1.1/", 0, 60).getJob();
@@ -114,9 +114,8 @@ class DroitExecutionCodeTest extends SubChainTestBase {
                         "steps", List.of(etape), "dependencies", List.of()))));
     }
 
-    private Map<String, Object> etapeNeuve(Application a, JobType type, String payload) {
+    private Map<String, Object> etapeNeuve(Environment a, JobType type, String payload) {
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", a.getId());
         champs.put("name", "nouveau-" + type);
         champs.put("type", type.name());
         champs.put("taskPayload", payload);
@@ -129,7 +128,7 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     @Test
     void publierUnNouveauJobShellDansLEditeurExigeLeDroit() throws Exception {
-        Application a = app("XC-D");
+        Environment a = app("XC-D");
         Chain c = chain(a, "c");
         long avant = chainRepository.currentVersion(c.getId());
         String[] base = {"XC-D:CHAINE:WRITE", "XC-D:MEP:EXECUTE", "XC-D:JOB:WRITE"};
@@ -145,7 +144,7 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     @Test
     void publierUnJobHttpNeDemandePasLeDroitDeCode() throws Exception {
-        Application a = app("XC-E");
+        Environment a = app("XC-E");
         Chain c = chain(a, "c");
         RequestPostProcessor jeton = utilisateur("xc-ed3", "XC-E:CHAINE:WRITE", "XC-E:MEP:EXECUTE", "XC-E:JOB:WRITE");
         publier(jeton, c, etapeNeuve(a, JobType.HTTP, "http://192.168.1.1/")).andExpect(status().isOk());
@@ -153,7 +152,7 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     @Test
     void leProfilAdminPorteLeDroitPourLesApplicationsExistantes() {
-        Application a = app("XC-F");
+        Environment a = app("XC-F");
         Chain c = chain(a, "c");
         catalogue.chaineCreee(c);
         String code = "APP:" + c.getId() + ":JOB:EXECUTE_CODE";

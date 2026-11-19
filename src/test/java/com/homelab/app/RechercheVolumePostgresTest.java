@@ -34,16 +34,13 @@ class RechercheVolumePostgresTest extends AbstractPostgresTest {
         j.update("delete from job where name like 'job-vol-%'");
         j.update("delete from chain where name like 'Chaîne volume%'");
         j.update("delete from environment where code like 'VENV%'");
-        j.update("delete from application where code like 'VOL%'");
     }
 
     @Test
     void rechercheRapideSurUnGrosVolume() throws Exception {
-        j.update("insert into application (code, name) select 'VOL' || g, 'Vol ' || g from generate_series(1, 5) g");
         j.update("insert into environment (code) select 'VENV' || g from generate_series(1, 20) g");
-        j.update("insert into chain (application_id, name, environment_id, groupe) "
-                + "select (select min(id) from application where code like 'VOL%') + (g % 5), 'Chaîne volume ' || g, "
-                + "(select min(id) from environment where code like 'VENV%') + (g % 20), 'VOL' || (g % 5) from generate_series(1, 200) g");
+        j.update("insert into chain (name, environment_id) select 'Chaîne volume ' || g, "
+                + "(select min(id) from environment where code like 'VENV%') + (g % 20) from generate_series(1, 200) g");
         j.update("insert into job (name, type, task_payload, timeout_seconds, retry_count, retry_delay_seconds, enabled, chain_id) "
                 + "select 'job-vol-' || g, 'SHELL', 'echo ' || g, 60, 0, 10, true, "
                 + "(select min(id) from chain where name like 'Chaîne volume%') + (g % 200) from generate_series(1, 40000) g");

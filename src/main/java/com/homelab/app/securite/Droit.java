@@ -1,6 +1,5 @@
 package com.homelab.app.securite;
 
-import com.homelab.app.domain.Application;
 import jakarta.persistence.*;
 
 @Entity
@@ -10,11 +9,6 @@ public class Droit {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-
-    /** Ancien regroupement (colonne conservée jusqu'à sa suppression) : lue seulement, jamais écrite. */
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "application_id")
-    private Application application;
 
     /** Environnement porteur (portée {@code ENV:<code>}, V23) ; supprimé en cascade avec lui. */
     @Column(name = "environment_id")
@@ -39,7 +33,7 @@ public class Droit {
     public Droit() {
     }
 
-    /** Droit global (la colonne de l'ancien regroupement n'est plus jamais écrite). */
+    /** Droit global. */
     public Droit(TypeDroit type, ActionDroit action) {
         this.portee = CodeDroit.GLOBAL;
         this.type = type;
@@ -62,10 +56,6 @@ public class Droit {
 
     public Long getId() {
         return id;
-    }
-
-    public Application getApplication() {
-        return application;
     }
 
     public Long getEnvironmentId() {

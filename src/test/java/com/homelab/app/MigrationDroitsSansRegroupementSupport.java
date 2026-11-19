@@ -100,7 +100,9 @@ final class MigrationDroitsSansRegroupementSupport {
         long c3 = id(j, "select id from chain where name = 'c3'");
 
         // plus aucun droit d'ancien regroupement
-        assertThat(j.queryForObject("select count(*) from droit where application_id is not null", Integer.class)).isZero();
+        // (V44 supprime ensuite la colonne droit.application_id)
+        assertThat(j.queryForObject("select count(*) from information_schema.columns where lower(table_name) = 'droit'"
+                + " and lower(column_name) = 'application_id'", Integer.class)).isZero();
         assertThat(j.queryForObject("select count(*) from droit where portee in ('FIN', 'RH')", Integer.class)).isZero();
 
         // type d'application : sur chaque chaîne issue du regroupement, mêmes profils
@@ -114,11 +116,10 @@ final class MigrationDroitsSansRegroupementSupport {
                 "APP:" + c1 + ":CHAINE:READ", "APP:" + c2 + ":CHAINE:READ");
 
         // lignes de droit créées pour les droits non portés (catalogue complet), avec la clé de portée
-        Map<String, Object> ligne = j.queryForMap("select chain_id, environment_id, application_id from droit"
+        Map<String, Object> ligne = j.queryForMap("select chain_id, environment_id from droit"
                 + " where portee = ? and type = 'CHAINE' and action = 'READ'", "APP:" + c2);
         assertThat(ligne.get("CHAIN_ID")).isEqualTo(c2);
         assertThat(ligne.get("ENVIRONMENT_ID")).isNull();
-        assertThat(ligne.get("APPLICATION_ID")).isNull();
         Map<String, Object> env = j.queryForMap("select chain_id, environment_id from droit where portee = 'ENV:PROD'"
                 + " and type = 'CONNEXION' and action = 'WRITE'");
         assertThat(env.get("ENVIRONMENT_ID")).isEqualTo(id(j, "select id from environment where code = 'PROD'"));

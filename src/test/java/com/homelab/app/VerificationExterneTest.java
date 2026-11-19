@@ -1,11 +1,10 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.scheduler.ConnexionTester;
@@ -39,7 +38,7 @@ class VerificationExterneTest {
     }
 
     @Autowired VerificationExterne verification;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired ConnexionRepository connexions;
     @Autowired ObjectMapper json;
@@ -53,24 +52,23 @@ class VerificationExterneTest {
     }
 
     private Chain chaine(String code) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName("c-" + code);
         return chains.save(c);
     }
 
     private static String etape(String ref, String type, String payload) {
         String p = payload.replace("\\", "\\\\").replace("\"", "\\\"");
-        return "{\"ref\":\"" + ref + "\",\"name\":\"" + ref + "\",\"job\":{\"fields\":{\"applicationId\":%APP%,\"name\":\"j-" + ref
+        return "{\"ref\":\"" + ref + "\",\"name\":\"" + ref + "\",\"job\":{\"fields\":{\"name\":\"j-" + ref
                 + "\",\"type\":\"" + type + "\",\"taskPayload\":\"" + p + "\"}}}";
     }
 
     private List<Controle> verifier(Chain c, String... etapes) throws Exception {
-        String steps = String.join(",", etapes).replace("%APP%", String.valueOf(c.getApplication().getId()));
+        String steps = String.join(",", etapes);
         return verification.verifier(c, json.readTree("{\"steps\":[" + steps + "],\"edges\":[]}"));
     }
 

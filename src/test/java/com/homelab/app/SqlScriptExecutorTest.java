@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
@@ -11,7 +11,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
@@ -51,7 +50,7 @@ class SqlScriptExecutorTest {
         return environnementD(app);
     }
 
-    private com.homelab.app.domain.Environment environnementD(Application a) {
+    private com.homelab.app.domain.Environment environnementD(Environment a) {
         return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
     }
 
@@ -80,26 +79,24 @@ class SqlScriptExecutorTest {
     }
 
     @Autowired SqlScriptExecutor executor;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ConnexionRepository connexionRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ProductionRepository productionRepository;
     @Autowired RunRepository runRepository;
 
-    private Application app;
+    private Environment app;
     private Production production;
     private String url;
 
     @BeforeEach
     void preparer() {
         int n = SEQ.incrementAndGet();
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("SQL" + n + "_" + System.nanoTime());
-        a.setName("App SQL");
-        app = applicationRepository.save(a);
+        app = environmentRepository.save(a);
         Chain c = new Chain();
-        c.setApplication(app);
         c.setEnvironment(environnementD());
         c.setName("chaine-sql-" + n);
         c = chainRepository.save(c);
@@ -113,7 +110,7 @@ class SqlScriptExecutorTest {
         connexion(app, "cible", app.getCode() + "_h2pwd");
     }
 
-    private Connexion connexion(Application a, String nom, String secretRef) {
+    private Connexion connexion(Environment a, String nom, String secretRef) {
         Connexion c = new Connexion();
         c.setEnvironment(environnementD(a));
         c.setName(nom);
@@ -256,10 +253,9 @@ class SqlScriptExecutorTest {
 
     @Test
     void connexionDUneAutreApplication() throws Exception {
-        Application autre = new Application();
+        Environment autre = new Environment();
         autre.setCode("AUTRE" + System.nanoTime());
-        autre.setName("Autre");
-        autre = applicationRepository.save(autre);
+        autre = environmentRepository.save(autre);
         connexion(autre, "etrangere", autre.getCode() + "_h2pwd");
         Run r = lancer(MAPPER.writeValueAsString(Map.of("connexion", "etrangere", "sql", "SELECT 1")));
         assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_KO);

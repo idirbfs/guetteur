@@ -1,10 +1,10 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.agent.EtatAgent;
 import com.homelab.app.agent.MetriquesAgents;
 import com.homelab.app.agent.SurveillanceAgents;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -13,7 +13,6 @@ import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -73,7 +72,7 @@ class SurveillanceAgentsTest {
     @Autowired SurveillanceAgents surveillance;
     @Autowired NotificationService notifications;
     @Autowired SchedulerProperties properties;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired JobRepository jobs;
     @Autowired ProductionRepository productions;
@@ -262,10 +261,9 @@ class SurveillanceAgentsTest {
 
     /** Run de statut donné, figé sur l'agent (RUNNING) ou visant l'agent via son job (PENDING). */
     private Run runSur(Long agentId, RunStatus statut) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("SUR" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App surveillance");
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-surv-" + SEQ.incrementAndGet());
@@ -274,7 +272,7 @@ class SurveillanceAgentsTest {
         job.setAgent(agents.findById(agentId).orElseThrow());
         job = jobs.save(job);
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-surv-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         chain = chains.save(chain);
         Production p = new Production();

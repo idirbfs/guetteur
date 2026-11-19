@@ -1,11 +1,10 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import org.junit.jupiter.api.Test;
@@ -35,13 +34,13 @@ class ErreurApplicationConceptionTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
 
     @Test
     void propagerErreurTraverseLApiEtLaConception() throws Exception {
-        Application app = application("EC-PROP");
+        Environment app = application("EC-PROP");
         Chain chain = chaine(app, "c");
         Map<String, Object> champs = champs(app, "non-critique", "SHELL", "true");
         champs.put("propagerErreur", false);
@@ -60,7 +59,7 @@ class ErreurApplicationConceptionTest {
 
     @Test
     void publieUnJobErreurApplicationCacheDuCatalogue() throws Exception {
-        Application app = application("EC-OK");
+        Environment app = application("EC-OK");
         Chain chain = chaine(app, "c");
         Map<String, Object> e = new LinkedHashMap<>(Map.of("fields",
                 champs(app, "erreur-1", "ERREUR_APPLICATION", "{\"message\":\"Incident {{CHAINE}}\"}")));
@@ -75,7 +74,7 @@ class ErreurApplicationConceptionTest {
 
     @Test
     void refuseUnMessageAbsentVideOuTropLong() throws Exception {
-        Application app = application("EC-MSG");
+        Environment app = application("EC-MSG");
         Chain chain = chaine(app, "c");
         publier(chain, List.of(
                         etape("a", "A", Map.of("fields", champs(app, "e-a", "ERREUR_APPLICATION", "{}"))),
@@ -92,7 +91,7 @@ class ErreurApplicationConceptionTest {
 
     @Test
     void refuseLaCreationDirecteDUnJobErreurInvalide() throws Exception {
-        Application app = application("EC-JOB");
+        Environment app = application("EC-JOB");
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(champs(app, "e", "ERREUR_APPLICATION", "{}"))))
                 .andExpect(status().isBadRequest());
@@ -117,9 +116,8 @@ class ErreurApplicationConceptionTest {
         return e;
     }
 
-    private static Map<String, Object> champs(Application app, String nom, String type, String payload) {
+    private static Map<String, Object> champs(Environment app, String nom, String type, String payload) {
         Map<String, Object> f = new LinkedHashMap<>();
-        f.put("applicationId", app.getId());
         f.put("name", nom);
         f.put("type", type);
         f.put("taskPayload", payload);
@@ -129,14 +127,13 @@ class ErreurApplicationConceptionTest {
         return f;
     }
 
-    private Application application(String code) {
-        Application app = new Application();
+    private Environment application(String code) {
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    private Chain chaine(Application app, String nom) {
+    private Chain chaine(Environment app, String nom) {
         return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 }

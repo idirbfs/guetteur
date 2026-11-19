@@ -1,8 +1,8 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
@@ -13,7 +13,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -51,7 +50,7 @@ class ChainDesignApplyTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -63,7 +62,7 @@ class ChainDesignApplyTest {
 
     @Test
     void creeEtapesEtLiensAvecRefs() throws Exception {
-        Application app = application("DA-CREE");
+        Environment app = application("DA-CREE");
         Job job = job(app, "extraire");
         Chain chain = chaine(app, "cree");
 
@@ -94,7 +93,7 @@ class ChainDesignApplyTest {
 
     @Test
     void etapeAbsenteSansHistoriqueEstSupprimee() throws Exception {
-        Application app = application("DA-SUPPR");
+        Environment app = application("DA-SUPPR");
         Job job = job(app, "j");
         Chain chain = chaine(app, "suppr");
         ChainStep a = etape(chain, job, "A");
@@ -111,7 +110,7 @@ class ChainDesignApplyTest {
 
     @Test
     void toutesLesEtapesRetireesDonneUnGrapheVide() throws Exception {
-        Application app = application("DA-VIDE");
+        Environment app = application("DA-VIDE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "vide");
         ChainStep a = etape(chain, job, "A");
@@ -138,7 +137,7 @@ class ChainDesignApplyTest {
 
     @Test
     void etapeAbsenteAvecRunsEstRetiree() throws Exception {
-        Application app = application("DA-RETIRE");
+        Environment app = application("DA-RETIRE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "retire");
         ChainStep a = etape(chain, job, "A");
@@ -170,7 +169,7 @@ class ChainDesignApplyTest {
 
     @Test
     void nomReutiliseApresRetrait() throws Exception {
-        Application app = application("DA-NOM");
+        Environment app = application("DA-NOM");
         Job job = job(app, "j");
         Chain chain = chaine(app, "nom");
         ChainStep ancienne = etape(chain, job, "extraire");
@@ -190,7 +189,7 @@ class ChainDesignApplyTest {
 
     @Test
     void etapeExistanteRenommeeEtChangeDeJob() throws Exception {
-        Application app = application("DA-RENOM");
+        Environment app = application("DA-RENOM");
         Job j1 = job(app, "j1");
         Job j2 = job(app, "j2");
         Chain chain = chaine(app, "renom");
@@ -216,7 +215,7 @@ class ChainDesignApplyTest {
 
     @Test
     void conditionDUnLienExistantModifiee() throws Exception {
-        Application app = application("DA-COND");
+        Environment app = application("DA-COND");
         Job job = job(app, "j");
         Chain chain = chaine(app, "cond");
         ChainStep a = etape(chain, job, "A");
@@ -237,7 +236,7 @@ class ChainDesignApplyTest {
 
     @Test
     void lienAbsentDuCorpsEstSupprime() throws Exception {
-        Application app = application("DA-LIEN-SUPPR");
+        Environment app = application("DA-LIEN-SUPPR");
         Job job = job(app, "j");
         Chain chain = chaine(app, "lien-suppr");
         ChainStep a = etape(chain, job, "A");
@@ -257,7 +256,7 @@ class ChainDesignApplyTest {
 
     @Test
     void cycleRefuseSansRienModifier() throws Exception {
-        Application app = application("DA-CYCLE");
+        Environment app = application("DA-CYCLE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "cycle");
         ChainStep a = etape(chain, job, "A");
@@ -280,7 +279,7 @@ class ChainDesignApplyTest {
 
     @Test
     void refDupliqueeRefusee() throws Exception {
-        Application app = application("DA-REFDUP");
+        Environment app = application("DA-REFDUP");
         Job job = job(app, "j");
         Chain chain = chaine(app, "refdup");
         String avant = etatDeLaBase(chain, app);
@@ -298,7 +297,7 @@ class ChainDesignApplyTest {
 
     @Test
     void lienVersRefInconnueRefuse() throws Exception {
-        Application app = application("DA-REFINC");
+        Environment app = application("DA-REFINC");
         Job job = job(app, "j");
         Chain chain = chaine(app, "refinc");
         String avant = etatDeLaBase(chain, app);
@@ -313,7 +312,7 @@ class ChainDesignApplyTest {
 
     @Test
     void tousLesProblemesRemontesEnUneReponse() throws Exception {
-        Application app = application("DA-MULTI");
+        Environment app = application("DA-MULTI");
         Job job = job(app, "j");
         Chain chain = chaine(app, "multi");
         Chain autre = chaine(app, "multi-autre");
@@ -348,7 +347,7 @@ class ChainDesignApplyTest {
 
     @Test
     void publicationEnEchecLaisseLaBaseStrictementInchangee() throws Exception {
-        Application app = application("DA-ATOM");
+        Environment app = application("DA-ATOM");
         Job job = job(app, "j");
         Chain chain = chaine(app, "atom");
         ChainStep a = etape(chain, job, "A");
@@ -378,7 +377,7 @@ class ChainDesignApplyTest {
 
     @Test
     void jobCreeDansLaPublication() throws Exception {
-        Application app = application("DA-JOBNEUF");
+        Environment app = application("DA-JOBNEUF");
         Chain chain = chaine(app, "jobneuf");
 
         JsonNode reponse = publier(chain, 0, List.of(
@@ -398,7 +397,7 @@ class ChainDesignApplyTest {
 
     @Test
     void jobNonPartageModifieDirectement() throws Exception {
-        Application app = application("DA-JOBMODIF");
+        Environment app = application("DA-JOBMODIF");
         Job job = job(app, "j");
         Chain chain = chaine(app, "jobmodif");
         ChainStep a = etape(chain, job, "A");
@@ -416,7 +415,7 @@ class ChainDesignApplyTest {
 
     @Test
     void jobDUneAutreApplicationRefuse400() throws Exception {
-        Application app = application("DA-PARTAGE");
+        Environment app = application("DA-PARTAGE");
         Chain autre = chaine(app, "autre");
         Job etranger = job(app, "job-etranger"); // créé avec la chaîne « autre » (première chaîne de l'application)
         Chain editee = chaine(app, "editee");
@@ -437,7 +436,7 @@ class ChainDesignApplyTest {
 
     @Test
     void confirmSharedEstAccepteMaisSansObjet() throws Exception {
-        Application app = application("DA-PARTAGE-OK");
+        Environment app = application("DA-PARTAGE-OK");
         Job job = job(app, "job-propre");
         Chain editee = chaine(app, "editee");
         ChainStep e1 = etape(editee, job, "E1");
@@ -453,7 +452,7 @@ class ChainDesignApplyTest {
 
     @Test
     void jobPartageDupliqueCreeUneCopie() throws Exception {
-        Application app = application("DA-COPIE");
+        Environment app = application("DA-COPIE");
         Job partage = job(app, "job-partage");
         Chain editee = chaine(app, "editee");
         ChainStep e1 = etape(editee, partage, "E1");
@@ -478,7 +477,7 @@ class ChainDesignApplyTest {
 
     @Test
     void copieNumeroteeSiLeNomExisteDeja() throws Exception {
-        Application app = application("DA-COPIE2");
+        Environment app = application("DA-COPIE2");
         Job partage = job(app, "job-partage");
         job(app, "job-partage (copie)");
         Chain editee = chaine(app, "editee");
@@ -498,7 +497,7 @@ class ChainDesignApplyTest {
     void dupliquerUnJobUtiliseParUneSeuleChaineCreeAussiUneCopie() throws Exception {
         // job utilisé par deux étapes de la même chaîne et par aucune autre : « dupliquer pour cette
         // étape » ne doit pas modifier le job en place (ce qui changerait aussi l'autre étape)
-        Application app = application("DA-COPIE-SEULE");
+        Environment app = application("DA-COPIE-SEULE");
         Job job = job(app, "job-local");
         Chain chain = chaine(app, "seule");
         ChainStep e1 = etape(chain, job, "E1");
@@ -526,7 +525,7 @@ class ChainDesignApplyTest {
 
     @Test
     void jobRenvoyeInchangeNEstPasModifie() throws Exception {
-        Application app = application("DA-INCHANGE");
+        Environment app = application("DA-INCHANGE");
         Job partage = job(app, "job-partage");
         Chain editee = chaine(app, "editee");
         Chain autre = chaine(app, "autre");
@@ -577,9 +576,8 @@ class ChainDesignApplyTest {
     }
 
     /** Champs d'un job SHELL tels que les envoie l'éditeur (mêmes valeurs par défaut que {@link #job}). */
-    private static Map<String, Object> champs(Application app, String nom, String payload) {
+    private static Map<String, Object> champs(Environment app, String nom, String payload) {
         Map<String, Object> f = new LinkedHashMap<>();
-        f.put("applicationId", app.getId());
         f.put("name", nom);
         f.put("type", "SHELL");
         f.put("taskPayload", payload);
@@ -616,7 +614,7 @@ class ChainDesignApplyTest {
     }
 
     /** Photographie lisible de tout ce qu'une publication peut toucher, pour comparer avant/après. */
-    private String etatDeLaBase(Chain chain, Application app) {
+    private String etatDeLaBase(Chain chain, Environment app) {
         List<String> lignes = new ArrayList<>();
         lignes.add("version=" + version(chain));
         stepRepository.findByChainIdOrderByOrderHintAscNameAsc(chain.getId()).stream()
@@ -638,14 +636,13 @@ class ChainDesignApplyTest {
         return chainRepository.findById(chain.getId()).orElseThrow().getVersion();
     }
 
-    private Application application(String code) {
-        Application app = new Application();
+    private Environment application(String code) {
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    private Chain chaine(Application app, String nom) {
+    private Chain chaine(Environment app, String nom) {
         return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 
@@ -659,7 +656,7 @@ class ChainDesignApplyTest {
         return jobRepository.save(job);
     }
 
-    private Job job(Application app, String nom) {
+    private Job job(Environment app, String nom) {
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);

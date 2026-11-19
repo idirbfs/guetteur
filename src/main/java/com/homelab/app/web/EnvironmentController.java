@@ -40,7 +40,7 @@ public class EnvironmentController {
     }
 
     /** Application d'un environnement : {@code id} = identifiant de la chaîne ; {@code etat} = statut de sa dernière production (nul si aucune) ; {@code environmentCode} = portée {@code ENV:<code>} de ses droits. */
-    public record ApplicationView(Long id, String name, String groupe, ProductionStatus etat, Double x, Double y,
+    public record ApplicationView(Long id, String name, ProductionStatus etat, Double x, Double y,
                                   String environmentCode) {
     }
 
@@ -67,7 +67,7 @@ public class EnvironmentController {
 
     /**
      * Environnements : tous avec {@code GLOBAL:ENVIRONNEMENT:READ} ; sinon ceux où la personne lit au moins une application
-     * (droit d'environnement, d'application ou de l'ancien regroupement). Les comptes ne comptent que les applications lisibles.
+     * (droit d'environnement ou d'application). Les comptes ne comptent que les applications lisibles.
      */
     @GetMapping
     @Transactional(readOnly = true)
@@ -120,7 +120,7 @@ public class EnvironmentController {
             }
         }
         return chaines.stream()
-                .map(c -> new ApplicationView(c.getId(), c.getName(), c.getGroupe(), etats.get(c.getId()), c.getEnvX(), c.getEnvY(), codeEnvironnement))
+                .map(c -> new ApplicationView(c.getId(), c.getName(), etats.get(c.getId()), c.getEnvX(), c.getEnvY(), codeEnvironnement))
                 .toList();
     }
 

@@ -1,7 +1,6 @@
 package com.homelab.app;
 
 import com.homelab.app.domain.*;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Calendar;
 import com.homelab.app.repository.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,7 +32,7 @@ class RechercheDroitsTest {
     @MockitoBean JwtDecoder jwtDecoder;
     @Autowired ApplicationContext contexte;
     @Autowired MockMvc mvc;
-    @Autowired ApplicationRepository applicationRepository;
+
     @Autowired EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
@@ -44,8 +43,8 @@ class RechercheDroitsTest {
 
     DroitsDeTest droits;
     String m;
-    Application a;
-    Application b;
+    Environment a;
+    Environment b;
     Environment ea;
     Environment eb;
     Chain ca;
@@ -65,19 +64,16 @@ class RechercheDroitsTest {
         cb = remplir(b, eb, "b");
     }
 
-    private Application application(String code) {
-        Application x = new Application();
+    private Environment application(String code) {
+        Environment x = new Environment();
         x.setCode(code);
-        x.setName(code);
-        return applicationRepository.save(x);
+        return environmentRepository.save(x);
     }
 
     /** Un exemplaire de chaque type d'objet recherchable, tous nommés « <lettre>-<m> ». */
-    private Chain remplir(Application app, Environment env, String l) {
+    private Chain remplir(Environment app, Environment env, String l) {
         Chain c = new Chain();
-        c.setApplication(app);
         c.setEnvironment(env);
-        c.setGroupe(app.getCode());
         c.setName("chaine-" + l + "-" + m);
         c = chainRepository.save(c);
         Job j = new Job();

@@ -1,12 +1,12 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.homelab.app.agent.AgentRegistry;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.agent.RemiseDesRuns;
 import com.homelab.app.agent.SessionAgent;
 import com.homelab.app.agent.protocole.MessageAgent;
 import com.homelab.app.domain.Agent;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -15,7 +15,6 @@ import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -94,7 +93,7 @@ class AgentRemiseTest {
     @Autowired Engine engine;
     @Autowired LeaseService lease;
     @Autowired ClockService horloge;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired JobRepository jobs;
     @Autowired ProductionRepository productions;
@@ -651,10 +650,9 @@ class AgentRemiseTest {
     }
 
     private Job jobAgent(Long agentId, String payload, Integer timeout) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("REM" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App remise agents");
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-remise-" + SEQ.incrementAndGet());
@@ -669,7 +667,7 @@ class AgentRemiseTest {
 
     private Run runPending(Job job) {
         Chain chain = new Chain();
-        chain.setApplication(JobsDeTest.applicationDe(chains, job));
+        chain.setEnvironment(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-remise-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         chain = chains.save(chain);
         Production p = new Production();

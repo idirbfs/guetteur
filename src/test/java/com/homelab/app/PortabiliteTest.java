@@ -335,7 +335,6 @@ class PortabiliteTest {
         assertThat(etape.get("name").asText()).isEqualTo("extraire");
         assertThat(etape.get("job").get("fields").get("taskPayload").asText()).isEqualTo("echo extraire v2");
         assertThat(etape.get("job").get("fields").get("type").asText()).isEqualTo("SHELL");
-        assertThat(etape.get("job").get("fields").get("applicationId").isNumber()).isTrue();
         assertThat(etat.get("edges").get(0).get("condition").asText()).isEqualTo("ON_SUCCESS");
         assertThat(etat.get("edges").get(0).get("fromRef").asText()).isEqualTo("s" + idExtraire);
         // sections : champs nullables explicitement présents ; secret sans valeur ; webhook jamais dans l'instantané

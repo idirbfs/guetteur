@@ -27,12 +27,12 @@ class JobPaginationTest {
     @BeforeEach
     void preparer() throws Exception {
         suffixe = String.valueOf(System.nanoTime());
-        String json = mockMvc.perform(post("/api/v1/applications").contentType(MediaType.APPLICATION_JSON)
+        String json = mockMvc.perform(post("/api/v1/environments").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"PG" + suffixe + "\",\"name\":\"Pagination\"}"))
                 .andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsString();
         appId = Long.parseLong(json.replaceAll(".*\"id\":(\\d+).*", "$1"));
         String chaine = mockMvc.perform(post("/api/v1/chains").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + appId + ",\"name\":\"chaine-pagination\"}"))
+                        .content("{\"environmentId\":" + appId + ",\"name\":\"chaine-pagination\"}"))
                 .andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsString();
         chainId = Long.parseLong(chaine.replaceAll("(?s)^\\{\"id\":(\\d+).*", "$1"));
         for (int i = 0; i < 60; i++) {

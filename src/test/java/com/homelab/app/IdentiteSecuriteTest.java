@@ -68,10 +68,10 @@ class IdentiteSecuriteTest {
     @Test
     void horsGroupe403() throws Exception {
         String sujet = "hors-" + System.nanoTime();
-        mockMvc.perform(get("/api/v1/applications").with(jeton(sujet, "intrus", List.of("autre"))))
+        mockMvc.perform(get("/api/v1/chains").with(jeton(sujet, "intrus", List.of("autre"))))
                 .andExpect(status().isForbidden())
                 .andExpect(content().json("{\"error\":\"Accès à l'ordonnanceur non accordé\"}"));
-        mockMvc.perform(get("/api/v1/applications").with(jwt().jwt(j -> j.subject(sujet))))
+        mockMvc.perform(get("/api/v1/chains").with(jwt().jwt(j -> j.subject(sujet))))
                 .andExpect(status().isForbidden());
         assertThat(lire(sujet)).isNull();
     }
@@ -80,7 +80,7 @@ class IdentiteSecuriteTest {
     void premiereConnexionCreeUtilisateur() throws Exception {
         String sujet = "nouveau-" + System.nanoTime();
         long avant = versionRepository.lire();
-        mockMvc.perform(get("/api/v1/applications").with(jeton(sujet, "alice", List.of("ordonnanceur"))));
+        mockMvc.perform(get("/api/v1/chains").with(jeton(sujet, "alice", List.of("ordonnanceur"))));
         // la décision d'accès relève d'AppAuth (tâche suivante) : seul l'upsert est vérifié ici
         Utilisateur u = lire(sujet);
         assertThat(u).isNotNull();
@@ -91,7 +91,7 @@ class IdentiteSecuriteTest {
         assertThat(versionRepository.lire()).isEqualTo(avant);
 
         Instant premiere = u.getDerniereConnexion();
-        mockMvc.perform(get("/api/v1/applications").with(jeton(sujet, "alice", List.of("ordonnanceur"))));
+        mockMvc.perform(get("/api/v1/chains").with(jeton(sujet, "alice", List.of("ordonnanceur"))));
         assertThat(lire(sujet).getDerniereConnexion()).isEqualTo(premiere); // rafraîchie au plus toutes les 5 min
     }
 
@@ -99,13 +99,13 @@ class IdentiteSecuriteTest {
     void adminInitialRecoitAdmin() throws Exception {
         String sujet = "chef-" + System.nanoTime();
         long avant = versionRepository.lire();
-        mockMvc.perform(get("/api/v1/applications").with(jeton(sujet, "chef", List.of("ordonnanceur"))));
+        mockMvc.perform(get("/api/v1/chains").with(jeton(sujet, "chef", List.of("ordonnanceur"))));
         Utilisateur u = lire(sujet);
         assertThat(u.getProfils()).extracting(Profil::getCode).containsExactly("ADMIN");
         long apres = versionRepository.lire();
         assertThat(apres).isGreaterThan(avant);
 
-        mockMvc.perform(get("/api/v1/applications").with(jeton(sujet, "chef", List.of("ordonnanceur"))));
+        mockMvc.perform(get("/api/v1/chains").with(jeton(sujet, "chef", List.of("ordonnanceur"))));
         assertThat(lire(sujet).getProfils()).hasSize(1);
         assertThat(versionRepository.lire()).isEqualTo(apres); // déjà ADMIN : aucune écriture
     }

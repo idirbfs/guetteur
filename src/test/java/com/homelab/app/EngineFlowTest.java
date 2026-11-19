@@ -57,14 +57,14 @@ class EngineFlowTest {
     @Test
     @Order(1)
     void setupDefinitions() throws Exception {
-        Long appId = extractId(mockMvc.perform(post("/api/v1/applications")
+        Long appId = extractId(mockMvc.perform(post("/api/v1/environments")
                         .contentType("application/json")
                         .content("{\"code\":\"TEST-ENGINE\",\"name\":\"Moteur\"}"))
                 .andExpect(status().isOk()).andReturn());
 
         chainId = extractId(mockMvc.perform(post("/api/v1/chains")
                         .contentType("application/json")
-                        .content(json(Map.of("applicationId", appId, "name", "chaine-moteur"))))
+                        .content(json(Map.of("environmentId", appId, "name", "chaine-moteur"))))
                 .andExpect(status().isOk()).andReturn());
 
         koJobId = extractId(mockMvc.perform(post("/api/v1/jobs")

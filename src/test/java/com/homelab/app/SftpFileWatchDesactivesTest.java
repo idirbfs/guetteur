@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -8,7 +8,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -31,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SftpFileWatchDesactivesTest {
 
     @Autowired ApplicationContext contexte;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ProductionRepository productionRepository;
@@ -46,12 +45,11 @@ class SftpFileWatchDesactivesTest {
 
     @Test
     void unRunDeCesTypesEchoueAvecUnMessageClair() {
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("OFF" + System.nanoTime());
-        a.setName("Off");
-        a = applicationRepository.save(a);
+        a = environmentRepository.save(a);
         Chain c = new Chain();
-        c.setApplication(a);
+        c.setEnvironment(a);
         c.setName("chaine-off");
         c = chainRepository.save(c);
         Production p = new Production();
@@ -73,7 +71,7 @@ class SftpFileWatchDesactivesTest {
         }
     }
 
-    private Run run(Application a, Production p, JobType type, String payload) {
+    private Run run(Environment a, Production p, JobType type, String payload) {
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, a));
         job.setName("off-" + type + "-" + System.nanoTime());

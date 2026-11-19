@@ -42,7 +42,7 @@ class AdministrationTest {
     @Autowired ObjectMapper json;
     @Autowired ApplicationContext contexte;
     @Autowired AuditLogRepository audit;
-    @Autowired com.homelab.app.repository.ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired com.homelab.app.repository.EnvironmentRepository environnements;
 
     private DroitsDeTest droits;

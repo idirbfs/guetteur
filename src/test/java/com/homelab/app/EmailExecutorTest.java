@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
@@ -13,7 +13,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
@@ -74,7 +73,7 @@ class EmailExecutorTest {
         return environnementD(app);
     }
 
-    private com.homelab.app.domain.Environment environnementD(Application a) {
+    private com.homelab.app.domain.Environment environnementD(Environment a) {
         return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
     }
 
@@ -100,7 +99,7 @@ class EmailExecutorTest {
 
     @Autowired EmailExecutor executor;
     @Autowired MockMvc mockMvc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ConnexionRepository connexionRepository;
     @Autowired JobRepository jobRepository;
@@ -108,7 +107,7 @@ class EmailExecutorTest {
     @Autowired RunRepository runRepository;
     @Autowired VariableRepository variableRepository;
 
-    private Application app;
+    private Environment app;
     private Production production;
     private final List<GreenMail> serveurs = new ArrayList<>();
     private final List<MiniSmtp> minis = new ArrayList<>();
@@ -116,12 +115,10 @@ class EmailExecutorTest {
     @BeforeEach
     void preparer() {
         int n = SEQ.incrementAndGet();
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("MAIL" + n + "_" + System.nanoTime());
-        a.setName("App courrier");
-        app = applicationRepository.save(a);
+        app = environmentRepository.save(a);
         Chain c = new Chain();
-        c.setApplication(app);
         c.setEnvironment(environnementD());
         c.setName("chaine-mail-" + n);
         c = chainRepository.save(c);
@@ -474,10 +471,9 @@ class EmailExecutorTest {
 
     @Test
     void connexionDUnAutreEnvironnementRefusee() throws Exception {
-        Application autre = new Application();
+        Environment autre = new Environment();
         autre.setCode("AUTRE" + System.nanoTime());
-        autre.setName("Autre");
-        autre = applicationRepository.save(autre);
+        autre = environmentRepository.save(autre);
         Connexion c = new Connexion();
         c.setEnvironment(environnementD(autre));
         c.setName("etrangere");

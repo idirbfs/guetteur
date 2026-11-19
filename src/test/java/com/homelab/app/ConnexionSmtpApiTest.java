@@ -1,13 +1,11 @@
 package com.homelab.app;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.JobRepository;
 import org.junit.jupiter.api.Test;
@@ -39,7 +37,7 @@ class ConnexionSmtpApiTest {
     private static final String OPTIONS_CLAIR = "{\"from\":\"ordonnanceur@homelab.local\"}";
 
     @Autowired MockMvc mockMvc;
-    @Autowired ApplicationRepository applicationRepository;
+
     @Autowired JobRepository jobRepository;
     @Autowired AuditLogRepository auditRepository;
 
@@ -52,12 +50,10 @@ class ConnexionSmtpApiTest {
 
     /** Rattache un job à une chaîne de l'environnement (le moteur résout les connexions par l'environnement de la chaîne). */
     private void rattacher(Job job, Environment env) {
-        Application legacy = new Application();
+        Environment legacy = new Environment();
         legacy.setCode("L" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        legacy.setName("Ancien regroupement");
-        legacy = applicationRepository.save(legacy);
+        legacy = environmentRepository.save(legacy);
         Chain chaine = new Chain();
-        chaine.setApplication(legacy);
         chaine.setEnvironment(env);
         chaine.setName("chaine-" + SEQ.incrementAndGet());
         chaine = chainRepository.save(chaine);

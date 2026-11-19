@@ -53,7 +53,7 @@ public class PlanningService {
     public record DayCell(String date, boolean planned, boolean closed, String label,
                           String productionDate, Long productionId, String productionStatus) {}
     /** {@code environmentCode} (portée {@code ENV:<code>}) sert au filtre par droits. */
-    public record ChainPlan(Long chainId, String chainName, String applicationCode, List<DayCell> days,
+    public record ChainPlan(Long chainId, String chainName, List<DayCell> days,
                             String environmentCode) {}
 
     /**
@@ -72,7 +72,7 @@ public class PlanningService {
     public enum TypeDifference { SUPPRIMEE, AJOUTEE, DECALEE }
 
     /** Différence d'une cellule jour/chaîne entre le planning réel et le planning simulé. */
-    public record Difference(Long chainId, String chainName, String applicationCode, String environmentCode,
+    public record Difference(Long chainId, String chainName, String environmentCode,
                              String date, TypeDifference type, boolean plannedAvant, boolean plannedApres,
                              String productionDateAvant, String productionDateApres) {}
 
@@ -98,7 +98,7 @@ public class PlanningService {
                     type = TypeDifference.DECALEE;
                 }
                 if (type != null) {
-                    differences.add(new Difference(avant.chainId(), avant.chainName(), avant.applicationCode(),
+                    differences.add(new Difference(avant.chainId(), avant.chainName(),
                             avant.environmentCode(), a.date(), type, a.planned(), b.planned(),
                             a.productionDate(), b.productionDate()));
                 }
@@ -209,7 +209,7 @@ public class PlanningService {
                 cells.add(new DayCell(day.toString(), planned, closed, label,
                         bestProd != null ? bestProd.toString() : null, productionId, productionStatus));
             }
-            result.add(new ChainPlan(chain.getId(), chain.getName(), chain.getApplication().getCode(), cells,
+            result.add(new ChainPlan(chain.getId(), chain.getName(), cells,
                     chain.getEnvironmentCode()));
         }
         return result;

@@ -1,17 +1,16 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.agent.Jetons;
 import com.homelab.app.domain.Agent;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainVersion;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -52,7 +51,7 @@ class JobAgentTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired AgentRepository agentRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired JobRepository jobRepository;
@@ -63,7 +62,7 @@ class JobAgentTest {
 
     @Test
     void creerUnJobAgentAvecScript() throws Exception {
-        Application app = application();
+        Environment app = application();
         Agent agent = agent("srv-test");
 
         String reponse = mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
@@ -87,7 +86,7 @@ class JobAgentTest {
 
     @Test
     void jobAgentSansAgentRefuse400() throws Exception {
-        Application app = application();
+        Environment app = application();
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
                         .content(corpsJob(app, "sans-agent", "AGENT", SCRIPT, null)))
                 .andExpect(status().isBadRequest())
@@ -96,7 +95,7 @@ class JobAgentTest {
 
     @Test
     void jobAgentAvecAgentInexistantRefuse400() throws Exception {
-        Application app = application();
+        Environment app = application();
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
                         .content(corpsJob(app, "agent-fantome", "AGENT", SCRIPT, 987_654_321L)))
                 .andExpect(status().isBadRequest())
@@ -105,7 +104,7 @@ class JobAgentTest {
 
     @Test
     void scriptRelatifRefuse400() throws Exception {
-        Application app = application();
+        Environment app = application();
         Agent agent = agent("srv-test");
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
                         .content(corpsJob(app, "relatif", "AGENT", "{\"script\":\"scripts/x.sh\"}", agent.getId())))
@@ -115,7 +114,7 @@ class JobAgentTest {
 
     @Test
     void payloadAgentInvalideRefuse400() throws Exception {
-        Application app = application();
+        Environment app = application();
         Agent agent = agent("srv-test");
         for (String payload : List.of(
                 "", "pas du json", "[\"/x.sh\"]", "{}", "{\"script\":\"\"}", "{\"script\":42}",
@@ -137,7 +136,7 @@ class JobAgentTest {
 
     @Test
     void agentSurUnJobShellRefuse400() throws Exception {
-        Application app = application();
+        Environment app = application();
         Agent agent = agent("srv-test");
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
                         .content(corpsJob(app, "shell-avec-agent", "SHELL", "echo ok", agent.getId())))
@@ -147,7 +146,7 @@ class JobAgentTest {
 
     @Test
     void modifierUnJobChangeEtEffaceLAgent() throws Exception {
-        Application app = application();
+        Environment app = application();
         Agent a1 = agent("srv-test");
         Agent a2 = agent("srv-autre");
         long id = json.readTree(mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
@@ -177,7 +176,7 @@ class JobAgentTest {
 
     @Test
     void publicationDeConceptionAvecJobAgent() throws Exception {
-        Application app = application();
+        Environment app = application();
         Agent agent = agent("srv-test");
         Chain chain = chaine(app);
 
@@ -201,7 +200,7 @@ class JobAgentTest {
 
     @Test
     void conceptionRefuseUnJobAgentInvalide() throws Exception {
-        Application app = application();
+        Environment app = application();
         Agent agent = agent("srv-test");
         Chain chain = chaine(app);
 
@@ -235,7 +234,7 @@ class JobAgentTest {
 
     @Test
     void changerLAgentParLaConceptionEstAuditeParNom() throws Exception {
-        Application app = application();
+        Environment app = application();
         Agent a1 = agent("srv-test");
         Agent a2 = agent("srv-autre");
         Chain chain = chaine(app);
@@ -258,7 +257,7 @@ class JobAgentTest {
 
     @Test
     void dupliquerUnJobAgentGardeLAgent() throws Exception {
-        Application app = application();
+        Environment app = application();
         Agent agent = agent("srv-test");
         Job origine = new Job();
         origine.setChainId(JobsDeTest.chaineDe(chainRepository, app));
@@ -284,7 +283,7 @@ class JobAgentTest {
 
     @Test
     void linstantaneContientLeNomDeLAgentSansJeton() throws Exception {
-        Application app = application();
+        Environment app = application();
         Agent agent = agent("srv-test");
         Chain chain = chaine(app);
         Map<String, Object> shell = champsAgent(app, "job-shell", "echo ok", null);
@@ -310,7 +309,7 @@ class JobAgentTest {
 
     @Test
     void restaurerUneVersionRetabliLAgent() throws Exception {
-        Application app = application();
+        Environment app = application();
         Agent a1 = agent("srv-test");
         Agent a2 = agent("srv-autre");
         Chain chain = chaine(app);
@@ -333,7 +332,7 @@ class JobAgentTest {
 
     @Test
     void restaurerRefuseSiLAgentDeLaVersionNExistePlus() throws Exception {
-        Application app = application();
+        Environment app = application();
         String nomDisparu = "srv-disparu-" + SEQ.incrementAndGet();
         Agent a1 = agent(nomDisparu);
         Agent a2 = agent("srv-autre");
@@ -367,18 +366,17 @@ class JobAgentTest {
         });
     }
 
-    private Application application() {
-        Application app = new Application();
+    private Environment application() {
+        Environment app = new Environment();
         app.setCode("JAG" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App jobs agent");
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    private Chain chaine(Application app) {
+    private Chain chaine(Environment app) {
         return JobsDeTest.chaineNommee(chainRepository, app, "chaine-agent-" + SEQ.incrementAndGet());
     }
 
-    private String corpsJob(Application app, String nom, String type, String payload, Long agentId) throws Exception {
+    private String corpsJob(Environment app, String nom, String type, String payload, Long agentId) throws Exception {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("chainId", JobsDeTest.chaineDe(chainRepository, app));
         m.put("name", nom);
@@ -390,9 +388,8 @@ class JobAgentTest {
         return json.writeValueAsString(m);
     }
 
-    private Map<String, Object> champsAgent(Application app, String nom, String payload, Long agentId) {
+    private Map<String, Object> champsAgent(Environment app, String nom, String payload, Long agentId) {
         Map<String, Object> f = new LinkedHashMap<>();
-        f.put("applicationId", app.getId());
         f.put("name", nom);
         f.put("type", "AGENT");
         f.put("taskPayload", payload);

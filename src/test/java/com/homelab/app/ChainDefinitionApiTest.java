@@ -42,7 +42,7 @@ class ChainDefinitionApiTest {
     @Test
     @Order(1)
     void createApplication() throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/v1/applications")
+        MvcResult result = mockMvc.perform(post("/api/v1/environments")
                         .contentType("application/json")
                         .content("{\"code\":\"FIN\",\"name\":\"Finance\",\"description\":\"Batch comptable\"}"))
                 .andExpect(status().isOk())
@@ -56,7 +56,7 @@ class ChainDefinitionApiTest {
     void createJobs() throws Exception {
         chainId = extractId(mockMvc.perform(post("/api/v1/chains")
                         .contentType("application/json")
-                        .content(json(Map.of("applicationId", applicationId, "name", "nuit-comptable"))))
+                        .content(json(Map.of("environmentId", applicationId, "name", "nuit-comptable"))))
                 .andExpect(status().isOk())
                 .andReturn());
 

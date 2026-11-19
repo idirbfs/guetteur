@@ -136,10 +136,10 @@ class AlertRuleApiTest {
 
     private Long nouvelleChaine() throws Exception {
         String code = "ALERT-API-" + SEQ.incrementAndGet();
-        Long appId = id(mvc.perform(post("/api/v1/applications").contentType("application/json")
+        Long appId = id(mvc.perform(post("/api/v1/environments").contentType("application/json")
                 .content(json(Map.of("code", code, "name", code)))).andExpect(status().isOk()).andReturn());
         return id(mvc.perform(post("/api/v1/chains").contentType("application/json")
-                        .content(json(Map.of("applicationId", appId, "name", "chaine-" + code))))
+                        .content(json(Map.of("environmentId", appId, "name", "chaine-" + code))))
                 .andExpect(status().isOk()).andReturn());
     }
 

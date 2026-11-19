@@ -1,8 +1,8 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
@@ -17,7 +17,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
@@ -60,7 +59,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -74,7 +73,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Test
     void unInstantaneParPublication() throws Exception {
-        Application app = application("DS-INST");
+        Environment app = application("DS-INST");
         Job job = job(app, "extraire", 60);
         Chain chain = chaine(app, "inst");
 
@@ -125,7 +124,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Test
     void lAuditListeLesChangements() throws Exception {
-        Application app = application("DS-AUDIT");
+        Environment app = application("DS-AUDIT");
         Job j1 = job(app, "j1", 60);
         Job j2 = job(app, "j2", 60);
         Chain chain = chaine(app, "audit");
@@ -154,7 +153,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Test
     void lAuditDecritRenommageConditionSuppressionEtJobs() throws Exception {
-        Application app = application("DS-AUDIT2");
+        Environment app = application("DS-AUDIT2");
         Job j1 = job(app, "j1", 60);
         Job partage = job(app, "partage", 60);
         Chain chain = chaine(app, "audit2");
@@ -188,7 +187,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Test
     void echecNeLaisseNiInstantaneNiAudit() throws Exception {
-        Application app = application("DS-ECHEC");
+        Environment app = application("DS-ECHEC");
         Job job = job(app, "j", 60);
         Chain chain = chaine(app, "echec");
 
@@ -207,7 +206,7 @@ class ChainDesignSnapshotAuditTest {
     @Test
     void variableSecreteAbsenteDeLInstantane() throws Exception {
         // variable secrète existante, section variables absente : l'instantané la liste sans sa valeur
-        Application app = application("DS-SECRET");
+        Environment app = application("DS-SECRET");
         Job job = job(app, "j", 60);
         Chain chain = chaine(app, "secret");
         Variable v = new Variable();
@@ -229,7 +228,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Test
     void etapeRetireeAbsenteDeLInstantane() throws Exception {
-        Application app = application("DS-RETIREE");
+        Environment app = application("DS-RETIREE");
         Job job = job(app, "j", 60);
         Chain chain = chaine(app, "retiree");
         ChainStep a = etape(chain, job, "A");
@@ -251,7 +250,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Test
     void taskPayloadJamaisEnClairDansLAudit() throws Exception {
-        Application app = application("DS-PAYLOAD");
+        Environment app = application("DS-PAYLOAD");
         Job job = job(app, "appel", 60);
         job.setTaskPayload("curl -H 'Authorization: Bearer SECRET000' https://exemple");
         jobRepository.save(job);
@@ -271,7 +270,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Test
     void commentaireTropLongRefuse400() throws Exception {
-        Application app = application("DS-COMMENT");
+        Environment app = application("DS-COMMENT");
         Job job = job(app, "j", 60);
         Chain chain = chaine(app, "comment");
 
@@ -292,7 +291,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Test
     void publicationSansChangementEnregistreQuandMemeUneVersion() throws Exception {
-        Application app = application("DS-NEUTRE");
+        Environment app = application("DS-NEUTRE");
         Job job = job(app, "j", 60);
         Chain chain = chaine(app, "neutre");
         ChainStep a = etape(chain, job, "A");
@@ -313,7 +312,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Test
     void deuxPublicationsDonnentDeuxInstantanes() throws Exception {
-        Application app = application("DS-DEUX");
+        Environment app = application("DS-DEUX");
         Job job = job(app, "j", 60);
         Chain chain = chaine(app, "deux");
 
@@ -339,7 +338,7 @@ class ChainDesignSnapshotAuditTest {
 
     @Test
     void uniciteChaineNumeroEstGarantie() {
-        Application app = application("DS-UNIQUE");
+        Environment app = application("DS-UNIQUE");
         Chain chain = chaine(app, "unique");
         versionRepository.saveAndFlush(new ChainVersion(chain.getId(), 1L, "{}", "alice", null, "PUBLISHED",
                 Instant.now()));
@@ -383,9 +382,8 @@ class ChainDesignSnapshotAuditTest {
         return Map.of("id", job.getId());
     }
 
-    private static Map<String, Object> champs(Application app, String nom, String payload, int timeout) {
+    private static Map<String, Object> champs(Environment app, String nom, String payload, int timeout) {
         Map<String, Object> f = new LinkedHashMap<>();
-        f.put("applicationId", app.getId());
         f.put("name", nom);
         f.put("type", "SHELL");
         f.put("taskPayload", payload);
@@ -428,18 +426,17 @@ class ChainDesignSnapshotAuditTest {
         return logs.get(0);
     }
 
-    private Application application(String code) {
-        Application app = new Application();
+    private Environment application(String code) {
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    private Chain chaine(Application app, String nom) {
+    private Chain chaine(Environment app, String nom) {
         return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 
-    private Job job(Application app, String nom, int timeout) {
+    private Job job(Environment app, String nom, int timeout) {
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);

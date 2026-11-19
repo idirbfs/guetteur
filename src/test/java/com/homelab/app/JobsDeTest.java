@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.repository.ChainRepository;
@@ -19,12 +19,12 @@ final class JobsDeTest {
     }
 
     /** Identifiant de la plus ancienne chaîne de l'application ; une chaîne « defaut-<code> » est créée s'il n'y en a pas. */
-    static Long chaineDe(ChainRepository chains, Application app) {
-        return chains.findByApplicationIdOrderByName(app.getId()).stream()
+    static Long chaineDe(ChainRepository chains, Environment app) {
+        return chains.findByEnvironmentIdOrderByName(app.getId()).stream()
                 .map(Chain::getId).min(Long::compare)
                 .orElseGet(() -> {
                     Chain c = new Chain();
-                    c.setApplication(app);
+                    c.setEnvironment(app);
                     c.setName("defaut-" + app.getCode());
                     return chains.save(c).getId();
                 });
@@ -32,14 +32,14 @@ final class JobsDeTest {
 
     /** Jobs de toutes les chaînes d'une application de test, par nom (ancienne lecture « jobs de l'application »). */
     static List<Job> jobsDe(JobRepository jobs, ChainRepository chains, Long applicationId) {
-        return chains.findByApplicationIdOrderByName(applicationId).stream()
+        return chains.findByEnvironmentIdOrderByName(applicationId).stream()
                 .flatMap(c -> jobs.findByChainIdOrderByName(c.getId()).stream())
                 .sorted(Comparator.comparing(Job::getName)).toList();
     }
 
     /** Ancien regroupement de la chaîne propriétaire du job. */
-    static Application applicationDe(ChainRepository chains, Job job) {
-        return chains.findById(job.getChainId()).orElseThrow().getApplication();
+    static Environment applicationDe(ChainRepository chains, Job job) {
+        return chains.findById(job.getChainId()).orElseThrow().getEnvironment();
     }
 
     /**
@@ -47,15 +47,15 @@ final class JobsDeTest {
      * « defaut-… » a alors été créée pour eux), cette chaîne est reprise et renommée : les jobs et la chaîne forment
      * une seule application, comme après la création d'un job dans une application.
      */
-    static Chain chaineNommee(ChainRepository chains, Application app, String nom) {
-        for (Chain c : chains.findByApplicationIdOrderByName(app.getId())) {
+    static Chain chaineNommee(ChainRepository chains, Environment app, String nom) {
+        for (Chain c : chains.findByEnvironmentIdOrderByName(app.getId())) {
             if (c.getName().startsWith("defaut-")) {
                 c.setName(nom);
                 return chains.save(c);
             }
         }
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName(nom);
         return chains.save(c);
     }

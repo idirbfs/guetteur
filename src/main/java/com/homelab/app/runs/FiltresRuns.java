@@ -22,7 +22,7 @@ import java.util.function.Function;
  */
 public record FiltresRuns(
         Instant du, Instant au,
-        List<RunStatus> statuts, List<JobType> types, List<String> applications, List<String> environnements,
+        List<RunStatus> statuts, List<JobType> types, List<String> environnements,
         List<Long> chaines, List<Long> jobs, List<Long> agents, List<String> instances,
         Integer codeSortie, Integer tentativesMin, Long dureeMin, Long dureeMax, Long retardMin,
         String texte, String detailsTexte, boolean forces, boolean orphelins) {
@@ -40,10 +40,10 @@ public record FiltresRuns(
     public static final String DUREE_MS = "cast(round((extract(epoch from r.ended_at) - extract(epoch from r.started_at)) * 1000) as bigint)";
 
     /** Colonnes (ou expressions) SQL portant les dimensions : la tâche statistiques les remplace par celles des cumuls. */
-    public record Colonnes(String statut, String type, String application, String environnement, String chaine,
+    public record Colonnes(String statut, String type, String environnement, String chaine,
                            String job, String agent, String instance) {
-        /** Requête de la liste : table {@code run r}, jointures {@code job j}, {@code chain ch}, {@code application a}, {@code environment e}. */
-        public static final Colonnes RUN = new Colonnes("r.status", "j.type", "a.code", "e.code", "ch.id", "r.job_id",
+        /** Requête de la liste : table {@code run r}, jointures {@code job j}, {@code chain ch}, {@code environment e}. */
+        public static final Colonnes RUN = new Colonnes("r.status", "j.type", "e.code", "ch.id", "r.job_id",
                 "r.agent_id", "r.instance_id");
     }
 
@@ -67,7 +67,6 @@ public record FiltresRuns(
         return new FiltresRuns(du, au,
                 liste(p, "statuts", s -> enumeration(RunStatus.class, "statuts", s)),
                 liste(p, "types", s -> enumeration(JobType.class, "types", s)),
-                liste(p, "applications", Function.identity()),
                 liste(p, "environnements", Function.identity()),
                 liste(p, "chaines", s -> entier("chaines", s)),
                 liste(p, "jobs", s -> entier("jobs", s)),
@@ -88,7 +87,6 @@ public record FiltresRuns(
     public void sql(StringBuilder where, List<Object> params, Colonnes c) {
         dans(where, params, c.statut(), statuts.stream().map(Enum::name).toList());
         dans(where, params, c.type(), types.stream().map(Enum::name).toList());
-        dans(where, params, c.application(), applications);
         dans(where, params, c.environnement(), environnements);
         dans(where, params, c.chaine(), chaines);
         dans(where, params, c.job(), jobs);

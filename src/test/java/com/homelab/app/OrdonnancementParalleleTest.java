@@ -1,7 +1,6 @@
 package com.homelab.app;
 
 import com.homelab.app.domain.*;
-import com.homelab.app.domain.Application;
 import com.homelab.app.repository.*;
 import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.scheduler.TriggerScheduler;
@@ -35,7 +34,7 @@ class OrdonnancementParalleleTest extends AbstractPostgresTest {
     @Autowired TriggerScheduler triggerScheduler;
     @Autowired RunScheduler runScheduler;
     @Autowired SchedulerProperties properties;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired JobRepository jobRepository;
@@ -45,10 +44,9 @@ class OrdonnancementParalleleTest extends AbstractPostgresTest {
     @Autowired JdbcTemplate jdbc;
 
     private List<Chain> preparer(Instant dernierTir, String payload) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("PAR-" + N.incrementAndGet());
-        app.setName(app.getCode());
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
         job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + app.getCode());
@@ -58,7 +56,7 @@ class OrdonnancementParalleleTest extends AbstractPostgresTest {
         List<Chain> chaines = new ArrayList<>();
         for (int i = 0; i < CHAINES; i++) {
             Chain c = new Chain();
-            c.setApplication(app);
+            c.setEnvironment(app);
             c.setName("c" + i + "-" + N.incrementAndGet());
             c = chainRepository.save(c);
             ChainStep s = new ChainStep();
