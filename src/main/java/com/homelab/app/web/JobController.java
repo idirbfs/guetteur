@@ -6,6 +6,7 @@ import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.agent.ValidationJobAgent;
 import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.tempsreel.EvenementTempsReel;
@@ -54,21 +55,32 @@ public class JobController {
                              @Min(0) Integer retryDelaySeconds, Boolean enabled, Long agentId,
                              Boolean propagerErreur,
                              @Min(PRIORITE_MIN) @jakarta.validation.constraints.Max(PRIORITE_MAX) Integer priorite,
-                             List<RessourceJob> ressources, String sorties) {
+                             List<RessourceJob> ressources, String sorties, Long chainId) {
+
+        /**
+         * Constructeur sans {@code chainId} (champ facultatif, lu à la création seulement : application propriétaire du job,
+         * condition d'un droit sur le job tant que l'ancien regroupement existe).
+         */
+        public JobRequest(Long applicationId, String name, String description, JobType type, String taskPayload,
+                          Integer timeoutSeconds, Integer retryCount, Integer retryDelaySeconds, Boolean enabled, Long agentId,
+                          Boolean propagerErreur, Integer priorite, List<RessourceJob> ressources, String sorties) {
+            this(applicationId, name, description, type, taskPayload, timeoutSeconds, retryCount, retryDelaySeconds,
+                    enabled, agentId, propagerErreur, priorite, ressources, sorties, null);
+        }
 
         /** Constructeur sans priorité, ressources ni sorties (absentes : inchangées). */
         public JobRequest(Long applicationId, String name, String description, JobType type, String taskPayload,
                           Integer timeoutSeconds, Integer retryCount, Integer retryDelaySeconds, Boolean enabled, Long agentId,
                           Boolean propagerErreur) {
             this(applicationId, name, description, type, taskPayload, timeoutSeconds, retryCount, retryDelaySeconds,
-                    enabled, agentId, propagerErreur, null, null, null);
+                    enabled, agentId, propagerErreur, null, null, null, null);
         }
 
         /** Constructeur sans {@code propagerErreur} ni {@code sorties} (absents : inchangés, vrai et aucune à la création). */
         public JobRequest(Long applicationId, String name, String description, JobType type, String taskPayload,
                           Integer timeoutSeconds, Integer retryCount, Integer retryDelaySeconds, Boolean enabled, Long agentId) {
             this(applicationId, name, description, type, taskPayload, timeoutSeconds, retryCount, retryDelaySeconds,
-                    enabled, agentId, null, null, null, null);
+                    enabled, agentId, null, null, null, null, null);
         }
 
         /**
@@ -180,7 +192,7 @@ public class JobController {
                     .collect(Collectors.toList());
         }
         if (page != null) {
-            Long appId = applicationId != null ? lookupApplicationForRead(applicationId).getId() : null;
+            Long appId = applicationId != null ? lookupApplication(applicationId).getId() : null;
             String motif = "%" + (q == null ? "" : q.trim().toLowerCase()) + "%";
             Page<Job> result = jobRepository.rechercher(appId, motif,
                     PageResponse.pageable(page, size, Sort.by(Sort.Order.asc("name").ignoreCase(), Sort.Order.asc("id"))));
@@ -194,9 +206,11 @@ public class JobController {
 
     private List<Job> listeComplete(Long applicationId) {
         if (applicationId != null) {
-            Application app = lookupApplicationForRead(applicationId);
+            Application app = lookupApplication(applicationId);
+            AppAuth.Acces lisiblesDuRegroupement = auth.acces(TypeDroit.JOB, ActionDroit.READ);
             return jobRepository.findByApplicationIdOrderByName(app.getId()).stream()
-                    .filter(j -> j.getType() != JobType.GATE && j.getType() != JobType.ERREUR_APPLICATION).collect(Collectors.toList());
+                    .filter(j -> j.getType() != JobType.GATE && j.getType() != JobType.ERREUR_APPLICATION)
+                    .filter(lisiblesDuRegroupement::permet).collect(Collectors.toList());
         }
         AppAuth.Acces lisibles = auth.acces(TypeDroit.JOB, ActionDroit.READ);
         return jobRepository.findAll().stream()
@@ -240,10 +254,19 @@ public class JobController {
     @Transactional
     public Job create(@Valid @RequestBody JobRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Application app = lookupApplication(req.applicationId());
-        auth.assertDroit(app, TypeDroit.JOB, ActionDroit.WRITE);
+        Job job = new Job();
+        job.setApplication(app);
+        if (req.chainId() != null) {
+            // un job se juge sur sa chaîne propriétaire (droit d'environnement ou d'application)
+            Chain proprietaire = chainRepository.findById(req.chainId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + req.chainId()));
+            job.setChainId(proprietaire.getId());
+        }
+        // sans chaîne propriétaire (rattachement obligatoire par une tranche suivante) : refusé quand la sécurité est activée
+        auth.assertDroit(job, TypeDroit.JOB, ActionDroit.WRITE);
         // job qui exécute du code (SHELL, SSH, SQL_SCRIPT, AGENT, K8S_JOB) : droit dédié en plus de JOB:WRITE
         if (req.type().executeDuCode()) {
-            auth.assertDroit(app, TypeDroit.JOB, ActionDroit.EXECUTE_CODE);
+            auth.assertDroit(job, TypeDroit.JOB, ActionDroit.EXECUTE_CODE);
         }
         // job SUB_CHAIN : payload, cible et droits contrôlés avant toute écriture (400 sinon)
         sousChaines.verifierJob(null, new SousChaineService.VueJob(req.type(), req.taskPayload(), app));
@@ -252,8 +275,6 @@ public class JobController {
         verifierErreurApplication(req);
         verifierRessources(req, null);
         verifierSorties(req);
-        Job job = new Job();
-        job.setApplication(app);
         apply(job, req);
         Job saved = jobRepository.save(job);
         liensRessources.remplacer(saved, req.ressources());
@@ -270,16 +291,9 @@ public class JobController {
         Long ancienneApplication = job.getApplication().getId();
         Application applicationVoulue = ancienneApplication.equals(req.applicationId())
                 ? job.getApplication() : lookupApplication(req.applicationId());
-        // déplacer un job vers une autre application : droit d'écriture aussi sur la destination
-        if (!applicationVoulue.getId().equals(ancienneApplication)) {
-            auth.assertDroit(applicationVoulue, TypeDroit.JOB, ActionDroit.WRITE);
-        }
         // modifier un job qui exécute du code, ou en faire un : droit dédié (aussi sur l'application de destination)
         if (req.type().executeDuCode() || job.getType().executeDuCode()) {
             auth.assertDroit(job, TypeDroit.JOB, ActionDroit.EXECUTE_CODE);
-            if (!applicationVoulue.getId().equals(ancienneApplication)) {
-                auth.assertDroit(applicationVoulue, TypeDroit.JOB, ActionDroit.EXECUTE_CODE);
-            }
         }
         // job SUB_CHAIN : cible, droits, cycle et profondeur (chaînes qui l'utilisent) contrôlés avant toute écriture
         sousChaines.verifierJob(id, new SousChaineService.VueJob(req.type(), req.taskPayload(), applicationVoulue));
@@ -408,9 +422,4 @@ public class JobController {
                 .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + applicationId));
     }
 
-    private Application lookupApplicationForRead(Long applicationId) {
-        Application app = lookupApplication(applicationId);
-        auth.assertDroit(app, TypeDroit.JOB, ActionDroit.READ);
-        return app;
-    }
 }

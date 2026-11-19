@@ -1,6 +1,5 @@
 package com.homelab.app.web;
 
-import org.springframework.security.access.AccessDeniedException;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.Application;
@@ -8,7 +7,6 @@ import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.domain.VariableScope;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.VariableRepository;
-import com.homelab.app.securite.CatalogueDroits;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,32 +25,27 @@ public class ApplicationController {
     private final ChainRepository chainRepository;
     private final VariableRepository variableRepository;
     private final AppAuth auth;
-    private final CatalogueDroits catalogueDroits;
 
     public ApplicationController(ApplicationRepository repository, ChainRepository chainRepository,
-                                 VariableRepository variableRepository, AppAuth auth,
-                                 CatalogueDroits catalogueDroits) {
+                                 VariableRepository variableRepository, AppAuth auth) {
         this.repository = repository;
         this.chainRepository = chainRepository;
         this.variableRepository = variableRepository;
         this.auth = auth;
-        this.catalogueDroits = catalogueDroits;
     }
 
     @GetMapping
     public List<Application> list() {
-        var visibles = auth.applicationsVisibles();
-        return repository.findAll().stream()
-                .filter(a -> AppAuth.dans(visibles, a.getCode()))
-                .toList();
+        if (!auth.possedeGlobal(TypeDroit.APPLICATION, ActionDroit.READ)) {
+            return List.of(); // plus de droit par ancien regroupement : seul le droit global les rend visibles
+        }
+        return repository.findAll();
     }
 
     @GetMapping("/{id}")
     public Application get(@PathVariable Long id) {
         Application app = trouver(id);
-        if (!AppAuth.dans(auth.applicationsVisibles(), app.getCode())) {
-            throw new AccessDeniedException("Droit manquant : GLOBAL:APPLICATION:READ");
-        }
+        auth.assertDroitGlobal(TypeDroit.APPLICATION, ActionDroit.READ);
         return app;
     }
 
@@ -70,7 +63,6 @@ public class ApplicationController {
         app.setName(req.name());
         app.setDescription(req.description());
         Application creee = repository.save(app);
-        catalogueDroits.applicationCreee(creee);
         return creee;
     }
 
@@ -88,14 +80,11 @@ public class ApplicationController {
     @Transactional
     public void delete(@PathVariable Long id) {
         auth.assertDroitGlobal(TypeDroit.APPLICATION, ActionDroit.WRITE);
-        // verrou de la version de sécurité en premier (même ordre que la création et la réconciliation du catalogue)
-        catalogueDroits.verrouillerAvantSuppression();
         // les variables n'ont pas de clé étrangère : elles ne doivent pas survivre à leur propriétaire
         chainRepository.findByApplicationIdOrderByName(id)
                 .forEach(c -> variableRepository.deleteByScopeAndScopeId(VariableScope.CHAIN, c.getId()));
         variableRepository.deleteByScopeAndScopeId(VariableScope.APPLICATION, id);
-        Application app = trouver(id);
+        trouver(id);
         repository.deleteById(id);
-        catalogueDroits.applicationSupprimee(app);
     }
 }

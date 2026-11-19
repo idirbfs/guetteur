@@ -53,7 +53,7 @@ class SubChainAclTest extends SubChainTestBase {
                 .andExpect(status().isBadRequest())
                 .andReturn().getResponse().getContentAsString();
 
-        assertThat(interdite).contains("SCA-2:CHAINE:READ").doesNotContain("chaine-secrete");
+        assertThat(interdite).contains("APP:" + secrete.getId() + ":CHAINE:READ").doesNotContain("chaine-secrete");
         assertThat(inconnue).contains("Chaîne cible introuvable");
         assertThat(stepRepository.findByChainIdOrderByOrderHintAscNameAsc(parent.getId())).isEmpty();
     }
@@ -62,13 +62,13 @@ class SubChainAclTest extends SubChainTestBase {
     void cibleParNomDansUneApplicationNonAutoriseeEstAussiRefusee() throws Exception {
         Application a1 = app("SCA-N1");
         Application a2 = app("SCA-N2");
-        chain(a2, "dwh-nuit");
+        Chain dwh = chain(a2, "dwh-nuit");
         Chain parent = chain(a1, "parent");
 
         publier(parent, 0, a1, "{\"chain\": \"dwh-nuit\", \"application\": \"SCA-N2\"}", concepteur("SCA-N1"))
                 .andExpect(status().isForbidden())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
-                        .string(org.hamcrest.Matchers.containsString("SCA-N2:CHAINE:READ")));
+                        .string(org.hamcrest.Matchers.containsString("APP:" + dwh.getId() + ":CHAINE:READ")));
     }
 
     @Test
@@ -112,10 +112,11 @@ class SubChainAclTest extends SubChainTestBase {
         Application a1 = app("SCA-J1");
         Application a2 = app("SCA-J2");
         Chain secrete = chain(a2, "secrete");
+        Chain proprietaire = chain(a1, "proprietaire");
 
         mvc.perform(post("/api/v1/jobs").with(concepteur("SCA-J1"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("applicationId", a1.getId(), "name", "sc",
+                        .content(json.writeValueAsString(Map.of("applicationId", a1.getId(), "chainId", proprietaire.getId(), "name", "sc",
                                 "type", "SUB_CHAIN", "taskPayload", payload(secrete)))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("introuvable ou application")));

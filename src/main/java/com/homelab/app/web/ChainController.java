@@ -110,14 +110,12 @@ public class ChainController {
             Application app = applicationRepository.findById(applicationId)
                     .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + applicationId));
             List<Chain> chaines = chainRepository.findByApplicationIdOrderByName(app.getId());
-            if (!auth.possede(app, TypeDroit.CHAINE, ActionDroit.READ)) {
-                // pas de droit sur le regroupement : seules les chaînes lisibles par environnement ou application
-                chaines = chaines.stream().filter(lisibles::permet).collect(Collectors.toList());
-                if (chaines.isEmpty()) {
-                    auth.assertDroit(app, TypeDroit.CHAINE, ActionDroit.READ);
-                }
+            // seules les chaînes lisibles par environnement ou application ; aucune lisible = refus
+            List<Chain> lisiblesDuRegroupement = chaines.stream().filter(lisibles::permet).collect(Collectors.toList());
+            if (lisiblesDuRegroupement.isEmpty() && !chaines.isEmpty()) {
+                auth.assertDroit(chaines.get(0), TypeDroit.CHAINE, ActionDroit.READ);
             }
-            return chaines;
+            return lisiblesDuRegroupement;
         }
         return chainRepository.findAll().stream()
                 .filter(lisibles::permet)
@@ -132,9 +130,8 @@ public class ChainController {
     }
 
     /**
-     * Regroupement hérité (table `application`) de même code que l'environnement, créé s'il n'existe pas : tant que les droits
-     * se calculent par ancien code d'application, il porte les droits « de l'environnement » pour les applications créées
-     * sans regroupement explicite (voir spec hiérarchie, phase des droits).
+     * Regroupement hérité (table `application`) de même code que l'environnement, créé s'il n'existe pas : la colonne
+     * `chain.application_id` existe encore (supprimée par une tranche suivante), mais ne porte plus aucun droit.
      */
     private Application regroupementDe(Environment env) {
         return applicationRepository.findByCode(env.getCode()).orElseGet(() -> {
@@ -142,9 +139,7 @@ public class ChainController {
             app.setCode(env.getCode());
             app.setName(env.getCode());
             app.setDescription(env.getDescription());
-            Application creee = applicationRepository.save(app);
-            catalogueDroits.applicationCreee(creee);
-            return creee;
+            return applicationRepository.save(app);
         });
     }
 
@@ -160,11 +155,7 @@ public class ChainController {
                 ? applicationRepository.findById(req.applicationId())
                         .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()))
                 : regroupementDe(env);
-        if (req.applicationId() != null) {
-            auth.assertDroit(app, TypeDroit.CHAINE, ActionDroit.WRITE); // regroupement désigné : droit sur lui, comme avant
-        } else {
-            auth.assertDroit(env, app, TypeDroit.CHAINE, ActionDroit.WRITE); // droit d'environnement, ou du regroupement par défaut
-        }
+        auth.assertDroit(env, TypeDroit.CHAINE, ActionDroit.WRITE); // droit d'environnement
         Chain chain = new Chain();
         chain.setApplication(app);
         chain.setEnvironment(env);
@@ -192,8 +183,6 @@ public class ChainController {
         if (req.applicationId() != null && !chain.getApplication().getId().equals(req.applicationId())) {
             Application destination = applicationRepository.findById(req.applicationId())
                     .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
-            // déplacer une chaîne vers une autre application : droit d'écriture aussi sur la destination
-            auth.assertDroit(destination, TypeDroit.CHAINE, ActionDroit.WRITE);
             chain.setApplication(destination);
         }
         if (req.environmentId() != null && !req.environmentId().equals(chain.getEnvironmentId())) {

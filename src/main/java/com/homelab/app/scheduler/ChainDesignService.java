@@ -279,9 +279,14 @@ public class ChainDesignService {
             if (cible != null && ciblesChangee(step, job, cible)) {
                 Chain chaineCible = chaineCibleDeSousChaine(job);
                 if (chaineCible != null) {
-                    auth.assertDroit(chaineCible, TypeDroit.CHAINE, ActionDroit.READ); // règle (a, b, c) de la chaîne désignée
+                    auth.assertDroit(chaineCible, TypeDroit.CHAINE, ActionDroit.READ); // règle (a, b) de la chaîne désignée
                 } else {
-                    auth.assertDroit(cible, TypeDroit.CHAINE, ActionDroit.READ);
+                    // cible désignée par nom dans une application héritée : au moins une chaîne de ce nom, lisible
+                    String nom = nomChaineCible(chain, job);
+                    List<Chain> homonymes = nom == null ? List.of() : chainRepository.findByApplicationIdAndName(cible.getId(), nom);
+                    if (homonymes.stream().noneMatch(c -> auth.possede(c, TypeDroit.CHAINE, ActionDroit.READ))) {
+                        auth.assertDroit(homonymes.isEmpty() ? null : homonymes.get(0), TypeDroit.CHAINE, ActionDroit.READ);
+                    }
                 }
             }
         }
@@ -322,6 +327,20 @@ public class ChainDesignService {
         try {
             SousChaineCible cible = SousChaineCible.analyser(payload);
             return cible.chainId() == null ? null : chainRepository.findById(cible.chainId()).orElse(null);
+        } catch (SousChaineInvalide e) {
+            return null;
+        }
+    }
+
+    /** Nom de la chaîne visée par un job SUB_CHAIN désigné par nom ; nul si le payload est invalide ou désigne un identifiant. */
+    private String nomChaineCible(Chain chain, JobDesign job) {
+        Job existant = job.id() == null ? null : jobRepository.findById(job.id()).orElse(null);
+        String payload = job.fields() != null ? job.fields().taskPayload() : existant == null ? null : existant.getTaskPayload();
+        if (payload == null) {
+            return null;
+        }
+        try {
+            return SousChaineCible.analyser(payload).chain();
         } catch (SousChaineInvalide e) {
             return null;
         }

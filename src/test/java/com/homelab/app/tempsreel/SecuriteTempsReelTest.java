@@ -3,6 +3,7 @@ package com.homelab.app.tempsreel;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import org.junit.jupiter.api.Test;
@@ -52,6 +53,7 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
     }
 
     @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired org.springframework.context.ApplicationContext contexte;
 
@@ -60,7 +62,8 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
         String sujet = nom + "-" + idUnique();
         if (apps != null) {
             new com.homelab.app.DroitsDeTest(contexte).utilisateur(sujet,
-                    apps.stream().map(a -> a + ":PRODUCTION:READ").toArray(String[]::new));
+                    apps.stream().map(a -> a.startsWith("COM") ? "ENV:" + a + ":PRODUCTION:READ" : a + ":PRODUCTION:READ")
+                            .toArray(String[]::new));
         }
         return jetonDe(sujet, validiteSecondes);
     }
@@ -86,11 +89,12 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
         a.setCode(code);
         a.setName(code);
         a = applicationRepository.save(a);
-        new com.homelab.app.DroitsDeTest(contexte).cataloguer(a); // le profil ADMIN couvre les applications du catalogue
         Chain c = new Chain();
         c.setApplication(a);
         c.setName("chaine-" + code);
-        return chainRepository.save(c).getId();
+        c = chainRepository.save(c);
+        new com.homelab.app.DroitsDeTest(contexte).cataloguer(c); // le profil ADMIN couvre les applications du catalogue
+        return c.getId();
     }
 
     private String urlAvec(String jeton) {
@@ -134,10 +138,10 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
     void chaqueUtilisateurNeRecoitQueLesEvenementsDeSesApplications() throws Exception {
         String fin = "FIN" + idUnique();
         String rh = "RH" + idUnique();
-        String commun = "COM" + idUnique(); // application dont tous les clients restreints voient la sentinelle
+        String commun = "COM" + idUnique(); // environnement dont tous les clients restreints voient la sentinelle
         long chaineFin = chaineDeLApplication(fin);
         long chaineRh = chaineDeLApplication(rh);
-        chaineDeLApplication(commun); // l'application doit exister pour porter des droits
+        new com.homelab.app.DroitsDeTest(contexte).cataloguer(environmentRepository.save(new Environment(commun)));
 
         // tous les jetons d'abord : créer un utilisateur change la version de sécurité et ferme les sessions ouvertes
         String jAdmin = jetonAdmin("root", 3600);
@@ -166,7 +170,7 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
                 publicateur.publier(EvenementTempsReel.chaine(chaineFin));
                 publicateur.publier(EvenementTempsReel.chaine(chaineRh));
             });
-            dansUneTransaction(() -> publicateur.publier(EvenementTempsReel.chaine(sentinelle, commun)));
+            dansUneTransaction(() -> publicateur.publier(EvenementTempsReel.chaine(sentinelle, commun, commun)));
 
             assertThat(ids(jusquALaSentinelle(admin, sentinelle))).containsExactly(chaineFin, chaineRh);
             assertThat(ids(jusquALaSentinelle(delaFin, sentinelle))).containsExactly(chaineFin);

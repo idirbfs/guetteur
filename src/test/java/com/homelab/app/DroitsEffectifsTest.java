@@ -1,7 +1,7 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
-import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.domain.Environment;
+import com.homelab.app.repository.EnvironmentRepository;
 import com.homelab.app.securite.*;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -24,7 +24,7 @@ class DroitsEffectifsTest {
     @Autowired DroitRepository droitRepository;
     @Autowired ProfilRepository profilRepository;
     @Autowired UtilisateurRepository utilisateurRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired EnvironmentRepository environmentRepository;
     @Autowired VersionSecuriteRepository versionRepository;
     @Autowired TransactionTemplate tx;
 
@@ -39,17 +39,14 @@ class DroitsEffectifsTest {
             profilRepository.findAll().stream().filter(p -> p.getCode().startsWith("TDE-")
                     && p.getCode().endsWith(sujet)).forEach(profilRepository::delete);
         });
-        applicationRepository.findAll().stream()
-                .filter(a -> a.getCode().equals(codeApp) || a.getCode().equals(codeApp2))
-                .forEach(applicationRepository::delete);
+        environmentRepository.findAll().stream()
+                .filter(e -> e.getCode().equals(codeApp) || e.getCode().equals(codeApp2))
+                .forEach(environmentRepository::delete);
     }
 
     private void application(String code) {
-        Application a = new Application();
-        a.setCode(code);
-        a.setName(code);
-        applicationRepository.save(a);
-        catalogue.applicationCreee(a);
+        Environment e = environmentRepository.save(new Environment(code));
+        catalogue.environnementCree(e); // droits ENV:<code>
     }
 
     private Profil profil(String suffixe, String... codes) {
@@ -89,43 +86,43 @@ class DroitsEffectifsTest {
     @Test
     void unionDesProfils() {
         application(codeApp);
-        Profil a = profil("A", codeApp + ":CHAINE:READ");
-        Profil b = profil("B", codeApp + ":JOB:READ", "GLOBAL:AGENT:READ");
+        Profil a = profil("A", "ENV:" + codeApp + ":CHAINE:READ");
+        Profil b = profil("B", "ENV:" + codeApp + ":JOB:READ", "GLOBAL:AGENT:READ");
         attribuer(a, b);
 
         assertThat(droits.de(sujet)).containsExactlyInAnyOrder(
-                CodeDroit.parse(codeApp + ":CHAINE:READ"), CodeDroit.parse(codeApp + ":JOB:READ"),
+                CodeDroit.parse("ENV:" + codeApp + ":CHAINE:READ"), CodeDroit.parse("ENV:" + codeApp + ":JOB:READ"),
                 CodeDroit.parse("GLOBAL:AGENT:READ"));
-        assertThat(droits.possede(sujet, CodeDroit.parse(codeApp + ":JOB:READ"))).isTrue();
-        assertThat(droits.possede(sujet, CodeDroit.parse(codeApp + ":JOB:WRITE"))).isFalse();
+        assertThat(droits.possede(sujet, CodeDroit.parse("ENV:" + codeApp + ":JOB:READ"))).isTrue();
+        assertThat(droits.possede(sujet, CodeDroit.parse("ENV:" + codeApp + ":JOB:WRITE"))).isFalse();
     }
 
     @Test
     void writeImpliqueRead() {
         application(codeApp);
-        attribuer(profil("W", codeApp + ":CHAINE:WRITE", "GLOBAL:AGENT:WRITE"));
+        attribuer(profil("W", "ENV:" + codeApp + ":CHAINE:WRITE", "GLOBAL:AGENT:WRITE"));
 
-        assertThat(droits.possede(sujet, CodeDroit.parse(codeApp + ":CHAINE:READ"))).isTrue();
+        assertThat(droits.possede(sujet, CodeDroit.parse("ENV:" + codeApp + ":CHAINE:READ"))).isTrue();
         assertThat(droits.possede(sujet, CodeDroit.parse("GLOBAL:AGENT:READ"))).isTrue();
         // pas d'implication entre types ni entre applications
-        assertThat(droits.possede(sujet, CodeDroit.parse(codeApp + ":JOB:READ"))).isFalse();
+        assertThat(droits.possede(sujet, CodeDroit.parse("ENV:" + codeApp + ":JOB:READ"))).isFalse();
     }
 
     @Test
     void executeImpliqueLectureProduction() {
         application(codeApp);
-        attribuer(profil("X", codeApp + ":PRODUCTION:EXECUTE"));
+        attribuer(profil("X", "ENV:" + codeApp + ":PRODUCTION:EXECUTE"));
 
-        assertThat(droits.possede(sujet, CodeDroit.parse(codeApp + ":PRODUCTION:READ"))).isTrue();
-        assertThat(droits.possede(sujet, CodeDroit.parse(codeApp + ":CHAINE:READ"))).isFalse();
+        assertThat(droits.possede(sujet, CodeDroit.parse("ENV:" + codeApp + ":PRODUCTION:READ"))).isTrue();
+        assertThat(droits.possede(sujet, CodeDroit.parse("ENV:" + codeApp + ":CHAINE:READ"))).isFalse();
     }
 
     @Test
     void retraitDeDroitEffectifSansReconnexion() {
         application(codeApp);
-        Profil p = profil("R", codeApp + ":CHAINE:READ");
+        Profil p = profil("R", "ENV:" + codeApp + ":CHAINE:READ");
         attribuer(p);
-        CodeDroit droit = CodeDroit.parse(codeApp + ":CHAINE:READ");
+        CodeDroit droit = CodeDroit.parse("ENV:" + codeApp + ":CHAINE:READ");
         assertThat(droits.possede(sujet, droit)).isTrue();
 
         attribuer(); // attribution retirée : le compteur change, le cache est vidé
@@ -136,11 +133,11 @@ class DroitsEffectifsTest {
     void applicationsAvecFiltreParType() {
         application(codeApp);
         application(codeApp2);
-        attribuer(profil("F", codeApp + ":CHAINE:READ", codeApp2 + ":JOB:WRITE", "GLOBAL:AGENT:READ"));
+        attribuer(profil("F", "ENV:" + codeApp + ":CHAINE:READ", "ENV:" + codeApp2 + ":JOB:WRITE", "GLOBAL:AGENT:READ"));
 
-        assertThat(droits.applicationsAvec(sujet, TypeDroit.CHAINE, ActionDroit.READ)).isEqualTo(Set.of(codeApp));
-        assertThat(droits.applicationsAvec(sujet, TypeDroit.JOB, ActionDroit.READ)).isEqualTo(Set.of(codeApp2));
-        assertThat(droits.applicationsAvec(sujet, TypeDroit.JOB, ActionDroit.WRITE)).isEqualTo(Set.of(codeApp2));
+        assertThat(droits.applicationsAvec(sujet, TypeDroit.CHAINE, ActionDroit.READ)).isEqualTo(Set.of("ENV:" + codeApp));
+        assertThat(droits.applicationsAvec(sujet, TypeDroit.JOB, ActionDroit.READ)).isEqualTo(Set.of("ENV:" + codeApp2));
+        assertThat(droits.applicationsAvec(sujet, TypeDroit.JOB, ActionDroit.WRITE)).isEqualTo(Set.of("ENV:" + codeApp2));
         assertThat(droits.applicationsAvec(sujet, TypeDroit.AGENT, ActionDroit.READ)).isEmpty();
         assertThat(droits.applicationsAvec("inconnu-" + sujet, TypeDroit.CHAINE, ActionDroit.READ)).isEmpty();
         assertThat(List.copyOf(droits.de("inconnu-" + sujet))).isEmpty();

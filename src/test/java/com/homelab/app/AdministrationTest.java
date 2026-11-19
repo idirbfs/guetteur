@@ -43,6 +43,7 @@ class AdministrationTest {
     @Autowired ApplicationContext contexte;
     @Autowired AuditLogRepository audit;
     @Autowired com.homelab.app.repository.ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environnements;
 
     private DroitsDeTest droits;
     private RequestPostProcessor admin;
@@ -103,19 +104,18 @@ class AdministrationTest {
 
     @Test
     void catalogueDesDroits() throws Exception {
-        for (String code : List.of("CAT-B", "CAT-A")) {
-            if (applications.findByCode(code).isEmpty()) {
-                com.homelab.app.domain.Application app = new com.homelab.app.domain.Application();
-                app.setCode(code);
-                app.setName(code);
-                droits.cataloguer(applications.save(app));
+        for (String code : List.of("CATB", "CATA")) {
+            if (environnements.findByCode(code).isEmpty()) {
+                droits.cataloguer(environnements.save(new com.homelab.app.domain.Environment(code)));
             }
         }
         JsonNode groupes = lire(mvc.perform(get("/api/admin/droits").with(admin)).andExpect(status().isOk()));
         List<String> portees = new ArrayList<>();
         groupes.forEach(g -> portees.add(g.get("portee").asText()));
         assertThat(portees.get(0)).isEqualTo("GLOBAL");
-        assertThat(portees).contains("CAT-A", "CAT-B").doesNotHaveDuplicates().doesNotContain("CDFIN");
+        assertThat(portees).contains("ENV:CATA", "ENV:CATB").doesNotHaveDuplicates().doesNotContain("CDFIN");
+        // plus de portée d'ancien regroupement : seulement GLOBAL, ENV: et APP:
+        assertThat(portees.subList(1, portees.size())).allMatch(p -> p.startsWith("ENV:") || p.startsWith("APP:"));
         assertThat(portees.subList(1, portees.size())).isSorted();
         for (JsonNode g : groupes) {
             String portee = g.get("portee").asText();

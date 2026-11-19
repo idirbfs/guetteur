@@ -70,7 +70,7 @@ class MepDroitsTest extends SubChainTestBase {
         Chain c = chain(a, "c");
         long avant = chainRepository.currentVersion(c.getId());
         RequestPostProcessor editeur = utilisateur("mep-ed", "MEP-A:CHAINE:WRITE", "MEP-A:CHAINE:READ");
-        publier(editeur, c, null).andExpect(status().isForbidden()).andExpect(content().string(containsString("MEP-A:MEP:EXECUTE")));
+        publier(editeur, c, null).andExpect(status().isForbidden()).andExpect(content().string(containsString("APP:" + c.getId() + ":MEP:EXECUTE")));
         assertThat(chainRepository.currentVersion(c.getId())).isEqualTo(avant);
 
         RequestPostProcessor mep = utilisateur("mep-ok", "MEP-A:CHAINE:WRITE", "MEP-A:MEP:EXECUTE");
@@ -140,13 +140,13 @@ class MepDroitsTest extends SubChainTestBase {
     @Test
     void retroattributionAuxProfilsQuiEcrivent() throws Exception {
         Application a = app("MEP-G");
-        chain(a, "c");
+        String portee = "APP:" + chain(a, "c").getId();
         utilisateur("mep-ecrit", "MEP-G:CHAINE:WRITE");
         utilisateur("mep-lit", "MEP-G:CHAINE:READ");
         // l'état d'avant MEP : droits MEP de l'application absents du catalogue et des profils
         tx.executeWithoutResult(s -> {
-            List<Droit> mep = droits.findAll().stream().filter(d -> d.getType() == TypeDroit.MEP && d.getApplication() != null
-                    && d.getApplication().getCode().equals("MEP-G")).toList();
+            List<Droit> mep = droits.findAll().stream().filter(d -> d.getType() == TypeDroit.MEP
+                    && d.getPortee().equals(portee)).toList();
             for (Profil p : profils.findAll()) {
                 p.getDroits().removeAll(mep);
             }
@@ -157,7 +157,7 @@ class MepDroitsTest extends SubChainTestBase {
         tx.executeWithoutResult(s -> {
             boolean ecritAMep = profils.findByCode("T-mep-ecrit").orElseThrow().getDroits().stream()
                     .anyMatch(d -> d.getType() == TypeDroit.MEP && d.getAction() == ActionDroit.EXECUTE
-                            && d.getApplication() != null && d.getApplication().getCode().equals("MEP-G"));
+                            && d.getPortee().equals(portee));
             boolean litAMep = profils.findByCode("T-mep-lit").orElseThrow().getDroits().stream()
                     .anyMatch(d -> d.getType() == TypeDroit.MEP);
             assertThat(ecritAMep).as("le profil qui écrit les chaînes reçoit MEP").isTrue();

@@ -134,13 +134,13 @@ class ConcentrateurSessionsTest {
     void laDiffusionRespecteLAclEtLAbonnement() throws Exception {
         Canal fin = new Canal();
         Canal rh = new Canal();
-        SessionTempsReel sessionFin = ajouter("fin", fin, 10, Set.of("FIN"), null);
-        ajouter("rh", rh, 10, Set.of("RH"), null);
+        SessionTempsReel sessionFin = ajouter("fin", fin, 10, Set.of("ENV:FIN"), null);
+        ajouter("rh", rh, 10, Set.of("ENV:RH"), null);
 
-        concentrateur.diffuser(EvenementTempsReel.chaine(1L, "FIN"), new TextMessage("pour-fin"));
-        concentrateur.diffuser(EvenementTempsReel.chaine(2L, "RH"), new TextMessage("pour-rh"));
+        concentrateur.diffuser(EvenementTempsReel.chaine(1L, "FIN", "FIN"), new TextMessage("pour-fin"));
+        concentrateur.diffuser(EvenementTempsReel.chaine(2L, "RH", "RH"), new TextMessage("pour-rh"));
         sessionFin.abonner(Set.of(99L));
-        concentrateur.diffuser(EvenementTempsReel.chaine(1L, "FIN"), new TextMessage("filtre-par-abonnement"));
+        concentrateur.diffuser(EvenementTempsReel.chaine(1L, "FIN", "FIN"), new TextMessage("filtre-par-abonnement"));
 
         attendre(() -> fin.recus.size() == 1 && rh.recus.size() == 1);
         assertThat(fin.recus.get(0).getPayload()).isEqualTo("pour-fin");

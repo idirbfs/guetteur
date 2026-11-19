@@ -59,14 +59,14 @@ public class CalendarController {
         if (applicationId != null && environmentId != null) {
             stream = stream.filter(c -> c.getEnvironment() != null && environmentId.equals(c.getEnvironment().getId()));
         }
-        return stream.filter(c -> lisibles.permet(c.getEnvironment(), c.getApplication()))
+        return stream.filter(c -> lisibles.permet(envDe(c)))
                 .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
     public Calendar get(@PathVariable Long id) {
         Calendar calendar = find(id);
-        auth.assertDroit(calendar.getEnvironment(), calendar.getApplication(), TypeDroit.CALENDRIER, ActionDroit.READ);
+        auth.assertDroit(envDe(calendar), TypeDroit.CALENDRIER, ActionDroit.READ);
         return calendar;
     }
 
@@ -74,7 +74,7 @@ public class CalendarController {
     public Calendar create(@Valid @RequestBody CalendarRequest req) {
         Application app = applicationRepository.findById(req.applicationId())
                 .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
-        auth.assertDroit(environnementAncien.get(), app, TypeDroit.CALENDRIER, ActionDroit.WRITE);
+        auth.assertDroit(environnementAncien.get(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
         Calendar calendar = new Calendar();
         calendar.setApplication(app);
         calendar.setEnvironment(environnementAncien.get());
@@ -88,7 +88,7 @@ public class CalendarController {
     @PutMapping("/{id}")
     public Calendar update(@PathVariable Long id, @Valid @RequestBody CalendarRequest req) {
         Calendar calendar = find(id);
-        auth.assertDroit(calendar.getEnvironment(), calendar.getApplication(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
+        auth.assertDroit(envDe(calendar), TypeDroit.CALENDRIER, ActionDroit.WRITE);
         calendar.setName(req.name());
         if (req.kind() != null) {
             calendar.setKind(req.kind());
@@ -106,9 +106,14 @@ public class CalendarController {
         calendarRepository.deleteById(id);
     }
 
-    /** Droit sur un calendrier : son environnement, ou son ancien regroupement. */
+    /** Environnement du calendrier ; un calendrier sans environnement relève de {@code _OLD_}. */
+    private com.homelab.app.domain.Environment envDe(Calendar c) {
+        return c.getEnvironment() != null ? c.getEnvironment() : environnementAncien.get();
+    }
+
+    /** Droit sur un calendrier : son environnement. */
     private void cal(Calendar calendar, ActionDroit action) {
-        auth.assertDroit(calendar.getEnvironment(), calendar.getApplication(), TypeDroit.CALENDRIER, action);
+        auth.assertDroit(envDe(calendar), TypeDroit.CALENDRIER, action);
     }
 
     private void applyBase(Calendar calendar, CalendarRequest req) {

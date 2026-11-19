@@ -100,19 +100,19 @@ public class TriggerController {
         return trigger;
     }
 
-    /** Droit sur la cible du déclencheur (chaîne : règle a, b, c ; job : regroupement ou chaîne propriétaire). Cible disparue : refus. */
+    /** Droit sur la cible du déclencheur (chaîne : règle a, b ; job : chaîne propriétaire). Cible disparue : refus. */
     private void assertSur(JobTrigger t, TypeDroit type, ActionDroit action) {
         if (t.getTargetType() == TargetType.CHAIN) {
             Chain chain = chainRepository.findById(t.getTargetId()).orElse(null);
             if (chain == null) {
-                auth.assertDroit((Application) null, type, action);
+                auth.assertDroitGlobal(type, action); // cible disparue : jamais de droit (sécurité activée)
             } else {
                 auth.assertDroit(chain, type, action);
             }
         } else {
             Job job = jobRepository.findById(t.getTargetId()).orElse(null);
             if (job == null) {
-                auth.assertDroit((Application) null, type, action);
+                auth.assertDroitGlobal(type, action); // cible disparue : jamais de droit (sécurité activée)
             } else {
                 auth.assertDroit(job, type, action);
             }

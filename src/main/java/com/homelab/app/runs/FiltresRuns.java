@@ -153,8 +153,8 @@ public record FiltresRuns(
     }
 
     /**
-     * Restreint aux portées lisibles : application de la chaîne ({@code APP:<id>}), environnement ({@code ENV:<code>}) ou
-     * ancien regroupement (code), comme {@code AppAuth.Acces#permet(Long, String, String)}. Sans portée : rien.
+     * Restreint aux portées lisibles : application de la chaîne ({@code APP:<id>}) ou environnement ({@code ENV:<code>}),
+     * comme {@code AppAuth.Acces#permet(Long, String)}. Sans portée : rien.
      */
     public static void restreindre(AppAuth.Acces acces, StringBuilder where, List<Object> params, Colonnes c) {
         if (acces.tout()) {
@@ -162,7 +162,6 @@ public record FiltresRuns(
         }
         List<Long> chaines = new ArrayList<>();
         List<String> environnements = new ArrayList<>();
-        List<String> anciens = new ArrayList<>();
         for (String portee : acces.portees()) {
             if (portee.startsWith("APP:")) {
                 try {
@@ -172,8 +171,6 @@ public record FiltresRuns(
                 }
             } else if (portee.startsWith("ENV:")) {
                 environnements.add(portee.substring(4));
-            } else {
-                anciens.add(portee);
             }
         }
         List<String> ou = new ArrayList<>();
@@ -181,7 +178,6 @@ public record FiltresRuns(
         List<Object> ps = new ArrayList<>();
         dansOu(ou, ps, c.chaine(), chaines);
         dansOu(ou, ps, c.environnement(), environnements);
-        dansOu(ou, ps, c.application(), anciens);
         if (ou.isEmpty()) {
             where.append(" and 1 = 0");
             return;

@@ -93,9 +93,8 @@ public class AuditController {
             return (root, query, cb) -> cb.conjunction();
         }
         boolean sansApplication = auth.possedeGlobal(TypeDroit.ADMINISTRATION, ActionDroit.READ);
-        // ancien regroupement : par code d'application de l'entrée ; environnement et application : par cible « chain <id> »
+        // environnement et application : par cible « chain <id> »
         // (l'historique d'une application et de ses éléments, voir la règle 5 de CLAUDE.md)
-        Set<String> anciens = new java.util.HashSet<>();
         Set<String> codesEnvironnement = new java.util.HashSet<>();
         Set<String> ciblesChaines = new java.util.HashSet<>();
         for (String portee : lisibles) {
@@ -103,8 +102,6 @@ public class AuditController {
                 codesEnvironnement.add(portee.substring(CodeDroit.PREFIXE_ENVIRONNEMENT.length()));
             } else if (portee.startsWith(CodeDroit.PREFIXE_APPLICATION)) {
                 ciblesChaines.add("chain " + portee.substring(CodeDroit.PREFIXE_APPLICATION.length()));
-            } else {
-                anciens.add(portee);
             }
         }
         if (!codesEnvironnement.isEmpty()) {
@@ -112,9 +109,6 @@ public class AuditController {
         }
         return (root, query, cb) -> {
             List<Predicate> siens = new ArrayList<>();
-            if (!anciens.isEmpty()) {
-                siens.add(root.<String>get("applicationCode").in(anciens));
-            }
             if (!ciblesChaines.isEmpty()) {
                 siens.add(root.<String>get("target").in(ciblesChaines));
             }

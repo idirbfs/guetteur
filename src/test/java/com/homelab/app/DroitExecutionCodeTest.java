@@ -50,9 +50,10 @@ class DroitExecutionCodeTest extends SubChainTestBase {
         return new DroitsDeTest(contexte).utilisateur(sujet, codes);
     }
 
-    private ResultActions creerJob(RequestPostProcessor jeton, Application a, JobType type, String payload) throws Exception {
+    private ResultActions creerJob(RequestPostProcessor jeton, Chain c, JobType type, String payload) throws Exception {
         Map<String, Object> corps = new LinkedHashMap<>();
-        corps.put("applicationId", a.getId());
+        corps.put("applicationId", c.getApplication().getId());
+        corps.put("chainId", c.getId());
         corps.put("name", "j-" + type + "-" + System.nanoTime());
         corps.put("type", type.name());
         corps.put("taskPayload", payload);
@@ -72,12 +73,12 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     @Test
     void creerUnJobShellExigeLeDroitDeCode() throws Exception {
-        Application a = app("XC-A");
-        RequestPostProcessor sansCode = utilisateur("xc-sans", "XC-A:JOB:WRITE");
-        RequestPostProcessor avecCode = utilisateur("xc-avec", "XC-A:JOB:WRITE", "XC-A:JOB:EXECUTE_CODE");
+        Chain a = chain(app("XC-A"), "c");
+        RequestPostProcessor sansCode = utilisateur("xc-sans", "APP:" + a.getId() + ":JOB:WRITE");
+        RequestPostProcessor avecCode = utilisateur("xc-avec", "APP:" + a.getId() + ":JOB:WRITE", "APP:" + a.getId() + ":JOB:EXECUTE_CODE");
 
         creerJob(sansCode, a, JobType.SHELL, "id").andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("XC-A:JOB:EXECUTE_CODE")));
+                .andExpect(content().string(containsString("APP:" + a.getId() + ":JOB:EXECUTE_CODE")));
         creerJob(sansCode, a, JobType.SQL_SCRIPT, "{}").andExpect(status().isForbidden());
         creerJob(sansCode, a, JobType.SSH, "{}").andExpect(status().isForbidden());
         // un job qui n'exécute pas de code reste permis avec JOB:WRITE seul
@@ -87,8 +88,8 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     @Test
     void lePremierDroitSeulNeSuffitPas() throws Exception {
-        Application a = app("XC-B");
-        creerJob(utilisateur("xc-seul", "XC-B:JOB:EXECUTE_CODE"), a, JobType.SHELL, "id").andExpect(status().isForbidden());
+        Chain a = chain(app("XC-B"), "c");
+        creerJob(utilisateur("xc-seul", "APP:" + a.getId() + ":JOB:EXECUTE_CODE"), a, JobType.SHELL, "id").andExpect(status().isForbidden());
     }
 
     @Test
@@ -138,7 +139,7 @@ class DroitExecutionCodeTest extends SubChainTestBase {
                 "XC-D:JOB:EXECUTE_CODE");
 
         publier(sansCode, c, etapeNeuve(a, JobType.SHELL, "rm -rf /tmp/x")).andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("XC-D:JOB:EXECUTE_CODE")));
+                .andExpect(content().string(containsString("APP:" + c.getId() + ":JOB:EXECUTE_CODE")));
         assertThat(chainRepository.currentVersion(c.getId())).isEqualTo(avant);
         publier(avecCode, c, etapeNeuve(a, JobType.SHELL, "echo ok")).andExpect(status().isOk());
     }
@@ -154,12 +155,14 @@ class DroitExecutionCodeTest extends SubChainTestBase {
     @Test
     void leProfilAdminPorteLeDroitPourLesApplicationsExistantes() {
         Application a = app("XC-F");
-        catalogue.applicationCreee(a);
+        Chain c = chain(a, "c");
+        catalogue.chaineCreee(c);
+        String code = "APP:" + c.getId() + ":JOB:EXECUTE_CODE";
         boolean porte = tx.execute(s -> profils.findByCode("ADMIN").orElseThrow().getDroits().stream()
-                .anyMatch(d -> d.codeDroit().code().equals("XC-F:JOB:EXECUTE_CODE")));
+                .anyMatch(d -> d.codeDroit().code().equals(code)));
         assertThat(porte).isTrue();
         boolean lectureGlobale = tx.execute(s -> profils.findByCode("LECTURE_GLOBALE").orElseThrow().getDroits().stream()
-                .anyMatch(d -> d.codeDroit().code().equals("XC-F:JOB:EXECUTE_CODE")));
+                .anyMatch(d -> d.codeDroit().code().equals(code)));
         assertThat(lectureGlobale).isFalse();
     }
 

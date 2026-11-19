@@ -74,7 +74,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
         publier(jeton, chain, avant, null, null, Map.of("triggers", List.of()))
                 .andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("CD-A:DECLENCHEUR:WRITE")));
+                .andExpect(content().string(containsString("APP:" + chain.getId() + ":DECLENCHEUR:WRITE")));
 
         assertThat(version(chain)).isEqualTo(avant);
     }
@@ -127,7 +127,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
         publier(jeton, chain, avant, null, List.of(etape), null)
                 .andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("CD-D:CHAINE:READ")));
+                .andExpect(content().string(containsString("APP:" + cible.getId() + ":CHAINE:READ")));
 
         assertThat(version(chain)).isEqualTo(avant);
     }
@@ -174,7 +174,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         // payload nul (masqué) mais nom changé : c'est bien une modification, qui exige JOB:WRITE (WRITE implique READ)
         publier(jeton, chain, version(chain), null, List.of(etape), null)
                 .andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("CD-F:JOB:WRITE")));
+                .andExpect(content().string(containsString("APP:" + chain.getId() + ":JOB:WRITE")));
 
         Job relu = jobRepository.findById(j.getId()).orElseThrow();
         assertThat(relu.getName()).isNotEqualTo("renomme");
@@ -199,7 +199,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
         publier(jeton, chain, avant, null, List.of(etape), null)
                 .andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("CD-G:JOB:WRITE")));
+                .andExpect(content().string(containsString("APP:" + chain.getId() + ":JOB:WRITE")));
         assertThat(version(chain)).isEqualTo(avant);
     }
 

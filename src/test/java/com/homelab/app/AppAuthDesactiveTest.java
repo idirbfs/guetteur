@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Chain;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.web.AppAuth;
@@ -21,8 +21,8 @@ class AppAuthDesactiveTest {
 
     @Test
     void securiteDesactiveeToutPermis() {
-        Application app = new Application();
-        app.setCode("QUELCONQUE");
+        Chain chaine = new Chain();
+        chaine.setName("quelconque");
         assertThat(auth.isEnabled()).isFalse();
         for (TypeDroit type : TypeDroit.values()) {
             for (ActionDroit action : type.actions()) {
@@ -30,14 +30,13 @@ class AppAuthDesactiveTest {
                     assertThatCode(() -> auth.assertDroitGlobal(type, action)).doesNotThrowAnyException();
                     assertThat(auth.possedeGlobal(type, action)).isTrue();
                 } else {
-                    assertThatCode(() -> auth.assertDroit(app, type, action)).doesNotThrowAnyException();
-                    assertThat(auth.possede(app, type, action)).isTrue();
+                    assertThatCode(() -> auth.assertDroit(chaine, type, action)).doesNotThrowAnyException();
+                    assertThat(auth.possede(chaine, type, action)).isTrue();
                 }
             }
         }
         assertThat(auth.applicationsLisibles(TypeDroit.JOB)).isEqualTo(Set.of("*"));
         assertThat(auth.applicationsLisibles(null, TypeDroit.PRODUCTION)).isEqualTo(Set.of("*"));
-        assertThat(auth.applicationsVisibles()).isEqualTo(Set.of("*"));
         assertThat(auth.operatorName()).isEqualTo("homelab");
     }
 }

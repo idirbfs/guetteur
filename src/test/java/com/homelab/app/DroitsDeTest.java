@@ -22,9 +22,13 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 
 /**
  * Outil des tests de sécurité : crée un utilisateur (clé : claim {@code sub}) avec un profil portant exactement
- * les droits demandés (codes {@code <ancien code>:TYPE:ACTION}, {@code ENV:<code>:TYPE:ACTION},
- * {@code APP:<id de la chaîne>:TYPE:ACTION} ou {@code GLOBAL:TYPE:ACTION}) et rend le jeton correspondant.
- * Le catalogue des droits d'une application, d'un environnement ou d'une chaîne créés directement en base est complété à la demande.
+ * les droits demandés (codes {@code ENV:<code>:TYPE:ACTION}, {@code APP:<id de la chaîne>:TYPE:ACTION} ou
+ * {@code GLOBAL:TYPE:ACTION}) et rend le jeton correspondant.
+ * Raccourci de test : un code {@code <CODE>:TYPE:ACTION} dont la portée est le code d'un regroupement de test
+ * (table {@code application}, qui subsiste pour les fixtures) est converti comme la migration V39 le fait : droit
+ * d'application sur chaque chaîne du regroupement (types d'application) ou d'environnement sur ses environnements
+ * (connexion, calendrier, ressource). Les chaînes doivent exister à l'appel.
+ * Le catalogue des droits d'un environnement ou d'une chaîne créés directement en base est complété à la demande.
  */
 public final class DroitsDeTest {
 
@@ -51,19 +55,17 @@ public final class DroitsDeTest {
     }
 
     /** Attribue à l'utilisateur {@code sujet} un profil propre portant ces droits ; rend son jeton. */
-    public RequestPostProcessor utilisateur(String sujet, String... codes) {
+    public RequestPostProcessor utilisateur(String sujet, String... codesDemandes) {
+        String[] codes = traduire(codesDemandes);
         for (String code : codes) {
             CodeDroit c = CodeDroit.parse(code);
             if (c.portee() != null && droits.findByPorteeAndTypeAndAction(c.portee(), c.type(), c.action()).isEmpty()) {
                 if (c.deEnvironnement()) {
                     String codeEnv = c.portee().substring(CodeDroit.PREFIXE_ENVIRONNEMENT.length());
                     catalogue.environnementCree(environnements.findByCode(codeEnv).orElseThrow());
-                } else if (c.deApplication()) {
+                } else {
                     Long id = Long.valueOf(c.portee().substring(CodeDroit.PREFIXE_APPLICATION.length()));
                     catalogue.chaineCreee(chaines.findById(id).orElseThrow());
-                } else {
-                    Application app = applications.findByCode(c.portee()).orElseThrow();
-                    catalogue.applicationCreee(app);
                 }
             }
         }
@@ -100,13 +102,45 @@ public final class DroitsDeTest {
         return jeton(sujet);
     }
 
-    /** Complète le catalogue des droits des applications créées directement en base (profils ADMIN / LECTURE inclus). */
-    public void cataloguer(Application... apps) {
-        for (Application app : apps) {
-            if (droits.findByPorteeAndTypeAndAction(app.getCode(), com.homelab.app.securite.TypeDroit.CHAINE,
-                    com.homelab.app.securite.ActionDroit.READ).isEmpty()) {
-                catalogue.applicationCreee(app);
+    /** Conversion de test des codes de regroupement (voir la description de la classe). */
+    private String[] traduire(String[] codes) {
+        java.util.List<String> sortie = new java.util.ArrayList<>();
+        for (String code : codes) {
+            String[] p = code.split(":", -1);
+            if (p.length != 3 || CodeDroit.GLOBAL.equals(p[0])) {
+                sortie.add(code);
+                continue;
             }
+            var type = com.homelab.app.securite.TypeDroit.valueOf(p[1]);
+            var app = applications.findByCode(p[0]).orElseThrow(() -> new IllegalArgumentException("Portée inconnue : " + code));
+            var liste = chaines.findByApplicationIdOrderByName(app.getId());
+            if (type.pourApplication()) {
+                liste.forEach(c -> sortie.add("APP:" + c.getId() + ":" + p[1] + ":" + p[2]));
+            } else {
+                java.util.Set<String> envs = new java.util.TreeSet<>();
+                liste.forEach(c -> envs.add(c.getEnvironmentCode()));
+                envs.add("_OLD_");
+                envs.forEach(e -> sortie.add("ENV:" + e + ":" + p[1] + ":" + p[2]));
+            }
+        }
+        return sortie.toArray(new String[0]);
+    }
+
+    /** Sans effet : les droits ne dépendent plus des regroupements (conservé pour les appelants des tests). */
+    public void cataloguer(Application... apps) {
+    }
+
+    /** Complète le catalogue des droits d'environnements créés directement en base (profils ADMIN / LECTURE inclus). */
+    public void cataloguer(com.homelab.app.domain.Environment... envs) {
+        for (var env : envs) {
+            catalogue.environnementCree(env);
+        }
+    }
+
+    /** Complète le catalogue des droits de chaînes créées directement en base (profils ADMIN / LECTURE inclus). */
+    public void cataloguer(com.homelab.app.domain.Chain... chaines) {
+        for (var chaine : chaines) {
+            catalogue.chaineCreee(chaine);
         }
     }
 

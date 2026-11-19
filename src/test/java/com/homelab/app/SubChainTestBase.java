@@ -81,6 +81,7 @@ abstract class SubChainTestBase {
     protected ChainStep etape(Chain chain, String nom, JobType type, String payload, int retry, int delaiRetry) {
         Job job = new Job();
         job.setApplication(chain.getApplication());
+        job.setChainId(chain.getId()); // propriétaire : les droits d'un job se jugent sur sa chaîne
         job.setName(chain.getName() + "-" + nom);
         job.setType(type);
         job.setTaskPayload(payload);

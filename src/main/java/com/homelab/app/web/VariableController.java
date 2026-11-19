@@ -219,12 +219,15 @@ public class VariableController {
 
     /** Application propriétaire : l'application elle-même, ou celle de la chaîne. */
     /**
-     * Droit sur une variable : portée CHAINE = règle (environnement, application, regroupement) de la chaîne ; portée
+     * Droit sur une variable : portée CHAINE = règle (environnement, application) de la chaîne ; portée
      * APPLICATION (ancien regroupement) = droit sur lui, inchangé.
      */
     private void assertVariable(VariableScope scope, Long scopeId, ActionDroit action) {
         if (scope == VariableScope.APPLICATION) {
-            auth.assertDroit(owner(scope, scopeId), TypeDroit.VARIABLE, action);
+            // portée héritée (ancien regroupement, supprimée par une tranche suivante) : plus de droit par regroupement,
+            // seule l'administration peut encore y toucher
+            auth.assertDroitGlobal(TypeDroit.ADMINISTRATION,
+                    action == ActionDroit.READ ? ActionDroit.READ : ActionDroit.WRITE);
             return;
         }
         Chain chain = chainRepository.findById(scopeId)

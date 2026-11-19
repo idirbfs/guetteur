@@ -1,6 +1,8 @@
 package com.homelab.app;
 
 import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.securite.*;
 import org.junit.jupiter.api.Test;
@@ -30,15 +32,23 @@ class CatalogueDroitsTest {
     @Autowired DroitRepository droitRepository;
     @Autowired ProfilRepository profilRepository;
     @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.ChainRepository chainRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired VersionSecuriteRepository versionRepository;
     @Autowired TransactionTemplate tx;
 
     @org.junit.jupiter.api.AfterEach
     void nettoyer() {
-        // base H2 partagée entre contextes : ne pas laisser d'applications qui gêneraient d'autres tests
-        applicationRepository.findAll().stream()
-                .filter(a -> Set.of("CDFIN", "NEW", "VERS").contains(a.getCode()))
+        // base H2 partagée entre contextes : ne pas laisser d'objets qui gêneraient d'autres tests
+        chainRepository.findAll().stream().filter(c -> c.getName().startsWith("cd-")).forEach(chainRepository::delete);
+        environmentRepository.findAll().stream().filter(e -> e.getCode().startsWith("CD")).forEach(environmentRepository::delete);
+        applicationRepository.findAll().stream().filter(a -> Set.of("CDFIN", "NEW", "VERS").contains(a.getCode()))
                 .forEach(applicationRepository::delete);
+    }
+
+    private static long nombreDroits(java.util.function.Predicate<TypeDroit> typeRetenu, boolean seulementLecture) {
+        return java.util.Arrays.stream(TypeDroit.values()).filter(typeRetenu)
+                .mapToLong(t -> t.actions().stream().filter(a -> !seulementLecture || a == ActionDroit.READ).count()).sum();
     }
 
     private Set<String> codesDuProfil(String profil, String portee) {
@@ -52,21 +62,32 @@ class CatalogueDroitsTest {
     }
 
     @Test
-    void reconcilierCreeLesDroitsDesApplicationsExistantes() {
-        Application app = new Application();
-        app.setCode("CDFIN");
-        app.setName("Finance");
-        applicationRepository.save(app);
+    void reconcilierCreeLesDroitsDesEnvironnementsEtApplicationsExistants() {
+        Environment env = environmentRepository.save(new Environment("CDENV"));
+        Application regroupement = new Application();
+        regroupement.setCode("CDFIN");
+        regroupement.setName("Finance");
+        Chain chaine = new Chain();
+        chaine.setApplication(applicationRepository.save(regroupement)); // colonne encore obligatoire, sans effet sur les droits
+        chaine.setName("cd-chaine");
+        chaine.setEnvironment(env);
+        Chain c = chainRepository.save(chaine);
+        String app = "APP:" + c.getId();
 
         catalogue.reconcilier();
 
-        assertThat(droitsDe("CDFIN")).hasSize(22);
-        assertThat(droitsDe("CDFIN").stream().map(d -> d.codeDroit().code()))
-                .contains("CDFIN:CHAINE:READ", "CDFIN:CHAINE:WRITE", "CDFIN:PRODUCTION:EXECUTE", "CDFIN:PLANNING:READ", "CDFIN:AUDIT:READ")
-                .doesNotContain("CDFIN:PLANNING:WRITE", "CDFIN:AUDIT:WRITE", "CDFIN:PRODUCTION:WRITE");
+        long pourApp = nombreDroits(TypeDroit::pourApplication, false);
+        long pourEnv = nombreDroits(TypeDroit::pourEnvironnement, false);
+        assertThat(droitsDe(app)).hasSize((int) pourApp);
+        assertThat(droitsDe(app).stream().map(d -> d.codeDroit().code()))
+                .contains(app + ":CHAINE:READ", app + ":CHAINE:WRITE", app + ":PRODUCTION:EXECUTE", app + ":PLANNING:READ", app + ":MEP:EXECUTE")
+                .doesNotContain(app + ":PLANNING:WRITE", app + ":AUDIT:WRITE", app + ":CONNEXION:READ");
+        assertThat(droitsDe("ENV:CDENV")).hasSize((int) pourEnv);
         assertThat(droitsDe("GLOBAL")).hasSize(8);
-        assertThat(codesDuProfil("ADMIN", "CDFIN")).hasSize(22);
-        assertThat(codesDuProfil("LECTURE_GLOBALE", "CDFIN")).hasSize(11).allMatch(c -> c.endsWith(":READ"));
+        assertThat(codesDuProfil("ADMIN", app)).hasSize((int) pourApp);
+        assertThat(codesDuProfil("ADMIN", "ENV:CDENV")).hasSize((int) pourEnv);
+        assertThat(codesDuProfil("LECTURE_GLOBALE", app)).hasSize((int) nombreDroits(TypeDroit::pourApplication, true))
+                .allMatch(code -> code.endsWith(":READ"));
         assertThat(codesDuProfil("ADMIN", "GLOBAL")).hasSize(8);
         assertThat(codesDuProfil("LECTURE_GLOBALE", "GLOBAL")).hasSize(4);
     }
@@ -99,39 +120,36 @@ class CatalogueDroitsTest {
     }
 
     @Test
-    void creationDApplicationParApiAlimenteAdmin() throws Exception {
+    void lAncienRegroupementNeCreePlusAucunDroit() throws Exception {
+        long avant = droitRepository.count();
         mockMvc.perform(post("/api/applications").contentType("application/json")
                         .content("{\"code\":\"NEW\",\"name\":\"Nouvelle\"}"))
                 .andExpect(status().isOk());
 
-        assertThat(codesDuProfil("ADMIN", "NEW")).contains("NEW:JOB:WRITE", "NEW:PRODUCTION:EXECUTE").hasSize(22);
-        assertThat(codesDuProfil("LECTURE_GLOBALE", "NEW")).contains("NEW:JOB:READ").doesNotContain("NEW:JOB:WRITE");
+        assertThat(droitRepository.count()).isEqualTo(avant);
+        assertThat(droitsDe("NEW")).isEmpty();
+        catalogue.reconcilier();
+        assertThat(droitsDe("NEW")).isEmpty();
     }
 
     @Test
-    void suppressionDApplicationRetireSesDroits() throws Exception {
-        String id = mockMvc.perform(post("/api/applications").contentType("application/json")
-                        .content("{\"code\":\"TMPDEL\",\"name\":\"A supprimer\"}"))
+    void creationEtSuppressionDEnvironnementParApiTiennentLeCatalogueEtLaVersion() throws Exception {
+        long avant = versionRepository.lire();
+        String id = mockMvc.perform(post("/api/environments").contentType("application/json")
+                        .content("{\"code\":\"CDVERS\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").exists())
                 .andReturn().getResponse().getContentAsString().replaceAll(".*\"id\":(\\d+).*", "$1");
-        assertThat(droitsDe("TMPDEL")).hasSize(22);
-        long avant = versionRepository.lire();
-
-        mockMvc.perform(delete("/api/applications/" + id)).andExpect(status().isOk());
 
         assertThat(versionRepository.lire()).isGreaterThan(avant);
-        assertThat(droitsDe("TMPDEL")).isEmpty();
-        assertThat(codesDuProfil("ADMIN", "TMPDEL")).isEmpty();
-    }
+        assertThat(droitsDe("ENV:CDVERS")).hasSize((int) nombreDroits(TypeDroit::pourEnvironnement, false));
+        assertThat(codesDuProfil("ADMIN", "ENV:CDVERS")).contains("ENV:CDVERS:JOB:WRITE", "ENV:CDVERS:PRODUCTION:EXECUTE");
+        assertThat(codesDuProfil("LECTURE_GLOBALE", "ENV:CDVERS")).contains("ENV:CDVERS:JOB:READ").doesNotContain("ENV:CDVERS:JOB:WRITE");
+        long apresCreation = versionRepository.lire();
 
-    @Test
-    void versionIncrementee() throws Exception {
-        long avant = versionRepository.lire();
+        mockMvc.perform(delete("/api/environments/" + id)).andExpect(status().isOk());
 
-        mockMvc.perform(post("/api/applications").contentType("application/json")
-                        .content("{\"code\":\"VERS\",\"name\":\"Version\"}"))
-                .andExpect(status().isOk());
-
-        assertThat(versionRepository.lire()).isGreaterThan(avant);
+        assertThat(versionRepository.lire()).isGreaterThan(apresCreation);
+        assertThat(droitsDe("ENV:CDVERS")).isEmpty();
+        assertThat(codesDuProfil("ADMIN", "ENV:CDVERS")).isEmpty();
     }
 }

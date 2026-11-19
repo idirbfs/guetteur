@@ -1,9 +1,7 @@
 package com.homelab.app.securite;
 
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Environment;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.EnvironmentRepository;
 import org.slf4j.Logger;
@@ -26,23 +24,21 @@ public class CatalogueDroits {
 
     private final DroitRepository droitRepository;
     private final ProfilRepository profilRepository;
-    private final ApplicationRepository applicationRepository;
     private final VersionSecuriteRepository versionRepository;
     private final EnvironmentRepository environmentRepository;
     private final ChainRepository chainRepository;
 
     public CatalogueDroits(DroitRepository droitRepository, ProfilRepository profilRepository,
-                           ApplicationRepository applicationRepository, VersionSecuriteRepository versionRepository,
+                           VersionSecuriteRepository versionRepository,
                            EnvironmentRepository environmentRepository, ChainRepository chainRepository) {
         this.droitRepository = droitRepository;
         this.profilRepository = profilRepository;
-        this.applicationRepository = applicationRepository;
         this.versionRepository = versionRepository;
         this.environmentRepository = environmentRepository;
         this.chainRepository = chainRepository;
     }
 
-    /** Au démarrage : droits manquants (globaux et par application) et inclusion dans les profils système. */
+    /** Au démarrage : droits manquants (globaux, d'environnement et d'application) et inclusion dans les profils système. */
     @EventListener(ApplicationReadyEvent.class)
     @Transactional
     public void reconcilier() {
@@ -50,10 +46,7 @@ public class CatalogueDroits {
         // une seule lecture du catalogue : pas de requête (ni d'auto-flush) par droit
         Set<String> existants = new HashSet<>();
         droitRepository.findAll().forEach(d -> existants.add(d.codeDroit().code()));
-        List<Droit> nouveaux = new ArrayList<>(manquants(null, existants));
-        for (Application app : applicationRepository.findAll()) {
-            nouveaux.addAll(manquants(app, existants));
-        }
+        List<Droit> nouveaux = new ArrayList<>(manquantsGlobaux(existants));
         for (Environment env : environmentRepository.findAll()) {
             nouveaux.addAll(manquantsEnvironnement(env, existants));
         }
@@ -66,8 +59,9 @@ public class CatalogueDroits {
 
     /**
      * Droit de mise en production (MEP) tout juste créé : il est donné aux profils qui peuvent déjà modifier les chaînes de
-     * l'application (CHAINE:WRITE), pour que la mise en place du droit ne retire à personne la publication qu'il avait.
-     * Une seule fois : seuls les droits MEP nouvellement créés sont attribués (ensuite, Administration décide).
+     * la même portée ({@code APP:<id>} ou {@code ENV:<code>}, CHAINE:WRITE), pour que la mise en place du droit ne retire à
+     * personne la publication qu'il avait. Une seule fois : seuls les droits MEP nouvellement créés sont attribués
+     * (ensuite, Administration décide).
      */
     private void retroattribuerMep(List<Droit> crees) {
         List<Droit> mep = crees.stream().filter(d -> d.getType() == TypeDroit.MEP).toList();
@@ -77,24 +71,12 @@ public class CatalogueDroits {
         for (Profil profil : profilRepository.findAll()) {
             for (Droit m : mep) {
                 boolean ecrit = profil.getDroits().stream().anyMatch(d -> d.getType() == TypeDroit.CHAINE
-                        && d.getAction() == ActionDroit.WRITE && d.getApplication() != null && m.getApplication() != null
-                        && d.getApplication().getId().equals(m.getApplication().getId()));
+                        && d.getAction() == ActionDroit.WRITE && d.getPortee().equals(m.getPortee()));
                 if (ecrit) {
                     profil.getDroits().add(m);
                 }
             }
         }
-    }
-
-    /** Appelée dans la transaction de création d'une application. */
-    @Transactional
-    public void applicationCreee(Application application) {
-        versionRepository.verrouiller();
-        Set<String> existants = new HashSet<>();
-        droitRepository.findAll().forEach(d -> existants.add(d.codeDroit().code()));
-        List<Droit> nouveaux = manquants(application, existants);
-        droitRepository.saveAll(nouveaux);
-        finaliser(!nouveaux.isEmpty());
     }
 
     /**
@@ -155,36 +137,20 @@ public class CatalogueDroits {
         }
     }
 
-    /**
-     * À appeler en tête de la transaction de suppression d'une application, avant toute écriture : le verrou de la
-     * version de sécurité se prend toujours en premier (même ordre que {@link #reconcilier()}).
-     */
-    @Transactional
-    public void verrouillerAvantSuppression() {
-        versionRepository.verrouiller();
-    }
-
-    /** Appelée dans la transaction de suppression (les droits partent par cascade) : invalide les caches. */
-    @Transactional
-    public void applicationSupprimee(Application application) {
-        versionRepository.verrouiller();
-        versionRepository.incrementer();
-    }
-
     @Transactional(readOnly = true)
     public List<Droit> catalogue() {
         return droitRepository.findAll();
     }
 
-    /** Droits d'une portée (null = global) absents du catalogue. */
-    private List<Droit> manquants(Application application, Set<String> existants) {
+    /** Droits globaux absents du catalogue. */
+    private List<Droit> manquantsGlobaux(Set<String> existants) {
         List<Droit> manquants = new ArrayList<>();
         for (TypeDroit type : TypeDroit.values()) {
-            if (type.global() != (application == null)) {
+            if (!type.global()) {
                 continue;
             }
             for (ActionDroit action : type.actions()) {
-                Droit droit = new Droit(application, type, action);
+                Droit droit = new Droit(type, action);
                 if (existants.add(droit.codeDroit().code())) {
                     manquants.add(droit);
                 }

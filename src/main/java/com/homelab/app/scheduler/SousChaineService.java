@@ -111,8 +111,8 @@ public class SousChaineService {
                     .orElseThrow(() -> new SousChaineInvalide(introuvable + " (application « " + cible.application() + " »)"));
         }
         List<Chain> trouvees = chainRepository.findByApplicationIdAndName(application.getId(), cible.chain());
-        if (avecDroits && !auth.possede(application, TypeDroit.CHAINE, ActionDroit.READ)) {
-            // pas de droit sur l'ancien regroupement : seules comptent les chaînes lisibles par environnement ou application ;
+        if (avecDroits) {
+            // seules comptent les chaînes lisibles par environnement ou application ;
             // même message qu'une chaîne inconnue (aucun indice sur l'existence)
             trouvees = trouvees.stream().filter(c -> auth.possede(c, TypeDroit.CHAINE, ActionDroit.READ)).toList();
             if (trouvees.isEmpty()) {

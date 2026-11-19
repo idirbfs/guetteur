@@ -67,9 +67,9 @@ class TempsReelDroitsTest {
 
     @Test
     void evenementsDAutreApplicationNonRecus() {
-        SessionTempsReel s = session("s", new Canal(), Set.of("FIN"), false, 5);
-        assertThat(s.accepte(EvenementTempsReel.chaine(1L, "FIN"))).isTrue();
-        assertThat(s.accepte(EvenementTempsReel.chaine(1L, "RH"))).isFalse();
+        SessionTempsReel s = session("s", new Canal(), Set.of("ENV:FIN"), false, 5);
+        assertThat(s.accepte(EvenementTempsReel.chaine(1L, "FIN", "FIN"))).isTrue();
+        assertThat(s.accepte(EvenementTempsReel.chaine(1L, "RH", "RH"))).isFalse();
     }
 
     @Test
@@ -85,11 +85,11 @@ class TempsReelDroitsTest {
         Canal change = new Canal();
         Canal inchange = new Canal();
         Canal sansSuivi = new Canal();
-        session("change", change, Set.of("FIN"), false, 5);
-        session("inchange", inchange, Set.of("FIN"), false, 5);
+        session("change", change, Set.of("ENV:FIN"), false, 5);
+        session("inchange", inchange, Set.of("ENV:FIN"), false, 5);
         session("ouvert", sansSuivi, Set.of("*"), true, SessionTempsReel.SANS_SUIVI);
-        droitsActuels.put("change", new SessionTempsReel.DroitsSession(Set.of("FIN", "RH"), false));
-        droitsActuels.put("inchange", new SessionTempsReel.DroitsSession(Set.of("FIN"), false));
+        droitsActuels.put("change", new SessionTempsReel.DroitsSession(Set.of("ENV:FIN", "ENV:RH"), false));
+        droitsActuels.put("inchange", new SessionTempsReel.DroitsSession(Set.of("ENV:FIN"), false));
         version.set(6);
 
         concentrateur.battement();
@@ -110,9 +110,9 @@ class TempsReelDroitsTest {
 
     @Test
     void recalculUneSeuleFoisParUtilisateurEtParPassage() {
-        session("alice1", new Canal(), Set.of("FIN"), false, 5);
-        session("alice2", new Canal(), Set.of("FIN"), false, 5);
-        droitsActuels.put("alice", new SessionTempsReel.DroitsSession(Set.of("FIN"), false));
+        session("alice1", new Canal(), Set.of("ENV:FIN"), false, 5);
+        session("alice2", new Canal(), Set.of("ENV:FIN"), false, 5);
+        droitsActuels.put("alice", new SessionTempsReel.DroitsSession(Set.of("ENV:FIN"), false));
         version.set(6);
         concentrateur.battement();
         assertThat(recalculs.get()).isEqualTo(1);

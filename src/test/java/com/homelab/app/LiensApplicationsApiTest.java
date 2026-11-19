@@ -154,7 +154,8 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
         assertThat(msg).contains("même environnement");
         // même environnement : accepté
         com.homelab.app.domain.Environment e = environnement();
-        creer(ecrivain(app), dansEnvironnement(app, "c", e), dansEnvironnement(app, "d", e), "ALWAYS");
+        Chain c = dansEnvironnement(app, "c", e), d = dansEnvironnement(app, "d", e);
+        creer(ecrivain(app), c, d, "ALWAYS"); // droits convertis après la création des chaînes
     }
 
     @Test
