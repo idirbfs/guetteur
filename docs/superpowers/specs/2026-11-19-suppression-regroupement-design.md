@@ -31,7 +31,7 @@ Trois niveaux, et seulement trois :
 
 - **Application (chaîne)** : `environment_id NOT NULL` (inchangé). Nom unique par environnement (409 par `ChainController`, sans l'exception « même groupe » de `_OLD_`).
 - **Job** : `chain_id NOT NULL`. Création d'un job = dans une application (`chainId` obligatoire dans `JobRequest` à la création). Nom unique par application. Les jobs créés depuis V21 par les écrans hérités (`chain_id` nul) sont rattachés par la migration comme V21 (application de plus petit id qui l'utilise, copies pour les autres) ; un job sans aucune étape ni run est **supprimé** (liste des noms dans l'audit `MIGRATION_SANS_REGROUPEMENT`).
-- **Connexion** : `environment_id NOT NULL`, nom **unique par environnement**. Résolution d'une connexion par un job = nom dans l'**environnement de l'application du job**.
+- **Connexion** : `environment_id NOT NULL`, nom **unique par environnement**. Résolution d'une connexion = nom dans l'**environnement de l'application qui exécute le run** (chaîne de la production). V42 copie une connexion désignée par un job dont l'application est déjà dans un autre environnement (mêmes colonnes et `secret_ref`, ancien code en `prefixe_secret_herite`), renommée `<nom> (<code>)` en cas de conflit avec un autre ancien regroupement (payload réécrit), et la liste dans l'audit.
 - **Calendrier** : `environment_id NOT NULL`, nom unique par environnement.
 - **Ressource** : déjà par environnement (inchangé).
 
@@ -71,7 +71,7 @@ Ajouté ou rendu obligatoire :
 - `environmentId` (corps de `POST /chains`, **obligatoire**, 400 sinon ; `PUT /chains/{id}` : absent = inchangé), `chainId` (création de job, obligatoire). Les champs sont **à plat**, pas d'objet `environment` : `environmentId` et `environmentCode` sur `Chain`, `Calendar`, `Connexion` ; `chainId` sur `Job`.
 - Listes : `GET /chains?environmentId=`, `GET /jobs?chainId=&environmentId=`, `GET /connexions?environmentId=` (obligatoire), `GET /calendars?environmentId=`, `GET /productions?environmentId=&chainId=`, `GET /runs?environnements=&chaines=`.
 - Vues : `environmentCode` (planning `ChainPlan`/`Difference`, propositions, brouillons, compteurs d'exploitation) ; `GET /environments/{id}/applications` : `[{id,name,etat,x,y,environmentCode}]`.
-- Sous-chaînes : payload `{"chain":"nom","environment":"CODE"}` (défaut : environnement de la chaîne parente) ; `application` (ancien nom du champ) est lu comme un code d'environnement s'il en désigne un, sinon ignoré ; `environment` et `application` ensemble sont refusés.
+- Sous-chaînes : payload `{"chain":"nom","environment":"CODE"}` (défaut : environnement de la chaîne parente) ; `application` (ancien nom du champ) est lu comme un code d'environnement, **refusé** s'il n'en désigne aucun (V43 a réécrit en `chainId` les payloads par nom + ancien code, sauf cible introuvable ou ambiguë, listée dans l'audit) ; `environment` et `application` ensemble sont refusés.
 - Export/import/promotion (`PortabiliteService`, `schedctl`) : l'archive désigne l'environnement par son code ; le champ `groupe` des archives antérieures est ignoré à la lecture ; l'instantané de proposition d'un import n'écrit plus `applicationId` dans les champs de job.
 
 ## 7. Déploiement
