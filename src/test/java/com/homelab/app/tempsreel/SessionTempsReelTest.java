@@ -69,7 +69,7 @@ class SessionTempsReelTest {
     }
 
     private static EvenementTempsReel evenement(long chaine, String code) {
-        return EvenementTempsReel.chaine(chaine, code, code);
+        return EvenementTempsReel.chaine(chaine, code);
     }
 
     @Test

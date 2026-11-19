@@ -315,16 +315,14 @@ public class PortabiliteService {
             audit.record(action, "chain " + chain.getId(), who,
                     "chaîne « " + doc.name() + " » " + (creation ? "créée (vide)" : "inchangée") + ", proposition "
                             + (idProposition == null ? "simulée" : idProposition + " déposée") + origine + " ("
-                            + nonNul(doc.steps()).size() + " étape(s), version de départ " + version + ")",
-                    chain.getApplication().getCode());
+                            + nonNul(doc.steps()).size() + " étape(s), version de départ " + version + ")");
             return new LigneRapport(doc.name(), "PROPOSEE", dryRun ? null : chain.getId(), version,
                     nonNul(doc.steps()).size(), idProposition);
         }
         var resultat = design.publierViaProposition(chain.getId(), req, who);
         audit.record(action, "chain " + chain.getId(), who,
                 "chaîne « " + doc.name() + " » " + (creation ? "créée" : "mise à jour")
-                        + origine + " (" + nonNul(doc.steps()).size() + " étape(s), version " + resultat.version() + ")",
-                chain.getApplication().getCode());
+                        + origine + " (" + nonNul(doc.steps()).size() + " étape(s), version " + resultat.version() + ")");
         return new LigneRapport(doc.name(), creation ? "CREEE" : "MISE_A_JOUR", dryRun ? null : chain.getId(),
                 resultat.version(), nonNul(doc.steps()).size());
     }

@@ -14,14 +14,27 @@ import java.util.Map;
 @Service
 public class AuditService {
 
-    /** Requête JPQL (résultat : code d'application) par type d'objet de la cible « type id ». */
+    /**
+     * Contexte d'une entrée : environnement et chaîne (application) concernés, tous deux facultatifs. Sans aucun des
+     * deux, l'entrée est globale (visible seulement avec {@code GLOBAL:ADMINISTRATION:READ}).
+     */
+    public record Contexte(String environmentCode, Long chainId) {
+        public static final Contexte AUCUN = new Contexte(null, null);
+    }
+
+    private static final String CHAINE = "select c.id, e.code from chain c join environment e on e.id = c.environment_id ";
+
+    /** Requête native (chaîne, code d'environnement) par type d'objet de la cible « type id » ; paramètre unique {@code id}. */
     private static final Map<String, String> REQUETES = Map.of(
-            "chain", "select o.application.code from Chain o where o.id = :id",
-            "job", "select o.application.code from Job o where o.id = :id",
-            "connexion", "select o.application.code from Connexion o where o.id = :id",
-            "calendar", "select o.application.code from Calendar o where o.id = :id",
-            "production", "select o.chain.application.code from Production o where o.id = :id",
-            "run", "select o.production.chain.application.code from Run o where o.id = :id");
+            "chain", CHAINE + "where c.id = :id",
+            "job", CHAINE + "join job j on j.chain_id = c.id where j.id = :id",
+            "production", CHAINE + "join production p on p.chain_id = c.id where p.id = :id",
+            "run", CHAINE + "join production p on p.chain_id = c.id join run r on r.production_id = p.id where r.id = :id",
+            "connexion", "select null, e.code from connexion o join environment e on e.id = o.environment_id where o.id = :id",
+            "calendar", "select null, e.code from calendar o join environment e on e.id = o.environment_id where o.id = :id",
+            "ressource", "select null, e.code from ressource o join environment e on e.id = o.environment_id where o.id = :id",
+            "environment", "select null, e.code from environment e where e.id = :id",
+            "variable", CHAINE + "join variable v on v.scope = 'CHAIN' and v.scope_id = c.id where v.id = :id");
 
     private final AuditLogRepository repository;
     @PersistenceContext
@@ -33,68 +46,63 @@ public class AuditService {
 
     @Transactional
     public void record(String action, String target, String who, String details) {
-        AuditLog entree = new AuditLog(action, target, who, details);
-        entree.setApplicationCode(applicationDe(target));
-        repository.save(entree);
+        record(action, target, who, details, contexteDe(target));
     }
 
     /**
-     * Variante pour une cible supprimée dans la même opération (impossible à résoudre ensuite) : l'appelant fournit
-     * le code de l'application qu'il a lu avant la suppression.
+     * Variante pour une cible supprimée dans la même opération (impossible à résoudre ensuite) : l'appelant a lu le
+     * contexte avant la suppression ({@link #contexteDe}).
      */
     @Transactional
-    public void record(String action, String target, String who, String details, String applicationCode) {
+    public void record(String action, String target, String who, String details, Contexte contexte) {
         AuditLog entree = new AuditLog(action, target, who, details);
-        entree.setApplicationCode(applicationCode);
+        entree.setEnvironmentCode(contexte.environmentCode());
+        entree.setChainId(contexte.chainId());
         repository.save(entree);
     }
 
-    /** Code de l'application de la cible (« chain 7 », « job 3 »…) ; null si la cible est inconnue ou supprimée. */
-    String applicationDe(String target) {
+    /** Environnement et chaîne de la cible (« chain 7 », « job 3 »…) ; {@link Contexte#AUCUN} si inconnue ou supprimée. */
+    @Transactional(readOnly = true)
+    public Contexte contexteDe(String target) {
         if (target == null) {
-            return null;
+            return Contexte.AUCUN;
         }
         String[] p = target.trim().split(" ");
         if (p.length != 2) {
-            return null;
+            return Contexte.AUCUN;
         }
         long id;
         try {
             id = Long.parseLong(p[1]);
         } catch (NumberFormatException e) {
-            return null;
-        }
-        String jpql = REQUETES.get(p[0]);
-        if (jpql != null) {
-            return premier(em.createQuery(jpql, String.class).setParameter("id", id).getResultList());
+            return Contexte.AUCUN;
         }
         if ("trigger".equals(p[0])) {
-            // un déclencheur cible une chaîne ou un job
-            List<String> r = em.createQuery("select c.application.code from JobTrigger t, Chain c "
-                    + "where t.id = :id and t.targetType = com.homelab.app.domain.TargetType.CHAIN and c.id = t.targetId",
-                    String.class).setParameter("id", id).getResultList();
-            if (r.isEmpty()) {
-                r = em.createQuery("select j.application.code from JobTrigger t, Job j "
-                        + "where t.id = :id and t.targetType = com.homelab.app.domain.TargetType.JOB and j.id = t.targetId",
-                        String.class).setParameter("id", id).getResultList();
-            }
-            return premier(r);
+            // un déclencheur cible une chaîne ou un job (donc la chaîne du job)
+            Contexte c = premier(requete(CHAINE + "join job_trigger t on t.target_id = c.id "
+                    + "where t.id = :id and t.target_type = 'CHAIN'", id));
+            return c != Contexte.AUCUN ? c : premier(requete(CHAINE + "join job j on j.chain_id = c.id "
+                    + "join job_trigger t on t.target_id = j.id where t.id = :id and t.target_type = 'JOB'", id));
         }
-        if ("variable".equals(p[0])) {
-            List<String> r = em.createQuery("select a.code from Variable v, Application a "
-                    + "where v.id = :id and v.scope = com.homelab.app.domain.VariableScope.APPLICATION and a.id = v.scopeId",
-                    String.class).setParameter("id", id).getResultList();
-            if (r.isEmpty()) {
-                r = em.createQuery("select c.application.code from Variable v, Chain c "
-                        + "where v.id = :id and v.scope = com.homelab.app.domain.VariableScope.CHAIN and c.id = v.scopeId",
-                        String.class).setParameter("id", id).getResultList();
-            }
-            return premier(r);
+        String sql = REQUETES.get(p[0]);
+        if (sql == null) {
+            return Contexte.AUCUN;
         }
-        return null;
+        Contexte c = premier(requete(sql, id));
+        // chaîne inconnue (supprimée) : l'identifiant reste exploitable pour le filtre d'accès
+        return c == Contexte.AUCUN && "chain".equals(p[0]) ? new Contexte(null, id) : c;
     }
 
-    private static String premier(List<String> codes) {
-        return codes.isEmpty() ? null : codes.get(0);
+    @SuppressWarnings("unchecked")
+    private List<Object[]> requete(String sql, long id) {
+        return em.createNativeQuery(sql).setParameter("id", id).getResultList();
+    }
+
+    private static Contexte premier(List<Object[]> lignes) {
+        if (lignes.isEmpty()) {
+            return Contexte.AUCUN;
+        }
+        Object[] l = lignes.get(0);
+        return new Contexte((String) l[1], l[0] == null ? null : ((Number) l[0]).longValue());
     }
 }

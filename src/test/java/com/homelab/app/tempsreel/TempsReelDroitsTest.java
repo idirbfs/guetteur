@@ -68,8 +68,8 @@ class TempsReelDroitsTest {
     @Test
     void evenementsDAutreApplicationNonRecus() {
         SessionTempsReel s = session("s", new Canal(), Set.of("ENV:FIN"), false, 5);
-        assertThat(s.accepte(EvenementTempsReel.chaine(1L, "FIN", "FIN"))).isTrue();
-        assertThat(s.accepte(EvenementTempsReel.chaine(1L, "RH", "RH"))).isFalse();
+        assertThat(s.accepte(EvenementTempsReel.chaine(1L, "FIN"))).isTrue();
+        assertThat(s.accepte(EvenementTempsReel.chaine(1L, "RH"))).isFalse();
     }
 
     @Test

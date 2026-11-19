@@ -2,7 +2,6 @@ package com.homelab.app.web;
 
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.domain.Job;
-import com.homelab.app.domain.Application;
 import java.util.Set;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
@@ -119,13 +118,6 @@ public class TriggerController {
         }
     }
 
-    /** Application du déclencheur : celle de sa chaîne ou de son job cible ; null si la cible n'existe plus. */
-    private Application applicationDe(JobTrigger t) {
-        return t.getTargetType() == TargetType.CHAIN
-                ? chainRepository.findById(t.getTargetId()).map(Chain::getApplication).orElse(null)
-                : jobRepository.findById(t.getTargetId()).map(Job::getApplication).orElse(null);
-    }
-
     /**
      * Un déclencheur de chaîne fait partie de la conception de la chaîne : chaque écriture verrouille d'abord la
      * chaîne (même ordre que la publication et le tick : chaîne puis déclencheur), incrémente sa version (verrou
@@ -202,11 +194,10 @@ public class TriggerController {
         }
         Long chaine = trigger.getTargetId();
         ScheduleType type = trigger.getScheduleType();
-        String codeApplication = null;
+        AuditService.Contexte contexte = AuditService.Contexte.AUCUN;
         if (!deChaine) {
             assertOperateTarget(chaine);
-            Application app = applicationDe(trigger);
-            codeApplication = app == null ? null : app.getCode();
+            contexte = audit.contexteDe(cible(id)); // avant la suppression
         }
         repository.deleteById(id);
         if (deChaine) {
@@ -215,7 +206,7 @@ public class TriggerController {
                     objet(id) + type + " supprimé");
         } else {
             audit.record("DELETE_TRIGGER", cible(id), OperatorIdentity.resolve(who),
-                    "déclencheur " + type + " supprimé (id " + id + ", chaîne " + chaine + ")", codeApplication);
+                    "déclencheur " + type + " supprimé (id " + id + ", chaîne " + chaine + ")", contexte);
         }
     }
 

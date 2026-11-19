@@ -176,7 +176,7 @@ final class ScenariosOutbox {
 
     private void inserer(Connection connexion, String origine, long chaine) throws Exception {
         try (PreparedStatement ps = connexion.prepareStatement(
-                "INSERT INTO realtime_event (origin, type, chain_id, application_code, created_at)"
+                "INSERT INTO realtime_event (origin, type, chain_id, environment_code, created_at)"
                         + " VALUES (?, 'CHAIN_UPDATED', ?, 'APP', ?)")) {
             ps.setString(1, origine);
             ps.setLong(2, chaine);

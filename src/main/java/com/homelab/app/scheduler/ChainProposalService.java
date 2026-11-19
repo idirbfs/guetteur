@@ -134,8 +134,7 @@ public class ChainProposalService {
         }
         ChainProposal p = propositions.save(new ChainProposal(chainId, qui, baseVersion, contenu, note, now));
         audit.record("PROPOSE_CHAIN_DESIGN", "chain " + chainId, qui,
-                "proposition " + p.getId() + " pour la mise en production (version de départ " + baseVersion + ")",
-                c.getApplication().getCode());
+                "proposition " + p.getId() + " pour la mise en production (version de départ " + baseVersion + ")");
         return vue(p, c, false);
     }
 
@@ -188,7 +187,7 @@ public class ChainProposalService {
         }
         enAttente(p);
         p.decider(Statut.WITHDRAWN, qui, Instant.now(), null, null);
-        audit.record("WITHDRAW_CHAIN_PROPOSAL", "chain " + c.getId(), qui, "proposition " + id + " retirée", c.getApplication().getCode());
+        audit.record("WITHDRAW_CHAIN_PROPOSAL", "chain " + c.getId(), qui, "proposition " + id + " retirée");
         return vue(p, c, false);
     }
 
@@ -207,7 +206,7 @@ public class ChainProposalService {
         enAttente(p);
         p.decider(Statut.REJECTED, qui, Instant.now(), motif.trim(), null);
         audit.record("REJECT_CHAIN_PROPOSAL", "chain " + c.getId(), qui,
-                "proposition " + id + " de " + p.getAuthor() + " refusée : " + motif.trim(), c.getApplication().getCode());
+                "proposition " + id + " de " + p.getAuthor() + " refusée : " + motif.trim());
         return vue(p, c, false);
     }
 
@@ -224,7 +223,7 @@ public class ChainProposalService {
         java.util.List<VerificationExterne.Controle> r = executerVerification(p, c);
         audit.record("VERIFY_CHAIN_PROPOSAL", "chain " + c.getId(), qui,
                 "proposition " + id + " : " + r.stream().filter(VerificationExterne.Controle::ok).count() + "/" + r.size()
-                        + " contrôles externes verts", c.getApplication().getCode());
+                        + " contrôles externes verts");
         return vue(proposition(id), c, false);
     }
 
@@ -245,8 +244,7 @@ public class ChainProposalService {
                 .map(x -> x.etape() + " (" + x.type() + (x.cible().isBlank() ? "" : " " + x.cible()) + ") : " + x.message()).toList();
         if (!rouges.isEmpty()) {
             audit.record("VERIFY_CHAIN_PROPOSAL", "chain " + chainId, qui,
-                    "proposition " + id + " : mise en production refusée, " + rouges.size() + " contrôle(s) externe(s) rouge(s)",
-                    c.getApplication().getCode());
+                    "proposition " + id + " : mise en production refusée, " + rouges.size() + " contrôle(s) externe(s) rouge(s)");
             throw new ConflictException("Mise en production refusée : " + rouges.size() + " vérification(s) externe(s) en échec — "
                     + String.join(" ; ", rouges));
         }
@@ -284,7 +282,7 @@ public class ChainProposalService {
         Chain c = chaine(chainId);
         p.decider(Statut.PUBLISHED, qui, Instant.now(), null, r.version());
         audit.record("PUBLISH_CHAIN_PROPOSAL", "chain " + chainId, qui,
-                "proposition " + id + " de " + p.getAuthor() + " publiée (version " + r.version() + ")", c.getApplication().getCode());
+                "proposition " + id + " de " + p.getAuthor() + " publiée (version " + r.version() + ")");
         return r;
     }
 

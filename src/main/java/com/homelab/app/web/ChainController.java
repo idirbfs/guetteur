@@ -167,7 +167,7 @@ public class ChainController {
         catalogueDroits.chaineCreee(saved); // droits de l'application (APP:<id>), donnés aux profils système
         audit.record("CREATE_CHAIN", chainTarget(saved.getId()), OperatorIdentity.resolve(who),
                 "chaîne « " + saved.getName() + " » créée");
-        temps.publier(EvenementTempsReel.chaine(saved.getId(), app.getCode(), env.getCode()));
+        temps.publier(EvenementTempsReel.chaine(saved.getId(), env.getCode()));
         return saved;
     }
 
@@ -213,7 +213,7 @@ public class ChainController {
                 .resume();
         audit.record("UPDATE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
                 "chaîne « " + saved.getName() + " » modifiée : " + details);
-        temps.publier(EvenementTempsReel.chaine(id, saved.getApplication().getCode(), saved.getEnvironmentCode()));
+        temps.publier(EvenementTempsReel.chaine(id, saved.getEnvironmentCode()));
         return saved;
     }
 
@@ -236,9 +236,10 @@ public class ChainController {
         chainRepository.deleteById(id);
         catalogueDroits.porteeSupprimee(); // les droits APP:<id> partent par cascade ; invalide les caches
         audit.record("DELETE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
-                "chaîne « " + nom + " » supprimée", chain.getApplication().getCode());
-        // le code d'application est fourni : la chaîne n'existera plus quand l'événement sera diffusé
-        temps.publier(EvenementTempsReel.chaine(id, chain.getApplication().getCode(), chain.getEnvironmentCode()));
+                "chaîne « " + nom + " » supprimée",
+                new AuditService.Contexte(chain.getEnvironmentCode(), id));
+        // le code d'environnement est fourni : la chaîne n'existera plus quand l'événement sera diffusé
+        temps.publier(EvenementTempsReel.chaine(id, chain.getEnvironmentCode()));
     }
 
     /**

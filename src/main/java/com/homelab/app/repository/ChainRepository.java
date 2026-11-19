@@ -15,10 +15,6 @@ public interface ChainRepository extends JpaRepository<Chain, Long>, ChainReposi
 
     List<Chain> findByApplicationIdOrderByName(Long applicationId);
 
-    /** Identifiants des chaînes des environnements de ces codes (filtre de l'historique selon les droits d'environnement). */
-    @Query("select c.id from Chain c where c.environment.code in :codes")
-    List<Long> findIdsByEnvironmentCodes(@Param("codes") java.util.Collection<String> codes);
-
     /** Identifiants de toutes les chaînes (réconciliation du catalogue de droits : aucune entité chargée). */
     @Query("select c.id from Chain c")
     List<Long> findAllIds();

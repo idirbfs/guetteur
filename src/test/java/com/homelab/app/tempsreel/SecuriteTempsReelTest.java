@@ -170,7 +170,7 @@ class SecuriteTempsReelTest extends AbstractTempsReelTest {
                 publicateur.publier(EvenementTempsReel.chaine(chaineFin));
                 publicateur.publier(EvenementTempsReel.chaine(chaineRh));
             });
-            dansUneTransaction(() -> publicateur.publier(EvenementTempsReel.chaine(sentinelle, commun, commun)));
+            dansUneTransaction(() -> publicateur.publier(EvenementTempsReel.chaine(sentinelle, commun)));
 
             assertThat(ids(jusquALaSentinelle(admin, sentinelle))).containsExactly(chaineFin, chaineRh);
             assertThat(ids(jusquALaSentinelle(delaFin, sentinelle))).containsExactly(chaineFin);

@@ -349,10 +349,10 @@ public class JobController {
         Job job = find(id);
         auth.assertDroit(job, TypeDroit.JOB, ActionDroit.WRITE);
         String nom = job.getName();
-        String codeApplication = job.getApplication().getCode();
+        AuditService.Contexte contexte = audit.contexteDe(cible(id)); // avant la suppression
         jobRepository.deleteById(id);
         audit.record("DELETE_JOB", cible(id), OperatorIdentity.resolve(who),
-                "job « " + nom + " » supprimé (id " + id + ")", codeApplication);
+                "job « " + nom + " » supprimé (id " + id + ")", contexte);
     }
 
     private static String cible(Long id) {

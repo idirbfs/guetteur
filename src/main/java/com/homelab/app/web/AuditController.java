@@ -27,13 +27,10 @@ public class AuditController {
 
     private final AuditLogRepository repository;
     private final AppAuth auth;
-    private final com.homelab.app.repository.ChainRepository chainRepository;
 
-    public AuditController(AuditLogRepository repository, AppAuth auth,
-                           com.homelab.app.repository.ChainRepository chainRepository) {
+    public AuditController(AuditLogRepository repository, AppAuth auth) {
         this.repository = repository;
         this.auth = auth;
-        this.chainRepository = chainRepository;
     }
 
     /**
@@ -84,36 +81,40 @@ public class AuditController {
     }
 
     /**
-     * Entrées visibles : celles des applications où l'utilisateur a {@code AUDIT:READ} ; celles sans application
-     * seulement avec {@code GLOBAL:ADMINISTRATION:READ}. Sécurité désactivée : toutes.
+     * Entrées visibles : celles d'un environnement où l'utilisateur a {@code AUDIT:READ} (portée {@code ENV:<code>}) ou
+     * d'une application (portée {@code APP:<id de chaîne>}, colonne {@code chainId}, qui couvre la chaîne et ses
+     * éléments : jobs, déclencheurs, variables…) ; celles sans environnement ni chaîne seulement avec
+     * {@code GLOBAL:ADMINISTRATION:READ}. Sécurité désactivée : toutes.
      */
     private Specification<AuditLog> visibles() {
         Set<String> lisibles = auth.applicationsLisibles(TypeDroit.AUDIT);
         if (lisibles.contains("*")) {
             return (root, query, cb) -> cb.conjunction();
         }
-        boolean sansApplication = auth.possedeGlobal(TypeDroit.ADMINISTRATION, ActionDroit.READ);
-        // environnement et application : par cible « chain <id> »
-        // (l'historique d'une application et de ses éléments, voir la règle 5 de CLAUDE.md)
+        boolean sansPortee = auth.possedeGlobal(TypeDroit.ADMINISTRATION, ActionDroit.READ);
         Set<String> codesEnvironnement = new java.util.HashSet<>();
-        Set<String> ciblesChaines = new java.util.HashSet<>();
+        Set<Long> chaines = new java.util.HashSet<>();
         for (String portee : lisibles) {
             if (portee.startsWith(CodeDroit.PREFIXE_ENVIRONNEMENT)) {
                 codesEnvironnement.add(portee.substring(CodeDroit.PREFIXE_ENVIRONNEMENT.length()));
             } else if (portee.startsWith(CodeDroit.PREFIXE_APPLICATION)) {
-                ciblesChaines.add("chain " + portee.substring(CodeDroit.PREFIXE_APPLICATION.length()));
+                try {
+                    chaines.add(Long.parseLong(portee.substring(CodeDroit.PREFIXE_APPLICATION.length())));
+                } catch (NumberFormatException e) {
+                    // portée illisible : ignorée
+                }
             }
-        }
-        if (!codesEnvironnement.isEmpty()) {
-            chainRepository.findIdsByEnvironmentCodes(codesEnvironnement).forEach(id -> ciblesChaines.add("chain " + id));
         }
         return (root, query, cb) -> {
             List<Predicate> siens = new ArrayList<>();
-            if (!ciblesChaines.isEmpty()) {
-                siens.add(root.<String>get("target").in(ciblesChaines));
+            if (!chaines.isEmpty()) {
+                siens.add(root.<Long>get("chainId").in(chaines));
             }
-            if (sansApplication) {
-                siens.add(cb.isNull(root.get("applicationCode")));
+            if (!codesEnvironnement.isEmpty()) {
+                siens.add(root.<String>get("environmentCode").in(codesEnvironnement));
+            }
+            if (sansPortee) {
+                siens.add(cb.and(cb.isNull(root.get("environmentCode")), cb.isNull(root.get("chainId"))));
             }
             return siens.isEmpty() ? cb.disjunction() : cb.or(siens.toArray(new Predicate[0]));
         };

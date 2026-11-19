@@ -27,9 +27,13 @@ public class AuditLog {
     @Column(columnDefinition = "text")
     private String details;
 
-    /** Application concernée par la cible, résolue à l'écriture ; null si inconnue ou sans application. */
-    @Column(name = "application_code", length = 64)
-    private String applicationCode;
+    /** Environnement concerné par la cible, résolu à l'écriture ; null si inconnu ou sans environnement. */
+    @Column(name = "environment_code", length = 64)
+    private String environmentCode;
+
+    /** Chaîne (application) concernée par la cible ou ses éléments, sans clé étrangère : survit à la chaîne. */
+    @Column(name = "chain_id")
+    private Long chainId;
 
     public AuditLog() {
     }
@@ -66,11 +70,19 @@ public class AuditLog {
         return details;
     }
 
-    public String getApplicationCode() {
-        return applicationCode;
+    public String getEnvironmentCode() {
+        return environmentCode;
     }
 
-    public void setApplicationCode(String applicationCode) {
-        this.applicationCode = applicationCode;
+    public void setEnvironmentCode(String environmentCode) {
+        this.environmentCode = environmentCode;
+    }
+
+    public Long getChainId() {
+        return chainId;
+    }
+
+    public void setChainId(Long chainId) {
+        this.chainId = chainId;
     }
 }

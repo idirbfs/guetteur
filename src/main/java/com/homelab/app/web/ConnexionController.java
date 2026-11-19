@@ -168,10 +168,10 @@ public class ConnexionController {
         auth.assertDroit(envDe(c), TypeDroit.CONNEXION, ActionDroit.WRITE);
         refuserSiReferencee(c, "supprimée");
         String nom = c.getName();
-        String codeApplication = c.getApplication().getCode();
+        AuditService.Contexte contexte = audit.contexteDe(cible(id)); // avant la suppression
         repository.delete(c);
         audit.record("DELETE_CONNEXION", cible(id), OperatorIdentity.resolve(who),
-                "connexion « " + nom + " » supprimée", codeApplication);
+                "connexion « " + nom + " » supprimée", contexte);
     }
 
     /** Diagnostic sans lancer de job : toujours 200, {@code ok=false} + message (sans secret) en cas d'échec. */

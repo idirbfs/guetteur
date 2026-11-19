@@ -467,13 +467,13 @@ public class OperatorService {
     /** Annonce (après commit) le statut d'un run modifié sans CAS ; contexte connu, aucune lecture à faire. */
     private void annoncerRun(Production production, Run run) {
         temps.publier(EvenementTempsReel.run(production.getChain().getId(), production.getId(), run.getId(),
-                run.getStatus().name(), production.getChain().getApplication().getCode()));
+                run.getStatus().name(), production.getChain().getEnvironmentCode()));
     }
 
     /** Annonce (après commit) le statut d'une production modifiée sans CAS ; le client relit ses runs. */
     private void annoncerProduction(Production production) {
         temps.publier(EvenementTempsReel.production(production.getChain().getId(), production.getId(),
-                production.getStatus().name(), production.getChain().getApplication().getCode()));
+                production.getStatus().name(), production.getChain().getEnvironmentCode()));
     }
 
     /** Redémarre l'ordre quand une production relancée passe au statut RUNNING. */

@@ -364,6 +364,36 @@ class DroitsMatriceTest extends AbstractVersionsTest {
     }
 
     @Test
+    void lAuditDesElementsDUneChaineSuitLAccesALApplication() throws Exception {
+        audit.record("UPDATE_JOB", "job " + da.job().getId(), "alice", "elt-job-a" + suffixe);
+        audit.record("UPDATE_JOB", "job " + db.job().getId(), "alice", "elt-job-b" + suffixe);
+        audit.record("UPDATE_TRIGGER", "trigger " + da.declencheur().getId(), "alice", "elt-trigger-a" + suffixe);
+        audit.record("UPDATE_CONNEXION", "connexion " + da.connexion().getId(), "alice", "elt-cx-a" + suffixe);
+        audit.record("DELETE_AGENT", "agent y" + suffixe, "alice", "elt-global" + suffixe);
+        String q = "/api/audit?page=0&size=200&q=elt-";
+
+        // AUDIT:READ sur l'application A : ses jobs et déclencheurs, jamais ceux de B, ni l'environnement, ni le global
+        String corpsA = corps(q, lecteurA());
+        assertThat(corpsA).contains("elt-job-a" + suffixe).contains("elt-trigger-a" + suffixe)
+                .doesNotContain("elt-job-b" + suffixe).doesNotContain("elt-cx-a" + suffixe)
+                .doesNotContain("elt-global" + suffixe);
+
+        // l'entrée résolue porte l'environnement et la chaîne de l'application
+        var entree = auditRepository.findAll().stream()
+                .filter(e -> ("elt-job-a" + suffixe).equals(e.getDetails())).findFirst().orElseThrow();
+        assertThat(entree.getChainId()).isEqualTo(da.chaine().getId());
+        assertThat(entree.getEnvironmentCode()).isEqualTo(envA.getCode());
+        var cx = auditRepository.findAll().stream()
+                .filter(e -> ("elt-cx-a" + suffixe).equals(e.getDetails())).findFirst().orElseThrow();
+        assertThat(cx.getChainId()).isNull();
+        assertThat(cx.getEnvironmentCode()).isEqualTo(envA.getCode());
+
+        // l'administration (lecture globale) voit les entrées sans environnement ni chaîne
+        RequestPostProcessor admin = droits.utilisateur("admin-elt-" + suffixe, "GLOBAL:ADMINISTRATION:READ");
+        assertThat(corps(q, admin)).contains("elt-global" + suffixe).doesNotContain("elt-job-a" + suffixe);
+    }
+
+    @Test
     void auditSansApplicationReserveALAdministration() throws Exception {
         audit.record("DELETE_AGENT", "agent x" + suffixe, "alice", "marqueur-global" + suffixe);
         RequestPostProcessor jeton = lecteurA();
@@ -375,7 +405,7 @@ class DroitsMatriceTest extends AbstractVersionsTest {
         // application résolue à l'écriture
         assertThat(auditRepository.findAll().stream()
                 .filter(e -> ("marqueur-a" + suffixe).equals(e.getDetails()))
-                .findFirst().orElseThrow().getApplicationCode()).isEqualTo(a.getCode());
+                .findFirst().orElseThrow().getChainId()).isNotNull();
     }
 
     @Test

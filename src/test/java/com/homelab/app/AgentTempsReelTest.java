@@ -350,9 +350,9 @@ class AgentTempsReelTest {
         Long production = run.getProduction().getId();
         Long chaine = run.getProduction().getChain().getId();
         jdbc.update("insert into realtime_event (origin, type, chain_id, production_id, run_id, status,"
-                        + " application_code, created_at) values (?, 'RUN_UPDATED', ?, ?, ?, ?, ?, ?)",
+                        + " environment_code, created_at) values (?, 'RUN_UPDATED', ?, ?, ?, ?, ?, ?)",
                 AUTRE_REPLIQUE, chaine, production, run.getId(), statut,
-                run.getJob().getApplication().getCode(), Timestamp.from(Instant.now()));
+                run.getProduction().getChain().getEnvironmentCode(), Timestamp.from(Instant.now()));
         return run.getId();
     }
 
