@@ -1,5 +1,7 @@
 # Hiérarchie VTOM : environnements > applications > jobs
 
+> **Amendement 2026-11-19** : il n'y a **pas de notion de groupe**. L'ancien regroupement disparaît complètement (ni étiquette `groupe`, ni table `groupe`, ni renommage `Application → Groupe`). Voir `2026-11-19-suppression-regroupement-design.md`, qui remplace les passages de cette spec qui parlent de `groupe`.
+
 Statut : **projet à valider** (aucun code). Demandeur : réponses du 2026-11-16 (voir « Décisions prises »).
 
 ## 1. Vocabulaire cible
