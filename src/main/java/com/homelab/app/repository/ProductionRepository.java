@@ -176,4 +176,32 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
     List<Object[]> ouvertesParChaine(@Param("aujourdhui") LocalDate aujourdhui,
                                      @Param("toujoursOuverts") java.util.Collection<ProductionStatus> toujoursOuverts,
                                      @Param("echecs") java.util.Collection<com.homelab.app.domain.RunStatus> echecs);
+
+    // ------------------------------------------------------------------ suppression d'une application (#121)
+
+    /** Productions de la chaîne, et parmi elles celles encore actives ({@code PENDING}/{@code RUNNING}). */
+    @Query(value = "select count(*) from production where chain_id = :chainId", nativeQuery = true)
+    long compterDeLaChaine(@Param("chainId") Long chainId);
+
+    @Query(value = "select count(*) from production where chain_id = :chainId and status in ('PENDING', 'RUNNING')",
+            nativeQuery = true)
+    long compterActivesDeLaChaine(@Param("chainId") Long chainId);
+
+    /**
+     * Supprime les runs puis les productions de la chaîne (variables de production et jetons de ressources par
+     * cascade ; {@code production.parent_run_id} et {@code webhook_appel.production_id} qui les désignent passent à
+     * nul). Réservé à la suppression explicite de l'historique d'une application, dans sa transaction.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "delete from run where production_id in (select id from production where chain_id = :chainId)",
+            nativeQuery = true)
+    int supprimerLesRunsDeLaChaine(@Param("chainId") Long chainId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "delete from production where chain_id = :chainId", nativeQuery = true)
+    int supprimerLesProductionsDeLaChaine(@Param("chainId") Long chainId);
+
+    @Query(value = "select count(*) from run where production_id in (select id from production where chain_id = :chainId)",
+            nativeQuery = true)
+    long compterLesRunsDeLaChaine(@Param("chainId") Long chainId);
 }
