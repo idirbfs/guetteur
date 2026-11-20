@@ -5,7 +5,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -31,8 +31,14 @@ class AnnonceRuns {
     private ScheduledExecutorService planif;
     private volatile String derniere;
 
+    @Autowired
     AnnonceRuns(JdbcTemplate jdbc, ConcentrateurSessions concentrateur, ClockService horloge,
-                @Value("${scheduler.realtime.runs-ms:2000}") long periodeMs) {
+                TempsReelProperties proprietes) {
+        this(jdbc, concentrateur, horloge, proprietes.getRunsMs());
+    }
+
+    /** Période explicite (tests). */
+    AnnonceRuns(JdbcTemplate jdbc, ConcentrateurSessions concentrateur, ClockService horloge, long periodeMs) {
         this.jdbc = jdbc;
         this.concentrateur = concentrateur;
         this.horloge = horloge;

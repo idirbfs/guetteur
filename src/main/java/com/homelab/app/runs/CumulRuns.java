@@ -2,12 +2,13 @@ package com.homelab.app.runs;
 
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.scheduler.ClockService;
+import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.scheduler.LeaseService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -86,10 +87,16 @@ public class CumulRuns {
     private ScheduledExecutorService fil;
     private volatile Instant dernierePurge = Instant.EPOCH;
 
+    @Autowired
     CumulRuns(JdbcTemplate jdbc, PlatformTransactionManager transactions, LeaseService lease, ClockService horloge,
-              @Value("${scheduler.runs.cumul-ms:10000}") long periodeMs,
-              @Value("${scheduler.runs.cumul-lot:50000}") int lot,
-              @Value("${scheduler.runs.cumul-marge-ms:120000}") long margeMs) {
+              SchedulerProperties properties) {
+        this(jdbc, transactions, lease, horloge, properties.getRuns().getCumulMs(), properties.getRuns().getCumulLot(),
+                properties.getRuns().getCumulMargeMs());
+    }
+
+    /** Réglages explicites (tests). */
+    CumulRuns(JdbcTemplate jdbc, PlatformTransactionManager transactions, LeaseService lease, ClockService horloge,
+              long periodeMs, int lot, long margeMs) {
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(transactions);
         this.lease = lease;

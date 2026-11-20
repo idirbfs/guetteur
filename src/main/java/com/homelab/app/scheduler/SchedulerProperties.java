@@ -977,6 +977,67 @@ public class SchedulerProperties {
         public void setLoginTimeoutSecondes(int v) { this.loginTimeoutSecondes = Math.max(1, v); }
     }
 
+    /** Période (ms) de relecture en base des jauges de parallélisme et des agents ({@code scheduler.metriques-ms}). */
+    private long metriquesMs = 5000;
+
+    public long getMetriquesMs() {
+        return metriquesMs;
+    }
+
+    public void setMetriquesMs(long metriquesMs) {
+        this.metriquesMs = Math.max(100, metriquesMs);
+    }
+
+    private final Metriques metriques = new Metriques();
+
+    public Metriques getMetriques() {
+        return metriques;
+    }
+
+    /** Métriques de SLA des démarrages et durées de runs ({@code MetriquesSla}). */
+    public static class Metriques {
+        /** Seuil (ms) au-delà duquel un démarrage compte dans {@code scheduler_sla_depasse_total}. */
+        private long slaDemarrageMs = 1000;
+        /** Retard (ms) au-delà duquel un démarrage est classé {@code origine=reprise}. */
+        private long retardMaxMs = 3_600_000;
+        /** Mesures en attente de calcul (un thread dédié) ; file pleine = mesure ignorée. */
+        private int slaFile = 256;
+
+        public long getSlaDemarrageMs() { return slaDemarrageMs; }
+        public void setSlaDemarrageMs(long v) { this.slaDemarrageMs = Math.max(0, v); }
+        public long getRetardMaxMs() { return retardMaxMs; }
+        public void setRetardMaxMs(long v) { this.retardMaxMs = Math.max(0, v); }
+        public int getSlaFile() { return slaFile; }
+        public void setSlaFile(int v) { this.slaFile = Math.max(1, v); }
+    }
+
+    private final Runs runs = new Runs();
+
+    public Runs getRuns() {
+        return runs;
+    }
+
+    /** Page Runs : cumuls par minute/heure/jour ({@code CumulRuns}) et cache des statistiques ({@code StatistiquesRuns}). */
+    public static class Runs {
+        /** Période (ms) du calcul des cumuls. */
+        private long cumulMs = 10000;
+        /** Runs lus au plus par passage de cumul. */
+        private int cumulLot = 50000;
+        /** Marge (ms) de relecture des fins récentes (transactions validées en retard). */
+        private long cumulMargeMs = 120000;
+        /** Durée (ms) de cache des statistiques calculées. */
+        private long statsCacheMs = 2000;
+
+        public long getCumulMs() { return cumulMs; }
+        public void setCumulMs(long v) { this.cumulMs = v; }
+        public int getCumulLot() { return cumulLot; }
+        public void setCumulLot(int v) { this.cumulLot = Math.max(1, v); }
+        public long getCumulMargeMs() { return cumulMargeMs; }
+        public void setCumulMargeMs(long v) { this.cumulMargeMs = Math.max(0, v); }
+        public long getStatsCacheMs() { return statsCacheMs; }
+        public void setStatsCacheMs(long v) { this.statsCacheMs = Math.max(0, v); }
+    }
+
     private final DureePrevue dureePrevue = new DureePrevue();
 
     public DureePrevue getDureePrevue() {

@@ -6,7 +6,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
@@ -32,8 +32,15 @@ class AnnonceInstances {
     private ScheduledExecutorService planif;
     private volatile String derniere;
 
+    @Autowired
     AnnonceInstances(InstancesServeur instances, ConcentrateurSessions concentrateur, ClockService horloge,
-                     @Value("${scheduler.realtime.instances-ms:1000}") long periodeMs) {
+                     TempsReelProperties proprietes) {
+        this(instances, concentrateur, horloge, proprietes.getInstancesMs());
+    }
+
+    /** Période explicite (tests). */
+    AnnonceInstances(InstancesServeur instances, ConcentrateurSessions concentrateur, ClockService horloge,
+                     long periodeMs) {
         this.instances = instances;
         this.concentrateur = concentrateur;
         this.horloge = horloge;
