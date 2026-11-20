@@ -72,6 +72,13 @@ public class RunStateService {
         return lease != null ? lease.instanceId() : null;
     }
 
+    /** Fencing : dans la transaction d'une écriture du moteur, refuse (LeasePerdu, donc annulation) si le lease a été repris. */
+    private void verifierFencing() {
+        if (lease != null) {
+            lease.verifierFencing();
+        }
+    }
+
     /** Jetons de ressources, rendus à chaque sortie de RUNNING (absent dans les tests qui construisent le service à la main). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RessourceService ressourceService;
@@ -114,6 +121,7 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean markRunning(Run run) {
+        verifierFencing();
         Instant now = clock.now();
         int rows = runRepository.cas(run.getId(), RunStatus.PENDING, RunStatus.RUNNING, now, null);
         if (rows == 1) {
@@ -121,6 +129,7 @@ public class RunStateService {
             if (instance != null) {
                 runRepository.poserInstance(run.getId(), instance); // propriété : vidange et orphelins (V36)
             }
+            runRepository.effacerMotifAttente(run.getId()); // parti : plus aucun motif d'attente (thread, ressource)
             Optional<Run> fresh = runRepository.findById(run.getId());
             fresh.ifPresent(r -> {
                 r.setStartedAt(now);
@@ -168,6 +177,7 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public java.util.Set<Long> markRunningLot(List<Run> runs) {
+        verifierFencing();
         java.util.Set<Long> pris = new java.util.LinkedHashSet<>();
         if (runs.isEmpty()) {
             return pris;
@@ -181,7 +191,7 @@ public class RunStateService {
         String instance = instance();
         int[] res = jdbc.batchUpdate(
                 "update run set status = 'RUNNING', started_at = ?, attempt = coalesce(attempt, 0) + 1,"
-                        + " next_attempt_at = null, instance_id = ? where id = ? and status = 'PENDING'",
+                        + " next_attempt_at = null, motif_attente = null, instance_id = ? where id = ? and status = 'PENDING'",
                 new org.springframework.jdbc.core.BatchPreparedStatementSetter() {
                     @Override
                     public void setValues(java.sql.PreparedStatement ps, int i) throws java.sql.SQLException {
@@ -251,6 +261,7 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public java.util.Set<Long> casRunLot(List<Long> runIds, RunStatus expected, RunStatus target) {
+        verifierFencing();
         if (target == RunStatus.SKIPPED || target == RunStatus.ABORTED || target == RunStatus.DONE_OK
                 || target == RunStatus.DONE_KO) {
             throw new RequeteInvalide("cible terminale refusée pour un lot : " + target);
@@ -277,6 +288,7 @@ public class RunStateService {
     /** PENDING -> RUNNING pour un lot de productions en une transaction (CAS par production, sans effet de bord). */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int demarrerProductionsLot(List<Long> productionIds, Instant startedAt) {
+        verifierFencing();
         int n = 0;
         for (Long id : enOrdreDeVerrou(productionIds)) {
             n += productionRepository.cas(id, ProductionStatus.PENDING, ProductionStatus.RUNNING, startedAt, null);
@@ -553,6 +565,67 @@ public class RunStateService {
         }
         echouer(run, exitCode, details, RunStatus.RUNNING);
         return true;
+    }
+
+    /** Motif d'attente d'un run resté PENDING (UPDATE ciblé, seulement s'il est encore PENDING et si le motif change). */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void poserMotifAttente(Long runId, String motif) {
+        runRepository.poserMotifAttente(runId, motif);
+    }
+
+    /**
+     * Garde de lancement réel (#93), lue par le thread de l'exécuteur juste avant d'exécuter : la tentative en cours du
+     * run s'il est toujours RUNNING et lancé par cette instance, sinon {@code null} (abort, réconciliation, vidange,
+     * reprise par une autre instance pendant l'attente : RIEN ne doit être exécuté).
+     */
+    public Integer tentativeLancable(Long runId) {
+        if (runId == null) {
+            return null;
+        }
+        // lecture directe (pas d'entité en cache de session) : le statut vient d'être écrit par un autre thread
+        Run fresh = runRepository.findById(runId).orElse(null);
+        if (fresh == null || fresh.getStatus() != RunStatus.RUNNING) {
+            return null;
+        }
+        String instance = instance();
+        if (instance != null && fresh.getInstanceId() != null && !instance.equals(fresh.getInstanceId())) {
+            return null;
+        }
+        return fresh.getAttempt() == null ? 0 : fresh.getAttempt();
+    }
+
+    /**
+     * Fin d'une tentative précise (#93) : comme {@link #markTerminal}, seulement si le run est toujours RUNNING sur
+     * cette tentative. Le résultat d'une tentative périmée (déclarée perdue puis relancée, ici ou ailleurs) est ignoré :
+     * il ne doit jamais conclure la tentative suivante.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void markTerminalTentative(Run run, int tentative, RunStatus finalStatus, Integer exitCode, String outputRef,
+                                      String details) {
+        if (tentativePerimee(run.getId(), tentative)) {
+            return;
+        }
+        markTerminal(run, finalStatus, exitCode, outputRef, details);
+    }
+
+    /** Échec d'une tentative précise (#93) : comme {@link #handleFailure}, ignoré si la tentative est périmée. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void handleFailureTentative(Run run, int tentative, Integer exitCode, String details) {
+        if (tentativePerimee(run.getId(), tentative)) {
+            return;
+        }
+        echouer(run, exitCode, details, RunStatus.RUNNING);
+    }
+
+    private boolean tentativePerimee(Long runId, int tentative) {
+        Run fresh = runId == null ? null : runRepository.findById(runId).orElse(null);
+        if (fresh == null || fresh.getStatus() != RunStatus.RUNNING
+                || (fresh.getAttempt() == null ? 0 : fresh.getAttempt()) != tentative) {
+            log.warn("Run {} : résultat de la tentative {} ignoré (run {} , tentative courante {})", runId, tentative,
+                    fresh == null ? "absent" : fresh.getStatus(), fresh == null ? null : fresh.getAttempt());
+            return true;
+        }
+        return false;
     }
 
     private void echouer(Run run, Integer exitCode, String details, RunStatus exige) {

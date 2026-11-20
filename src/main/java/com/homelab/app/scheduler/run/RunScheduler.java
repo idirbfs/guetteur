@@ -74,6 +74,10 @@ public class RunScheduler {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ChainLinkRepository linkRepository;
 
+    /** Fencing du lease moteur (absent dans les tests qui construisent le moteur à la main : aucune vérification). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.scheduler.LeaseService leaseService;
+
     /** Jetons de ressources (mutex / quotas) : absent = aucun contrôle (tests qui construisent le moteur à la main). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RessourceService ressourceService;
@@ -204,6 +208,9 @@ public class RunScheduler {
         Set<Long> aSurveiller = null;
         while (passes < maxPasses) {
             passes++;
+            if (leaseService != null) {
+                leaseService.verifierFencing(); // lease repris par l'autre réplique : LeasePerdu arrête l'avancement
+            }
             calculerPlacesK8s();
             long t = System.nanoTime();
             // garde de démarrage : une production anticipée (créée avant l'instant de son créneau) n'est pas lue, donc aucun de ses
@@ -539,6 +546,8 @@ public class RunScheduler {
                             }
                         }
                     }
+                } catch (com.homelab.app.scheduler.LeasePerdu e) {
+                    log.debug("Lot WAITING -> PENDING refusé : {}", e.getMessage());
                 } catch (Exception e) {
                     log.error("Lot WAITING -> PENDING en échec (chemin unitaire à la passe suivante)", e);
                 }
@@ -559,6 +568,7 @@ public class RunScheduler {
                 }
             }
         }
+        partantes = dansLaLimiteDesPlaces(partantes);
         taches = new java.util.ArrayList<>();
         for (List<Run> morceau : par(partantes, lot)) {
             taches.add(() -> {
@@ -574,12 +584,47 @@ public class RunScheduler {
                             }
                         }
                     }
+                } catch (com.homelab.app.scheduler.LeasePerdu e) {
+                    log.debug("Lot PENDING -> RUNNING refusé : {}", e.getMessage());
                 } catch (Exception e) {
                     log.error("Lot PENDING -> RUNNING en échec (chemin unitaire à la passe suivante)", e);
                 }
             });
         }
         enParallele(taches);
+    }
+
+    /**
+     * Ne garde, par type, que les runs qui ont une place d'exécution libre (#92) : les autres restent PENDING (motif posé)
+     * au lieu d'être passés RUNNING par lot puis remis PENDING faute de thread. Instantané des places : un écart reste
+     * possible (fins concurrentes), {@code ExecutorSupport#start} le rattrape.
+     */
+    private List<Run> dansLaLimiteDesPlaces(List<Run> partantes) {
+        Map<JobType, Integer> restantes = new java.util.EnumMap<>(JobType.class);
+        List<Run> retenues = new java.util.ArrayList<>(partantes.size());
+        for (Run run : partantes) {
+            JobType type = run.getJob().getType();
+            int libres = restantes.computeIfAbsent(type, t -> executors.get(t).placesLibres());
+            if (libres <= 0) {
+                attendreUnePlace(run);
+                continue;
+            }
+            if (libres != Integer.MAX_VALUE) {
+                restantes.put(type, libres - 1);
+            }
+            retenues.add(run);
+        }
+        return retenues;
+    }
+
+    /** Motif d'attente du run resté PENDING faute de thread (affiché ; effacé à son démarrage). */
+    private void attendreUnePlace(Run run) {
+        try {
+            runState.poserMotifAttente(run.getId(), "en attente d'un thread d'exécution "
+                    + run.getJob().getType() + " (" + properties.getWorkerThreads() + " occupés)");
+        } catch (RuntimeException e) {
+            log.debug("Motif d'attente du run {} non posé", run.getId(), e);
+        }
     }
 
     /** Lance l'exécuteur d'un run dont le CAS PENDING -> RUNNING a été commité par lot (l'exécuteur ne le refait pas). */
@@ -906,6 +951,13 @@ public class RunScheduler {
                     if (!prendrePlaceK8s()) {
                         return false; // limite atteinte : le run reste PENDING, il partira dès qu'une place se libère
                     }
+                } else if (executor.placesLibres() <= 0) {
+                    // aucun thread libre (#92) : le run reste PENDING, il partira à la fin d'un run de ce type
+                    attendreUnePlace(run);
+                    if (avecRessources) {
+                        ressourceService.liberer(run.getId());
+                    }
+                    return false;
                 }
                 executor.dispatch(run);
                 chrono.lancements.increment();

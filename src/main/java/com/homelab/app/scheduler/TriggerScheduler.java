@@ -72,6 +72,16 @@ public class TriggerScheduler {
         this.perTriggerTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
+    /** Fencing du lease moteur (absent dans les tests qui construisent le moteur à la main : aucune vérification). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LeaseService leaseService;
+
+    private void verifierFencing() {
+        if (leaseService != null) {
+            leaseService.verifierFencing();
+        }
+    }
+
     /** Pools bornés de création (absent dans les tests qui construisent le moteur à la main : séquentiel). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PoolsMoteur pools;
@@ -182,7 +192,13 @@ public class TriggerScheduler {
 
     private void traiterLot(List<Long> lot, Instant now, ZoneId zone) {
         try {
-            perTriggerTx.executeWithoutResult(status -> lot.forEach(id -> traiterDansLaTransaction(id, now, zone)));
+            perTriggerTx.executeWithoutResult(status -> {
+                verifierFencing(); // dans la transaction : une production n'est jamais créée par une réplique sans le lease
+                lot.forEach(id -> traiterDansLaTransaction(id, now, zone));
+            });
+        } catch (LeasePerdu e) {
+            log.debug("Lot de {} déclencheurs refusé : {}", lot.size(), e.getMessage());
+            return;
         } catch (Exception e) {
             if (lot.size() == 1) {
                 log.error("Erreur sur le déclencheur {}, les autres déclencheurs ne sont pas affectés", lot.get(0), e);
@@ -194,7 +210,13 @@ public class TriggerScheduler {
             log.warn("Lot de {} déclencheurs annulé ({}), rejoué un par un", lot.size(), e.toString());
             for (Long id : lot) {
                 try {
-                    perTriggerTx.executeWithoutResult(status -> traiterDansLaTransaction(id, now, zone));
+                    perTriggerTx.executeWithoutResult(status -> {
+                        verifierFencing();
+                        traiterDansLaTransaction(id, now, zone);
+                    });
+                } catch (LeasePerdu e2) {
+                    log.debug("Déclencheur {} refusé : {}", id, e2.getMessage());
+                    return;
                 } catch (Exception e2) {
                     log.error("Erreur sur le déclencheur {}, les autres déclencheurs ne sont pas affectés", id, e2);
                 }

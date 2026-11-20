@@ -123,6 +123,8 @@ public class EmailExecutor extends ExecutorSupport implements RunExecutor {
             t.setDaemon(true);
             return t;
         });
+        // une place par thread : un run ne passe RUNNING que s'il a un thread (#92)
+        limiterAuxThreads(properties.getWorkerThreads());
         this.gardeDuDelai = new ScheduledThreadPoolExecutor(1, r -> {
             Thread t = new Thread(r, "email-delai");
             t.setDaemon(true);
@@ -142,7 +144,7 @@ public class EmailExecutor extends ExecutorSupport implements RunExecutor {
             LOG.info("Run {} : CAS PENDING -> RUNNING perdu, aucun courrier envoyé", run.getId());
             return;
         }
-        workers.submit(() -> executer(run));
+        lancer(workers, run, () -> executer(run));
     }
 
     private void executer(Run run) {

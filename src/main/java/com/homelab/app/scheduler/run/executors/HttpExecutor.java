@@ -57,6 +57,8 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
             t.setDaemon(true);
             return t;
         });
+        // une place par thread : un run ne passe RUNNING que s'il a un thread (#92)
+        limiterAuxThreads(properties.getWorkerThreads());
     }
 
     @Override
@@ -69,7 +71,7 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
         if (!start(run)) {
             return; // CAS PENDING -> RUNNING perdu : aucun appel HTTP
         }
-        workers.submit(() -> {
+        lancer(workers, run, () -> {
             try {
                 String rendu;
                 try {

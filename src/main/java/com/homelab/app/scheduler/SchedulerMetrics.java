@@ -99,6 +99,13 @@ public class SchedulerMetrics {
     }
 
     /** Un lot de création de productions annulé (interblocage, contrainte...) puis rejoué déclencheur par déclencheur. */
+    /** Passage moteur interrompu par le fencing : une autre réplique a pris le lease pendant le passage. */
+    public void leasePerdu() {
+        Counter.builder("scheduler_lease_perdu_total")
+                .description("Passages du moteur interrompus parce qu'une autre réplique a pris le lease (fencing)")
+                .register(registry).increment();
+    }
+
     public void creationLotRejoue() {
         Counter.builder("scheduler_creation_lot_rejoue_total")
                 .description("Lots de création de productions annulés puis rejoués un par un")

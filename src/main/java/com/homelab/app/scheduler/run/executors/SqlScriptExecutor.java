@@ -86,6 +86,8 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
             t.setDaemon(true);
             return t;
         });
+        // une place par thread : un run ne passe RUNNING que s'il a un thread (#92)
+        limiterAuxThreads(properties.getWorkerThreads());
     }
 
     @Override
@@ -99,7 +101,7 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
             LOG.info("Run {} : CAS PENDING -> RUNNING perdu, aucun script SQL lancé", run.getId());
             return;
         }
-        workers.submit(() -> executer(run));
+        lancer(workers, run, () -> executer(run));
     }
 
     private void executer(Run run) {

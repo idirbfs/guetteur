@@ -29,6 +29,14 @@ public interface RunExecutor {
         return false;
     }
 
+    /**
+     * Places d'exécution libres (#92) : au-delà, un run prêt reste PENDING au lieu de passer RUNNING sans thread. Sans
+     * limite par défaut (exécuteurs qui ne tiennent pas de thread pendant le run).
+     */
+    default int placesLibres() {
+        return Integer.MAX_VALUE;
+    }
+
     default boolean remiseExterne() {
         return false;
     }
