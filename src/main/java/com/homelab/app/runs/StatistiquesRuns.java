@@ -10,8 +10,8 @@ import com.homelab.app.runs.StatistiquesVue.ParInstance;
 import com.homelab.app.runs.StatistiquesVue.Part;
 import com.homelab.app.runs.StatistiquesVue.Point;
 import com.homelab.app.scheduler.ClockService;
+import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.web.AppAuth;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -164,11 +164,10 @@ public class StatistiquesRuns {
     private record Entree(CompletableFuture<StatistiquesVue> resultat, long expireNs) {
     }
 
-    public StatistiquesRuns(JdbcTemplate jdbc, ClockService horloge,
-                            @Value("${scheduler.runs.stats-cache-ms:2000}") long cacheMs) {
+    public StatistiquesRuns(JdbcTemplate jdbc, ClockService horloge, SchedulerProperties properties) {
         this.jdbc = jdbc;
         this.horloge = horloge;
-        this.cacheMs = cacheMs;
+        this.cacheMs = properties.getRuns().getStatsCacheMs();
     }
 
     /** Nombre de calculs réellement exécutés (hors réponses servies par le cache) : visible pour les tests. */

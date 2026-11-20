@@ -15,7 +15,6 @@ import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -86,7 +85,7 @@ public class MetriquesSla {
     private final long retardMaxMs;
     /** Exécuteur dédié de la mesure des paquets : un fil, file bornée, refus si pleine (jamais d'attente de l'appelant). */
     private final ThreadPoolExecutor executeur;
-    /** Taille par défaut de la file de mesure ({@code scheduler.metriques.sla-file}). */
+    /** Taille par défaut de la file de mesure (constructeur des tests). */
     static final int FILE_PAR_DEFAUT = 256;
 
     /** Un run passé RUNNING (premier essai) : instant posé au CAS et dernier jeton acquis, lus avant toute terminaison. */
@@ -96,11 +95,19 @@ public class MetriquesSla {
     @Autowired
     public MetriquesSla(MeterRegistry registry, RunRepository runRepository,
                         ChainDependencyRepository dependencyRepository, ExpectedDurationService expectedDuration,
-                        RessourceJetonRepository jetons,
-                        @Value("${scheduler.metriques.sla-demarrage-ms:1000}") long seuilMs,
-                        @Value("${scheduler.metriques.retard-max-ms:3600000}") long retardMaxMs,
-                        @Value("${scheduler.metriques.sla-file:" + FILE_PAR_DEFAUT + "}") int file) {
+                        RessourceJetonRepository jetons, org.springframework.jdbc.core.JdbcTemplate jdbc,
+                        SchedulerProperties properties) {
+        this(registry, runRepository, dependencyRepository, expectedDuration, jetons, jdbc,
+                properties.getMetriques().getSlaDemarrageMs(), properties.getMetriques().getRetardMaxMs(),
+                properties.getMetriques().getSlaFile());
+    }
+
+    private MetriquesSla(MeterRegistry registry, RunRepository runRepository,
+                         ChainDependencyRepository dependencyRepository, ExpectedDurationService expectedDuration,
+                         RessourceJetonRepository jetons, org.springframework.jdbc.core.JdbcTemplate jdbc,
+                         long seuilMs, long retardMaxMs, int file) {
         this.registry = registry;
+        this.jdbc = jdbc;
         this.executeur = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(Math.max(1, file)), r -> {
                     Thread t = new Thread(r, "sla-mesure");
@@ -119,7 +126,7 @@ public class MetriquesSla {
     public MetriquesSla(MeterRegistry registry, RunRepository runRepository,
                         ChainDependencyRepository dependencyRepository, ExpectedDurationService expectedDuration,
                         long seuilMs, long retardMaxMs) {
-        this(registry, runRepository, dependencyRepository, expectedDuration, null, seuilMs, retardMaxMs, FILE_PAR_DEFAUT);
+        this(registry, runRepository, dependencyRepository, expectedDuration, null, null, seuilMs, retardMaxMs, FILE_PAR_DEFAUT);
     }
 
     @PreDestroy
@@ -261,9 +268,8 @@ public class MetriquesSla {
         }
     }
 
-    /** Écriture JDBC du retard sur les runs (absente dans les tests qui construisent la classe à la main). */
-    @Autowired(required = false)
-    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    /** Écriture JDBC du retard sur les runs (nulle dans les tests qui construisent la classe à la main). */
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     /**
      * Retards du paquet écrits sur les runs ({@code run.retard_ms}, page Runs) en une mise à jour groupée, hors de la

@@ -41,6 +41,28 @@ public class TempsReelProperties {
     /** Durée de vie du cache chaîne vers code d'application (ms) utilisé par le filtre ACL. */
     private long chainCacheTtlMs = 30000;
 
+    /** Période (ms) d'annonce des instances du serveur aux clients ({@code INSTANCE_UPDATED}). */
+    private long instancesMs = 1000;
+
+    /** Période (ms) d'annonce groupée des changements de runs ({@code RUNS_UPDATED}). */
+    private long runsMs = 2000;
+
+    public long getInstancesMs() {
+        return instancesMs;
+    }
+
+    public void setInstancesMs(long instancesMs) {
+        this.instancesMs = instancesMs;
+    }
+
+    public long getRunsMs() {
+        return runsMs;
+    }
+
+    public void setRunsMs(long runsMs) {
+        this.runsMs = runsMs;
+    }
+
     public boolean isEnabled() {
         return enabled;
     }
