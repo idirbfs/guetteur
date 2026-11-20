@@ -389,6 +389,83 @@ public class OperatorService {
         return findRun(runId);
     }
 
+    /**
+     * « Modifier le statut » : écriture directe du statut d'un run (DONE_OK, DONE_KO, RUNNING ou WAITING), quel que
+     * soit son statut actuel (même statut : sans effet). Le moteur n'est pas consulté : RUNNING ne lance rien, WAITING
+     * remet le run comme neuf (il attendra ses dépendances), DONE_* clôt le run. Si une exécution réelle tournait et
+     * que le nouveau statut n'est pas RUNNING, son arrêt est d'abord tenté comme pour « Arrêter ». La production est
+     * rouverte (RUNNING) quand elle était terminée, ou PENDING avec RUNNING visé ; l'avancement part après commit.
+     *
+     * @throws IllegalArgumentException si le statut visé n'est pas DONE_OK, DONE_KO, RUNNING ou WAITING
+     */
+    @Transactional
+    public Run definirStatut(Long runId, RunStatus cible, String who) {
+        if (cible != RunStatus.DONE_OK && cible != RunStatus.DONE_KO && cible != RunStatus.RUNNING
+                && cible != RunStatus.WAITING) {
+            throw new IllegalArgumentException("Statut non modifiable : " + cible
+                    + " (valeurs permises : DONE_OK, DONE_KO, RUNNING, WAITING)");
+        }
+        verrouillerLaChaineDuRun(runId);
+        Long productionId = findRun(runId).getProduction().getId();
+        Production production = productionRepository.findByIdForUpdate(productionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + productionId));
+        Run run = findRun(runId);
+        RunStatus avant = run.getStatus();
+        if (avant == cible) {
+            return run;
+        }
+        if (cible != RunStatus.RUNNING && (avant == RunStatus.RUNNING || avant == RunStatus.PENDING)) {
+            RunExecutor executor = executors.get(run.getJob().getType());
+            if (executor != null && avant == RunStatus.RUNNING) {
+                executor.abort(run); // arrêt réel tenté, le statut choisi n'est pas modifié par l'arrêt
+            }
+            runState.libererJetonsDuRun(runId);
+            run = findRun(runId);
+            avant = run.getStatus();
+            if (avant == cible) {
+                return run;
+            }
+        }
+        Instant maintenant = clock.now();
+        String trace = "Statut forcé à " + cible + " par " + who;
+        String details = trace + (run.getDetails() == null || run.getDetails().isBlank() ? "" : " | " + run.getDetails());
+        int lignes = switch (cible) {
+            case DONE_OK -> runRepository.forcerTerminal(runId, avant, cible, maintenant, 0, details);
+            case DONE_KO -> runRepository.forcerTerminal(runId, avant, cible, maintenant, 1, details);
+            case RUNNING -> runRepository.forcerEnCours(runId, avant, maintenant, details);
+            default -> runRepository.forcerEnAttente(runId, avant, details);
+        };
+        if (lignes != 1) {
+            throw new ConflictException("Le run " + runId + " a changé d'état entre-temps (attendu : " + avant
+                    + ") ; relire son état et recommencer");
+        }
+        if (cible == RunStatus.DONE_OK || cible == RunStatus.WAITING) {
+            // les avals sautés sont réévalués par le moteur (comme « forcer OK » et la reprise)
+            runRepository.resetSkippedForResume(productionId, RunStatus.SKIPPED, RunStatus.WAITING);
+        }
+        ProductionStatus ps = production.getStatus();
+        boolean terminee = ps == ProductionStatus.DONE_OK || ps == ProductionStatus.DONE_KO
+                || ps == ProductionStatus.ABORTED || ps == ProductionStatus.SKIPPED;
+        boolean rouvrir = (cible == RunStatus.RUNNING && (terminee || ps == ProductionStatus.PENDING))
+                || (cible == RunStatus.WAITING && terminee)
+                || (cible == RunStatus.DONE_OK && (ps == ProductionStatus.DONE_KO || ps == ProductionStatus.ABORTED));
+        if (rouvrir) {
+            production.setStatus(ProductionStatus.RUNNING);
+            production.setEndedAt(null);
+            if (production.getStartedAt() == null) {
+                production.setStartedAt(maintenant);
+            }
+            productionRepository.save(production);
+        }
+        audit.record("RUN_STATUS_SET", "run " + runId, who, avant + " → " + cible);
+        Run apres = findRun(runId);
+        annoncerRun(production, apres);
+        annoncerProduction(production);
+        log.info("Statut du run {} forcé de {} à {} par {}", runId, avant, cible, who);
+        runScheduler.advanceAfterCommit();
+        return apres;
+    }
+
     /** Arrête tous les runs actifs de la production et clos cette dernière. */
     @Transactional
     public Production abortProduction(Long productionId, String who) {

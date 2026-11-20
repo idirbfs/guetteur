@@ -406,6 +406,35 @@ public interface RunRepository extends JpaRepository<Run, Long> {
                               @Param("waiting") RunStatus waiting);
 
     /**
+     * « Modifier le statut » vers un statut terminal (DONE_OK / DONE_KO) : écriture directe, gardée par le statut lu.
+     * Début conservé s'il existe, fin et enregistrement de la fin posés, prochain essai effacé, code retour posé s'il
+     * est nul.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = :cible, r.startedAt = coalesce(r.startedAt, :maintenant), r.endedAt = :maintenant,"
+           + " r.finEnregistreeLe = :maintenant, r.nextAttemptAt = null, r.exitCode = coalesce(r.exitCode, :code),"
+           + " r.details = :details where r.id = :id and r.status = :attendu")
+    int forcerTerminal(@Param("id") Long id, @Param("attendu") RunStatus attendu, @Param("cible") RunStatus cible,
+                       @Param("maintenant") Instant maintenant, @Param("code") Integer code,
+                       @Param("details") String details);
+
+    /** « Modifier le statut » vers RUNNING : début maintenant, fin effacée, tentative incrémentée ; rien n'est lancé. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = com.homelab.app.domain.RunStatus.RUNNING, r.startedAt = :maintenant,"
+           + " r.endedAt = null, r.finEnregistreeLe = null, r.nextAttemptAt = null,"
+           + " r.attempt = coalesce(r.attempt, 0) + 1, r.details = :details where r.id = :id and r.status = :attendu")
+    int forcerEnCours(@Param("id") Long id, @Param("attendu") RunStatus attendu, @Param("maintenant") Instant maintenant,
+                      @Param("details") String details);
+
+    /** « Modifier le statut » vers WAITING : le run repart comme un run neuf, le moteur réévalue ses dépendances. */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = com.homelab.app.domain.RunStatus.WAITING, r.attempt = 0, r.exitCode = null,"
+           + " r.startedAt = null, r.endedAt = null, r.finEnregistreeLe = null, r.retardMs = null,"
+           + " r.nextAttemptAt = null, r.outputRef = null, r.overrunAlerted = false, r.details = :details"
+           + " where r.id = :id and r.status = :attendu")
+    int forcerEnAttente(@Param("id") Long id, @Param("attendu") RunStatus attendu, @Param("details") String details);
+
+    /**
      * Marque un run comme sauté par un opérateur (requête ciblée ; jamais remis à zéro). Appelée dans la même
      * transaction que le CAS vers SKIPPED : le moteur ne voit jamais un SKIPPED « de propagation » transitoire.
      */
