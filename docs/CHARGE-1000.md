@@ -5,13 +5,13 @@ Objet : voir le moteur tenir ~1000 tâches en cours en même temps (200 pods K8S
 ## Réglages temporaires (`k8s/deployment.yaml`, section « Montée en charge »)
 | Variable | Valeur de test | Valeur d'origine |
 |---|---|---|
-| `SCHEDULER_WORKER_THREADS` | 400 | 8 |
+| `SCHEDULER_WORKER_THREADS` | 1000 (#125 : 1000 runs SHELL simultanés ; 400 avant) | 8 |
 | `SCHEDULER_K8S_MAX_CONCURRENT` | 200 | 40 |
 | `SCHEDULER_K8S_DISPATCH_THREADS` | 32 | 16 |
 | `SCHEDULER_SSH_ENABLED` | true | false |
 | `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE` | 60 | 10 (défaut Hikari) |
 | `JAVA_TOOL_OPTIONS` | `-XX:MaxRAMPercentage=65` | (défaut : 25 %) |
-| ressources du pod | 1 CPU / 1 Gi demandés, 3 CPU / 3 Gi max | 250 m / 512 Mi, 1 CPU / 1 Gi |
+| ressources du pod | 1 CPU / 1,5 Gi demandés, 3 CPU / 4 Gi max (#125 ; 1 Gi / 3 Gi avant) | 250 m / 512 Mi, 1 CPU / 1 Gi |
 
 À retirer après le test (PR de retour aux valeurs d'origine).
 
