@@ -1,12 +1,12 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.agent.MajEtat;
 import com.homelab.app.agent.SupervisionAgents;
 import com.homelab.app.agent.SupervisionOrdre;
 import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.AgentPaquet;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -17,7 +17,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.AgentPaquetRepository;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
@@ -49,7 +48,7 @@ class AgentVidangeTest {
     @Autowired AgentRepository agents;
     @Autowired AgentPaquetRepository paquets;
     @Autowired ClockService horloge;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired ChainStepRepository steps;
     @Autowired JobRepository jobs;
@@ -223,19 +222,18 @@ class AgentVidangeTest {
     }
 
     private Run runRemis(Long agentId) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("VID" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App vidange");
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-vid-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setTaskPayload("{\"script\": \"/opt/x.sh\"}");
         job.setAgent(relire(agentId));
         job = jobs.save(job);
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName("chaine-vid-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         c = chains.save(c);
         ChainStep s = new ChainStep();

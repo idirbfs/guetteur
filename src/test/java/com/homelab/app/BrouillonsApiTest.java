@@ -1,6 +1,5 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDraft;
 import com.homelab.app.domain.ChainStep;

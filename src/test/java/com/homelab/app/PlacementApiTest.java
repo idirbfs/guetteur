@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -40,7 +40,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void positionFacultativeNulleParDefaut() {
-        Application app = application("PL-NULL");
+        Environment app = application("PL-NULL");
         ChainStep step = etape(chaine(app, "nulle"), job(app, "j"), "A", null, null);
 
         ChainStep relue = relue(step);
@@ -50,7 +50,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void positionConserveAvecSesDecimales() {
-        Application app = application("PL-DEC");
+        Environment app = application("PL-DEC");
         ChainStep step = etape(chaine(app, "dec"), job(app, "j"), "A", 12.25, -40.5);
 
         assertThat(relue(step).getPosX()).isEqualTo(12.25);
@@ -59,7 +59,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void laBaseRefuseUneDemiPositionOuHorsBornes() {
-        Application app = application("PL-CHECK");
+        Environment app = application("PL-CHECK");
         ChainStep step = etape(chaine(app, "check"), job(app, "j"), "A", null, null);
         String sql = "update chain_step set pos_x = ?, pos_y = ? where id = ?";
 
@@ -84,7 +84,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void positionsEcritesParLaPublicationEtRelues() throws Exception {
-        Application app = application("PL-ROUND");
+        Environment app = application("PL-ROUND");
         Job job = job(app, "j");
         Chain chain = chaine(app, "round");
 
@@ -109,7 +109,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void positionAbsenteLaisseLaPositionInchangee() throws Exception {
-        Application app = application("PL-ABSENTE");
+        Environment app = application("PL-ABSENTE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "absente");
         ChainStep a = etape(chain, job, "A", 10.0, 20.0);
@@ -131,7 +131,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void positionNulleExpliciteEstUneAbsence() throws Exception {
-        Application app = application("PL-NULLEXP");
+        Environment app = application("PL-NULLEXP");
         Job job = job(app, "j");
         Chain chain = chaine(app, "nullexp");
         ChainStep a = etape(chain, job, "A", 10.0, 20.0);
@@ -146,7 +146,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void bornesInclusesAcceptees() throws Exception {
-        Application app = application("PL-BORNES");
+        Environment app = application("PL-BORNES");
         Job job = job(app, "j");
         Chain chain = chaine(app, "bornes");
 
@@ -160,7 +160,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void ecrireUnePositionNeTouchePasLesAutresChamps() throws Exception {
-        Application app = application("PL-AUTRES");
+        Environment app = application("PL-AUTRES");
         Job job = job(app, "j");
         Chain chain = chaine(app, "autres");
         ChainStep a = etape(chain, job, "A", null, null);
@@ -177,7 +177,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void horsBornes400AvecLeProbleme() throws Exception {
-        Application app = application("PL-HB");
+        Environment app = application("PL-HB");
         Job job = job(app, "j");
         Chain chain = chaine(app, "hb");
 
@@ -197,7 +197,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void nanEtInfiniRefusesCommeLesAutresValeursInvalides() throws Exception {
-        Application app = application("PL-NAN");
+        Environment app = application("PL-NAN");
         Job job = job(app, "j");
         Chain chain = chaine(app, "nan");
         String etape = "{\"ref\":\"a\",\"name\":\"A\",\"job\":{\"id\":" + job.getId() + "},";
@@ -216,7 +216,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void positionIncompleteRefusee() throws Exception {
-        Application app = application("PL-DEMI");
+        Environment app = application("PL-DEMI");
         Job job = job(app, "j");
         Chain chain = chaine(app, "demi");
 
@@ -234,7 +234,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void positionNonNumeriqueRefusee400() throws Exception {
-        Application app = application("PL-ABC");
+        Environment app = application("PL-ABC");
         Job job = job(app, "j");
         Chain chain = chaine(app, "abc");
 
@@ -247,7 +247,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void problemesDePositionEtDAutresProblemesReunis() throws Exception {
-        Application app = application("PL-REUNIS");
+        Environment app = application("PL-REUNIS");
         Job job = job(app, "j");
         Chain chain = chaine(app, "reunis");
 
@@ -261,7 +261,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void etapeRetireeInterditeMemeAvecUnePosition() throws Exception {
-        Application app = application("PL-RETIRE-ID");
+        Environment app = application("PL-RETIRE-ID");
         Job job = job(app, "j");
         Chain chain = chaine(app, "retire-id");
         ChainStep a = etape(chain, job, "A", 1.0, 2.0);
@@ -279,7 +279,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void etapeRetireeGardeSaPositionEnBaseSansLaRenvoyer() throws Exception {
-        Application app = application("PL-RETIREE");
+        Environment app = application("PL-RETIREE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "retiree");
         ChainStep gardee = etape(chain, job, "GARDEE", 10.0, 20.0);
@@ -306,7 +306,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void grapheDExploitationLitLesPositionsDansLesRuns() throws Exception {
-        Application app = application("PL-GRAPHE");
+        Environment app = application("PL-GRAPHE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "graphe");
         ChainStep a = etape(chain, job, "A", 50.0, 60.0);
@@ -323,7 +323,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void doubleMappingDesRoutesInchange() throws Exception {
-        Application app = application("PL-ROUTES");
+        Environment app = application("PL-ROUTES");
         Job job = job(app, "j");
         Chain chain = chaine(app, "routes");
 
@@ -343,7 +343,7 @@ class PlacementApiTest extends PlacementTestBase {
 
     @Test
     void lAncienEcranEtapesNeTouchePasLesPositions() throws Exception {
-        Application app = application("PL-HERITE");
+        Environment app = application("PL-HERITE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "herite");
         ChainStep a = etape(chain, job, "A", 11.0, 22.0);

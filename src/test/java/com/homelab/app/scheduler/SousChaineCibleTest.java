@@ -28,6 +28,16 @@ class SousChaineCibleTest {
     }
 
     @Test
+    void cibleParNomEtEnvironnement() {
+        SousChaineCible c = SousChaineCible.analyser("{\"chain\": \"chargement\", \"environment\": \"PROD\"}");
+        assertThat(c.chain()).isEqualTo("chargement");
+        assertThat(c.environment()).isEqualTo("PROD");
+        assertThat(c.application()).isNull();
+        assertRefuse("{\"chain\": \"x\", \"environment\": \"A\", \"application\": \"B\"}", "pas les deux");
+        assertRefuse("{\"chainId\": 1, \"environment\": \"A\"}", "environment");
+    }
+
+    @Test
     void payloadVideOuPasUnObjetRefuse() {
         assertRefuse(null, "obligatoire");
         assertRefuse("  ", "obligatoire");
@@ -54,8 +64,9 @@ class SousChaineCibleTest {
         assertRefuse("{\"chainId\": 1.5}", "chainId");
         assertRefuse("{\"chain\": \"\"}", "chain");
         assertRefuse("{\"chain\": 3}", "chain");
-        assertRefuse("{\"chainId\": 1, \"application\": \"X\"}", "application");
+        assertRefuse("{\"chainId\": 1, \"application\": \"X\"}", "environment");
         assertRefuse("{\"chain\": \"x\", \"application\": \" \"}", "application");
+        assertRefuse("{\"chain\": \"x\", \"environment\": \" \"}", "environment");
         assertRefuse("{\"chainId\": 1, \"offsetDays\": 367}", "offsetDays");
         assertRefuse("{\"chainId\": 1, \"offsetDays\": -367}", "offsetDays");
         assertRefuse("{\"chainId\": 1, \"offsetDays\": \"1\"}", "offsetDays");

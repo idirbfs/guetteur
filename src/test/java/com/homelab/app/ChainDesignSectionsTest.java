@@ -1,9 +1,9 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.AlertRule;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
@@ -20,7 +20,6 @@ import com.homelab.app.domain.TargetType;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
 import com.homelab.app.repository.AlertRuleRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
@@ -65,7 +64,7 @@ class ChainDesignSectionsTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -106,7 +105,7 @@ class ChainDesignSectionsTest {
 
     @Test
     void declencheurAutreChaineRefuse400() throws Exception {
-        Application app = application("DSEC-AUTRE");
+        Environment app = application("DSEC-AUTRE");
         Chain chain = chaine(app, "cible");
         Chain autre = chaine(app, "autre");
         JobTrigger etranger = triggerExistant(autre, ScheduleType.CYCLIC, null, 60);
@@ -262,7 +261,7 @@ class ChainDesignSectionsTest {
 
     @Test
     void auditFiltreParCible() throws Exception {
-        Application app = application("DSEC-FILTRE");
+        Environment app = application("DSEC-FILTRE");
         Chain chain = chaine(app, "filtre");
         Chain autre = chaine(app, "filtre-autre");
         publier(chain, corps(0)).andExpect(status().isOk());
@@ -305,7 +304,7 @@ class ChainDesignSectionsTest {
 
     @Test
     void sectionPresenteVideSupprimeTout() throws Exception {
-        Application app = application("DSEC-VIDE");
+        Environment app = application("DSEC-VIDE");
         Chain chain = chaine(app, "vide");
         Chain autre = chaine(app, "vide-autre");
         JobTrigger t = triggerExistant(chain, ScheduleType.CRON, "0 0 1 * * *", null);
@@ -313,12 +312,6 @@ class ChainDesignSectionsTest {
         variable(chain, "A", "1", false);
         variable(chain, "B", "2", true);
         Variable vAutre = variable(autre, "A", "1", false);
-        Variable vApp = new Variable();
-        vApp.setScope(VariableScope.APPLICATION);
-        vApp.setScopeId(app.getId());
-        vApp.setName("A");
-        vApp.setValue("app");
-        vApp = variableRepository.save(vApp);
 
         Map<String, Object> corps = corps(0);
         corps.put("triggers", List.of());
@@ -329,7 +322,6 @@ class ChainDesignSectionsTest {
         assertThat(variableRepository.findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, chain.getId())).isEmpty();
         assertThat(triggerRepository.findById(tAutre.getId())).isPresent();
         assertThat(variableRepository.findById(vAutre.getId())).isPresent();
-        assertThat(variableRepository.findById(vApp.getId())).isPresent();
         assertThat(changements(chain)).containsExactly(
                 "déclencheur supprimé : #" + t.getId(),
                 "variable supprimée : A",
@@ -338,7 +330,7 @@ class ChainDesignSectionsTest {
 
     @Test
     void unePublicationSeuleDesSectionsNeToucheNiEtapesNiLiens() throws Exception {
-        Application app = application("DSEC-SEULES");
+        Environment app = application("DSEC-SEULES");
         Job job = job(app, "j");
         Chain chain = chaine(app, "seules");
         ChainStep a = etape(chain, job, "A");
@@ -371,7 +363,7 @@ class ChainDesignSectionsTest {
 
     @Test
     void erreursDeToutesLesSectionsDansUneSeuleReponse400() throws Exception {
-        Application app = application("DSEC-TOUTES");
+        Environment app = application("DSEC-TOUTES");
         Job job = job(app, "j");
         Chain chain = chaine(app, "toutes");
 
@@ -505,7 +497,7 @@ class ChainDesignSectionsTest {
 
     @Test
     void refsDEtapesReserveesAuxSectionsRefusees() throws Exception {
-        Application app = application("DSEC-REFS");
+        Environment app = application("DSEC-REFS");
         Job job = job(app, "j");
         Chain chain = chaine(app, "refs");
 
@@ -614,23 +606,19 @@ class ChainDesignSectionsTest {
         return textes(lire(logs.get(logs.size() - 1).getDetails()).get("changes"));
     }
 
-    private Application application(String code) {
-        Application app = new Application();
+    private Environment application(String code) {
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    private Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+    private Chain chaine(Environment app, String nom) {
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 
-    private Job job(Application app, String nom) {
+    private Job job(Environment app, String nom) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");

@@ -2,11 +2,11 @@ package com.homelab.app;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.JobRepository;
 import org.junit.jupiter.api.Test;
@@ -36,20 +36,32 @@ class ConnexionControllerTest {
     private static final String URL_JDBC = "{\"url\":\"jdbc:postgresql://h-secrete.local:5432/b\"}";
 
     @Autowired MockMvc mockMvc;
-    @Autowired ApplicationRepository applicationRepository;
+
     @Autowired JobRepository jobRepository;
     @Autowired AuditLogRepository auditRepository;
 
-    private Application application() {
-        Application app = new Application();
-        app.setCode("CX" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App");
-        return applicationRepository.save(app);
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
+    @Autowired com.homelab.app.repository.ChainRepository chainRepository;
+
+    private Environment environnement() {
+        return environmentRepository.save(new Environment("CX" + SEQ.incrementAndGet() + "_" + System.nanoTime() % 1_000_000_000L));
+    }
+
+    /** Rattache un job à une chaîne de l'environnement (le moteur résout les connexions par l'environnement de la chaîne). */
+    private void rattacher(Job job, Environment env) {
+        Environment legacy = new Environment();
+        legacy.setCode("L" + SEQ.incrementAndGet() + "_" + System.nanoTime());
+        legacy = environmentRepository.save(legacy);
+        Chain chaine = new Chain();
+        chaine.setEnvironment(env);
+        chaine.setName("chaine-" + SEQ.incrementAndGet());
+        chaine = chainRepository.save(chaine);
+        job.setChainId(chaine.getId());
     }
 
     private String corps(Long appId, String nom, String type, String secretRef, String options) throws Exception {
         var n = MAPPER.createObjectNode();
-        n.put("applicationId", appId);
+        n.put("environmentId", appId);
         n.put("name", nom);
         n.put("type", type);
         n.put("username", "scheduler");
@@ -63,11 +75,11 @@ class ConnexionControllerTest {
     }
 
     /** Référence de secret autorisée pour l'application : préfixée par son code. */
-    private static String ref(Application app) {
+    private static String ref(Environment app) {
         return app.getCode() + "-db/pwd";
     }
 
-    private long creer(Application app, String nom) throws Exception {
+    private long creer(Environment app, String nom) throws Exception {
         MvcResult r = mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
                         .content(corps(app.getId(), nom, "JDBC", ref(app), URL_JDBC)))
                 .andExpect(status().isOk()).andReturn();
@@ -76,7 +88,7 @@ class ConnexionControllerTest {
 
     @Test
     void creeEtLitSansValeurDeSecret() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         long id = creer(app, "prod");
 
         MvcResult r = mockMvc.perform(get("/api/v1/connexions/" + id)).andExpect(status().isOk())
@@ -85,20 +97,20 @@ class ConnexionControllerTest {
         JsonNode vue = MAPPER.readTree(r.getResponse().getContentAsString());
         assertThat(vue.fieldNames()).toIterable().doesNotContain("password", "secret", "motDePasse");
 
-        mockMvc.perform(get("/api/v1/connexions?applicationId=" + app.getId()))
+        mockMvc.perform(get("/api/v1/connexions?environmentId=" + app.getId()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
     }
 
     @Test
     void doubleMapping() throws Exception {
-        long id = creer(application(), "prod");
+        long id = creer(environnement(), "prod");
         mockMvc.perform(get("/api/v1/connexions/" + id)).andExpect(status().isOk());
         mockMvc.perform(get("/api/connexions/" + id)).andExpect(status().isOk());
     }
 
     @Test
     void nomDuplique409() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         creer(app, "prod");
         mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
                         .content(corps(app.getId(), "prod", "JDBC", null, URL_JDBC)))
@@ -108,49 +120,49 @@ class ConnexionControllerTest {
     @Test
     void nomInvalide400() throws Exception {
         mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
-                        .content(corps(application().getId(), "nom invalide!", "JDBC", null, URL_JDBC)))
+                        .content(corps(environnement().getId(), "nom invalide!", "JDBC", null, URL_JDBC)))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
     void optionsJdbcSansUrl400() throws Exception {
         mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
-                        .content(corps(application().getId(), "x", "JDBC", null, "{\"foo\":1}")))
+                        .content(corps(environnement().getId(), "x", "JDBC", null, "{\"foo\":1}")))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
-                        .content(corps(application().getId(), "y", "JDBC", null, "pas du json")))
+                        .content(corps(environnement().getId(), "y", "JDBC", null, "pas du json")))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
     void optionsSshSansEmpreinte400() throws Exception {
         mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
-                        .content(corps(application().getId(), "x", "SSH", null, "{\"auth\":\"PASSWORD\"}")))
+                        .content(corps(environnement().getId(), "x", "SSH", null, "{\"auth\":\"PASSWORD\"}")))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
-    void applicationNonModifiable400() throws Exception {
-        Application a = application();
+    void environnementNonModifiable400() throws Exception {
+        Environment a = environnement();
         long id = creer(a, "prod");
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/connexions/" + id)
                         .contentType("application/json")
-                        .content(corps(application().getId(), "prod", "JDBC", null, URL_JDBC)))
+                        .content(corps(environnement().getId(), "prod", "JDBC", null, URL_JDBC)))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
     void suppressionRefuseeSiUnJobLaReference409() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         long id = creer(app, "prod");
         Job job = new Job();
-        job.setApplication(app);
+        rattacher(job, app);
         job.setName("requete-nocturne");
         job.setType(JobType.SQL_SCRIPT);
         job.setTaskPayload("{\"connexion\":\"prod\",\"sql\":\"SELECT 1\"}");
         jobRepository.save(job);
         Job autre = new Job(); // payload non JSON : ignoré, ne fait pas échouer la garde
-        autre.setApplication(app);
+        rattacher(autre, app);
         autre.setName("ssh-sans-json");
         autre.setType(JobType.SSH);
         autre.setTaskPayload("pas du json");
@@ -166,26 +178,26 @@ class ConnexionControllerTest {
 
     @Test
     void suppressionRefuseeSiUnJobSftpOuFileWatchLaReference409() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         MvcResult cree = mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
                         .content(corps(app.getId(), "srv", "SSH", app.getCode() + "_mdp",
                                 "{\"hostKeySha256\":\"SHA256:x\",\"auth\":\"PASSWORD\"}")))
                 .andExpect(status().isOk()).andReturn();
         long id = MAPPER.readTree(cree.getResponse().getContentAsString()).get("id").asLong();
         Job transfert = new Job();
-        transfert.setApplication(app);
+        rattacher(transfert, app);
         transfert.setName("depose-fichier");
         transfert.setType(JobType.SFTP);
         transfert.setTaskPayload("{\"connexion\":\"srv\",\"operation\":\"LIST\",\"remote\":\"/\"}");
         jobRepository.save(transfert);
         Job attente = new Job();
-        attente.setApplication(app);
+        rattacher(attente, app);
         attente.setName("attend-fichier");
         attente.setType(JobType.FILE_WATCH);
         attente.setTaskPayload("{\"connexion\":\"srv\",\"path\":\"/in/x\",\"mode\":\"APPEARS\"}");
         jobRepository.save(attente);
         Job locale = new Job(); // surveillance locale : aucune connexion, ne retient rien
-        locale.setApplication(app);
+        rattacher(locale, app);
         locale.setName("attend-local");
         locale.setType(JobType.FILE_WATCH);
         locale.setTaskPayload("{\"path\":\"in/x\",\"mode\":\"APPEARS\"}");
@@ -204,7 +216,7 @@ class ConnexionControllerTest {
 
     @Test
     void auditSansSecretNiOptions() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         long id = creer(app, "prod");
         List<AuditLog> entrees = auditRepository.findAll().stream()
                 .filter(a -> ("connexion " + id).equals(a.getTarget())).toList();
@@ -215,10 +227,10 @@ class ConnexionControllerTest {
 
     @Test
     void renommageRefuseSiUnJobLaReference409() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         long id = creer(app, "prod");
         Job job = new Job();
-        job.setApplication(app);
+        rattacher(job, app);
         job.setName("requete");
         job.setType(JobType.SQL_SCRIPT);
         job.setTaskPayload("{\"connexion\":\"prod\",\"sql\":\"SELECT 1\"}");
@@ -230,7 +242,7 @@ class ConnexionControllerTest {
                 .andExpect(status().isConflict());
     }
 
-    private void refuse(Application app, String type, String secretRef, String options, String fragment) throws Exception {
+    private void refuse(Environment app, String type, String secretRef, String options, String fragment) throws Exception {
         mockMvc.perform(post("/api/v1/connexions").contentType("application/json")
                         .content(corps(app.getId(), "x" + SEQ.incrementAndGet(), type, secretRef, options)))
                 .andExpect(status().isBadRequest())
@@ -238,8 +250,8 @@ class ConnexionControllerTest {
     }
 
     @Test
-    void referenceDeSecretHorsDeLApplicationRefusee400() throws Exception {
-        Application app = application();
+    void referenceDeSecretHorsDeLEnvironnementRefusee400() throws Exception {
+        Environment app = environnement();
         refuse(app, "JDBC", "DB_PASSWORD", URL_JDBC, "Référence de secret");
         refuse(app, "JDBC", "autre-app-db/pwd", URL_JDBC, "Référence de secret");
         // préfixe partiel : « CX1 » ne donne pas accès à « CX12-… »
@@ -255,7 +267,7 @@ class ConnexionControllerTest {
 
     @Test
     void secretDansLesOptionsRefuse400() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         refuse(app, "JDBC", null, "{\"url\":\"jdbc:postgresql://h/b?user=u&password=mdp\"}", "secretRef");
         refuse(app, "JDBC", null, "{\"url\":\"jdbc:postgresql://u:mdp@h/b\"}", "secretRef");
         refuse(app, "JDBC", null, "{\"url\":\"jdbc:postgresql://h/b\",\"driverProps\":{\"Password\":\"mdp\"}}", "secretRef");
@@ -264,7 +276,7 @@ class ConnexionControllerTest {
 
     @Test
     void optionsDePiloteDangereusesRefusees400() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         refuse(app, "JDBC", null, "{\"url\":\"jdbc:mysql://h/b?allowLoadLocalInfile=true\"}", "Option de pilote interdite");
         refuse(app, "JDBC", null, "{\"url\":\"jdbc:mysql://h/b\",\"driverProps\":{\"autoDeserialize\":\"true\"}}", "Option de pilote interdite");
         refuse(app, "JDBC", null, "{\"url\":\"jdbc:postgresql://h/b\",\"driverProps\":{\"socketFactory\":\"x.Y\"}}", "Option de pilote interdite");
@@ -272,12 +284,12 @@ class ConnexionControllerTest {
 
     @Test
     void urlJdbcDUnPiloteNonPrevuRefusee400() throws Exception {
-        refuse(application(), "JDBC", null, "{\"url\":\"jdbc:sqlite:/etc/passwd\"}", "Pilote JDBC non autorisé");
+        refuse(environnement(), "JDBC", null, "{\"url\":\"jdbc:sqlite:/etc/passwd\"}", "Pilote JDBC non autorisé");
     }
 
     @Test
     void creationConcurrenteDuMemeNomDonne409() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(6);
         try {
             java.util.List<java.util.concurrent.Future<Integer>> codes = new java.util.ArrayList<>();

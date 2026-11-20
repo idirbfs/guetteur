@@ -153,7 +153,7 @@ class SessionTempsReelTest {
     void abonnementEtAclSontAppliquesALaLivraison() {
         CanalDeTest canal = new CanalDeTest();
         SessionTempsReel toutes = session(canal, 10, Set.of("*"), null, new ArrayList<>());
-        SessionTempsReel fin = session(canal, 10, Set.of("FIN"), null, new ArrayList<>());
+        SessionTempsReel fin = session(canal, 10, Set.of("ENV:FIN"), null, new ArrayList<>());
         SessionTempsReel aucune = session(canal, 10, Set.of(), null, new ArrayList<>());
 
         assertThat(toutes.accepte(evenement(1, "FIN"))).isTrue();

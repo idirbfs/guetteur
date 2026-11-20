@@ -1,8 +1,8 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.repository.JobTriggerRepository;
 import com.homelab.app.scheduler.VariableService;
@@ -36,7 +36,7 @@ class WebhookTest extends SubChainTestBase {
 
     private Hook hook(Map<String, Object> extra) throws Exception {
         int n = SEQ.incrementAndGet();
-        Application app = app("HOOK" + n);
+        Environment app = app("HOOK" + n);
         Chain chain = chain(app, "hook-" + n);
         shell(chain, "a", "true");
         Map<String, Object> corps = new java.util.LinkedHashMap<>(Map.of("targetId", chain.getId(),

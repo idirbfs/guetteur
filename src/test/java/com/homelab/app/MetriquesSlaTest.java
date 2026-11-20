@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
@@ -10,7 +10,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -46,30 +45,29 @@ class MetriquesSlaTest {
     @Autowired RunStateService runState;
     @Autowired RunRepository runRepository;
     @Autowired JobRepository jobRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired ChainDependencyRepository dependencyRepository;
     @Autowired ProductionRepository productionRepository;
     @Autowired ExpectedDurationService expectedDuration;
 
-    private record Contexte(Application app, Chain chain, Production production, Job job) {
+    private record Contexte(Environment app, Chain chain, Production production, Job job) {
     }
 
     private Contexte contexte(Long parentRunId) {
         String code = "SLA-" + SEQ.incrementAndGet();
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + code);
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");
         job = jobRepository.save(job);
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-" + code);
         chain = chainRepository.save(chain);
         Production prod = new Production();
@@ -102,13 +100,13 @@ class MetriquesSlaTest {
 
     private Timer retard(Contexte c, String origine, String position) {
         return registry.find("scheduler_run_retard_demarrage")
-                .tags("application", c.app().getCode(), "chaine", c.chain().getName(), "type", "SHELL",
+                .tags("environnement", c.app().getCode(), "chaine", c.chain().getName(), "type", "SHELL",
                         "origine", origine, "position", position)
                 .timer();
     }
 
     private double compteur(String nom, Contexte c, String origine) {
-        var ct = registry.find(nom).tags("application", c.app().getCode(), "chaine", c.chain().getName(),
+        var ct = registry.find(nom).tags("environnement", c.app().getCode(), "chaine", c.chain().getName(),
                 "origine", origine).counter();
         return ct == null ? 0 : ct.count();
     }
@@ -212,11 +210,11 @@ class MetriquesSlaTest {
         sla.enregistrerFin(c.app().getCode(), c.chain().getName(), "SHELL", "DONE_OK", 12_000, 10_000L);
         sla.enregistrerFin(c.app().getCode(), c.chain().getName(), "SHELL", "DONE_KO", 4_000, 10_000L); // en avance : 0
         sla.enregistrerFin(c.app().getCode(), c.chain().getName(), "SHELL", "DONE_OK", 7_000, null);   // prévue inconnue
-        Timer duree = registry.find("scheduler_run_duree").tags("application", c.app().getCode(),
+        Timer duree = registry.find("scheduler_run_duree").tags("environnement", c.app().getCode(),
                 "chaine", c.chain().getName(), "type", "SHELL", "statut", "DONE_OK").timer();
         assertThat(duree.count()).isEqualTo(2);
         assertThat(duree.totalTime(TimeUnit.MILLISECONDS)).isEqualTo(19_000.0);
-        Timer dep = registry.find("scheduler_run_depassement_fin").tags("application", c.app().getCode(),
+        Timer dep = registry.find("scheduler_run_depassement_fin").tags("environnement", c.app().getCode(),
                 "chaine", c.chain().getName(), "type", "SHELL").timer();
         assertThat(dep.count()).isEqualTo(2);
         assertThat(dep.totalTime(TimeUnit.MILLISECONDS)).isEqualTo(2_000.0);

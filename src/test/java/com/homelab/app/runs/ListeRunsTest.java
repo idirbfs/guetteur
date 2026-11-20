@@ -85,8 +85,6 @@ class ListeRunsTest {
         run(autre, RunStatus.DONE_OK, 1);
         String env = jdbc.queryForObject("select e.code from chain ch join environment e on e.id = ch.environment_id where ch.id = ?",
                 String.class, c.chaine().getId());
-        assertThat(ids(c, "applications", c.application().getCode())).containsExactly(r.getId());
-        assertThat(ids(c, "applications", "inconnue")).isEmpty();
         assertThat(ids(c, "environnements", env)).containsExactly(r.getId());
         assertThat(ids(c, "environnements", "NULLE_PART")).isEmpty();
         assertThat(ids(c, "jobs", String.valueOf(c.job().getId()))).containsExactly(r.getId());

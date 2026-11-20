@@ -42,7 +42,7 @@ class ChainDefinitionApiTest {
     @Test
     @Order(1)
     void createApplication() throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/v1/applications")
+        MvcResult result = mockMvc.perform(post("/api/v1/environments")
                         .contentType("application/json")
                         .content("{\"code\":\"FIN\",\"name\":\"Finance\",\"description\":\"Batch comptable\"}"))
                 .andExpect(status().isOk())
@@ -54,9 +54,15 @@ class ChainDefinitionApiTest {
     @Test
     @Order(2)
     void createJobs() throws Exception {
+        chainId = extractId(mockMvc.perform(post("/api/v1/chains")
+                        .contentType("application/json")
+                        .content(json(Map.of("environmentId", applicationId, "name", "nuit-comptable"))))
+                .andExpect(status().isOk())
+                .andReturn());
+
         MvcResult a = mockMvc.perform(post("/api/v1/jobs")
                         .contentType("application/json")
-                        .content(json(Map.of("applicationId", applicationId, "name", "import-comptes",
+                        .content(json(Map.of("chainId", chainId, "name", "import-comptes",
                                 "type", "SHELL", "taskPayload", "echo import",
                                 "timeoutSeconds", 600, "retryCount", 2, "retryDelaySeconds", 30))))
                 .andExpect(status().isOk())
@@ -66,7 +72,7 @@ class ChainDefinitionApiTest {
 
         MvcResult b = mockMvc.perform(post("/api/v1/jobs")
                         .contentType("application/json")
-                        .content(json(Map.of("applicationId", applicationId, "name", "calcul-balances",
+                        .content(json(Map.of("chainId", chainId, "name", "calcul-balances",
                                 "type", "K8S_JOB", "taskPayload", "{\"args\":[\"/bin/sh\"]}"))))
                 .andExpect(status().isOk())
                 .andReturn();
@@ -75,20 +81,19 @@ class ChainDefinitionApiTest {
         // ko : application inconnue
         mockMvc.perform(post("/api/v1/jobs")
                         .contentType("application/json")
-                        .content(json(Map.of("applicationId", 99999, "name", "orphelin", "type", "HTTP"))))
+                        .content(json(Map.of("chainId", 99999, "name", "orphelin", "type", "HTTP"))))
                 .andExpect(status().isNotFound());
+
+        // ko : chainId obligatoire
+        mockMvc.perform(post("/api/v1/jobs")
+                        .contentType("application/json")
+                        .content(json(Map.of("name", "sans-chaine", "type", "HTTP"))))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
     @Order(3)
     void createChainWithStepsAndDependency() throws Exception {
-        MvcResult c = mockMvc.perform(post("/api/v1/chains")
-                        .contentType("application/json")
-                        .content(json(Map.of("applicationId", applicationId, "name", "nuit-comptable"))))
-                .andExpect(status().isOk())
-                .andReturn();
-        chainId = extractId(c);
-
         MvcResult s1 = mockMvc.perform(post("/api/v1/chains/" + chainId + "/steps")
                         .contentType("application/json")
                         .content(json(Map.of("jobId", jobAId, "name", "etape-import", "orderHint", 1))))
@@ -133,9 +138,14 @@ class ChainDefinitionApiTest {
     @Test
     @Order(4)
     void createCalendarWithDays() throws Exception {
+        MvcResult env = mockMvc.perform(post("/api/v1/environments")
+                        .contentType("application/json")
+                        .content("{\"code\":\"CALENV\",\"description\":\"Calendriers\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
         MvcResult c = mockMvc.perform(post("/api/v1/calendars")
                         .contentType("application/json")
-                        .content(json(Map.of("applicationId", applicationId, "name", "jours-ouvres", "kind", "STANDARD"))))
+                        .content(json(Map.of("environmentId", extractId(env), "name", "jours-ouvres", "kind", "STANDARD"))))
                 .andExpect(status().isOk())
                 .andReturn();
         calendarId = extractId(c);

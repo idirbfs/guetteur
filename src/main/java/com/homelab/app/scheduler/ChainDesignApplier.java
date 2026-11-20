@@ -97,6 +97,40 @@ class ChainDesignApplier {
                 .distinct()
                 .sorted()
                 .forEach(jobRepository::lockById);
+        liberLesNomsEchanges(plan);
+    }
+
+    /**
+     * Permutation de noms entre jobs modifiés (A prend le nom de B pendant que B prend celui de A) : l'index unique
+     * {@code (chain_id, name)} refuserait la première écriture. Les jobs concernés reçoivent d'abord un nom provisoire
+     * (écrit tout de suite), puis retrouvent leur nom en mémoire : l'écriture finale n'est qu'un UPDATE vers le nom voulu
+     * et l'état « avant » de l'audit reste le vrai.
+     */
+    private void liberLesNomsEchanges(PlanDePublication plan) {
+        java.util.Map<Long, Job> modifies = new java.util.LinkedHashMap<>();
+        for (EtapeVoulue e : plan.etapes()) {
+            ActionJob a = e.job();
+            if (a != null && a.mode() == PlanDePublication.ModeJob.MODIFIER) {
+                modifies.putIfAbsent(a.existant().getId(), a.existant());
+            }
+        }
+        java.util.Set<String> nomsActuels = new java.util.HashSet<>();
+        modifies.values().forEach(j -> nomsActuels.add(j.getName().toLowerCase(java.util.Locale.ROOT)));
+        java.util.Set<Long> traites = new java.util.HashSet<>();
+        for (EtapeVoulue e : plan.etapes()) {
+            ActionJob a = e.job();
+            if (a == null || a.mode() != PlanDePublication.ModeJob.MODIFIER || !traites.add(a.existant().getId())) {
+                continue;
+            }
+            Job j = a.existant();
+            String voulu = a.champs().name() == null ? null : a.champs().name().toLowerCase(java.util.Locale.ROOT);
+            if (voulu != null && !voulu.equals(j.getName().toLowerCase(java.util.Locale.ROOT)) && nomsActuels.contains(voulu)) {
+                String vrai = j.getName();
+                j.setName("~" + j.getId());
+                jobRepository.saveAndFlush(j);
+                j.setName(vrai);
+            }
+        }
     }
 
     /** Avant écriture : étape ajoutée, renommée, ou qui change de job. */
@@ -138,18 +172,17 @@ class ChainDesignApplier {
                     yield modifies.get(existant.getId());
                 }
                 EtatJob avant = EtatJob.de(existant);
-                List<String> autresChaines = autresChainesUtilisant(chain, existant);
                 action.champs().appliquerA(existant, agentDe(action.champs()));
                 Job sauve = jobRepository.save(existant);
                 modifies.put(existant.getId(), sauve);
                 changements.codeConcerne(avant.type(), sauve.getType());
-                changements.jobModifie(avant, sauve, autresChaines,
+                changements.jobModifie(avant, sauve,
                         liensRessources.remplacer(sauve, action.champs().ressources()));
                 yield sauve;
             }
             case CREER -> {
                 Job neuf = new Job();
-                neuf.setApplication(chain.getApplication());
+                neuf.setChainId(chain.getId());
                 action.champs().appliquerA(neuf, agentDe(action.champs()));
                 Job sauve = jobRepository.save(neuf);
                 changements.codeConcerne(sauve.getType());
@@ -159,8 +192,9 @@ class ChainDesignApplier {
             }
             case DUPLIQUER -> {
                 Job copie = copier(action.existant());
+                copie.setChainId(chain.getId());
                 action.champs().appliquerA(copie, agentDe(action.champs()));
-                copie.setName(nomDeCopie(copie.getApplication().getId(), action.champs().name()));
+                copie.setName(nomDeCopie(chain.getId(), action.champs().name()));
                 Job sauve = jobRepository.save(copie);
                 changements.codeConcerne(action.existant().getType(), sauve.getType());
                 // ressources : celles du job d'origine, sauf état voulu explicite dans le corps
@@ -180,18 +214,9 @@ class ChainDesignApplier {
         return champs.agentId() == null ? null : agentRepository.getReferenceById(champs.agentId());
     }
 
-    /** Noms des autres chaînes (étapes non retirées) qui utilisent le job, triés : chaînes touchées. */
-    private List<String> autresChainesUtilisant(Chain chain, Job job) {
-        List<Long> ids = stepRepository.findChainIdsUsingJob(job.getId()).stream()
-                .filter(id -> !id.equals(chain.getId())).toList();
-        return chainRepository.findAllById(ids).stream()
-                .map(c -> c.getName() + " (id " + c.getId() + ")").sorted().toList();
-    }
-
     /** Copie de départ : les champs non envoyés (compteurs, enabled) gardent la valeur du job d'origine. */
     private static Job copier(Job origine) {
         Job copie = new Job();
-        copie.setApplication(origine.getApplication());
         copie.setName(origine.getName());
         copie.setDescription(origine.getDescription());
         copie.setType(origine.getType());
@@ -207,10 +232,10 @@ class ChainDesignApplier {
         return copie;
     }
 
-    /** « nom (copie) », puis « nom (copie 2) », « nom (copie 3) »… si le nom est déjà pris dans l'application. */
-    private String nomDeCopie(Long applicationId, String nom) {
+    /** « nom (copie) », puis « nom (copie 2) », « nom (copie 3) »… si le nom est déjà pris dans la chaîne. */
+    private String nomDeCopie(Long chaineId, String nom) {
         String candidat = nom + " (copie)";
-        for (int n = 2; jobRepository.existsByApplicationIdAndNameIgnoreCase(applicationId, candidat); n++) {
+        for (int n = 2; jobRepository.existsByChainIdAndNameIgnoreCase(chaineId, candidat); n++) {
             candidat = nom + " (copie " + n + ")";
         }
         return candidat;

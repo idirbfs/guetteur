@@ -19,7 +19,7 @@ import java.util.stream.Collectors;
 @RequestMapping({"/api/v1/calendars", "/api/calendars"})
 public class CalendarController {
 
-    public record CalendarRequest(@NotNull Long applicationId, @NotBlank String name, CalendarKind kind,
+    public record CalendarRequest(@NotNull Long environmentId, @NotBlank String name, CalendarKind kind,
                                   Long baseCalendarId, String description) {
     }
 
@@ -28,19 +28,16 @@ public class CalendarController {
 
     private final CalendarRepository calendarRepository;
     private final CalendarDayRepository dayRepository;
-    private final ApplicationRepository applicationRepository;
-    private final com.homelab.app.scheduler.EnvironnementAncien environnementAncien;
+    private final EnvironmentRepository environmentRepository;
     private final AppAuth auth;
     private final com.homelab.app.scheduler.material.CalendarMaterializationService materializer;
 
     public CalendarController(CalendarRepository calendarRepository, CalendarDayRepository dayRepository,
-                              ApplicationRepository applicationRepository, AppAuth auth,
-                              com.homelab.app.scheduler.material.CalendarMaterializationService materializer,
-                              com.homelab.app.scheduler.EnvironnementAncien environnementAncien) {
-        this.environnementAncien = environnementAncien;
+                              EnvironmentRepository environmentRepository, AppAuth auth,
+                              com.homelab.app.scheduler.material.CalendarMaterializationService materializer) {
         this.calendarRepository = calendarRepository;
         this.dayRepository = dayRepository;
-        this.applicationRepository = applicationRepository;
+        this.environmentRepository = environmentRepository;
         this.auth = auth;
         this.materializer = materializer;
     }
@@ -48,36 +45,32 @@ public class CalendarController {
     // ---- Calendriers ----
 
     @GetMapping
-    public List<Calendar> list(@RequestParam(required = false) Long applicationId,
-                               @RequestParam(required = false) Long environmentId) {
+    public List<Calendar> list(@RequestParam(required = false) Long environmentId) {
         AppAuth.Acces lisibles = auth.acces(TypeDroit.CALENDRIER, ActionDroit.READ);
-        var stream = applicationId != null
-                ? calendarRepository.findByApplicationIdOrderByName(applicationId).stream()
-                : environmentId != null
+        var stream = environmentId != null
                 ? calendarRepository.findByEnvironment_IdOrderByName(environmentId).stream()
                 : calendarRepository.findAll().stream();
-        if (applicationId != null && environmentId != null) {
-            stream = stream.filter(c -> c.getEnvironment() != null && environmentId.equals(c.getEnvironment().getId()));
-        }
-        return stream.filter(c -> lisibles.permet(c.getEnvironment(), c.getApplication()))
+        return stream.filter(c -> lisibles.permet(c.getEnvironment()))
                 .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
     public Calendar get(@PathVariable Long id) {
         Calendar calendar = find(id);
-        auth.assertDroit(calendar.getEnvironment(), calendar.getApplication(), TypeDroit.CALENDRIER, ActionDroit.READ);
+        auth.assertDroit(calendar.getEnvironment(), TypeDroit.CALENDRIER, ActionDroit.READ);
         return calendar;
     }
 
     @PostMapping
     public Calendar create(@Valid @RequestBody CalendarRequest req) {
-        Application app = applicationRepository.findById(req.applicationId())
-                .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + req.applicationId()));
-        auth.assertDroit(environnementAncien.get(), app, TypeDroit.CALENDRIER, ActionDroit.WRITE);
+        Environment environnement = environmentRepository.findById(req.environmentId())
+                .orElseThrow(() -> new ResourceNotFoundException("Environnement introuvable : " + req.environmentId()));
+        auth.assertDroit(environnement, TypeDroit.CALENDRIER, ActionDroit.WRITE);
+        if (calendarRepository.existsByEnvironment_IdAndName(environnement.getId(), req.name())) {
+            throw new ConflictException("Calendrier déjà défini : " + req.name());
+        }
         Calendar calendar = new Calendar();
-        calendar.setApplication(app);
-        calendar.setEnvironment(environnementAncien.get());
+        calendar.setEnvironment(environnement);
         calendar.setName(req.name());
         calendar.setKind(req.kind() != null ? req.kind() : CalendarKind.STANDARD);
         applyBase(calendar, req);
@@ -88,7 +81,14 @@ public class CalendarController {
     @PutMapping("/{id}")
     public Calendar update(@PathVariable Long id, @Valid @RequestBody CalendarRequest req) {
         Calendar calendar = find(id);
-        auth.assertDroit(calendar.getEnvironment(), calendar.getApplication(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
+        auth.assertDroit(calendar.getEnvironment(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
+        if (!calendar.getEnvironment().getId().equals(req.environmentId())) {
+            throw new IllegalArgumentException("L'environnement d'un calendrier ne peut pas être modifié");
+        }
+        if (!calendar.getName().equals(req.name())
+                && calendarRepository.existsByEnvironment_IdAndName(calendar.getEnvironment().getId(), req.name())) {
+            throw new ConflictException("Calendrier déjà défini : " + req.name());
+        }
         calendar.setName(req.name());
         if (req.kind() != null) {
             calendar.setKind(req.kind());
@@ -106,9 +106,9 @@ public class CalendarController {
         calendarRepository.deleteById(id);
     }
 
-    /** Droit sur un calendrier : son environnement, ou son ancien regroupement. */
+    /** Droit sur un calendrier : son environnement. */
     private void cal(Calendar calendar, ActionDroit action) {
-        auth.assertDroit(calendar.getEnvironment(), calendar.getApplication(), TypeDroit.CALENDRIER, action);
+        auth.assertDroit(calendar.getEnvironment(), TypeDroit.CALENDRIER, action);
     }
 
     private void applyBase(Calendar calendar, CalendarRequest req) {

@@ -55,7 +55,7 @@ public class ChainRepositoryParDefautImpl implements ChainRepositoryParDefaut {
             return trouves.get(0);
         }
         Environment e = new Environment(ENVIRONNEMENT_ANCIEN);
-        e.setDescription("Applications migrées de l'ancien regroupement");
+        e.setDescription("Applications migrées (environnement par défaut des tests et des données antérieures)");
         em.persist(e);
         return e;
     }

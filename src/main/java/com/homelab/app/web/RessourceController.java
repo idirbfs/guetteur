@@ -94,8 +94,8 @@ public class RessourceController {
     public List<RessourceView> list(@RequestParam Long environmentId) {
         Environment env = environment(environmentId);
         AppAuth.Acces lisibles = auth.acces(TypeDroit.RESSOURCE, ActionDroit.READ);
-        if (!lisibles.permet(env, null)) {
-            auth.assertDroit(env, null, TypeDroit.RESSOURCE, ActionDroit.READ);
+        if (!lisibles.permet(env)) {
+            auth.assertDroit(env, TypeDroit.RESSOURCE, ActionDroit.READ);
         }
         List<Ressource> liste = repository.findByEnvironment_IdOrderByName(environmentId);
         Map<Long, Long> utilisations = new HashMap<>();
@@ -113,7 +113,7 @@ public class RessourceController {
     @Transactional(readOnly = true)
     public RessourceView get(@PathVariable Long id) {
         Ressource r = find(id);
-        auth.assertDroit(r.getEnvironment(), null, TypeDroit.RESSOURCE, ActionDroit.READ);
+        auth.assertDroit(r.getEnvironment(), TypeDroit.RESSOURCE, ActionDroit.READ);
         return vueDetaillee(r);
     }
 
@@ -138,7 +138,7 @@ public class RessourceController {
     public RessourceView create(@Valid @RequestBody RessourceRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
         Environment env = environment(req.environmentId());
-        auth.assertDroit(env, null, TypeDroit.RESSOURCE, ActionDroit.WRITE);
+        auth.assertDroit(env, TypeDroit.RESSOURCE, ActionDroit.WRITE);
         Parametres p = verifier(req);
         if (repository.existsByEnvironment_IdAndNameIgnoreCase(env.getId(), req.name().trim())) {
             throw new ConflictException("Ressource déjà définie dans l'environnement : " + req.name().trim());
@@ -166,7 +166,7 @@ public class RessourceController {
         // verrou de ligne : sérialise les modifications et les acquisitions de jetons (même verrou)
         Ressource r = repository.lockById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Ressource introuvable : " + id));
-        auth.assertDroit(r.getEnvironment(), null, TypeDroit.RESSOURCE, ActionDroit.WRITE);
+        auth.assertDroit(r.getEnvironment(), TypeDroit.RESSOURCE, ActionDroit.WRITE);
         if (!r.getEnvironment().getId().equals(req.environmentId())) {
             throw new IllegalArgumentException("L'environnement d'une ressource ne peut pas être modifié");
         }
@@ -207,7 +207,7 @@ public class RessourceController {
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         Ressource r = repository.lockById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Ressource introuvable : " + id));
-        auth.assertDroit(r.getEnvironment(), null, TypeDroit.RESSOURCE, ActionDroit.WRITE);
+        auth.assertDroit(r.getEnvironment(), TypeDroit.RESSOURCE, ActionDroit.WRITE);
         List<String> utilisateurs = liens.findByRessourceId(id).stream()
                 .map(l -> jobs.findById(l.getJobId()).map(j -> j.getName()).orElse("job " + l.getJobId()))
                 .distinct().sorted().toList();

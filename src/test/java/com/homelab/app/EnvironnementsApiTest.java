@@ -1,7 +1,6 @@
 package com.homelab.app;
 
 import com.homelab.app.domain.*;
-import com.homelab.app.domain.Application;
 import com.homelab.app.repository.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,7 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class EnvironnementsApiTest {
 
     @Autowired MockMvc mvc;
-    @Autowired ApplicationRepository applicationRepository;
+
     @Autowired EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
@@ -32,29 +31,26 @@ class EnvironnementsApiTest {
     @Autowired ProductionRepository productionRepository;
     @Autowired AuditLogRepository auditLogRepository;
 
-    private Application app(String code) {
-        Application a = new Application();
+    private Environment app(String code) {
+        Environment a = new Environment();
         a.setCode(code);
-        a.setName(code);
-        return applicationRepository.save(a);
+        return environmentRepository.save(a);
     }
 
     private Environment env(String code) {
         return environmentRepository.save(new Environment(code));
     }
 
-    private Chain chaine(Application a, Environment e, String nom) {
+    private Chain chaine(Environment a, Environment e, String nom) {
         Chain c = new Chain();
-        c.setApplication(a);
         c.setEnvironment(e);
-        c.setGroupe(a.getCode());
         c.setName(nom);
         return chainRepository.save(c);
     }
 
-    private Job job(Application a, String nom, String description, JobType type) {
+    private Job job(Environment a, String nom, String description, JobType type) {
         Job j = new Job();
-        j.setApplication(a);
+        j.setChainId(JobsDeTest.chaineDe(chainRepository, a));
         j.setName(nom);
         j.setDescription(description);
         j.setType(type);
@@ -73,7 +69,7 @@ class EnvironnementsApiTest {
 
     @Test
     void listeDesEnvironnementsAvecNombreDApplications() throws Exception {
-        Application a = app("EA-LIST");
+        Environment a = app("EA-LIST");
         Environment e = env("EA-ENV-LIST");
         chaine(a, e, "un");
         chaine(a, e, "deux");
@@ -86,7 +82,7 @@ class EnvironnementsApiTest {
 
     @Test
     void applicationsDUnEnvironnementAvecEtatEtPosition() throws Exception {
-        Application a = app("EA-APPS");
+        Environment a = app("EA-APPS");
         Environment e = env("EA-ENV-APPS");
         Environment autre = env("EA-ENV-AUTRE");
         Chain b = chaine(a, e, "b-seconde");
@@ -108,7 +104,7 @@ class EnvironnementsApiTest {
                 .andExpect(jsonPath("$", hasSize(2)))
                 .andExpect(jsonPath("$[0].id").value(c.getId().intValue()))
                 .andExpect(jsonPath("$[0].name").value("a-premiere"))
-                .andExpect(jsonPath("$[0].groupe").value("EA-APPS"))
+                .andExpect(jsonPath("$[0].groupe").doesNotExist())
                 .andExpect(jsonPath("$[0].etat").value("DONE_KO"))
                 .andExpect(jsonPath("$[0].x").value(nullValue()))
                 .andExpect(jsonPath("$[1].id").value(b.getId().intValue()))
@@ -118,7 +114,7 @@ class EnvironnementsApiTest {
 
     @Test
     void positionsEcritesLuesEtAuditees() throws Exception {
-        Application a = app("EA-POS");
+        Environment a = app("EA-POS");
         Environment e = env("EA-ENV-POS");
         Chain c1 = chaine(a, e, "p1");
         Chain c2 = chaine(a, e, "p2");
@@ -144,7 +140,7 @@ class EnvironnementsApiTest {
 
     @Test
     void positionsInvalidesRefuseesSansRienEcrire() throws Exception {
-        Application a = app("EA-POSKO");
+        Environment a = app("EA-POSKO");
         Environment e = env("EA-ENV-POSKO");
         Environment autre = env("EA-ENV-POSKO2");
         Chain c1 = chaine(a, e, "k1");
@@ -164,7 +160,7 @@ class EnvironnementsApiTest {
 
     @Test
     void jobsDUneChainePagesRecherchesEtSansEtapesRetirees() throws Exception {
-        Application a = app("EA-JOBS");
+        Environment a = app("EA-JOBS");
         Environment e = env("EA-ENV-JOBS");
         Chain c = chaine(a, e, "jc");
         Chain autre = chaine(a, e, "jc-autre");
@@ -199,45 +195,41 @@ class EnvironnementsApiTest {
     }
 
     @Test
-    void creationDeChaineDansUnEnvironnementEtParDefaut() throws Exception {
-        Application a = app("EA-CREATE");
+    void creationDeChaineDansUnEnvironnement() throws Exception {
         Environment e = env("EA-ENV-CREATE");
         mvc.perform(post("/api/v1/chains").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"nouvelle\",\"environmentId\":" + e.getId() + ",\"groupe\":\"ETIQ\"}"))
+                        .content("{\"name\":\"nouvelle\",\"environmentId\":" + e.getId() + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.environmentId").value(e.getId().intValue()))
-                .andExpect(jsonPath("$.groupe").value("ETIQ"));
+                .andExpect(jsonPath("$.groupe").doesNotExist())
+                .andExpect(jsonPath("$.application").doesNotExist());
         // doublon de nom dans le même environnement : 409
         mvc.perform(post("/api/v1/chains").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"nouvelle\",\"environmentId\":" + e.getId() + "}"))
+                        .content("{\"name\":\"nouvelle\",\"environmentId\":" + e.getId() + "}"))
                 .andExpect(status().isConflict());
-        // sans environnement : _OLD_, groupe = code de l'ancienne application
-        Long ancien = environmentRepository.findByCode("_OLD_").orElseThrow().getId();
+        // environnement obligatoire : 400 ; inconnu : 404
         mvc.perform(post("/api/v1/chains").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"par-defaut\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.environmentId").value(ancien.intValue()))
-                .andExpect(jsonPath("$.groupe").value("EA-CREATE"));
+                        .content("{\"name\":\"par-defaut\"}"))
+                .andExpect(status().isBadRequest());
         mvc.perform(post("/api/v1/chains").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"x\",\"environmentId\":987654}"))
+                        .content("{\"name\":\"x\",\"environmentId\":987654}"))
                 .andExpect(status().isNotFound());
-        // le même nom reste permis dans un autre environnement
+        // le même nom reste permis dans un autre environnement, y compris _OLD_ (plus d'exception « même groupe »)
+        Environment autre = env("EA-ENV-CREATE-B");
         mvc.perform(post("/api/v1/chains").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + a.getId() + ",\"name\":\"nouvelle\"}"))
+                        .content("{\"name\":\"nouvelle\",\"environmentId\":" + autre.getId() + "}"))
                 .andExpect(status().isOk());
-        // dans _OLD_, le conflit se limite au même groupe : autre ancienne application = autorisé, même groupe = 409
-        Application b = app("EA-CREATE-B");
-        mvc.perform(post("/api/v1/chains").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + b.getId() + ",\"name\":\"nouvelle\"}"))
-                .andExpect(status().isOk());
-        mvc.perform(post("/api/v1/chains").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + b.getId() + ",\"name\":\"nouvelle\"}"))
-                .andExpect(status().isConflict());
+        Long ancien = environmentRepository.findByCode("_OLD_").orElseThrow().getId();
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/v1/chains").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"dans-ancien\",\"environmentId\":" + ancien + "}"))
+                    .andExpect(i == 0 ? status().isOk() : status().isConflict());
+        }
     }
 
     @Test
     void suppressionDUnEnvironnementNonVideRefusee() throws Exception {
-        Application a = app("EA-DEL");
+        Environment a = app("EA-DEL");
         Environment e = env("EA-ENV-DEL");
         chaine(a, e, "d1");
         mvc.perform(delete("/api/v1/environments/" + e.getId())).andExpect(status().isConflict());

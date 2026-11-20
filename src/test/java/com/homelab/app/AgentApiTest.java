@@ -1,10 +1,10 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.agent.Jetons;
 import com.homelab.app.domain.Agent;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
@@ -14,7 +14,6 @@ import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
@@ -52,7 +51,7 @@ class AgentApiTest {
     @Autowired MockMvc mockMvc;
     @Autowired AgentRepository agentRepository;
     @Autowired AuditLogRepository auditRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ProductionRepository productionRepository;
@@ -96,25 +95,24 @@ class AgentApiTest {
         return auditRepository.findAll().stream().filter(a -> ("agent " + nom).equals(a.getTarget())).toList();
     }
 
-    private Application application() {
-        Application app = new Application();
+    private Environment application() {
+        Environment app = new Environment();
         app.setCode("AGA" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App agents API");
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    private Job jobAgent(Application app, Agent agent) {
+    private Job jobAgent(Environment app, Agent agent) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-agent-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setAgent(agent);
         return jobRepository.save(job);
     }
 
-    private Production production(Application app, int jourDeLAnnee) {
+    private Production production(Environment app, int jourDeLAnnee) {
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-agent-" + SEQ.incrementAndGet());
         chain = chainRepository.save(chain);
         Production p = new Production();
@@ -217,7 +215,7 @@ class AgentApiTest {
     void suppressionDUnAgentAvecDesRunsDansSonHistoriqueRefusee409() throws Exception {
         long id = creer(nom("srv-historique")).get("agent").get("id").asLong();
         Agent agent = agentRepository.findById(id).orElseThrow();
-        Application app = application();
+        Environment app = application();
         // le job a été supprimé ou réaffecté depuis : seul le run garde la trace de l'agent
         Job autre = jobAgent(app, null);
         run(production(app, 5), autre, RunStatus.DONE_OK, agent, Instant.now());
@@ -358,7 +356,7 @@ class AgentApiTest {
         String nom = nom("srv-runs");
         long id = creer(nom).get("agent").get("id").asLong();
         Agent agent = agentRepository.findById(id).orElseThrow();
-        Application app = application();
+        Environment app = application();
         Job job = jobAgent(app, agent);
         Instant t0 = Instant.parse("2032-03-01T10:00:00Z");
 

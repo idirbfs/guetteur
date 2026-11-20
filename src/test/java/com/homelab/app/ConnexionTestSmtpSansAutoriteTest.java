@@ -1,10 +1,9 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.icegreen.greenmail.util.GreenMail;
 import com.icegreen.greenmail.util.ServerSetup;
@@ -27,10 +26,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ConnexionTestSmtpSansAutoriteTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement propre au test (code = code de l'application de test, préfixe des secrets). */
+    private com.homelab.app.domain.Environment environnementD(com.homelab.app.domain.Environment a) {
+        return a;
+    }
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Autowired MockMvc mockMvc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ConnexionRepository connexionRepository;
 
     @Test
@@ -39,12 +46,11 @@ class ConnexionTestSmtpSansAutoriteTest {
         GreenMail serveur = new GreenMail(new ServerSetup(0, "127.0.0.1", ServerSetup.PROTOCOL_SMTPS));
         serveur.start();
         try {
-            Application a = new Application();
+            Environment a = new Environment();
             a.setCode("TLS" + System.nanoTime());
-            a.setName("Sans autorité");
-            a = applicationRepository.save(a);
+            a = environmentRepository.save(a);
             Connexion c = new Connexion();
-            c.setApplication(a);
+            c.setEnvironment(environnementD(a));
             c.setName("relais");
             c.setType(ConnexionType.SMTP);
             c.setHost("localhost");

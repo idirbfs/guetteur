@@ -5,7 +5,6 @@ import com.homelab.app.securite.TypeDroit;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainVersion;
 import com.homelab.app.repository.AuditLogRepository;

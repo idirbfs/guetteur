@@ -7,10 +7,9 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>{@code GLOBAL} (champ {@code portee} nul) ;</li>
  *   <li>{@code ENV:<code de l'environnement>} : toutes les applications (chaînes) de l'environnement, présentes et futures ;</li>
- *   <li>{@code APP:<id de la chaîne>} : une application seule (identifiant stable, l'interface affiche le nom) ;</li>
- *   <li>le code de l'ancien regroupement (table {@code application}), conservé tel quel : il ne contient jamais ':'.</li>
+ *   <li>{@code APP:<id de la chaîne>} : une application seule (identifiant stable, l'interface affiche le nom).</li>
  * </ul>
- * Les préfixes {@code ENV:} et {@code APP:} contiennent un ':' : un code d'ancien regroupement ne peut donc jamais les imiter.
+ * Toute autre portée (ancien regroupement supprimé) est refusée par {@link #parse}.
  */
 public record CodeDroit(String portee /* null = GLOBAL */, TypeDroit type, ActionDroit action) {
 
@@ -33,11 +32,6 @@ public record CodeDroit(String portee /* null = GLOBAL */, TypeDroit type, Actio
         return code != null && CODE_ENVIRONNEMENT.matcher(code).matches();
     }
 
-    /** Ancien nom de {@link #portee()} (code de l'ancien regroupement avant les droits d'environnement). */
-    public String application() {
-        return portee;
-    }
-
     public boolean global() {
         return portee == null;
     }
@@ -50,11 +44,6 @@ public record CodeDroit(String portee /* null = GLOBAL */, TypeDroit type, Actio
         return portee != null && portee.startsWith(PREFIXE_APPLICATION);
     }
 
-    /** Portée de l'ancien regroupement (ni globale, ni d'environnement, ni d'application). */
-    public boolean ancienne() {
-        return portee != null && !deEnvironnement() && !deApplication();
-    }
-
     public String code() {
         return (portee == null ? GLOBAL : portee) + ":" + type + ":" + action;
     }
@@ -62,8 +51,8 @@ public record CodeDroit(String portee /* null = GLOBAL */, TypeDroit type, Actio
     public static CodeDroit parse(String code) {
         String[] p = code == null ? new String[0] : code.split(":", -1);
         try {
-            if (p.length == 3 && !p[0].isBlank()) {
-                return new CodeDroit(GLOBAL.equals(p[0]) ? null : p[0], TypeDroit.valueOf(p[1]), ActionDroit.valueOf(p[2]));
+            if (p.length == 3 && GLOBAL.equals(p[0])) {
+                return new CodeDroit(null, TypeDroit.valueOf(p[1]), ActionDroit.valueOf(p[2]));
             }
             if (p.length == 4 && (PREFIXE_ENVIRONNEMENT.equals(p[0] + ":") || PREFIXE_APPLICATION.equals(p[0] + ":"))
                     && !p[1].isBlank()) {
@@ -90,6 +79,6 @@ public record CodeDroit(String portee /* null = GLOBAL */, TypeDroit type, Actio
         if (deApplication()) {
             return base + " de l'application " + portee.substring(PREFIXE_APPLICATION.length());
         }
-        return base + " de " + portee;
+        return base + " de " + portee; // jamais atteint pour un code issu de parse
     }
 }

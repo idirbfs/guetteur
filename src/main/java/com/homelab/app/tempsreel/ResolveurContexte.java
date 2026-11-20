@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Complète un événement (chaîne, production, code d'application) par de petites lectures SQL, toujours depuis le
+ * Complète un événement (chaîne, production, code d'environnement) par de petites lectures SQL, toujours depuis le
  * thread de diffusion : l'appelant d'une transition d'état ne lit rien. Le code d'application d'une chaîne est
  * mis en cache quelques secondes (il ne change que si la chaîne est déplacée) ; un {@code CHAIN_UPDATED} local
  * invalide l'entrée.
@@ -18,7 +18,7 @@ class ResolveurContexte {
 
     private static final int TAILLE_MAX_CACHE = 10_000;
 
-    private record Entree(String code, String environnement, long expireNanos) {
+    private record Entree(String environnement, long expireNanos) {
     }
 
     private final JdbcTemplate jdbc;
@@ -89,40 +89,22 @@ class ResolveurContexte {
         if (evenement.type() == EvenementTempsReel.Type.CHAIN_UPDATED) {
             codes.remove(chaine);
         }
-        String code = evenement.codeApplication();
         String environnement = evenement.codeEnvironnement();
-        if (code == null || environnement == null) {
-            Entree entree = contexteDeLaChaine(chaine);
-            if (code == null) {
-                code = entree == null ? null : entree.code();
-            }
-            if (environnement == null) {
-                environnement = entree == null ? null : entree.environnement();
-            }
+        if (environnement == null) {
+            environnement = contexteDeLaChaine(chaine);
         }
-        if (evenement.type() == EvenementTempsReel.Type.CHAIN_UPDATED && code == null) {
-            // chaîne supprimée et code non fourni : annoncé tout de même aux sessions sans restriction
-            return evenement.avecContexte(chaine, production, null, null);
-        }
-        return evenement.avecContexte(chaine, production, code, environnement);
+        return evenement.avecContexte(chaine, production, environnement);
     }
 
-    /** Code d'application de la chaîne ({@code null} si elle n'existe plus). */
-    String codeDeLaChaine(Long chainId) {
-        Entree entree = contexteDeLaChaine(chainId);
-        return entree == null ? null : entree.code();
-    }
-
-    /** Codes d'application et d'environnement de la chaîne, en cache quelques secondes ({@code null} si elle n'existe plus). */
-    private Entree contexteDeLaChaine(Long chainId) {
+    /** Code d'environnement de la chaîne, en cache quelques secondes ({@code null} si elle n'existe plus). */
+    private String contexteDeLaChaine(Long chainId) {
         long maintenant = System.nanoTime();
         Entree entree = codes.get(chainId);
         if (entree != null && maintenant < entree.expireNanos()) {
-            return entree;
+            return entree.environnement();
         }
-        List<String[]> lignes = jdbc.query("SELECT a.code, e.code FROM chain c JOIN application a ON a.id = c.application_id"
-                + " JOIN environment e ON e.id = c.environment_id WHERE c.id = ?",
-                (rs, i) -> new String[]{rs.getString(1), rs.getString(2)}, chainId);
+        List<String> lignes = jdbc.query("SELECT e.code FROM chain c JOIN environment e ON e.id = c.environment_id"
+                + " WHERE c.id = ?", (rs, i) -> rs.getString(1), chainId);
         if (lignes.isEmpty()) {
             codes.remove(chainId);
             return null;
@@ -130,9 +112,7 @@ class ResolveurContexte {
         if (codes.size() >= TAILLE_MAX_CACHE) {
             codes.clear();
         }
-        Entree nouvelle = new Entree(lignes.get(0)[0], lignes.get(0)[1],
-                maintenant + proprietes.getChainCacheTtlMs() * 1_000_000L);
-        codes.put(chainId, nouvelle);
-        return nouvelle;
+        codes.put(chainId, new Entree(lignes.get(0), maintenant + proprietes.getChainCacheTtlMs() * 1_000_000L));
+        return lignes.get(0);
     }
 }

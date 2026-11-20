@@ -1,8 +1,8 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.homelab.app.domain.AlertRule;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
@@ -36,6 +36,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * par la validation et l'application de la publication, avec ses gardes (version attendue, production en cours).
  */
 class ChainRestoreTest extends AbstractVersionsTest {
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement par défaut des chaînes de test ({@code _OLD_}) : celui où se résolvent connexions et calendriers. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return envRepoD.findByCode("_OLD_").orElseThrow();
+    }
 
     private static final String S1 = "S3CR3T-PREMIER";
     private static final String S2 = "S3CR3T-SECOND";
@@ -75,7 +83,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void restaureLaVersion1CommeVersion3IdentiqueALaSource() throws Exception {
-        Application app = application("RT-NOMINAL");
+        Environment app = application("RT-NOMINAL");
         Job j = job(app, "extraire", "echo 1", 60);
         Chain chain = chaine(app, "nominal");
 
@@ -177,7 +185,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void commentaireFourniRemplaceLeCommentaireParDefaut() throws Exception {
-        Application app = application("RT-COMMENT");
+        Environment app = application("RT-COMMENT");
         Chain chain = chaine(app, "comment");
         publierABC(chain, job(app, "j"));
 
@@ -189,7 +197,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void restaurerLaVersionCouranteCreeUneVersionSansChangement() throws Exception {
-        Application app = application("RT-COURANTE");
+        Environment app = application("RT-COURANTE");
         Chain chain = chaine(app, "courante");
         publierABC(chain, job(app, "j"));
 
@@ -201,7 +209,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void numerotationATrousLaVersionAttendueEstLaCourante() throws Exception {
-        Application app = application("RT-TROUS");
+        Environment app = application("RT-TROUS");
         Chain chain = chaine(app, "trous");
         publierABC(chain, job(app, "j"));
         bumpHerite(chain); // version 2 sans instantané
@@ -214,7 +222,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void doubleMappingDesRoutes() throws Exception {
-        Application app = application("RT-MAP");
+        Environment app = application("RT-MAP");
         Chain chain = chaine(app, "mapping");
         publierABC(chain, job(app, "j"));
 
@@ -230,7 +238,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void versionPerimee409SansAucunEffet() throws Exception {
-        Application app = application("RT-PERIMEE");
+        Environment app = application("RT-PERIMEE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "perimee");
         List<ChainStep> abc = publierABC(chain, job);
@@ -246,7 +254,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
     @Test
     void productionEnCoursRefuse409() throws Exception {
         for (ProductionStatus statut : List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING)) {
-            Application app = application("RT-PROD-" + statut);
+            Environment app = application("RT-PROD-" + statut);
             Job job = job(app, "j");
             Chain chain = chaine(app, "prod-" + statut);
             List<ChainStep> abc = publierABC(chain, job);
@@ -260,7 +268,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
             assertThat(etapesActives(chain)).hasSize(1);
         }
         // une production terminée ne bloque pas
-        Application app = application("RT-PROD-FINIE");
+        Environment app = application("RT-PROD-FINIE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "prod-finie");
         List<ChainStep> abc = publierABC(chain, job);
@@ -270,7 +278,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void erreursDeSaisieEtCiblesInconnues() throws Exception {
-        Application app = application("RT-400");
+        Environment app = application("RT-400");
         Chain chain = chaine(app, "saisie");
         publierABC(chain, job(app, "j"));
 
@@ -291,7 +299,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void uneEtapeRetireeDepuisEstRecreeEtSonHistoriqueResteSurL_ancienne() throws Exception {
-        Application app = application("RT-RETIREE");
+        Environment app = application("RT-RETIREE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "retiree");
         publierOk(chain, corps(0, "v1", List.of(
@@ -329,7 +337,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void secretConserveEtJamaisInvente() throws Exception {
-        Application app = application("RT-SECRET");
+        Environment app = application("RT-SECRET");
         Job job = job(app, "j");
         Chain chain = chaine(app, "secret");
         Map<String, Object> v1 = corps(0, null, List.of(etape("a", null, "A", jobParId(job))), List.of());
@@ -358,7 +366,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void secretSupprimeDepuisEstRedemande() throws Exception {
-        Application app = application("RT-REDEMANDE");
+        Environment app = application("RT-REDEMANDE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "redemande");
         Map<String, Object> v1 = corps(0, null, List.of(etape("a", null, "A", jobParId(job))), List.of());
@@ -394,7 +402,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void webhookJamaisModifie() throws Exception {
-        Application app = application("RT-WEBHOOK");
+        Environment app = application("RT-WEBHOOK");
         Job job = job(app, "j");
         Chain chain = chaine(app, "webhook");
         Map<String, Object> v1 = corps(0, null, List.of(etape("a", null, "A", jobParId(job))), List.of());
@@ -417,7 +425,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
         assertThat(reponse).doesNotContain("hooks.exemple");
 
         // la version d'origine n'avait pas de webhook, l'état actuel en a un : signalé, jamais effacé
-        Application app2 = application("RT-WEBHOOK2");
+        Environment app2 = application("RT-WEBHOOK2");
         Job job2 = job(app2, "j");
         Chain chain2 = chaine(app2, "webhook2");
         Map<String, Object> w1 = corps(0, null, List.of(etape("a", null, "A", jobParId(job2))), List.of());
@@ -437,7 +445,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void instantaneSansRegleNeutraliseLaRegleActuelle() throws Exception {
-        Application app = application("RT-SANSREGLE");
+        Environment app = application("RT-SANSREGLE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "sansregle");
         publierOk(chain, corps(0, null, List.of(etape("a", null, "A", jobParId(job))), List.of())); // v1 : pas de règle
@@ -458,7 +466,8 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
         // pas de règle avant, pas de règle après : la section n'est pas touchée
         Chain autre = chaine(app, "sansregle2");
-        publierOk(autre, corps(0, null, List.of(etape("a", null, "A", jobParId(job))), List.of()));
+        Job jobAutre = jobDe(autre, "j-autre", "echo ok", 60);
+        publierOk(autre, corps(0, null, List.of(etape("a", null, "A", jobParId(jobAutre))), List.of()));
         restaurer(autre, 1, retour(1)).andExpect(status().isOk()).andExpect(jsonPath("$.warnings.length()").value(0));
         assertThat(alertRuleRepository.findById(autre.getId())).isEmpty();
     }
@@ -466,78 +475,52 @@ class ChainRestoreTest extends AbstractVersionsTest {
     // ---- Jobs ----
 
     @Test
-    void jobPartageModifieDepuisSelonLaPolitique() throws Exception {
-        Application app = application("RT-PARTAGE");
-        Job partage = job(app, "partage", "echo P1", 60);
-        Chain chain = chaine(app, "partage");
-        Chain autre = chaine(app, "autre-chaine");
-        publierOk(autre, corps(0, null, List.of(etape("x", null, "X", jobParId(partage))), List.of()));
-        publierOk(chain, corps(0, "v1", List.of(etape("a", null, "A", jobParId(partage))), List.of()));
-        // l'autre chaîne (ou un écran) modifie le job partagé : P2
-        partage.setTaskPayload("echo P2");
-        jobRepository.save(partage);
+    void jobModifieDepuisEstRetabliQuelleQueSoitLaPolitiqueSharedJobs() throws Exception {
+        // un job n'appartient qu'à sa chaîne (V43) : sharedJobs est accepté mais sans effet, le job est rétabli en place
+        Environment app = application("RT-PARTAGE");
+        Job job = job(app, "propre", "echo P1", 60);
+        Chain chain = chaine(app, "propre");
+        publierOk(chain, corps(0, "v1", List.of(etape("a", null, "A", jobParId(job))), List.of()));
+        job.setTaskPayload("echo P2");
+        jobRepository.save(job);
         publierOk(chain, corps(1, "v2", List.of(etape("a", etapesActives(chain).get(0).getId(), "A",
-                jobParId(partage))), List.of()));
+                jobParId(job))), List.of()));
 
-        // défaut : refus qui nomme le job et l'autre chaîne, rien n'est écrit
-        restaurer(chain, 1, retour(2)).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.problems[0].field").value("job.sharedJobs"))
-                .andExpect(jsonPath("$.problems[0].message").value(org.hamcrest.Matchers.containsString("partage")))
-                .andExpect(jsonPath("$.problems[0].message").value(org.hamcrest.Matchers.containsString("autre-chaine")));
-        assertAucunEffet(chain, 2, 2);
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P2");
+        restaurer(chain, 1, retour(2)).andExpect(status().isOk());
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P1");
+        assertThat(etapesActives(chain).get(0).getJob().getId()).isEqualTo(job.getId());
 
-        // DUPLICATE : une copie rétablie sert cette étape, le job partagé reste intact
-        restaurer(chain, 1, retour(2, "sharedJobs", "DUPLICATE")).andExpect(status().isOk());
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P2");
-        Job copie = etapesActives(chain).get(0).getJob();
-        assertThat(copie.getId()).isNotEqualTo(partage.getId());
-        assertThat(copie.getName()).isEqualTo("partage (copie)");
-        assertThat(copie.getTaskPayload()).isEqualTo("echo P1");
-        assertThat(textes(arbre(audits(chain, "RESTORE_CHAIN_VERSION").get(0).getDetails()).get("changes")))
-                .contains("job dupliqué : partage → partage (copie)");
-
-        // MODIFY : le job partagé est rétabli pour toutes les chaînes (v3 : le job de l'étape est la copie ;
-        // on rejoue sur une autre chaîne dont l'étape garde le job partagé)
-        Chain troisieme = chaine(app, "troisieme");
-        publierOk(troisieme, corps(0, "v1", List.of(etape("a", null, "A", jobParId(partage))), List.of()));
-        partage.setTaskPayload("echo P3");
-        jobRepository.save(partage);
-        publierOk(troisieme, corps(1, "v2", List.of(etape("a", etapesActives(troisieme).get(0).getId(), "A",
-                jobParId(partage))), List.of()));
-        // le job est utilisé par « autre-chaine » ET « troisieme » : P3 -> rétabli à P3 ? la v1 de « troisieme »
-        // portait P2 (valeur au moment de sa publication) : MODIFY le remet à P2 pour toutes les chaînes
-        restaurer(troisieme, 1, retour(2, "sharedJobs", "MODIFY")).andExpect(status().isOk());
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P2");
-        assertThat(textes(arbre(audits(troisieme, "RESTORE_CHAIN_VERSION").get(0).getDetails()).get("changes")))
-                .anyMatch(l -> l.startsWith("job modifié pour toutes les chaînes : partage"));
+        job.setTaskPayload("echo P3");
+        jobRepository.save(job);
+        publierOk(chain, corps(3, "v4", List.of(etape("a", etapesActives(chain).get(0).getId(), "A",
+                jobParId(job))), List.of()));
+        restaurer(chain, 1, retour(4, "sharedJobs", "DUPLICATE")).andExpect(status().isOk());
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P1");
+        assertThat(etapesActives(chain).get(0).getJob().getId()).isEqualTo(job.getId());
     }
 
     @Test
-    void jobPartageModifieEtAutreChaineEnCoursRefuse409() throws Exception {
-        Application app = application("RT-PARTAGE-EC");
-        Job partage = job(app, "partage", "echo P1", 60);
-        Chain chain = chaine(app, "partage-ec");
-        Chain autre = chaine(app, "autre-ec");
-        publierOk(autre, corps(0, null, List.of(etape("x", null, "X", jobParId(partage))), List.of()));
-        ChainStep x = etapesActives(autre).get(0);
-        publierOk(chain, corps(0, "v1", List.of(etape("a", null, "A", jobParId(partage))), List.of()));
-        partage.setTaskPayload("echo P2");
-        jobRepository.save(partage);
+    void ancienInstantaneDUnJobDevenuCelDUneAutreApplicationUtiliseLeJobDeMemeNom() throws Exception {
+        // migration V43 : l'instantané désigne l'id de l'original, aujourd'hui propriété d'une autre chaîne
+        Environment app = application("RT-MIGRE");
+        Chain chain = chaine(app, "migree");
+        Chain autre = chaine(app, "autre-chaine");
+        Job original = jobDe(chain, "partage", "echo P1", 60);
+        publierOk(chain, corps(0, "v1", List.of(etape("a", null, "A", jobParId(original))), List.of()));
+        // l'original passe à une autre chaîne ; la chaîne reçoit un exemplaire de même nom
+        jdbc.update("update job set chain_id = ? where id = ?", autre.getId(), original.getId());
+        Job copie = jobDe(chain, "partage", "echo P1", 60);
         publierOk(chain, corps(1, "v2", List.of(etape("a", etapesActives(chain).get(0).getId(), "A",
-                jobParId(partage))), List.of()));
-        historique(autre, ProductionStatus.RUNNING, x);
+                jobParId(copie))), List.of()));
 
-        restaurer(chain, 1, retour(2, "sharedJobs", "MODIFY")).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("autre-ec")));
+        restaurer(chain, 1, retour(2)).andExpect(status().isOk());
 
-        assertAucunEffet(chain, 2, 2);
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo P2");
+        assertThat(etapesActives(chain).get(0).getJob().getId()).isEqualTo(copie.getId());
     }
 
     @Test
     void jobSupprimeDepuisEstRecree() throws Exception {
-        Application app = application("RT-JOBSUPPR");
+        Environment app = application("RT-JOBSUPPR");
         Job j1 = job(app, "ancien-job", "echo ancien", 77);
         Job j2 = job(app, "autre-job", "echo autre", 60);
         Chain chain = chaine(app, "jobsuppr");
@@ -553,14 +536,14 @@ class ChainRestoreTest extends AbstractVersionsTest {
         assertThat(recree.getName()).isEqualTo("ancien-job");
         assertThat(recree.getTaskPayload()).isEqualTo("echo ancien");
         assertThat(recree.getTimeoutSeconds()).isEqualTo(77);
-        assertThat(recree.getApplication().getId()).isEqualTo(app.getId());
+        assertThat(recree.getChainId()).isEqualTo(chain.getId());
         assertThat(textes(arbre(audits(chain, "RESTORE_CHAIN_VERSION").get(0).getDetails()).get("changes")))
                 .contains("job créé : ancien-job");
     }
 
     @Test
     void typeDeJobDisparuRefuse400() throws Exception {
-        Application app = application("RT-TYPE");
+        Environment app = application("RT-TYPE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "type");
         publierABC(chain, job);
@@ -575,7 +558,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void connexionDisparueEstUnAvertissement() throws Exception {
-        Application app = application("RT-CONNEXION");
+        Environment app = application("RT-CONNEXION");
         Chain chain = chaine(app, "connexion");
         Map<String, Object> champs = champsDeJob(app, "requete", "{\"connexion\":\"base-absente\",\"sql\":\"select 1\"}", 60);
         champs.put("type", "SQL_SCRIPT");
@@ -590,7 +573,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
         // connexion recréée : plus d'avertissement
         Connexion c = new Connexion();
-        c.setApplication(app);
+        c.setEnvironment(chain.getEnvironment());
         c.setName("base-absente");
         c.setType(ConnexionType.JDBC);
         c.setOptions("{\"url\":\"jdbc:h2:mem:x\"}");
@@ -602,7 +585,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void declencheurExistantGardeSonDernierTirEtSupprimeEstRecree() throws Exception {
-        Application app = application("RT-TRIGGER");
+        Environment app = application("RT-TRIGGER");
         Job job = job(app, "j");
         Chain chain = chaine(app, "trigger");
         Map<String, Object> v1 = corps(0, null, List.of(etape("a", null, "A", jobParId(job))), List.of());
@@ -634,7 +617,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
 
     @Test
     void ancienInstantaneSansSectionsLaisseLesSectionsInchangees() throws Exception {
-        Application app = application("RT-ANCIEN");
+        Environment app = application("RT-ANCIEN");
         Job job = job(app, "j");
         Chain chain = chaine(app, "ancien");
         Map<String, Object> v1 = corps(0, null, List.of(etape("a", null, "A", jobParId(job))), List.of());
@@ -658,7 +641,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
     @Test
     void restaurerEtapesSansSnapshotsDepuisUneListeVide() throws Exception {
         // v1 vide, v2 avec des étapes : restaurer v1 supprime tout (étapes sans runs)
-        Application app = application("RT-VIDE");
+        Environment app = application("RT-VIDE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "vide");
         publierOk(chain, corps(0, null, List.of(), List.of()));

@@ -1,6 +1,6 @@
 package com.homelab.app.runs;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -9,7 +9,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
@@ -28,28 +27,30 @@ class FixturesRuns {
 
     private static final AtomicInteger SEQ = new AtomicInteger();
 
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
+    @Autowired com.homelab.app.securite.CatalogueDroits catalogue;
     @Autowired ChainStepRepository steps;
     @Autowired JobRepository jobs;
     @Autowired ProductionRepository productions;
     @Autowired RunRepository runs;
 
-    record Contexte(Application application, Chain chaine, Job job, ChainStep etape) {
+    record Contexte(Environment environnement, Chain chaine, Job job, ChainStep etape) {
     }
 
     Contexte contexte(String prefixe, JobType type) {
         String code = prefixe + SEQ.incrementAndGet() + "_" + System.nanoTime();
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applications.save(app);
+        app = environmentRepository.save(app);
+        catalogue.environnementCree(app); // droits de l'environnement (profil ADMIN inclus)
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-" + code);
         chain = chains.save(chain);
+        catalogue.chaineCreee(chain);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(chain.getId());
         job.setName("job-" + code);
         job.setType(type);
         job.setTaskPayload("true");

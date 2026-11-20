@@ -1,13 +1,14 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.repository.EnvironmentRepository;
+
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
@@ -46,7 +47,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ChainDesignGuardTest {
 
     @Autowired MockMvc mvc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -171,35 +172,37 @@ class ChainDesignGuardTest {
     }
 
     @Test
-    void jobPartageUtiliseParChaineEnCoursRefuse409() throws Exception {
-        Application app = application("DG-PARTAGE");
-        Job partage = job(app, "job-partage");
+    void uneProductionEnCoursDUneAutreChaineNeBloquePlusLaModificationDUnJob() throws Exception {
+        // un job n'appartient qu'à sa chaîne (V43) : la production en cours d'une autre chaîne ne gêne pas
+        Environment app = application("DG-PARTAGE");
+        Job propre = job(app, "job-propre");
         Chain editee = chaine(app, "editee");
         Chain autre = chaine(app, "autre");
-        etape(editee, partage, "E1");
-        etape(autre, partage, "A1");
-        Production prod = production(autre, ProductionStatus.RUNNING);
+        etape(editee, propre, "E1");
+        Job autreJob = new Job();
+        autreJob.setChainId(autre.getId());
+        autreJob.setName("job-autre");
+        autreJob.setType(JobType.SHELL);
+        autreJob.setTaskPayload("echo ok");
+        etape(autre, jobRepository.save(autreJob), "A1");
+        production(autre, ProductionStatus.RUNNING);
 
         mvc.perform(put("/api/v1/chains/" + editee.getId() + "/design")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"version\":0,\"steps\":[{\"ref\":\"s1\",\"name\":\"E1\",\"job\":{\"id\":"
-                                + partage.getId() + ",\"confirmShared\":true,\"fields\":{\"applicationId\":"
-                                + app.getId() + ",\"name\":\"job-partage\",\"type\":\"SHELL\","
+                                + propre.getId() + ",\"confirmShared\":true,\"fields\":{\"name\":\"job-propre\",\"type\":\"SHELL\","
                                 + "\"taskPayload\":\"echo modifie\"}}}]}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error").value(containsString("production " + prod.getId())))
-                .andExpect(jsonPath("$.error").value(containsString("« autre »")))
-                .andExpect(jsonPath("$.error").value(containsString("« job-partage »")));
+                .andExpect(status().isOk());
 
-        assertThat(version(editee)).isZero();
+        assertThat(version(editee)).isEqualTo(1);
     }
 
     @Test
     void modifierUnJobDUneAutreApplicationRefuse400MemeSiElleEstEnCours() throws Exception {
         // le job d'une autre application ne peut pas être modifié d'ici : 400 sur job.id, et non un 409
         // qui nommerait la chaîne (en cours) de cette autre application
-        Application app = application("DG-AUTRE-APP");
-        Application autreApp = application("DG-AUTRE-APP-2");
+        Environment app = application("DG-AUTRE-APP");
+        Environment autreApp = application("DG-AUTRE-APP-2");
         Job etranger = job(autreApp, "job-etranger");
         Chain editee = chaine(app, "editee-app");
         Chain autre = chaine(autreApp, "chaine-etrangere");
@@ -209,8 +212,7 @@ class ChainDesignGuardTest {
         mvc.perform(put("/api/v1/chains/" + editee.getId() + "/design")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"version\":0,\"steps\":[{\"ref\":\"s1\",\"name\":\"E1\",\"job\":{\"id\":"
-                                + etranger.getId() + ",\"confirmShared\":true,\"fields\":{\"applicationId\":"
-                                + autreApp.getId() + ",\"name\":\"job-etranger\",\"type\":\"SHELL\","
+                                + etranger.getId() + ",\"confirmShared\":true,\"fields\":{\"name\":\"job-etranger\",\"type\":\"SHELL\","
                                 + "\"taskPayload\":\"echo modifie\"}}}]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.problems[0].field").value("job.id"))
@@ -222,7 +224,7 @@ class ChainDesignGuardTest {
 
     @Test
     void jobPartageNonModifieNeBloquePas() throws Exception {
-        Application app = application("DG-PARTAGE-RO");
+        Environment app = application("DG-PARTAGE-RO");
         Job partage = job(app, "job-lu");
         Chain editee = chaine(app, "editee-ro");
         Chain autre = chaine(app, "autre-ro");
@@ -239,7 +241,7 @@ class ChainDesignGuardTest {
 
     @Test
     void usageDUnJobCompteLesChaines() throws Exception {
-        Application app = application("DG-USAGE");
+        Environment app = application("DG-USAGE");
         Job partage = job(app, "job-usage");
         Chain c1 = chaine(app, "usage-1");
         Chain c2 = chaine(app, "usage-2");
@@ -272,7 +274,7 @@ class ChainDesignGuardTest {
 
         mvc.perform(put("/api/v1/chains/" + chain.getId())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + chain.getApplication().getId()
+                        .content("{\"environmentId\":" + chain.getEnvironment().getId()
                                 + ",\"name\":\"stale-renommee\"}"))
                 .andExpect(status().isOk());
         assertThat(version(chain)).isEqualTo(1L);
@@ -280,24 +282,23 @@ class ChainDesignGuardTest {
 
     @Test
     void doublePublicationSimultanee() throws Exception {
-        verifierDoublePublication(mvc, applicationRepository, chainRepository, "DG-DOUBLE");
+        verifierDoublePublication(mvc, environmentRepository, chainRepository, "DG-DOUBLE");
     }
 
     /**
      * Deux publications de la même version lancées ensemble (barrière) : exactement une passe,
      * l'autre reçoit 409. Le scénario est rejoué plusieurs fois pour multiplier les chevauchements.
      */
-    static void verifierDoublePublication(MockMvc mvc, ApplicationRepository applicationRepository,
+    static void verifierDoublePublication(MockMvc mvc, EnvironmentRepository environmentRepository,
                                           ChainRepository chainRepository, String prefixe) throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(prefixe);
-        app.setName(prefixe);
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             for (int tour = 0; tour < 8; tour++) {
                 Chain chain = new Chain();
-                chain.setApplication(app);
+                chain.setEnvironment(app);
                 chain.setName("double-" + tour);
                 chain = chainRepository.save(chain);
                 String url = "/api/v1/chains/" + chain.getId() + "/design";
@@ -336,23 +337,19 @@ class ChainDesignGuardTest {
         return chainRepository.findById(chain.getId()).orElseThrow().getVersion();
     }
 
-    private Application application(String code) {
-        Application app = new Application();
+    private Environment application(String code) {
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    private Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+    private Chain chaine(Environment app, String nom) {
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 
-    private Job job(Application app, String nom) {
+    private Job job(Environment app, String nom) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");

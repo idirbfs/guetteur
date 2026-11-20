@@ -1,8 +1,8 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
@@ -22,7 +22,6 @@ import com.homelab.app.domain.TargetType;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
 import com.homelab.app.repository.AlertRuleRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.JobTriggerRepository;
 import com.homelab.app.repository.VariableRepository;
 import com.homelab.app.repository.AuditLogRepository;
@@ -81,7 +80,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ChainDesignPostgresTest extends AbstractPostgresTest {
 
     @Autowired MockMvc mvc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -102,7 +101,7 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
 
     @Test
     void doublePublicationSimultanee() throws Exception {
-        ChainDesignGuardTest.verifierDoublePublication(mvc, applicationRepository, chainRepository, "DG-PG-DOUBLE");
+        ChainDesignGuardTest.verifierDoublePublication(mvc, environmentRepository, chainRepository, "DG-PG-DOUBLE");
     }
 
     @Test
@@ -132,20 +131,16 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
 
     @Test
     void publicationCreeRetireSupprimeEtRelie() {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("DA-PG");
-        app.setName("DA-PG");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("j");
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");
         job = jobRepository.save(job);
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName("pg");
-        chain = chainRepository.save(chain);
+        Chain chain = JobsDeTest.chaineNommee(chainRepository, app, "pg");
         ChainStep executee = etape(chain, job, "EXECUTEE");
         ChainStep jamais = etape(chain, job, "JAMAIS");
         ChainStep gardee = etape(chain, job, "GARDEE");
@@ -165,7 +160,7 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
         runRepository.save(run);
 
         // GARDEE conservée, EXECUTEE (a des runs) retirée puis son nom réutilisé, JAMAIS (sans run) supprimée
-        JobRequest champs = new JobRequest(app.getId(), "j-neuf", null, JobType.SHELL, "echo neuf",
+        JobRequest champs = new JobRequest("j-neuf", null, JobType.SHELL, "echo neuf",
                 null, null, null, null, null);
         DesignResult resultat = designService.publish(chain.getId(), new DesignRequest(0L, "pg", List.of(
                         new StepDesign("g", gardee.getId(), "GARDEE", new JobDesign(job.getId(), null, null, null)),
@@ -192,21 +187,17 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
 
     @Test
     void publicationEnregistreInstantaneEtAudit() throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("DS-PG");
-        app.setName("DS-PG");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("appel");
         job.setType(JobType.SHELL);
         job.setTaskPayload("curl -H 'Authorization: Bearer SECRET000'");
         job.setTimeoutSeconds(60);
         Job sauve = jobRepository.save(job);
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName("pg-inst");
-        chain = chainRepository.save(chain);
+        Chain chain = JobsDeTest.chaineNommee(chainRepository, app, "pg-inst");
         ChainStep a = etape(chain, sauve, "A");
         Long chainId = chain.getId();
         Long jobId = sauve.getId();
@@ -221,7 +212,7 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
         assertThat(audits(chainId)).isEmpty();
 
         // succès : payload et timeout modifiés, étape B et lien ajoutés
-        JobRequest champs = new JobRequest(app.getId(), "appel", null, JobType.SHELL,
+        JobRequest champs = new JobRequest("appel", null, JobType.SHELL,
                 "curl -H 'Authorization: Bearer SECRET123'", 120, null, null, null, null);
         designService.publish(chainId, new DesignRequest(0L, "première version", List.of(
                         new StepDesign("a", a.getId(), "A", new JobDesign(jobId, champs, null, null)),
@@ -252,20 +243,16 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
 
     @Test
     void sectionsPublieesSurPostgres() throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("DSEC-PG");
-        app.setName("DSEC-PG");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("j");
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");
         job = jobRepository.save(job);
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName("pg-sections");
-        chain = chainRepository.save(chain);
+        Chain chain = JobsDeTest.chaineNommee(chainRepository, app, "pg-sections");
         ChainStep a = etape(chain, job, "A");
         Long chainId = chain.getId();
         JobTrigger ancien = new JobTrigger();
@@ -335,20 +322,16 @@ class ChainDesignPostgresTest extends AbstractPostgresTest {
      */
     @Test
     void unTickConcurrentNEcrasePasLeDeclencheurPublie() throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("DSEC-PG-TICK");
-        app.setName("DSEC-PG-TICK");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("j");
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");
         job = jobRepository.save(job);
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName("pg-tick");
-        chain = chainRepository.save(chain);
+        Chain chain = JobsDeTest.chaineNommee(chainRepository, app, "pg-tick");
         etape(chain, job, "A");
         Long chainId = chain.getId();
         JobTrigger t = new JobTrigger();

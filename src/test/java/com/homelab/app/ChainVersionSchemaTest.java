@@ -1,12 +1,11 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.ChainVersion;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.ChainVersionRepository;
@@ -24,19 +23,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class ChainVersionSchemaTest {
 
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainVersionRepository versionRepository;
 
     private Chain nouvelleChaine(String code) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName("Schéma V8");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-" + code);
         return chainRepository.save(chain);
     }
@@ -51,7 +49,7 @@ class ChainVersionSchemaTest {
     void etapeNonRetireeParDefaut() {
         Chain chain = nouvelleChaine("SCHEMA-RET");
         Job job = new Job();
-        job.setApplication(chain.getApplication());
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, chain.getEnvironment()));
         job.setName("job-schema");
         job.setType(JobType.SHELL);
         job = jobRepository.save(job);

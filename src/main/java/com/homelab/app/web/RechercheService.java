@@ -37,7 +37,7 @@ public class RechercheService {
     public record Environnement(Long id, String code, String description) {
     }
 
-    public record ApplicationTrouvee(Long id, String name, String groupe, Long environmentId) {
+    public record ApplicationTrouvee(Long id, String name, Long environmentId) {
     }
 
     public record JobTrouve(Long id, String name, String type, Long applicationId, Long environmentId) {
@@ -118,7 +118,7 @@ public class RechercheService {
         List<Environnement> environnements = List.of();
         if (envGlobal || !chaines.isEmpty()) {
             String visible = envGlobal ? "1 = 1"
-                    : "exists (select 1 from chain c " + jointure("c.application_id", chaines, "a")
+                    : "exists (select 1 from chain c " + jointure("c", chaines, "a")
                     + " where c.environment_id = t.id" + filtre(chaines, "a") + ")";
             environnements = jdbc.query(
                     "select * from (select e.id, e.code, e.description, " + sql("e.code") + " as n from environment e) t"
@@ -127,11 +127,10 @@ public class RechercheService {
         }
 
         List<ApplicationTrouvee> applications = chaines.isEmpty() ? List.of() : jdbc.query(
-                "select * from (select c.id, c.name, c.groupe, c.environment_id, " + sql("c.name") + " as n, "
-                        + sql("coalesce(c.groupe, '')") + " as g from chain c "
-                        + jointure("c.application_id", chaines, "a") + " where 1 = 1" + filtre(chaines, "a") + ") t"
-                        + " where (n like :contient escape '!' or g like :contient escape '!')" + ordre(),
-                params(n, lim, chaines), (rs, i) -> new ApplicationTrouvee(rs.getLong("id"), rs.getString("name"), rs.getString("groupe"),
+                "select * from (select c.id, c.name, c.environment_id, " + sql("c.name") + " as n from chain c "
+                        + jointure("c", chaines, "a") + " where 1 = 1" + filtre(chaines, "a") + ") t"
+                        + " where n like :contient escape '!'" + ordre(),
+                params(n, lim, chaines), (rs, i) -> new ApplicationTrouvee(rs.getLong("id"), rs.getString("name"),
                         rs.getLong("environment_id")));
 
         // Jobs, connexions, calendriers, variables : tables volumineuses. Le filtre de droits est un semi-join sur
@@ -146,20 +145,19 @@ public class RechercheService {
 
         Set<String> codesConnexions = auth.applicationsLisibles(TypeDroit.CONNEXION);
         List<ConnexionTrouvee> connexions = codesConnexions.isEmpty() ? List.of() : jdbc.query(
-                volumineux("s.id, s.name, s.type, s.environment_id", "connexion s", "1 = 1" + droitsObjetEnvironnement("s.application_id", "s.environment_id", codesConnexions),
+                volumineux("s.id, s.name, s.type, s.environment_id", "connexion s", "1 = 1" + droitsObjetEnvironnement("s.environment_id", codesConnexions),
                         "name", "t.type, t.environment_id", ""),
                 params(n, lim, codesConnexions), (rs, i) -> new ConnexionTrouvee(rs.getLong("id"), rs.getString("name"), rs.getString("type"),
                         (Long) rs.getObject("environment_id")));
 
         Set<String> codesCalendriers = auth.applicationsLisibles(TypeDroit.CALENDRIER);
         List<CalendrierTrouve> calendriers = codesCalendriers.isEmpty() ? List.of() : jdbc.query(
-                volumineux("s.id, s.name, s.environment_id", "calendar s", "1 = 1" + droitsObjetEnvironnement("s.application_id", "s.environment_id", codesCalendriers),
+                volumineux("s.id, s.name, s.environment_id", "calendar s", "1 = 1" + droitsObjetEnvironnement("s.environment_id", codesCalendriers),
                         "name", "t.environment_id", ""),
                 params(n, lim, codesCalendriers), (rs, i) -> new CalendrierTrouve(rs.getLong("id"), rs.getString("name"),
                         (Long) rs.getObject("environment_id")));
 
-        // Variables : seule la portée CHAIN (application) est renvoyée ; la portée APPLICATION est l'ancien
-        // regroupement, copié en CHAIN par V21. Ni la valeur ni le drapeau secret ne sont sélectionnés.
+        // Variables : portée CHAIN (application). Ni la valeur ni le drapeau secret ne sont sélectionnés.
         Set<String> codesVariables = inter(chaines, auth.applicationsLisibles(TypeDroit.VARIABLE));
         List<VariableTrouvee> variables = codesVariables.isEmpty() ? List.of() : jdbc.query(
                 volumineux("s.id, s.name, s.scope, s.scope_id", "variable s", "s.scope = 'CHAIN'" + droitsChaine("s.scope_id", codesVariables),
@@ -171,9 +169,9 @@ public class RechercheService {
         List<DeclencheurTrouve> declencheurs = codesDeclencheurs.isEmpty() ? List.of() : jdbc.query(
                 "select * from (select d.id, d.target_id, d.schedule_type, d.cron_expression, d.cycle_seconds, c.name as chain_name,"
                         + " c.environment_id, " + sql("c.name") + " as n, " + sql("coalesce(d.cron_expression, '')") + " as g"
-                        + " from job_trigger d join chain c on c.id = d.target_id " + jointure("c.application_id", codesDeclencheurs, "a")
+                        + " from job_trigger d join chain c on c.id = d.target_id " + jointure("c", codesDeclencheurs, "a")
                         + " where d.target_type = 'CHAIN'" + filtre(codesDeclencheurs, "a") + ") t"
-                        + " where (n like :contient escape '!' or g like :contient escape '!')" + ordre(),
+                        + " where n like :contient escape '!'" + ordre(),
                 params(n, lim, codesDeclencheurs), (rs, i) -> new DeclencheurTrouve(rs.getLong("id"), rs.getLong("target_id"), rs.getLong("target_id"),
                         rs.getLong("environment_id"), etiquette(rs.getString("chain_name"), rs.getString("schedule_type"),
                                 rs.getString("cron_expression"), (Integer) rs.getObject("cycle_seconds"))));
@@ -198,8 +196,7 @@ public class RechercheService {
                 .addValue("q", n).addValue("pre", echapper(n) + "%").addValue("contient", "%" + echapper(n) + "%")
                 .addValue("lim", lim);
         if (!codes.contains("*")) {
-            // Trois sortes de portées : ancien regroupement (code), ENV:<code d'environnement>, APP:<id de chaîne>.
-            List<String> anciens = new ArrayList<>();
+            // Deux sortes de portées : ENV:<code d'environnement> et APP:<id de chaîne>.
             List<String> environnements = new ArrayList<>();
             List<Long> chaines = new ArrayList<>();
             for (String code : codes) {
@@ -211,12 +208,9 @@ public class RechercheService {
                     } catch (NumberFormatException e) {
                         // portée mal formée : ignorée (aucun accès)
                     }
-                } else {
-                    anciens.add(code);
                 }
             }
             // Listes jamais vides (« in () » est invalide) : valeurs qui ne correspondent à rien.
-            p.addValue("codes", anciens.isEmpty() ? List.of("") : anciens);
             p.addValue("envs", environnements.isEmpty() ? List.of("") : environnements);
             p.addValue("apps", chaines.isEmpty() ? List.of(-1L) : chaines);
         }
@@ -224,31 +218,27 @@ public class RechercheService {
     }
 
     /**
-     * Jointures pour le filtre de droits d'une chaîne {@code c} : ancien regroupement (alias {@code alias}) et
-     * environnement (alias {@code alias_e}) ; externes, une chaîne pouvant n'avoir ni l'un ni l'autre.
+     * Jointure pour le filtre de droits d'une chaîne d'alias {@code chaine} : son environnement (alias {@code alias_e}) ;
+     * externe, une chaîne pouvant n'en avoir aucun. Vide quand tout est lisible.
      */
-    private static String jointure(String colonne, Set<String> codes, String alias) {
-        String chaine = colonne.substring(0, colonne.indexOf('.'));
-        String jointures = "left join application " + alias + " on " + alias + ".id = " + colonne;
-        return codes.contains("*") ? jointures
-                : jointures + " left join environment " + alias + "_e on " + alias + "_e.id = " + chaine + ".environment_id";
+    private static String jointure(String chaine, Set<String> codes, String alias) {
+        return codes.contains("*") ? "" : " left join environment " + alias + "_e on " + alias + "_e.id = " + chaine + ".environment_id";
     }
 
-    /** Droit sur la chaîne {@code c} jointe par {@link #jointure} : ancien regroupement, environnement ou application. */
+    /** Droit sur la chaîne {@code c} jointe par {@link #jointure} : environnement ou application. */
     private static String filtre(Set<String> codes, String alias) {
-        return codes.contains("*") ? "" : " and (" + alias + ".code in (:codes) or " + alias + "_e.code in (:envs) or c.id in (:apps))";
+        return codes.contains("*") ? "" : " and (" + alias + "_e.code in (:envs) or c.id in (:apps))";
     }
 
     /** Droit de lecture sur la chaîne désignée par {@code colonne} (vide quand tout est lisible). */
     private static String droitsChaine(String colonne, Set<String> codes) {
-        return codes.contains("*") ? "" : " and " + colonne + " in (select c.id from chain c " + jointure("c.application_id", codes, "a")
+        return codes.contains("*") ? "" : " and " + colonne + " in (select c.id from chain c " + jointure("c", codes, "a")
                 + " where 1 = 1" + filtre(codes, "a") + ")";
     }
 
-    /** Objet d'environnement (connexion, calendrier) : son ancien regroupement ou son environnement. */
-    private static String droitsObjetEnvironnement(String colonneApplication, String colonneEnvironnement, Set<String> codes) {
-        return codes.contains("*") ? "" : " and (" + colonneApplication + " in (select a.id from application a where a.code in (:codes))"
-                + " or " + colonneEnvironnement + " in (select e.id from environment e where e.code in (:envs)))";
+    /** Objet d'environnement (connexion, calendrier) : son environnement. */
+    private static String droitsObjetEnvironnement(String colonneEnvironnement, Set<String> codes) {
+        return codes.contains("*") ? "" : " and " + colonneEnvironnement + " in (select e.id from environment e where e.code in (:envs))";
     }
 
     /**

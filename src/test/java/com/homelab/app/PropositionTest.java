@@ -1,11 +1,10 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import org.junit.jupiter.api.Test;
@@ -33,17 +32,16 @@ class PropositionTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
 
     private Chain chaine(String code) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName("c-" + code);
         return chainRepository.save(c);
     }
@@ -70,7 +68,7 @@ class PropositionTest {
                 .andExpect(jsonPath("$[0].state").doesNotExist());
         mvc.perform(get("/api/v1/proposals/" + id).header("X-Operator", "alice"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.state.nextNew").value(1))
-                .andExpect(jsonPath("$.chainName").value("c-PR-LIRE")).andExpect(jsonPath("$.applicationCode").value("PR-LIRE"));
+                .andExpect(jsonPath("$.chainName").value("c-PR-LIRE")).andExpect(jsonPath("$.environmentCode").value("PR-LIRE"));
         mvc.perform(get("/api/v1/proposals")).andExpect(status().isOk());
     }
 
@@ -119,7 +117,7 @@ class PropositionTest {
     void publierDepuisUneProposition_laMarquePubliee() throws Exception {
         Chain c = chaine("PR-PUB");
         Job j = new Job();
-        j.setApplication(c.getApplication());
+        j.setChainId(JobsDeTest.chaineDe(chainRepository, c.getEnvironment()));
         j.setName("j-PR-PUB");
         j.setType(JobType.SHELL);
         j.setTaskPayload("true");

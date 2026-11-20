@@ -1,7 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
-import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.securite.CatalogueDroits;
 import com.homelab.app.securite.DroitRepository;
 import org.junit.jupiter.api.Test;
@@ -18,14 +17,19 @@ class CatalogueDroitsPostgresTest extends AbstractPostgresTest {
 
     @Autowired CatalogueDroits catalogue;
     @Autowired DroitRepository droitRepository;
-    @Autowired ApplicationRepository applicationRepository;
+
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
+    @Autowired com.homelab.app.repository.ChainRepository chainRepository;
 
     @Test
     void deuxReconciliationsConcurrentesNeDupliquentRien() throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("CONC");
-        app.setName("Concurrence");
-        applicationRepository.save(app);
+        com.homelab.app.domain.Environment env = environmentRepository.save(new com.homelab.app.domain.Environment("CONC"));
+        com.homelab.app.domain.Chain chaine = new com.homelab.app.domain.Chain();
+        chaine.setEnvironment(env);
+        chaine.setName("concurrence");
+        Long idChaine = chainRepository.save(chaine).getId();
 
         CyclicBarrier depart = new CyclicBarrier(2);
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -45,6 +49,11 @@ class CatalogueDroitsPostgresTest extends AbstractPostgresTest {
             pool.shutdownNow();
         }
 
-        assertThat(droitRepository.findAll().stream().filter(d -> d.getPortee().equals("CONC"))).hasSize(22);
+        long pourEnv = java.util.Arrays.stream(com.homelab.app.securite.TypeDroit.values())
+                .filter(com.homelab.app.securite.TypeDroit::pourEnvironnement).mapToLong(t -> t.actions().size()).sum();
+        long pourApp = java.util.Arrays.stream(com.homelab.app.securite.TypeDroit.values())
+                .filter(com.homelab.app.securite.TypeDroit::pourApplication).mapToLong(t -> t.actions().size()).sum();
+        assertThat(droitRepository.findAll().stream().filter(d -> d.getPortee().equals("ENV:CONC"))).hasSize((int) pourEnv);
+        assertThat(droitRepository.findAll().stream().filter(d -> d.getPortee().equals("APP:" + idChaine))).hasSize((int) pourApp);
     }
 }

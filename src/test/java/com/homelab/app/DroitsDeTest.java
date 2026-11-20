@@ -1,7 +1,7 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
-import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.repository.EnvironmentRepository;
+
 import com.homelab.app.securite.CatalogueDroits;
 import com.homelab.app.securite.CodeDroit;
 import com.homelab.app.securite.Droit;
@@ -22,13 +22,15 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 
 /**
  * Outil des tests de sécurité : crée un utilisateur (clé : claim {@code sub}) avec un profil portant exactement
- * les droits demandés (codes {@code <ancien code>:TYPE:ACTION}, {@code ENV:<code>:TYPE:ACTION},
- * {@code APP:<id de la chaîne>:TYPE:ACTION} ou {@code GLOBAL:TYPE:ACTION}) et rend le jeton correspondant.
- * Le catalogue des droits d'une application, d'un environnement ou d'une chaîne créés directement en base est complété à la demande.
+ * les droits demandés (codes {@code ENV:<code>:TYPE:ACTION}, {@code APP:<id de la chaîne>:TYPE:ACTION} ou
+ * {@code GLOBAL:TYPE:ACTION}) et rend le jeton correspondant.
+ * Raccourci de test : un code {@code <CODE>:TYPE:ACTION} dont la portée est le code d'un environnement de test est
+ * converti : droit d'application sur chaque chaîne de l'environnement (types d'application) ou d'environnement
+ * {@code ENV:<CODE>} (connexion, calendrier, ressource). Les chaînes doivent exister à l'appel.
+ * Le catalogue des droits d'un environnement ou d'une chaîne créés directement en base est complété à la demande.
  */
 public final class DroitsDeTest {
 
-    private final ApplicationRepository applications;
     private final com.homelab.app.repository.EnvironmentRepository environnements;
     private final com.homelab.app.repository.ChainRepository chaines;
     private final CatalogueDroits catalogue;
@@ -39,7 +41,6 @@ public final class DroitsDeTest {
     private final TransactionTemplate tx;
 
     public DroitsDeTest(ApplicationContext ctx) {
-        this.applications = ctx.getBean(ApplicationRepository.class);
         this.environnements = ctx.getBean(com.homelab.app.repository.EnvironmentRepository.class);
         this.chaines = ctx.getBean(com.homelab.app.repository.ChainRepository.class);
         this.catalogue = ctx.getBean(CatalogueDroits.class);
@@ -51,19 +52,17 @@ public final class DroitsDeTest {
     }
 
     /** Attribue à l'utilisateur {@code sujet} un profil propre portant ces droits ; rend son jeton. */
-    public RequestPostProcessor utilisateur(String sujet, String... codes) {
+    public RequestPostProcessor utilisateur(String sujet, String... codesDemandes) {
+        String[] codes = traduire(codesDemandes);
         for (String code : codes) {
             CodeDroit c = CodeDroit.parse(code);
             if (c.portee() != null && droits.findByPorteeAndTypeAndAction(c.portee(), c.type(), c.action()).isEmpty()) {
                 if (c.deEnvironnement()) {
                     String codeEnv = c.portee().substring(CodeDroit.PREFIXE_ENVIRONNEMENT.length());
                     catalogue.environnementCree(environnements.findByCode(codeEnv).orElseThrow());
-                } else if (c.deApplication()) {
+                } else {
                     Long id = Long.valueOf(c.portee().substring(CodeDroit.PREFIXE_APPLICATION.length()));
                     catalogue.chaineCreee(chaines.findById(id).orElseThrow());
-                } else {
-                    Application app = applications.findByCode(c.portee()).orElseThrow();
-                    catalogue.applicationCreee(app);
                 }
             }
         }
@@ -100,13 +99,38 @@ public final class DroitsDeTest {
         return jeton(sujet);
     }
 
-    /** Complète le catalogue des droits des applications créées directement en base (profils ADMIN / LECTURE inclus). */
-    public void cataloguer(Application... apps) {
-        for (Application app : apps) {
-            if (droits.findByPorteeAndTypeAndAction(app.getCode(), com.homelab.app.securite.TypeDroit.CHAINE,
-                    com.homelab.app.securite.ActionDroit.READ).isEmpty()) {
-                catalogue.applicationCreee(app);
+    /** Conversion de test des codes d'environnement (voir la description de la classe). */
+    private String[] traduire(String[] codes) {
+        java.util.List<String> sortie = new java.util.ArrayList<>();
+        for (String code : codes) {
+            String[] p = code.split(":", -1);
+            if (p.length != 3 || CodeDroit.GLOBAL.equals(p[0])) {
+                sortie.add(code);
+                continue;
             }
+            var type = com.homelab.app.securite.TypeDroit.valueOf(p[1]);
+            var env = environnements.findByCode(p[0]).orElseThrow(() -> new IllegalArgumentException("Portée inconnue : " + code));
+            if (type.pourApplication()) {
+                chaines.findByEnvironmentIdOrderByName(env.getId())
+                        .forEach(c -> sortie.add("APP:" + c.getId() + ":" + p[1] + ":" + p[2]));
+            } else {
+                sortie.add("ENV:" + env.getCode() + ":" + p[1] + ":" + p[2]);
+            }
+        }
+        return sortie.toArray(new String[0]);
+    }
+
+    /** Complète le catalogue des droits d'environnements créés directement en base (profils ADMIN / LECTURE inclus). */
+    public void cataloguer(com.homelab.app.domain.Environment... envs) {
+        for (var env : envs) {
+            catalogue.environnementCree(env);
+        }
+    }
+
+    /** Complète le catalogue des droits de chaînes créées directement en base (profils ADMIN / LECTURE inclus). */
+    public void cataloguer(com.homelab.app.domain.Chain... chaines) {
+        for (var chaine : chaines) {
+            catalogue.chaineCreee(chaine);
         }
     }
 

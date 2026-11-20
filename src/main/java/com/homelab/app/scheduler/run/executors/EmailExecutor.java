@@ -163,7 +163,7 @@ public class EmailExecutor extends ExecutorSupport implements RunExecutor {
             }
             Map<String, String> variables = variables(run);
             Courrier courrier = composer(spec, variables);
-            Connexion connexion = connexions.resoudre(run.getJob().getApplication().getId(), nom);
+            Connexion connexion = connexions.resoudre(run, nom);
             if (connexion.getType() != ConnexionType.SMTP) {
                 throw new IllegalArgumentException("La connexion « " + nom + " » n'est pas de type SMTP");
             }

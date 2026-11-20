@@ -1,11 +1,10 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.scheduler.ConnexionTester;
@@ -31,7 +30,7 @@ import static org.mockito.Mockito.when;
 class VerificationExterneTest {
 
     @Autowired VerificationExterne verification;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired ConnexionRepository connexions;
     @Autowired ObjectMapper json;
@@ -45,24 +44,23 @@ class VerificationExterneTest {
     }
 
     private Chain chaine(String code) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName("c-" + code);
         return chains.save(c);
     }
 
     private static String etape(String ref, String type, String payload) {
         String p = payload.replace("\\", "\\\\").replace("\"", "\\\"");
-        return "{\"ref\":\"" + ref + "\",\"name\":\"" + ref + "\",\"job\":{\"fields\":{\"applicationId\":%APP%,\"name\":\"j-" + ref
+        return "{\"ref\":\"" + ref + "\",\"name\":\"" + ref + "\",\"job\":{\"fields\":{\"name\":\"j-" + ref
                 + "\",\"type\":\"" + type + "\",\"taskPayload\":\"" + p + "\"}}}";
     }
 
     private List<Controle> verifier(Chain c, String... etapes) throws Exception {
-        String steps = String.join(",", etapes).replace("%APP%", String.valueOf(c.getApplication().getId()));
+        String steps = String.join(",", etapes);
         return verification.verifier(c, json.readTree("{\"steps\":[" + steps + "],\"edges\":[]}"));
     }
 
@@ -109,7 +107,7 @@ class VerificationExterneTest {
         Chain c = chaine("VE-CNX");
         for (String nom : List.of("bonne", "mauvaise")) {
             Connexion x = new Connexion();
-            x.setApplication(c.getApplication());
+            x.setEnvironment(c.getEnvironment());
             x.setName(nom);
             x.setType(ConnexionType.SSH);
             x.setUsername("u");
@@ -136,20 +134,20 @@ class VerificationExterneTest {
     void leTesteurDeConnexionTravailleDansUneSession() throws Exception {
         Chain c = chaine("VE-SESSION");
         Connexion x = new Connexion();
-        x.setApplication(c.getApplication());
+        x.setEnvironment(c.getEnvironment());
         x.setName("lazy");
         x.setType(ConnexionType.SSH);
         x.setUsername("u");
         x.setOptions("{}");
         connexions.save(x);
-        // le vrai testeur lit l'application de la connexion (relation paresseuse) : sans session, « no session »
+        // le vrai testeur lit l'environnement de la connexion (relation paresseuse) : sans session, « no session »
         when(testeur.tester(any())).thenAnswer(i -> {
             Connexion k = i.getArgument(0);
-            return new ConnexionTester.Resultat(true, "application " + k.getApplication().getCode());
+            return new ConnexionTester.Resultat(true, "environnement " + k.getEnvironment().getCode());
         });
         List<Controle> r = verifier(c, etape("a", "SSH", "{\"connexion\":\"lazy\",\"command\":\"ls\"}"));
         assertThat(r.get(0).ok()).as(r.get(0).message()).isTrue();
-        assertThat(r.get(0).message()).isEqualTo("application VE-SESSION");
+        assertThat(r.get(0).message()).isEqualTo("environnement " + c.getEnvironment().getCode());
     }
 
     @Test

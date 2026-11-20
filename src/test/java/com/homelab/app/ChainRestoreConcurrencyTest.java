@@ -1,12 +1,13 @@
 package com.homelab.app;
 
+import com.homelab.app.repository.EnvironmentRepository;
+
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -40,37 +41,33 @@ class ChainRestoreConcurrencyTest extends AbstractVersionsTest {
 
     @Test
     void deuxRestaurationsSimultaneesUneSeuleGagne() throws Exception {
-        verifier(mvc, json, applicationRepository, chainRepository, jobRepository, stepRepository,
+        verifier(mvc, json, environmentRepository, chainRepository, jobRepository, stepRepository,
                 versionRepository, auditLogRepository, "RC-H2");
     }
 
-    static void verifier(MockMvc mvc, ObjectMapper json, ApplicationRepository applicationRepository,
+    static void verifier(MockMvc mvc, ObjectMapper json, EnvironmentRepository environmentRepository,
                          ChainRepository chainRepository, JobRepository jobRepository,
                          ChainStepRepository stepRepository, ChainVersionRepository versionRepository,
                          AuditLogRepository auditLogRepository, String prefixe) throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(prefixe);
-        app.setName(prefixe);
-        app = applicationRepository.save(app);
-        Job job = new Job();
-        job.setApplication(app);
-        job.setName("j");
-        job.setType(JobType.SHELL);
-        job.setTaskPayload("echo ok");
-        job = jobRepository.save(job);
+        app = environmentRepository.save(app);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             for (int tour = 0; tour < 6; tour++) {
-                Chain chain = new Chain();
-                chain.setApplication(app);
-                chain.setName("restauration-" + tour);
-                chain = chainRepository.save(chain);
+                Chain chain = JobsDeTest.chaineNommee(chainRepository, app, "restauration-" + tour);
+                Job job = new Job();
+                job.setChainId(chain.getId());
+                job.setName("j");
+                job.setType(JobType.SHELL);
+                job.setTaskPayload("echo ok");
+                final long jobId = jobRepository.save(job).getId();
                 // v1 : A et B ; v2 : A seule
-                publier(mvc, json, chain, 0, List.of(Map.of("ref", "a", "name", "A", "job", Map.of("id", job.getId())),
-                        Map.of("ref", "b", "name", "B", "job", Map.of("id", job.getId()))));
+                publier(mvc, json, chain, 0, List.of(Map.of("ref", "a", "name", "A", "job", Map.of("id", jobId)),
+                        Map.of("ref", "b", "name", "B", "job", Map.of("id", jobId))));
                 ChainStep a = stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(chain.getId()).get(0);
                 publier(mvc, json, chain, 1, List.of(Map.of("ref", "a", "id", a.getId(), "name", "A",
-                        "job", Map.of("id", job.getId()))));
+                        "job", Map.of("id", jobId))));
 
                 String url = "/api/v1/chains/" + chain.getId() + "/versions/1/restore";
                 CyclicBarrier depart = new CyclicBarrier(2);

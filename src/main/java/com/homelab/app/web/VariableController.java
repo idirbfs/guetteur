@@ -2,11 +2,9 @@ package com.homelab.app.web;
 
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.VariableRepository;
 import com.homelab.app.scheduler.AuditService;
@@ -39,16 +37,14 @@ public class VariableController {
     }
 
     private final VariableRepository repository;
-    private final ApplicationRepository applicationRepository;
     private final ChainRepository chainRepository;
     private final AppAuth auth;
     private final AuditService audit;
 
-    public VariableController(VariableRepository repository, ApplicationRepository applicationRepository,
+    public VariableController(VariableRepository repository,
                               ChainRepository chainRepository, AppAuth auth, AuditService audit) {
         this.audit = audit;
         this.repository = repository;
-        this.applicationRepository = applicationRepository;
         this.chainRepository = chainRepository;
         this.auth = auth;
     }
@@ -88,18 +84,11 @@ public class VariableController {
         v.setSecret(Boolean.TRUE.equals(req.secret()));
         Variable saved = enregistrer(v);
         // jamais la valeur d'un secret dans l'audit
-        if (deChaine(saved)) {
-            chainRepository.bumpVersion(saved.getScopeId());
-            audit.record("CREATE_VARIABLE", "chain " + saved.getScopeId(), OperatorIdentity.resolve(who),
-                    objet(saved.getName()) + (saved.isSecret()
-                            ? "secret créé (id " + saved.getId() + ")"
-                            : "créée (id " + saved.getId() + ", valeur " + saved.getValue() + ")"));
-        } else {
-            audit.record("CREATE_VARIABLE", cible(saved.getId()), OperatorIdentity.resolve(who),
-                    saved.isSecret()
-                            ? "secret « " + saved.getName() + " » créé (id " + saved.getId() + ")"
-                            : "variable « " + saved.getName() + " » créée (id " + saved.getId() + ", valeur " + saved.getValue() + ")");
-        }
+        chainRepository.bumpVersion(saved.getScopeId());
+        audit.record("CREATE_VARIABLE", "chain " + saved.getScopeId(), OperatorIdentity.resolve(who),
+                objet(saved.getName()) + (saved.isSecret()
+                        ? "secret créé (id " + saved.getId() + ")"
+                        : "créée (id " + saved.getId() + ", valeur " + saved.getValue() + ")"));
         return VariableView.of(saved);
     }
 
@@ -145,13 +134,9 @@ public class VariableController {
         } else {
             diff.champ("value", ancienneValeur, saved.getValue());
         }
-        if (deChaine(saved)) {
-            chainRepository.bumpVersion(saved.getScopeId());
-            audit.record("UPDATE_VARIABLE", "chain " + saved.getScopeId(), OperatorIdentity.resolve(who),
-                    objet(ancienNom) + diff.resume());
-        } else {
-            audit.record("UPDATE_VARIABLE", cible(id), OperatorIdentity.resolve(who), diff.resume());
-        }
+        chainRepository.bumpVersion(saved.getScopeId());
+        audit.record("UPDATE_VARIABLE", "chain " + saved.getScopeId(), OperatorIdentity.resolve(who),
+                objet(ancienNom) + diff.resume());
         return VariableView.of(saved);
     }
 
@@ -171,26 +156,18 @@ public class VariableController {
         Variable v = find(id);
         assertVariable(v.getScope(), v.getScopeId(), ActionDroit.WRITE);
         String nom = v.getName();
-        boolean deChaine = deChaine(v);
         Long chaine = v.getScopeId();
-        String codeApplication = owner(v.getScope(), v.getScopeId()).getCode();
         repository.deleteById(id);
-        if (deChaine) {
-            chainRepository.bumpVersion(chaine);
-            audit.record("DELETE_VARIABLE", "chain " + chaine, OperatorIdentity.resolve(who),
-                    objet(nom) + "supprimée (id " + id + ")");
-        } else {
-            audit.record("DELETE_VARIABLE", cible(id), OperatorIdentity.resolve(who),
-                    "variable « " + nom + " » supprimée (id " + id + ")", codeApplication);
-        }
+        chainRepository.bumpVersion(chaine);
+        audit.record("DELETE_VARIABLE", "chain " + chaine, OperatorIdentity.resolve(who),
+                objet(nom) + "supprimée (id " + id + ")");
     }
 
     /**
      * Une variable de portée {@code CHAIN} fait partie de la conception de la chaîne : chaque écriture verrouille
      * d'abord la chaîne (même ordre que la publication : chaîne puis variable), incrémente sa version (verrou de
      * l'éditeur, sinon sa prochaine publication supprimerait ou écraserait cette variable sans 409) et
-     * s'inscrit dans l'audit sous la cible {@code chain <id>} (onglet Historique). Une variable d'application ne
-     * touche aucune chaîne : comportement d'origine.
+     * s'inscrit dans l'audit sous la cible {@code chain <id>} (onglet Historique).
      */
     private void verrouillerSiChaine(VariableScope scope, Long scopeId) {
         if (scope == VariableScope.CHAIN) {
@@ -204,42 +181,16 @@ public class VariableController {
         repository.porteeDe(id).ifPresent(p -> verrouillerSiChaine(p.getScope(), p.getScopeId()));
     }
 
-    private static boolean deChaine(Variable v) {
-        return v.getScope() == VariableScope.CHAIN;
-    }
-
     /** Préfixe des détails d'audit sous la cible de la chaîne : la variable concernée. */
     private static String objet(String nom) {
         return "variable " + nom + " : ";
     }
 
-    private static String cible(Long id) {
-        return "variable " + id;
-    }
-
-    /** Application propriétaire : l'application elle-même, ou celle de la chaîne. */
-    /**
-     * Droit sur une variable : portée CHAINE = règle (environnement, application, regroupement) de la chaîne ; portée
-     * APPLICATION (ancien regroupement) = droit sur lui, inchangé.
-     */
+    /** Droit sur une variable : règle (environnement, application) de la chaîne qui la porte. */
     private void assertVariable(VariableScope scope, Long scopeId, ActionDroit action) {
-        if (scope == VariableScope.APPLICATION) {
-            auth.assertDroit(owner(scope, scopeId), TypeDroit.VARIABLE, action);
-            return;
-        }
         Chain chain = chainRepository.findById(scopeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + scopeId));
         auth.assertDroit(chain, TypeDroit.VARIABLE, action);
-    }
-
-    private Application owner(VariableScope scope, Long scopeId) {
-        if (scope == VariableScope.APPLICATION) {
-            return applicationRepository.findById(scopeId)
-                    .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + scopeId));
-        }
-        Chain chain = chainRepository.findById(scopeId)
-                .orElseThrow(() -> new ResourceNotFoundException("Chaîne introuvable : " + scopeId));
-        return chain.getApplication();
     }
 
     private Variable find(Long id) {

@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -27,7 +27,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void laFilleReussitEtLEtapeAussi() throws Exception {
-        Application app = app("SCE-OK");
+        Environment app = app("SCE-OK");
         Chain b = chain(app, "fille");
         shell(b, "b1", "true");
         Chain a = chain(app, "parent");
@@ -52,7 +52,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void laFilleEnEchecFaitEchouerLEtapeEtSauteLAval() throws Exception {
-        Application app = app("SCE-KO");
+        Environment app = app("SCE-KO");
         Chain b = chain(app, "fille");
         shell(b, "b1", "exit 3");
         Chain a = chain(app, "parent");
@@ -73,7 +73,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void dateDeLaFilleEstCelleDuParentPlusLeDecalage() throws Exception {
-        Application app = app("SCE-DATE");
+        Environment app = app("SCE-DATE");
         Chain b = chain(app, "fille");
         shell(b, "b1", "true");
         Chain a = chain(app, "parent");
@@ -88,7 +88,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void sousChainesImbriqueesSurTroisNiveaux() throws Exception {
-        Application app = app("SCE-NIV");
+        Environment app = app("SCE-NIV");
         Chain c = chain(app, "niveau-c");
         shell(c, "c1", "true");
         Chain b = chain(app, "niveau-b");
@@ -108,8 +108,8 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void ciblesParNomDansLApplicationDuJobEtDansUneAutreApplication() throws Exception {
-        Application dwh = app("SCE-DWH");
-        Application cpt = app("SCE-CPT");
+        Environment dwh = app("SCE-DWH");
+        Environment cpt = app("SCE-CPT");
         Chain locale = chain(cpt, "locale");
         shell(locale, "l1", "true");
         Chain distante = chain(dwh, "distante");
@@ -130,7 +130,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void plusieursSousChainesSeDeroulentEnParalleleSansBloquerLeTick() throws Exception {
-        Application app = app("SCE-PAR");
+        Environment app = app("SCE-PAR");
         Chain b1 = chain(app, "fille-1");
         Chain b2 = chain(app, "fille-2");
         Chain b3 = chain(app, "fille-3");
@@ -157,7 +157,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void deuxEtapesVisantLaMemeFilleLaPartagent() throws Exception {
-        Application app = app("SCE-PART");
+        Environment app = app("SCE-PART");
         Chain b = chain(app, "fille");
         shell(b, "b1", "true");
         Chain a = chain(app, "parent");
@@ -177,7 +177,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void filleDejaTermineeOkEstAdopteeSansRienRejouer() throws Exception {
-        Application app = app("SCE-ADOK");
+        Environment app = app("SCE-ADOK");
         Chain b = chain(app, "fille");
         ChainStep b1 = shell(b, "b1", "exit 1"); // rejouée, elle échouerait
         Production existante = productionTerminee(b, DATE, ProductionStatus.DONE_OK);
@@ -197,7 +197,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void filleDejaEnCoursEstAdopteeEtAttendue() throws Exception {
-        Application app = app("SCE-ADRUN");
+        Environment app = app("SCE-ADRUN");
         Chain b = chain(app, "fille");
         shell(b, "b1", "true");
         Production existante = produire(b, DATE); // lancée par ailleurs (déclencheur, autre parent)
@@ -216,7 +216,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void filleEnEchecCreeeParUneAutreOrigineFaitEchouerLEtape() throws Exception {
-        Application app = app("SCE-ADKO");
+        Environment app = app("SCE-ADKO");
         Chain b = chain(app, "fille");
         ChainStep b1 = shell(b, "b1", "true");
         Production existante = productionTerminee(b, DATE, ProductionStatus.DONE_KO);
@@ -237,7 +237,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void chaineCibleSansEtapeActiveEstRefusee() throws Exception {
-        Application app = app("SCE-VIDE");
+        Environment app = app("SCE-VIDE");
         Chain b = chain(app, "vide");
         Chain a = chain(app, "parent");
         ChainStep sc = sub(a, "s", b);
@@ -254,7 +254,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void payloadOuCibleInvalideEchoueSansNouvelleTentative() throws Exception {
-        Application app = app("SCE-INV");
+        Environment app = app("SCE-INV");
         Chain a = chain(app, "parent");
         ChainStep mauvais = etape(a, "json", JobType.SUB_CHAIN, "{pas du json", 3, 1);
         ChainStep inconnue = etape(a, "inconnue", JobType.SUB_CHAIN, "{\"chainId\": 987654321}", 3, 1);
@@ -276,7 +276,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void cycleForgeEstRefuseALExecutionSansRecursion() throws Exception {
-        Application app = app("SCE-CYC");
+        Environment app = app("SCE-CYC");
         Chain a = chain(app, "a");
         Chain b = chain(app, "b");
         ChainStep ab = sub(a, "vers-b", b);
@@ -294,7 +294,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void chaineQuiSeCibleElleMemeEstRefusee() throws Exception {
-        Application app = app("SCE-AUTO");
+        Environment app = app("SCE-AUTO");
         Chain a = chain(app, "a");
         ChainStep s = sub(a, "vers-a", payload(a, 1));
         Production pa = produire(a, DATE);
@@ -308,7 +308,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void profondeurMaximaleALExecution() throws Exception {
-        Application app = app("SCE-PROF");
+        Environment app = app("SCE-PROF");
         // c0 -> c1 -> ... -> c6 : 6 arcs, au-delà du maximum par défaut (5)
         Chain precedente = chain(app, "c6");
         shell(precedente, "fin", "true");
@@ -330,7 +330,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void profondeurAuMaximumEstAcceptee() throws Exception {
-        Application app = app("SCE-PMAX");
+        Environment app = app("SCE-PMAX");
         // c0 -> ... -> c5 : 5 arcs = le maximum par défaut
         Chain tete = chain(app, "c5");
         shell(tete, "fin", "true");
@@ -352,7 +352,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void repriseDuParentReprendLaFilleCreeeParLEtape() throws Exception {
-        Application app = app("SCE-REP");
+        Environment app = app("SCE-REP");
         Chain b = chain(app, "fille");
         ChainStep b1 = shell(b, "b1", "exit 1");
         Chain a = chain(app, "parent");
@@ -383,7 +383,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void repriseDuParentQuandLaFilleEtaitDejaReprise() throws Exception {
-        Application app = app("SCE-REP2");
+        Environment app = app("SCE-REP2");
         Chain b = chain(app, "fille");
         ChainStep b1 = shell(b, "b1", "exit 1");
         Chain a = chain(app, "parent");
@@ -408,7 +408,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void uneNouvelleTentativeDeLEtapeReprendLaFille() throws Exception {
-        Application app = app("SCE-RETRY");
+        Environment app = app("SCE-RETRY");
         Chain b = chain(app, "fille");
         shell(b, "b1", "exit 1");
         Chain a = chain(app, "parent");
@@ -426,7 +426,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void forcerOkLEtapeNeToucheLaPasLaFille() throws Exception {
-        Application app = app("SCE-FORCE");
+        Environment app = app("SCE-FORCE");
         Chain b = chain(app, "fille");
         shell(b, "b1", "exit 1");
         Chain a = chain(app, "parent");
@@ -449,7 +449,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void abortDeLaProductionParentePropageLArretALaFilleCreee() throws Exception {
-        Application app = app("SCE-ABP");
+        Environment app = app("SCE-ABP");
         Chain b = chain(app, "fille");
         ChainStep b1 = shell(b, "b1", "sleep 30");
         Chain a = chain(app, "parent");
@@ -474,7 +474,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void abortDeLEtapeSeulePropageLArretALaFille() throws Exception {
-        Application app = app("SCE-ABR");
+        Environment app = app("SCE-ABR");
         Chain b = chain(app, "fille");
         shell(b, "b1", "sleep 30");
         Chain a = chain(app, "parent");
@@ -492,7 +492,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void abortDuParentNArretePasUneFilleAdoptee() throws Exception {
-        Application app = app("SCE-ABA");
+        Environment app = app("SCE-ABA");
         Chain b = chain(app, "fille");
         ChainStep b1 = shell(b, "b1", "sleep 30");
         Production existante = produire(b, DATE); // lancée par ailleurs
@@ -513,7 +513,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void abortDirectDeLaFilleFaitEchouerLEtapeSansNouvelleTentative() throws Exception {
-        Application app = app("SCE-ABD");
+        Environment app = app("SCE-ABD");
         Chain b = chain(app, "fille");
         shell(b, "b1", "sleep 30");
         Chain a = chain(app, "parent");
@@ -537,7 +537,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void apresRedemarrageLePollRelitLaFilleTerminee() throws Exception {
-        Application app = app("SCE-RED1");
+        Environment app = app("SCE-RED1");
         Chain b = chain(app, "fille");
         ChainStep b1 = shell(b, "b1", "true");
         Chain a = chain(app, "parent");
@@ -558,7 +558,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void apresRedemarrageUnLancementPerduEstRepris() throws Exception {
-        Application app = app("SCE-RED2");
+        Environment app = app("SCE-RED2");
         Chain b = chain(app, "fille");
         shell(b, "b1", "true");
         Chain a = chain(app, "parent");
@@ -578,7 +578,7 @@ class SubChainEngineTest extends SubChainTestBase {
 
     @Test
     void lesRunsSubChainNeSontJamaisReconcilesCommeOrphelins() throws Exception {
-        Application app = app("SCE-ORPH");
+        Environment app = app("SCE-ORPH");
         Chain b = chain(app, "fille");
         ChainStep b1 = shell(b, "b1", "sleep 30");
         Production pb = produire(b, DATE);

@@ -27,7 +27,7 @@ public class PlanningController {
     public List<PlanningService.ChainPlan> planning(@RequestParam(defaultValue = "14") int days) {
         AppAuth.Acces lisibles = auth.acces(TypeDroit.PLANNING, ActionDroit.READ);
         return planningService.plan(days).stream()
-                .filter(p -> lisibles.permet(p.chainId(), p.environmentCode(), p.applicationCode()))
+                .filter(p -> lisibles.permet(p.chainId(), p.environmentCode()))
                 .toList();
     }
 
@@ -49,8 +49,8 @@ public class PlanningController {
         var simulation = planningService.simuler(jours, hypothese);
         return new PlanningService.Simulation(
                 simulation.planning().stream()
-                        .filter(p -> lisibles.permet(p.chainId(), p.environmentCode(), p.applicationCode())).toList(),
+                        .filter(p -> lisibles.permet(p.chainId(), p.environmentCode())).toList(),
                 simulation.differences().stream()
-                        .filter(d -> lisibles.permet(d.chainId(), d.environmentCode(), d.applicationCode())).toList());
+                        .filter(d -> lisibles.permet(d.chainId(), d.environmentCode())).toList());
     }
 }

@@ -304,21 +304,21 @@ public class MetriquesSla {
         long retardMs = Math.max(0, Duration.between(eligible, d.demarreLe()).toMillis());
         String origine = run.getProduction().getParentRunId() != null ? "sous_chaine"
                 : retardMs > retardMaxMs ? "reprise" : "planifie";
-        enregistrerDemarrage(application(run, chain), nomChaine(chain), run.getJob().getType().name(), origine,
+        enregistrerDemarrage(environnement(chain), nomChaine(chain), run.getJob().getType().name(), origine,
                 tete ? "tete" : "aval", retardMs);
         return "reprise".equals(origine) ? null : retardMs;
     }
 
     /** Enregistrement pur (testable sans base) : histogramme, compteur de démarrages et compteur de dépassement du seuil. */
-    public void enregistrerDemarrage(String application, String chaine, String type, String origine, String position,
+    public void enregistrerDemarrage(String environnement, String chaine, String type, String origine, String position,
                                      long retardMs) {
         Timer.builder("scheduler_run_retard_demarrage")
                 .description("Retard de démarrage d'un run (premier essai) depuis son éligibilité, en secondes")
-                .tags("application", application, "chaine", chaine, "type", type, "origine", origine,
+                .tags("environnement", environnement, "chaine", chaine, "type", type, "origine", origine,
                         "position", position)
                 .serviceLevelObjectives(BUCKETS_RETARD)
                 .register(registry).record(Duration.ofMillis(retardMs));
-        Tags tags = Tags.of("application", application, "chaine", chaine, "origine", origine);
+        Tags tags = Tags.of("environnement", environnement, "chaine", chaine, "origine", origine);
         Counter.builder("scheduler_sla_demarrages_total")
                 .description("Runs démarrés (premier essai) mesurés pour le SLA de démarrage")
                 .tags(tags).register(registry).increment();
@@ -340,7 +340,7 @@ public class MetriquesSla {
             long dureeMs = Math.max(0, Duration.between(run.getStartedAt(), run.getEndedAt()).toMillis());
             Chain chain = run.getProduction() == null ? null : run.getProduction().getChain();
             Long prevue = run.isForced() ? null : expectedDuration.expectedSeconds(run.getJob().getId()).orElse(null);
-            enregistrerFin(application(run, chain), nomChaine(chain), run.getJob().getType().name(), statut.name(),
+            enregistrerFin(environnement(chain), nomChaine(chain), run.getJob().getType().name(), statut.name(),
                     dureeMs, prevue == null ? null : prevue * 1000);
         } catch (RuntimeException e) {
             log.warn("Mesure de la durée du run {} impossible", runId, e);
@@ -348,27 +348,27 @@ public class MetriquesSla {
     }
 
     /** Enregistrement pur : durée (tous statuts) et dépassement de la durée prévue (si connue). */
-    public void enregistrerFin(String application, String chaine, String type, String statut, long dureeMs,
+    public void enregistrerFin(String environnement, String chaine, String type, String statut, long dureeMs,
                                Long prevueMs) {
         Timer.builder("scheduler_run_duree")
                 .description("Durée d'exécution de la dernière tentative d'un run terminé, en secondes")
-                .tags("application", application, "chaine", chaine, "type", type, "statut", statut)
+                .tags("environnement", environnement, "chaine", chaine, "type", type, "statut", statut)
                 .serviceLevelObjectives(BUCKETS_DUREE)
                 .register(registry).record(Duration.ofMillis(dureeMs));
         if (prevueMs != null) {
             Timer.builder("scheduler_run_depassement_fin")
                     .description("Dépassement de la durée prévue (durée réelle - prévue, borné à 0), en secondes")
-                    .tags("application", application, "chaine", chaine, "type", type)
+                    .tags("environnement", environnement, "chaine", chaine, "type", type)
                     .serviceLevelObjectives(BUCKETS_DEPASSEMENT)
                     .register(registry).record(Duration.ofMillis(Math.max(0, dureeMs - prevueMs)));
         }
     }
 
-    private static String application(Run run, Chain chain) {
-        if (chain != null && chain.getApplication() != null) {
-            return chain.getApplication().getCode();
+    private static String environnement(Chain chain) {
+        if (chain != null && chain.getEnvironmentCode() != null) {
+            return chain.getEnvironmentCode();
         }
-        return run.getJob().getApplication() == null ? "inconnue" : run.getJob().getApplication().getCode();
+        return "inconnue";
     }
 
     private static String nomChaine(Chain chain) {

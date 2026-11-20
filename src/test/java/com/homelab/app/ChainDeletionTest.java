@@ -31,11 +31,11 @@ class ChainDeletionTest {
 
     @Test
     void supprimerUneChaineSupprimeSesDeclencheurs() throws Exception {
-        Long appId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
+        Long appId = id(mockMvc.perform(post("/api/v1/environments").contentType("application/json")
                 .content("{\"code\":\"TEST-DEL-CHAIN\",\"name\":\"Suppression\"}"))
                 .andExpect(status().isOk()).andReturn());
         Long chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
-                .content(json(Map.of("applicationId", appId, "name", "chaine-a-supprimer"))))
+                .content(json(Map.of("environmentId", appId, "name", "chaine-a-supprimer"))))
                 .andExpect(status().isOk()).andReturn());
         mockMvc.perform(post("/api/v1/triggers").contentType("application/json")
                 .content(json(Map.of("targetId", chainId, "scheduleType", "MANUAL", "productionDateOffset", 0))))
@@ -50,11 +50,11 @@ class ChainDeletionTest {
 
     @Test
     void suppressionDeChaineSupprimeSesVersions() throws Exception {
-        Long appId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
+        Long appId = id(mockMvc.perform(post("/api/v1/environments").contentType("application/json")
                 .content("{\"code\":\"TEST-DEL-VERSIONS\",\"name\":\"Suppression versions\"}"))
                 .andExpect(status().isOk()).andReturn());
         Long chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
-                .content(json(Map.of("applicationId", appId, "name", "chaine-versionnee"))))
+                .content(json(Map.of("environmentId", appId, "name", "chaine-versionnee"))))
                 .andExpect(status().isOk()).andReturn());
         versionRepository.save(new ChainVersion(chainId, 1L, "{}", "alice", null, "PUBLISHED", Instant.now()));
         assertThat(versionRepository.findByChainIdOrderByNumeroDesc(chainId)).hasSize(1);

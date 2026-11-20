@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
@@ -13,7 +13,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
@@ -50,6 +49,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class SshExecutorTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement du test (code = code de l'application de test, préfixe des secrets) : chaîne et connexions s'y résolvent. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return environnementD(app);
+    }
+
+    private com.homelab.app.domain.Environment environnementD(Environment a) {
+        return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String MDP = "tr0p-secret";
@@ -79,7 +90,7 @@ class SshExecutorTest {
     }
 
     @Autowired SshExecutor executor;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ConnexionRepository connexionRepository;
     @Autowired JobRepository jobRepository;
@@ -88,7 +99,7 @@ class SshExecutorTest {
     @Autowired VariableRepository variableRepository;
 
     private SshServer serveur;
-    private Application app;
+    private Environment app;
     private Production production;
     private String empreinte;
 
@@ -107,12 +118,11 @@ class SshExecutorTest {
         empreinte = SshExecutor.empreinte(cleHote);
 
         int n = SEQ.incrementAndGet();
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("SSH" + n + "_" + System.nanoTime());
-        a.setName("App SSH");
-        app = applicationRepository.save(a);
+        app = environmentRepository.save(a);
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName("chaine-ssh-" + n);
         c = chainRepository.save(c);
         Production p = new Production();
@@ -131,7 +141,7 @@ class SshExecutorTest {
 
     private Connexion connexion(String nom, String hostKey, String auth, String secretRef) throws Exception {
         Connexion c = new Connexion();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName(nom);
         c.setType(ConnexionType.SSH);
         c.setHost("127.0.0.1");
@@ -148,7 +158,7 @@ class SshExecutorTest {
 
     private Run demarrer(String connexion, String commande, int timeoutSeconds) throws Exception {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("ssh-" + SEQ.incrementAndGet());
         job.setType(JobType.SSH);
         job.setTaskPayload(MAPPER.writeValueAsString(Map.of("connexion", connexion, "command", commande)));
@@ -178,8 +188,8 @@ class SshExecutorTest {
 
     private void variable(String nom, String valeur, boolean secret) {
         Variable v = new Variable();
-        v.setScope(VariableScope.APPLICATION);
-        v.setScopeId(app.getId());
+        v.setScope(VariableScope.CHAIN);
+        v.setScopeId(production.getChain().getId());
         v.setName(nom);
         v.setValue(valeur);
         v.setSecret(secret);

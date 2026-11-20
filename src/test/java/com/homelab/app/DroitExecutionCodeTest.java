@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -50,9 +50,9 @@ class DroitExecutionCodeTest extends SubChainTestBase {
         return new DroitsDeTest(contexte).utilisateur(sujet, codes);
     }
 
-    private ResultActions creerJob(RequestPostProcessor jeton, Application a, JobType type, String payload) throws Exception {
+    private ResultActions creerJob(RequestPostProcessor jeton, Chain c, JobType type, String payload) throws Exception {
         Map<String, Object> corps = new LinkedHashMap<>();
-        corps.put("applicationId", a.getId());
+        corps.put("chainId", c.getId());
         corps.put("name", "j-" + type + "-" + System.nanoTime());
         corps.put("type", type.name());
         corps.put("taskPayload", payload);
@@ -62,7 +62,7 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     private ResultActions modifierJob(RequestPostProcessor jeton, Job j, JobType type, String payload) throws Exception {
         Map<String, Object> corps = new LinkedHashMap<>();
-        corps.put("applicationId", j.getApplication().getId());
+        corps.put("chainId", j.getChainId());
         corps.put("name", j.getName());
         corps.put("type", type.name());
         corps.put("taskPayload", payload);
@@ -72,12 +72,12 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     @Test
     void creerUnJobShellExigeLeDroitDeCode() throws Exception {
-        Application a = app("XC-A");
-        RequestPostProcessor sansCode = utilisateur("xc-sans", "XC-A:JOB:WRITE");
-        RequestPostProcessor avecCode = utilisateur("xc-avec", "XC-A:JOB:WRITE", "XC-A:JOB:EXECUTE_CODE");
+        Chain a = chain(app("XC-A"), "c");
+        RequestPostProcessor sansCode = utilisateur("xc-sans", "APP:" + a.getId() + ":JOB:WRITE");
+        RequestPostProcessor avecCode = utilisateur("xc-avec", "APP:" + a.getId() + ":JOB:WRITE", "APP:" + a.getId() + ":JOB:EXECUTE_CODE");
 
         creerJob(sansCode, a, JobType.SHELL, "id").andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("XC-A:JOB:EXECUTE_CODE")));
+                .andExpect(content().string(containsString("APP:" + a.getId() + ":JOB:EXECUTE_CODE")));
         creerJob(sansCode, a, JobType.SQL_SCRIPT, "{}").andExpect(status().isForbidden());
         creerJob(sansCode, a, JobType.SSH, "{}").andExpect(status().isForbidden());
         // un job qui n'exécute pas de code reste permis avec JOB:WRITE seul
@@ -87,13 +87,13 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     @Test
     void lePremierDroitSeulNeSuffitPas() throws Exception {
-        Application a = app("XC-B");
-        creerJob(utilisateur("xc-seul", "XC-B:JOB:EXECUTE_CODE"), a, JobType.SHELL, "id").andExpect(status().isForbidden());
+        Chain a = chain(app("XC-B"), "c");
+        creerJob(utilisateur("xc-seul", "APP:" + a.getId() + ":JOB:EXECUTE_CODE"), a, JobType.SHELL, "id").andExpect(status().isForbidden());
     }
 
     @Test
     void modifierOuTransformerUnJobDeCodeExigeLeDroit() throws Exception {
-        Application a = app("XC-C");
+        Environment a = app("XC-C");
         Chain c = chain(a, "c");
         Job shell = etape(c, "s", JobType.SHELL, "echo 1", 0, 60).getJob();
         Job http = etape(c, "h", JobType.HTTP, "http://192.168.1.1/", 0, 60).getJob();
@@ -114,9 +114,8 @@ class DroitExecutionCodeTest extends SubChainTestBase {
                         "steps", List.of(etape), "dependencies", List.of()))));
     }
 
-    private Map<String, Object> etapeNeuve(Application a, JobType type, String payload) {
+    private Map<String, Object> etapeNeuve(Environment a, JobType type, String payload) {
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", a.getId());
         champs.put("name", "nouveau-" + type);
         champs.put("type", type.name());
         champs.put("taskPayload", payload);
@@ -129,7 +128,7 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     @Test
     void publierUnNouveauJobShellDansLEditeurExigeLeDroit() throws Exception {
-        Application a = app("XC-D");
+        Environment a = app("XC-D");
         Chain c = chain(a, "c");
         long avant = chainRepository.currentVersion(c.getId());
         String[] base = {"XC-D:CHAINE:WRITE", "XC-D:MEP:EXECUTE", "XC-D:JOB:WRITE"};
@@ -138,14 +137,14 @@ class DroitExecutionCodeTest extends SubChainTestBase {
                 "XC-D:JOB:EXECUTE_CODE");
 
         publier(sansCode, c, etapeNeuve(a, JobType.SHELL, "rm -rf /tmp/x")).andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("XC-D:JOB:EXECUTE_CODE")));
+                .andExpect(content().string(containsString("APP:" + c.getId() + ":JOB:EXECUTE_CODE")));
         assertThat(chainRepository.currentVersion(c.getId())).isEqualTo(avant);
         publier(avecCode, c, etapeNeuve(a, JobType.SHELL, "echo ok")).andExpect(status().isOk());
     }
 
     @Test
     void publierUnJobHttpNeDemandePasLeDroitDeCode() throws Exception {
-        Application a = app("XC-E");
+        Environment a = app("XC-E");
         Chain c = chain(a, "c");
         RequestPostProcessor jeton = utilisateur("xc-ed3", "XC-E:CHAINE:WRITE", "XC-E:MEP:EXECUTE", "XC-E:JOB:WRITE");
         publier(jeton, c, etapeNeuve(a, JobType.HTTP, "http://192.168.1.1/")).andExpect(status().isOk());
@@ -153,24 +152,26 @@ class DroitExecutionCodeTest extends SubChainTestBase {
 
     @Test
     void leProfilAdminPorteLeDroitPourLesApplicationsExistantes() {
-        Application a = app("XC-F");
-        catalogue.applicationCreee(a);
+        Environment a = app("XC-F");
+        Chain c = chain(a, "c");
+        catalogue.chaineCreee(c);
+        String code = "APP:" + c.getId() + ":JOB:EXECUTE_CODE";
         boolean porte = tx.execute(s -> profils.findByCode("ADMIN").orElseThrow().getDroits().stream()
-                .anyMatch(d -> d.codeDroit().code().equals("XC-F:JOB:EXECUTE_CODE")));
+                .anyMatch(d -> d.codeDroit().code().equals(code)));
         assertThat(porte).isTrue();
         boolean lectureGlobale = tx.execute(s -> profils.findByCode("LECTURE_GLOBALE").orElseThrow().getDroits().stream()
-                .anyMatch(d -> d.codeDroit().code().equals("XC-F:JOB:EXECUTE_CODE")));
+                .anyMatch(d -> d.codeDroit().code().equals(code)));
         assertThat(lectureGlobale).isFalse();
     }
 
     @Test
     void uneReferenceDeSecretNePeutPasDesignerUneVariableDeLOrdonnanceur() {
-        assertThat(ConnexionService.problemeDeReference("DB", "DB_PASSWORD")).contains("ordonnanceur");
-        assertThat(ConnexionService.problemeDeReference("SPRING", "SPRING_DATASOURCE_PASSWORD")).isNotNull();
-        assertThat(ConnexionService.problemeDeReference("SCHEDULER", "scheduler-security-x")).isNotNull();
-        // une référence Kubernetes « nom/clé » ou celle d'une autre application reste régie par la règle de préfixe
-        assertThat(ConnexionService.problemeDeReference("FIN", "FIN_DB_PWD")).isNull();
-        assertThat(ConnexionService.problemeDeReference("FIN", "fin-db-prod/pwd")).isNull();
-        assertThat(ConnexionService.problemeDeReference("FIN", "DB_PASSWORD")).isNotNull();
+        assertThat(ConnexionService.problemeDeReference("DB", null, "DB_PASSWORD")).contains("ordonnanceur");
+        assertThat(ConnexionService.problemeDeReference("SPRING", null, "SPRING_DATASOURCE_PASSWORD")).isNotNull();
+        assertThat(ConnexionService.problemeDeReference("SCHEDULER", null, "scheduler-security-x")).isNotNull();
+        // une référence Kubernetes « nom/clé » ou celle d'un autre environnement reste régie par la règle de préfixe
+        assertThat(ConnexionService.problemeDeReference("FIN", null, "FIN_DB_PWD")).isNull();
+        assertThat(ConnexionService.problemeDeReference("FIN", null, "fin-db-prod/pwd")).isNull();
+        assertThat(ConnexionService.problemeDeReference("FIN", null, "DB_PASSWORD")).isNotNull();
     }
 }

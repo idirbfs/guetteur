@@ -42,13 +42,13 @@ public class AdministrationService {
                             List<String> droits) {
     }
 
-    public record DroitVue(String code, String type, String action, String libelle, String application) {
+    public record DroitVue(String code, String type, String action, String libelle, String portee) {
     }
 
     /**
      * Droits d'une portée. Champs facultatifs pour construire la hiérarchie sans deviner : {@code genre}
-     * ({@code GLOBAL}, {@code ENVIRONNEMENT}, {@code APPLICATION} ou {@code ANCIEN} = regroupement hérité), {@code libelle}
-     * (nom lisible : description de l'environnement, nom de l'application, nom de l'ancien regroupement) et
+     * ({@code GLOBAL}, {@code ENVIRONNEMENT}, ou {@code APPLICATION}), {@code libelle}
+     * (nom lisible : description de l'environnement, nom de l'application) et
      * {@code environnement} (code de l'environnement : lui-même, ou celui de l'application ; nul pour les autres).
      */
     public record GroupeDroits(String portee, List<DroitVue> droits, String genre, String libelle, String environnement) {
@@ -70,17 +70,14 @@ public class AdministrationService {
     private final AppAuth auth;
     private final com.homelab.app.repository.ChainRepository chaines;
     private final com.homelab.app.repository.EnvironmentRepository environnements;
-    private final com.homelab.app.repository.ApplicationRepository anciens;
 
     public AdministrationService(ProfilRepository profils, UtilisateurRepository utilisateurs,
                                  CatalogueDroits catalogue, VersionSecuriteRepository versions, AuditService audit,
                                  SchedulerProperties properties, AppAuth auth,
                                  com.homelab.app.repository.ChainRepository chaines,
-                                 com.homelab.app.repository.EnvironmentRepository environnements,
-                                 com.homelab.app.repository.ApplicationRepository anciens) {
+                                 com.homelab.app.repository.EnvironmentRepository environnements) {
         this.chaines = chaines;
         this.environnements = environnements;
-        this.anciens = anciens;
         this.profils = profils;
         this.utilisateurs = utilisateurs;
         this.catalogue = catalogue;
@@ -94,7 +91,7 @@ public class AdministrationService {
 
     /**
      * Catalogue : un groupe GLOBAL en premier, puis les environnements (par code), les applications (par environnement
-     * puis nom) et enfin les anciens regroupements heritees (par code). Chaque groupe porte {@code genre}, {@code libelle}
+     * puis nom) Chaque groupe porte {@code genre}, {@code libelle}
      * et {@code environnement}.
      */
     @Transactional(readOnly = true)
@@ -118,8 +115,6 @@ public class AdministrationService {
         environnements.findAll().forEach(e -> descriptionEnv.put(e.getCode(), e.getDescription()));
         Map<Long, com.homelab.app.domain.Chain> parId = new HashMap<>();
         chaines.findAll().forEach(c -> parId.put(c.getId(), c));
-        Map<String, String> nomAncien = new HashMap<>();
-        anciens.findAll().forEach(a -> nomAncien.put(a.getCode(), a.getName()));
         parPortee.forEach((portee, liste) -> {
             liste.sort(ordre);
             if (portee.startsWith(CodeDroit.PREFIXE_ENVIRONNEMENT)) {
@@ -131,8 +126,6 @@ public class AdministrationService {
                 com.homelab.app.domain.Chain chaine = parId.get(Long.valueOf(portee.substring(CodeDroit.PREFIXE_APPLICATION.length())));
                 groupes.add(new GroupeDroits(portee, liste, "APPLICATION", chaine == null ? portee : chaine.getName(),
                         chaine == null ? null : chaine.getEnvironmentCode()));
-            } else {
-                groupes.add(new GroupeDroits(portee, liste, "ANCIEN", nomAncien.getOrDefault(portee, portee), null));
             }
         });
         return groupes;

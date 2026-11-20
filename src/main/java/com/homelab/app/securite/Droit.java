@@ -1,6 +1,5 @@
 package com.homelab.app.securite;
 
-import com.homelab.app.domain.Application;
 import jakarta.persistence.*;
 
 @Entity
@@ -11,11 +10,6 @@ public class Droit {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /** Ancien regroupement ; nul pour un droit global, d'environnement ou d'application. */
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "application_id")
-    private Application application;
-
     /** Environnement porteur (portée {@code ENV:<code>}, V23) ; supprimé en cascade avec lui. */
     @Column(name = "environment_id")
     private Long environmentId;
@@ -24,7 +18,7 @@ public class Droit {
     @Column(name = "chain_id")
     private Long chainId;
 
-    /** {@code GLOBAL}, code de l'ancien regroupement, {@code ENV:<code>} ou {@code APP:<id>} (colonne non nulle, porte l'unicité). */
+    /** {@code GLOBAL}, {@code ENV:<code>} ou {@code APP:<id>} (colonne non nulle, porte l'unicité). */
     @Column(nullable = false, length = 64)
     private String portee;
 
@@ -39,23 +33,22 @@ public class Droit {
     public Droit() {
     }
 
-    /** Droit global (application nulle) ou de l'ancien regroupement. */
-    public Droit(Application application, TypeDroit type, ActionDroit action) {
-        this.application = application;
-        this.portee = application == null ? CodeDroit.GLOBAL : application.getCode();
+    /** Droit global. */
+    public Droit(TypeDroit type, ActionDroit action) {
+        this.portee = CodeDroit.GLOBAL;
         this.type = type;
         this.action = action;
     }
 
     public static Droit pourEnvironnement(Long environmentId, String codeEnvironnement, TypeDroit type, ActionDroit action) {
-        Droit d = new Droit(null, type, action);
+        Droit d = new Droit(type, action);
         d.environmentId = environmentId;
         d.portee = CodeDroit.porteeEnvironnement(codeEnvironnement);
         return d;
     }
 
     public static Droit pourChaine(Long chainId, TypeDroit type, ActionDroit action) {
-        Droit d = new Droit(null, type, action);
+        Droit d = new Droit(type, action);
         d.chainId = chainId;
         d.portee = CodeDroit.porteeApplication(chainId);
         return d;
@@ -63,10 +56,6 @@ public class Droit {
 
     public Long getId() {
         return id;
-    }
-
-    public Application getApplication() {
-        return application;
     }
 
     public Long getEnvironmentId() {

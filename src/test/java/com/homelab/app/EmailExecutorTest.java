@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
@@ -13,7 +13,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
@@ -66,6 +65,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class EmailExecutorTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement du test (code = code de l'application de test, préfixe des secrets) : chaîne et connexions s'y résolvent. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return environnementD(app);
+    }
+
+    private com.homelab.app.domain.Environment environnementD(Environment a) {
+        return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SECRET = "tr0p-secret";
@@ -88,7 +99,7 @@ class EmailExecutorTest {
 
     @Autowired EmailExecutor executor;
     @Autowired MockMvc mockMvc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ConnexionRepository connexionRepository;
     @Autowired JobRepository jobRepository;
@@ -96,7 +107,7 @@ class EmailExecutorTest {
     @Autowired RunRepository runRepository;
     @Autowired VariableRepository variableRepository;
 
-    private Application app;
+    private Environment app;
     private Production production;
     private final List<GreenMail> serveurs = new ArrayList<>();
     private final List<MiniSmtp> minis = new ArrayList<>();
@@ -104,12 +115,11 @@ class EmailExecutorTest {
     @BeforeEach
     void preparer() {
         int n = SEQ.incrementAndGet();
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("MAIL" + n + "_" + System.nanoTime());
-        a.setName("App courrier");
-        app = applicationRepository.save(a);
+        app = environmentRepository.save(a);
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName("chaine-mail-" + n);
         c = chainRepository.save(c);
         Production p = new Production();
@@ -164,7 +174,7 @@ class EmailExecutorTest {
 
     private Connexion connexion(String nom, String host, int port, String options, boolean compte) {
         Connexion c = new Connexion();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName(nom);
         c.setType(ConnexionType.SMTP);
         c.setHost(host);
@@ -189,8 +199,8 @@ class EmailExecutorTest {
 
     private void variable(String nom, String valeur, boolean secrete) {
         Variable v = new Variable();
-        v.setScope(VariableScope.APPLICATION);
-        v.setScopeId(app.getId());
+        v.setScope(VariableScope.CHAIN);
+        v.setScopeId(production.getChain().getId());
         v.setName(nom);
         v.setValue(valeur);
         v.setSecret(secrete);
@@ -212,7 +222,7 @@ class EmailExecutorTest {
 
     private Run demarrer(String payload, int timeoutSeconds, int retries) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("mail-" + SEQ.incrementAndGet());
         job.setType(JobType.EMAIL);
         job.setTaskPayload(payload);
@@ -446,7 +456,7 @@ class EmailExecutorTest {
     @Test
     void connexionInconnueOuDeMauvaisType() throws Exception {
         Connexion jdbc = new Connexion();
-        jdbc.setApplication(app);
+        jdbc.setEnvironment(environnementD());
         jdbc.setName("base");
         jdbc.setType(ConnexionType.JDBC);
         jdbc.setOptions("{\"url\":\"jdbc:h2:mem:x\"}");
@@ -460,13 +470,12 @@ class EmailExecutorTest {
     }
 
     @Test
-    void connexionDUneAutreApplicationRefusee() throws Exception {
-        Application autre = new Application();
+    void connexionDUnAutreEnvironnementRefusee() throws Exception {
+        Environment autre = new Environment();
         autre.setCode("AUTRE" + System.nanoTime());
-        autre.setName("Autre");
-        autre = applicationRepository.save(autre);
+        autre = environmentRepository.save(autre);
         Connexion c = new Connexion();
-        c.setApplication(autre);
+        c.setEnvironment(environnementD(autre));
         c.setName("etrangere");
         c.setType(ConnexionType.SMTP);
         c.setHost("127.0.0.1");

@@ -1,9 +1,8 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,21 +18,25 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest
 class ConnexionRepositoryTest {
 
-    private static final AtomicInteger SEQ = new AtomicInteger();
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
 
-    @Autowired ApplicationRepository applicationRepository;
-    @Autowired ConnexionRepository repository;
-
-    private Application application() {
-        Application app = new Application();
-        app.setCode("CNX" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App connexions");
-        return applicationRepository.save(app);
+    /** Environnement par défaut des chaînes de test ({@code _OLD_}) : celui où se résolvent connexions et calendriers. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return envRepoD.findByCode("_OLD_").orElseThrow();
     }
 
-    private Connexion connexion(Application app, String nom) {
+    private static final AtomicInteger SEQ = new AtomicInteger();
+
+    @Autowired ConnexionRepository repository;
+
+    private Environment environnement() {
+        return envRepoD.save(new Environment("CNX" + SEQ.incrementAndGet() + "_" + System.nanoTime()));
+    }
+
+    private Connexion connexion(Environment env, String nom) {
         Connexion c = new Connexion();
-        c.setApplication(app);
+        c.setEnvironment(env);
         c.setName(nom);
         c.setType(ConnexionType.JDBC);
         c.setUsername("scheduler");
@@ -43,27 +46,28 @@ class ConnexionRepositoryTest {
     }
 
     @Test
-    void enregistreEtRelitParApplicationEtNom() {
-        Application app = application();
-        repository.saveAndFlush(connexion(app, "prod"));
+    void enregistreEtRelitParEnvironnementEtNom() {
+        Environment env = environnement();
+        repository.saveAndFlush(connexion(env, "prod"));
 
-        Connexion relue = repository.findByApplicationIdAndName(app.getId(), "prod").orElseThrow();
+        Connexion relue = repository.findByEnvironment_IdAndName(env.getId(), "prod").orElseThrow();
         assertThat(relue.getSecretRef()).isEqualTo("db-prod/pwd");
         assertThat(relue.getOptions()).contains("jdbc:postgresql");
         assertThat(relue.getType()).isEqualTo(ConnexionType.JDBC);
         assertThat(relue.getCreatedAt()).isNotNull();
-        assertThat(repository.findByApplicationIdOrderByName(app.getId())).hasSize(1);
-        assertThat(repository.existsByApplicationIdAndName(app.getId(), "prod")).isTrue();
+        assertThat(relue.getPrefixeSecretHerite()).isNull();
+        assertThat(repository.findByEnvironment_IdOrderByName(env.getId())).hasSize(1);
+        assertThat(repository.existsByEnvironment_IdAndName(env.getId(), "prod")).isTrue();
     }
 
     @Test
-    void nomUniqueParApplication() {
-        Application a = application();
-        Application b = application();
+    void nomUniqueParEnvironnement() {
+        Environment a = environnement();
+        Environment b = environnement();
         repository.saveAndFlush(connexion(a, "prod"));
 
         assertThatThrownBy(() -> repository.saveAndFlush(connexion(a, "prod")))
                 .isInstanceOf(DataIntegrityViolationException.class);
-        repository.saveAndFlush(connexion(b, "prod")); // autre application : accepté
+        repository.saveAndFlush(connexion(b, "prod")); // autre environnement : accepté
     }
 }

@@ -2,7 +2,6 @@ package com.homelab.app.web;
 
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.domain.Job;
-import com.homelab.app.domain.Application;
 import java.util.Set;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
@@ -100,30 +99,23 @@ public class TriggerController {
         return trigger;
     }
 
-    /** Droit sur la cible du déclencheur (chaîne : règle a, b, c ; job : regroupement ou chaîne propriétaire). Cible disparue : refus. */
+    /** Droit sur la cible du déclencheur (chaîne : règle a, b ; job : chaîne propriétaire). Cible disparue : refus. */
     private void assertSur(JobTrigger t, TypeDroit type, ActionDroit action) {
         if (t.getTargetType() == TargetType.CHAIN) {
             Chain chain = chainRepository.findById(t.getTargetId()).orElse(null);
             if (chain == null) {
-                auth.assertDroit((Application) null, type, action);
+                auth.assertDroitGlobal(type, action); // cible disparue : jamais de droit (sécurité activée)
             } else {
                 auth.assertDroit(chain, type, action);
             }
         } else {
             Job job = jobRepository.findById(t.getTargetId()).orElse(null);
             if (job == null) {
-                auth.assertDroit((Application) null, type, action);
+                auth.assertDroitGlobal(type, action); // cible disparue : jamais de droit (sécurité activée)
             } else {
                 auth.assertDroit(job, type, action);
             }
         }
-    }
-
-    /** Application du déclencheur : celle de sa chaîne ou de son job cible ; null si la cible n'existe plus. */
-    private Application applicationDe(JobTrigger t) {
-        return t.getTargetType() == TargetType.CHAIN
-                ? chainRepository.findById(t.getTargetId()).map(Chain::getApplication).orElse(null)
-                : jobRepository.findById(t.getTargetId()).map(Job::getApplication).orElse(null);
     }
 
     /**
@@ -202,11 +194,10 @@ public class TriggerController {
         }
         Long chaine = trigger.getTargetId();
         ScheduleType type = trigger.getScheduleType();
-        String codeApplication = null;
+        AuditService.Contexte contexte = AuditService.Contexte.AUCUN;
         if (!deChaine) {
             assertOperateTarget(chaine);
-            Application app = applicationDe(trigger);
-            codeApplication = app == null ? null : app.getCode();
+            contexte = audit.contexteDe(cible(id)); // avant la suppression
         }
         repository.deleteById(id);
         if (deChaine) {
@@ -215,7 +206,7 @@ public class TriggerController {
                     objet(id) + type + " supprimé");
         } else {
             audit.record("DELETE_TRIGGER", cible(id), OperatorIdentity.resolve(who),
-                    "déclencheur " + type + " supprimé (id " + id + ", chaîne " + chaine + ")", codeApplication);
+                    "déclencheur " + type + " supprimé (id " + id + ", chaîne " + chaine + ")", contexte);
         }
     }
 

@@ -1,22 +1,22 @@
-# Renommage interne : Chain -> Application (et Application -> Groupe)
+# Renommage interne : Chain -> Application
 
-Côté produit, une « chaîne » s'appelle désormais une « application » et l'ancienne « application » (regroupement) un
-« groupe ». Le code, le schéma SQL et les routes portent encore les anciens noms. Le script
+Côté produit, une « chaîne » s'appelle une « application ». L'ancien regroupement « application » a **disparu** (migrations
+V39 à V44, spec `docs/superpowers/specs/2026-11-19-suppression-regroupement-design.md`) : il n'y a ni « groupe » ni
+étiquette de groupe, et les routes `/applications` sont libres. Le code, le schéma SQL et les routes portent encore le nom
+`Chain` pour l'entité. Le script
 `scripts/renommer-chain-en-application.py` aligne le code sur le vocabulaire produit, de façon mécanique et
-reproductible. **Ce document décrit comment l'utiliser ; le renommage lui-même n'est pas appliqué dans cette branche.**
+reproductible. **Ce document décrit comment l'utiliser ; le renommage lui-même n'est pas appliqué dans cette branche.** À lancer seulement après le déploiement de la suppression de l'ancien regroupement (V44).
 
 ## Ce que fait le script
 
-Renommage « par identifiant » (jamais par sous-chaîne brute), dans l'ordre :
-
-0. l'étiquette texte `chain.groupe` devient `etiquette` (libère le mot « groupe ») ;
-1. `Application` -> `Groupe` (entité, repository, services, contrôleur, tables `application*` -> `groupe*`) ;
-2. `Chain` / `Chaine` -> `Application` ; `ChainDependency` -> `StepDependency` (`chain_dependency` -> `step_dependency`).
+Renommage « par identifiant » (jamais par sous-chaîne brute) : `Chain` / `Chaine` -> `Application` ;
+`ChainDependency` -> `StepDependency` (`chain_dependency` -> `step_dependency`). Il n'y a plus d'étape « Application -> Groupe »
+ni d'étiquette `groupe` à renommer.
 
 Il traite tous les fichiers `src/main/java` et `src/test/java` (contenu et noms de fichiers), puis génère **une**
 nouvelle migration Flyway `V<n>__renommage_application.sql` (n = dernière version + 1) :
 `ALTER TABLE ... RENAME`, `RENAME COLUMN`, renommage des index et contraintes explicites, et mise à jour des cibles
-d'audit (`chain <id>` -> `application <id>`, `application <id>` -> `groupe <id>`). Le contenu est déduit du schéma réel :
+d'audit (`chain <id>` -> `application <id>`). Le contenu est déduit du schéma réel :
 les migrations existantes sont rejouées sur H2 (`MODE=PostgreSQL`) et le schéma lu dans `information_schema`
 (il faut donc `java` et, de préférence, `mvn` dans le PATH ; sinon repli sur `~/.m2`). Les anciennes migrations ne sont
 jamais modifiées.
@@ -37,7 +37,6 @@ Choix de protection (voir les constantes en tête de script) :
 - la méthode `charger` de `MigrationHierarchieSupport` (schéma d'avant migration) garde les anciens noms ;
 - routes : les contrôleurs `/chains` reçoivent **en plus** les alias `/applications` (`/api/v1/applications`,
   `/api/applications`) ; les anciennes routes `/chains` restent servies (compatibilité du front et des clients).
-  L'ancien contrôleur `Application` devient `GroupeController` sous ses routes d'origine adaptées par la règle générale.
 
 Option `--front` : renommage du front Angular (`src/app`, `.ts/.html/.scss/.css`, noms de fichiers compris), appels
 `/chains` -> `/applications`. Il est volontairement séparé : le front ne doit passer qu'après le back déployé.
@@ -59,7 +58,7 @@ python3 scripts/renommer-chain-en-application.py
 #   --rapport FICHIER        copie le rapport dans un fichier
 ```
 
-Le script est idempotent : si `Chain.java` est absent et `Groupe.java` présent, il ne fait rien.
+Le script est idempotent : si `Chain.java` est absent et `domain/Application.java` présent, il ne fait rien.
 
 ## Ordre recommandé
 
@@ -68,14 +67,14 @@ Le script est idempotent : si `Chain.java` est absent et `Groupe.java` présent,
 3. `--dry-run`, relire le rapport (aucune collision de noms n'est attendue : le script s'arrête sinon).
 4. Appliquer, puis `mvn test` complet (migrations H2 comprises). Les tests Postgres (zonky) valident la migration sur le vrai dialecte.
 5. Relire le diff aux endroits listés ci-dessous (contrôles manuels), commiter, PR.
-6. Déployer le back **avant** le front. Les routes `/chains` restant actives, l'ancien front continue de fonctionner.
+6. Déployer le back **avant** le front. Les routes `/chains` restant actives, l'ancien front continue de fonctionner (les routes `/applications` sont libres depuis V44).
 7. Appliquer ensuite `--front` sur le dépôt `APP0000-UI`, `npx ng test --watch=false` et `npx ng build`, PR, déploiement.
 8. Mettre à jour `CLAUDE.md` et les docs (`docs/*.md`) : le script ne touche que le code Java, le SQL de migration et le front.
 
 ## À contrôler à la main après application
 
 - Messages d'erreur, libellés et commentaires en français contenant « chaîne » (accentué) : non réécrits.
-- Clés JSON des réponses d'API : elles suivent les noms de champs Java (`chainId` -> `applicationId`, ancien objet `application` -> `groupe`) : le front doit être renommé avec `--front` dans le même temps.
+- Clés JSON des réponses d'API : elles suivent les noms de champs Java (`chainId` -> `applicationId`) : le front doit être renommé avec `--front` dans le même temps.
 - Instantanés `chain_version` déjà stockés : leurs clés JSON gardent les anciens noms (voulu) ; les lectures doivent
   continuer à les comprendre (tests `ApplicationVersion*Test`).
 - SQL natif ou JPQL construit par concaténation : le script renomme les mots simples dans les chaînes qui ressemblent à

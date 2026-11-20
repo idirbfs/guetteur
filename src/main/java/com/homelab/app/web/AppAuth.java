@@ -1,6 +1,5 @@
 package com.homelab.app.web;
 
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Job;
@@ -18,7 +17,6 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -29,9 +27,9 @@ import java.util.function.Function;
  * l'utilisateur (clé : claim {@code sub} du jeton). Voir {@link DroitsEffectifs} pour les implications.
  *
  * <p>Accès à une application (chaîne) pour (type, action) : accordé si le profil a le droit sur (a) l'environnement de la
- * chaîne ({@code ENV:<code>}), OU (b) la chaîne elle-même ({@code APP:<id>}), OU (c) l'ancien regroupement de la chaîne
- * (code de l'application héritée, inchangé). Les droits s'additionnent (jamais de refus) ; voir
- * {@link #possede(Chain, TypeDroit, ActionDroit)}. Les méthodes restées sur {@link Application} ne connaissent que (c).
+ * chaîne ({@code ENV:<code>}), OU (b) la chaîne elle-même ({@code APP:<id>}). Un objet d'environnement (connexion,
+ * calendrier, ressource) se juge sur son seul environnement. Les droits s'additionnent (jamais de refus) ; voir
+ * {@link #possede(Chain, TypeDroit, ActionDroit)}.
  *
  * Sécurité désactivée : tout est permis. Sécurité activée : pas d'authentification, ou une authentification qui
  * n'est pas un jeton JWT, vaut « aucun droit » (jamais le mode ouvert).
@@ -55,12 +53,12 @@ public class AppAuth {
         return id == null ? Optional.empty() : chainRepository.findById(id);
     }
 
-    /** Job : son ancien regroupement, ou (job propre d'une chaîne) la chaîne qui le possède (règle a, b, c). */
+    /** Job : la chaîne qui le possède (règle a, b). Un job sans chaîne propriétaire n'a aucun droit. */
     public void assertDroit(Job job, TypeDroit type, ActionDroit action) {
         if (!possede(job, type, action)) {
+            Long chainId = job == null ? null : job.getChainId();
             throw new AccessDeniedException("Droit manquant : "
-                    + new CodeDroit(job == null || job.getApplication() == null ? null : job.getApplication().getCode(),
-                    type, action).code());
+                    + new CodeDroit(chainId == null ? null : CodeDroit.porteeApplication(chainId), type, action).code());
         }
     }
 
@@ -72,30 +70,21 @@ public class AppAuth {
         return properties.getSecurity().isEnabled();
     }
 
-    /** Lève un 403 « Droit manquant : <code> » si l'utilisateur n'a pas ce droit sur cette application. */
-    public void assertDroit(Application app, TypeDroit type, ActionDroit action) {
-        if (!possede(app, type, action)) {
-            throw new AccessDeniedException("Droit manquant : " + new CodeDroit(app == null ? null : app.getCode(), type, action).code());
-        }
-    }
-
-    /** Lève un 403 si ni l'environnement, ni la chaîne, ni son ancien regroupement ne donne ce droit (règle a, b, c). */
+    /** Lève un 403 si ni l'environnement, ni la chaîne ne donne ce droit (règle a, b). */
     public void assertDroit(Chain chain, TypeDroit type, ActionDroit action) {
         if (!possede(chain, type, action)) {
             throw new AccessDeniedException("Droit manquant : "
-                    + new CodeDroit(chain == null || chain.getApplication() == null ? null : chain.getApplication().getCode(),
+                    + new CodeDroit(chain == null || chain.getId() == null ? null : CodeDroit.porteeApplication(chain.getId()),
                     type, action).code());
         }
     }
 
-    /**
-     * Objet rattaché à un environnement (connexion, calendrier) ou création d'une application dans un environnement :
-     * droit d'environnement, ou droit sur l'ancien regroupement {@code legacy} (nul toléré).
-     */
-    public void assertDroit(Environment environnement, Application legacy, TypeDroit type, ActionDroit action) {
-        if (!possede(environnement, legacy, type, action)) {
+    /** Objet rattaché à un environnement (connexion, calendrier, ressource) ou création d'une application dans un environnement. */
+    public void assertDroit(Environment environnement, TypeDroit type, ActionDroit action) {
+        if (!possede(environnement, type, action)) {
             throw new AccessDeniedException("Droit manquant : "
-                    + new CodeDroit(legacy == null ? null : legacy.getCode(), type, action).code());
+                    + new CodeDroit(environnement == null || environnement.getCode() == null ? null
+                    : CodeDroit.porteeEnvironnement(environnement.getCode()), type, action).code());
         }
     }
 
@@ -109,8 +98,8 @@ public class AppAuth {
         return acces(type, action).permet(chain);
     }
 
-    public boolean possede(Environment environnement, Application legacy, TypeDroit type, ActionDroit action) {
-        return !isEnabled() || acces(type, action).permet(environnement, legacy);
+    public boolean possede(Environment environnement, TypeDroit type, ActionDroit action) {
+        return !isEnabled() || acces(type, action).permet(environnement);
     }
 
     /**
@@ -142,17 +131,13 @@ public class AppAuth {
             this.chaines = chaines;
         }
 
-        /** Job : ancien regroupement du job, ou règle (a, b, c) de la chaîne propriétaire quand il en a une. */
+        /** Job : règle (a, b) de la chaîne propriétaire ; sans chaîne propriétaire, refusé. */
         public boolean permet(Job job) {
             if (tout) {
                 return true;
             }
             if (job == null) {
                 return false;
-            }
-            if (job.getApplication() != null && job.getApplication().getCode() != null
-                    && portees.contains(job.getApplication().getCode())) {
-                return true;
             }
             Long chainId = job.getChainId();
             if (chainId == null || portees.isEmpty()) {
@@ -172,7 +157,7 @@ public class AppAuth {
             return portees;
         }
 
-        /** Application (chaîne) : son environnement, elle-même, ou son ancien regroupement. */
+        /** Application (chaîne) : son environnement, ou elle-même. */
         public boolean permet(Chain chain) {
             if (tout) {
                 return true;
@@ -181,32 +166,23 @@ public class AppAuth {
                 return false;
             }
             return (chain.getId() != null && portees.contains(CodeDroit.porteeApplication(chain.getId())))
-                    || permet(chain.getEnvironment(), chain.getApplication());
+                    || permet(chain.getEnvironment());
         }
 
-        /** Objet d'environnement (connexion, calendrier) : l'environnement, ou l'ancien regroupement. */
-        public boolean permet(Environment environnement, Application legacy) {
-            if (tout) {
-                return true;
-            }
-            return (environnement != null && environnement.getCode() != null
-                    && portees.contains(CodeDroit.porteeEnvironnement(environnement.getCode())))
-                    || (legacy != null && legacy.getCode() != null && portees.contains(legacy.getCode()));
+        /** Objet d'environnement (connexion, calendrier, ressource) : l'environnement. */
+        public boolean permet(Environment environnement) {
+            return tout || (environnement != null && permetEnvironnement(environnement.getCode()));
         }
 
-        /** Chaîne décrite par ses seules clés (planning, historique) : identifiant, code d'environnement, ancien code. */
-        public boolean permet(Long chainId, String codeEnvironnement, String codeAncien) {
+        /** Chaîne décrite par ses seules clés (planning, historique) : identifiant et code d'environnement. */
+        public boolean permet(Long chainId, String codeEnvironnement) {
             return tout || (chainId != null && portees.contains(CodeDroit.porteeApplication(chainId)))
-                    || permetEnvironnement(codeEnvironnement) || permetAncien(codeAncien);
+                    || permetEnvironnement(codeEnvironnement);
         }
 
-        /** Une portée d'environnement (code) ou l'ancien regroupement (code) : sans application ni chaîne sous la main. */
+        /** Une portée d'environnement (code) : sans application ni chaîne sous la main. */
         public boolean permetEnvironnement(String codeEnvironnement) {
             return tout || (codeEnvironnement != null && portees.contains(CodeDroit.porteeEnvironnement(codeEnvironnement)));
-        }
-
-        public boolean permetAncien(String codeApplication) {
-            return tout || (codeApplication != null && portees.contains(codeApplication));
         }
     }
 
@@ -219,16 +195,6 @@ public class AppAuth {
         }
     }
 
-    public boolean possede(Application app, TypeDroit type, ActionDroit action) {
-        if (!isEnabled()) {
-            return true;
-        }
-        if (app == null || app.getCode() == null) {
-            return false;
-        }
-        return droits.possede(sujet(current()), new CodeDroit(app.getCode(), type, action));
-    }
-
     public boolean possedeGlobal(TypeDroit type, ActionDroit action) {
         return !isEnabled() || droits.possede(sujet(current()), new CodeDroit(null, type, action));
     }
@@ -239,7 +205,7 @@ public class AppAuth {
     }
 
     /**
-     * Portées (ancien regroupement, {@code ENV:<code>}, {@code APP:<id>}) dont l'utilisateur peut lire ce type d'objet ;
+     * Portées ({@code ENV:<code>}, {@code APP:<id>}) dont l'utilisateur peut lire ce type d'objet ;
      * {@code {"*"}} sécurité désactivée. Préférer {@link #acces(TypeDroit, ActionDroit)} pour filtrer des chaînes.
      */
     public Set<String> applicationsLisibles(TypeDroit type) {
@@ -254,28 +220,6 @@ public class AppAuth {
     /** Même chose pour une authentification fournie (canal temps réel, hors du thread de la requête). */
     public Set<String> applicationsLisibles(Authentication auth, TypeDroit type) {
         return isEnabled() ? droits.applicationsAvec(sujet(auth), type, ActionDroit.READ) : TOUT;
-    }
-
-    /**
-     * Applications visibles dans la liste : au moins un droit READ sur l'application, toutes avec
-     * {@code GLOBAL:APPLICATION:READ} ({@code {"*"}}).
-     */
-    public Set<String> applicationsVisibles() {
-        if (!isEnabled()) {
-            return TOUT;
-        }
-        String sujet = sujet(current());
-        Set<CodeDroit> effectifs = droits.de(sujet);
-        if (effectifs.contains(new CodeDroit(null, TypeDroit.APPLICATION, ActionDroit.READ))) {
-            return TOUT;
-        }
-        Set<String> codes = new HashSet<>();
-        for (CodeDroit c : effectifs) {
-            if (c.ancienne() && c.action() == ActionDroit.READ) {
-                codes.add(c.portee());
-            }
-        }
-        return codes;
     }
 
     /** Vrai si {@code code} figure dans l'ensemble de codes d'applications ({@code "*"} = toutes). */

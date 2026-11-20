@@ -67,7 +67,7 @@ class RunsControllerTest {
                 .andExpect(jsonPath("$.lignes[0].dateProduction").value(r.getProduction().getDateProduction().toString()))
                 .andExpect(jsonPath("$.lignes[0].chaineId").value(c.chaine().getId()))
                 .andExpect(jsonPath("$.lignes[0].chaine").value(c.chaine().getName()))
-                .andExpect(jsonPath("$.lignes[0].application").value(c.application().getCode()))
+                .andExpect(jsonPath("$.lignes[0].application").doesNotExist())
                 .andExpect(jsonPath("$.lignes[0].environnement").isString())
                 .andExpect(jsonPath("$.lignes[0].jobId").value(c.job().getId()))
                 .andExpect(jsonPath("$.lignes[0].job").value(c.job().getName()))
@@ -128,9 +128,9 @@ class RunsControllerTest {
         var b = fixtures.contexte("RCB", JobType.SHELL);
         Run ra = run(a, 1);
         run(b, 2);
-        var droits = new DroitsDeTest(contexte).utilisateur("lecteur-" + a.application().getCode(),
-                a.application().getCode() + ":PRODUCTION:READ");
-        mvc.perform(get("/api/v1/runs?" + periode() + "&applications=" + a.application().getCode() + "," + b.application().getCode()).with(droits))
+        var droits = new DroitsDeTest(contexte).utilisateur("lecteur-" + a.environnement().getCode(),
+                a.environnement().getCode() + ":PRODUCTION:READ");
+        mvc.perform(get("/api/v1/runs?" + periode() + "&environnements=" + a.environnement().getCode() + "," + b.environnement().getCode()).with(droits))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.lignes.length()").value(1))
                 .andExpect(jsonPath("$.lignes[0].id").value(ra.getId()));

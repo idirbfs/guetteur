@@ -3,10 +3,10 @@ package com.homelab.app;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.JobRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,20 +37,32 @@ class ConnexionKafkaApiTest {
             "{\"securityProtocol\":\"SASL_SSL\",\"saslMechanism\":\"SCRAM-SHA-512\"}";
 
     @Autowired MockMvc mockMvc;
-    @Autowired ApplicationRepository applicationRepository;
+
     @Autowired JobRepository jobRepository;
 
-    private Application application() {
-        Application app = new Application();
-        app.setCode("KF" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App Kafka");
-        return applicationRepository.save(app);
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
+    @Autowired com.homelab.app.repository.ChainRepository chainRepository;
+
+    private Environment environnement() {
+        return environmentRepository.save(new Environment("KF" + SEQ.incrementAndGet() + "_" + System.nanoTime() % 1_000_000_000L));
+    }
+
+    /** Rattache un job à une chaîne de l'environnement (le moteur résout les connexions par l'environnement de la chaîne). */
+    private void rattacher(Job job, Environment env) {
+        Environment legacy = new Environment();
+        legacy.setCode("L" + SEQ.incrementAndGet() + "_" + System.nanoTime());
+        legacy = environmentRepository.save(legacy);
+        Chain chaine = new Chain();
+        chaine.setEnvironment(env);
+        chaine.setName("chaine-" + SEQ.incrementAndGet());
+        chaine = chainRepository.save(chaine);
+        job.setChainId(chaine.getId());
     }
 
     private String corps(Long appId, String nom, String host, Integer port, String username, String secretRef,
                          String options) throws Exception {
         ObjectNode n = MAPPER.createObjectNode();
-        n.put("applicationId", appId);
+        n.put("environmentId", appId);
         n.put("name", nom);
         n.put("type", "KAFKA");
         if (host != null) {
@@ -76,7 +88,7 @@ class ConnexionKafkaApiTest {
 
     @Test
     void creeUneConnexionPlaintextEtLaRelitSansSecret() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         MvcResult r = creer(corps(app.getId(), "kafka-homelab", "kafka.homelab.local", 9092, null, null, PLAINTEXT), 200);
         JsonNode vue = MAPPER.readTree(r.getResponse().getContentAsString());
         assertThat(vue.get("type").asText()).isEqualTo("KAFKA");
@@ -87,14 +99,14 @@ class ConnexionKafkaApiTest {
     }
 
     @Test
-    void creeUneConnexionSaslAvecSecretDeLApplication() throws Exception {
-        Application app = application();
+    void creeUneConnexionSaslAvecSecretDeLEnvironnement() throws Exception {
+        Environment app = environnement();
         creer(corps(app.getId(), "kafka-prod", "k", 9093, "scheduler", app.getCode() + "-kafka/pwd", SCRAM), 200);
     }
 
     @Test
     void optionsKafkaInvalides400() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         for (String options : new String[]{
                 "{}", "pas du json", "{\"securityProtocol\":\"AUCUN\"}",
                 "{\"securityProtocol\":\"PLAINTEXT\",\"sasl.jaas.config\":\"x\"}",
@@ -108,14 +120,14 @@ class ConnexionKafkaApiTest {
 
     @Test
     void optionDangereuseNommeeDansLeMessage() throws Exception {
-        MvcResult r = creer(corps(application().getId(), "x", "k", 9092, null, null,
+        MvcResult r = creer(corps(environnement().getId(), "x", "k", 9092, null, null,
                 "{\"securityProtocol\":\"PLAINTEXT\",\"sasl.jaas.config\":\"x\"}"), 400);
         assertThat(r.getResponse().getContentAsString()).contains("sasl.jaas.config");
     }
 
     @Test
     void champsIncoherents400() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         String ref = app.getCode() + "-kafka/pwd";
         // aucun serveur d'amorçage, ou les deux
         creer(corps(app.getId(), "a", null, null, null, null, PLAINTEXT), 400);
@@ -131,15 +143,15 @@ class ConnexionKafkaApiTest {
     }
 
     @Test
-    void secretDUneAutreApplicationRefuse400() throws Exception {
-        Application app = application();
+    void secretDUnAutreEnvironnementRefuse400() throws Exception {
+        Environment app = environnement();
         MvcResult r = creer(corps(app.getId(), "kafka-prod", "k", 9093, "scheduler", "AUTRE-kafka/pwd", SCRAM), 400);
-        assertThat(r.getResponse().getContentAsString()).contains("hors de l'application");
+        assertThat(r.getResponse().getContentAsString()).contains("hors de l'environnement");
     }
 
     @Test
     void modificationAvecOptionsInvalides400() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         long id = MAPPER.readTree(creer(corps(app.getId(), "kafka", "k", 9092, null, null, PLAINTEXT), 200)
                 .getResponse().getContentAsString()).get("id").asLong();
         mockMvc.perform(put("/api/v1/connexions/" + id).contentType("application/json")
@@ -153,11 +165,11 @@ class ConnexionKafkaApiTest {
 
     @Test
     void suppressionEtRenommageRefusesSiUnJobMessageLaReference409() throws Exception {
-        Application app = application();
+        Environment app = environnement();
         long id = MAPPER.readTree(creer(corps(app.getId(), "kafka", "k", 9092, null, null, PLAINTEXT), 200)
                 .getResponse().getContentAsString()).get("id").asLong();
         Job job = new Job();
-        job.setApplication(app);
+        rattacher(job, app);
         job.setName("publier-commande");
         job.setType(JobType.MESSAGE);
         job.setTaskPayload("{\"connexion\":\"kafka\",\"topic\":\"commandes\",\"value\":\"x\"}");

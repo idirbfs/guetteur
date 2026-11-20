@@ -2,10 +2,10 @@ package com.homelab.app.web;
 
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
-import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.repository.EnvironmentRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.ConnexionService;
@@ -22,39 +22,37 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Connexions JDBC / SSH / SMTP d'une application. Ne manipule que la RÉFÉRENCE du secret ({@code secretRef}),
+ * Connexions JDBC / SSH / SMTP / KAFKA d'un environnement (nom unique par environnement). Ne manipule que la RÉFÉRENCE du secret ({@code secretRef}),
  * jamais sa valeur ; l'audit ne contient ni la référence ni les options.
  */
 @RestController
 @RequestMapping({"/api/v1/connexions", "/api/connexions"})
 public class ConnexionController {
 
-    public record ConnexionRequest(@NotNull Long applicationId, @NotBlank String name, @NotNull ConnexionType type,
+    public record ConnexionRequest(@NotNull Long environmentId, @NotBlank String name, @NotNull ConnexionType type,
                                    String host, Integer port, String username, String secretRef, String options) {
     }
 
-    public record ConnexionView(Long id, Long applicationId, String name, ConnexionType type, String host,
+    public record ConnexionView(Long id, Long environmentId, String environmentCode, String name, ConnexionType type, String host,
                                 Integer port, String username, String secretRef, String options) {
         static ConnexionView of(Connexion c) {
-            return new ConnexionView(c.getId(), c.getApplication().getId(), c.getName(), c.getType(), c.getHost(),
+            return new ConnexionView(c.getId(), c.getEnvironment().getId(), c.getEnvironment().getCode(), c.getName(), c.getType(), c.getHost(),
                     c.getPort(), c.getUsername(), c.getSecretRef(), c.getOptions());
         }
     }
 
     private final ConnexionRepository repository;
-    private final ApplicationRepository applicationRepository;
+    private final EnvironmentRepository environmentRepository;
     private final ConnexionService service;
     private final ConnexionTester connexionTester;
     private final AppAuth auth;
     private final AuditService audit;
-    private final com.homelab.app.scheduler.EnvironnementAncien environnementAncien;
 
-    public ConnexionController(ConnexionRepository repository, ApplicationRepository applicationRepository,
+    public ConnexionController(ConnexionRepository repository, EnvironmentRepository environmentRepository,
                                ConnexionService service, ConnexionTester connexionTester, AppAuth auth,
-                               AuditService audit, com.homelab.app.scheduler.EnvironnementAncien environnementAncien) {
-        this.environnementAncien = environnementAncien;
+                               AuditService audit) {
         this.repository = repository;
-        this.applicationRepository = applicationRepository;
+        this.environmentRepository = environmentRepository;
         this.service = service;
         this.connexionTester = connexionTester;
         this.auth = auth;
@@ -63,39 +61,22 @@ public class ConnexionController {
 
     @GetMapping
     @Transactional(readOnly = true)
-    public List<ConnexionView> list(@RequestParam(required = false) Long applicationId,
-                                    @RequestParam(required = false) Long environmentId) {
-        if (applicationId == null && environmentId == null) {
-            throw new IllegalArgumentException("applicationId ou environmentId est obligatoire");
+    public List<ConnexionView> list(@RequestParam(required = false) Long environmentId) {
+        if (environmentId == null) {
+            throw new IllegalArgumentException("environmentId est obligatoire");
         }
+        // seules les connexions lisibles : un environnement sans droit de lecture donne une liste vide
         AppAuth.Acces lisibles = auth.acces(TypeDroit.CONNEXION, ActionDroit.READ);
-        if (applicationId == null) {
-            // Par environnement : seules les connexions lisibles (par leur environnement ou leur application).
-            return repository.findByEnvironment_IdOrderByName(environmentId).stream()
-                    .filter(c -> lisibles.permet(c.getEnvironment(), c.getApplication()))
-                    .map(ConnexionView::of).toList();
-        }
-        Application app = application(applicationId);
-        List<Connexion> toutes = repository.findByApplicationIdOrderByName(applicationId);
-        if (environmentId != null) {
-            toutes = toutes.stream()
-                    .filter(c -> c.getEnvironment() != null && environmentId.equals(c.getEnvironment().getId())).toList();
-        }
-        if (!lisibles.permetAncien(app.getCode())) {
-            // pas de droit sur l'ancien regroupement : seules comptent les connexions lisibles par leur environnement
-            toutes = toutes.stream().filter(c -> lisibles.permet(c.getEnvironment(), c.getApplication())).toList();
-            if (toutes.isEmpty()) {
-                auth.assertDroit(environnementAncien.get(), app, TypeDroit.CONNEXION, ActionDroit.READ);
-            }
-        }
-        return toutes.stream().map(ConnexionView::of).toList();
+        return repository.findByEnvironment_IdOrderByName(environmentId).stream()
+                .filter(c -> lisibles.permet(c.getEnvironment()))
+                .map(ConnexionView::of).toList();
     }
 
     @GetMapping("/{id}")
     @Transactional(readOnly = true)
     public ConnexionView get(@PathVariable Long id) {
         Connexion c = find(id);
-        auth.assertDroit(c.getEnvironment(), c.getApplication(), TypeDroit.CONNEXION, ActionDroit.READ);
+        auth.assertDroit(c.getEnvironment(), TypeDroit.CONNEXION, ActionDroit.READ);
         return ConnexionView.of(c);
     }
 
@@ -103,15 +84,14 @@ public class ConnexionController {
     @Transactional
     public ConnexionView create(@Valid @RequestBody ConnexionRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
-        Application app = application(req.applicationId());
-        auth.assertDroit(environnementAncien.get(), app, TypeDroit.CONNEXION, ActionDroit.WRITE);
-        verifier(req, app);
-        if (repository.existsByApplicationIdAndName(app.getId(), req.name())) {
+        Environment environnement = environnement(req.environmentId());
+        auth.assertDroit(environnement, TypeDroit.CONNEXION, ActionDroit.WRITE);
+        verifier(req, environnement);
+        if (repository.existsByEnvironment_IdAndName(environnement.getId(), req.name())) {
             throw new ConflictException("Connexion déjà définie : " + req.name());
         }
         Connexion c = new Connexion();
-        c.setApplication(app);
-        c.setEnvironment(environnementAncien.get());
+        c.setEnvironment(environnement);
         appliquer(c, req);
         Connexion saved;
         try {
@@ -129,13 +109,13 @@ public class ConnexionController {
     public ConnexionView update(@PathVariable Long id, @Valid @RequestBody ConnexionRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
         Connexion c = find(id);
-        auth.assertDroit(c.getEnvironment(), c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
-        if (!c.getApplication().getId().equals(req.applicationId())) {
-            throw new IllegalArgumentException("L'application d'une connexion ne peut pas être modifiée");
+        auth.assertDroit(c.getEnvironment(), TypeDroit.CONNEXION, ActionDroit.WRITE);
+        if (!c.getEnvironment().getId().equals(req.environmentId())) {
+            throw new IllegalArgumentException("L'environnement d'une connexion ne peut pas être modifié");
         }
-        verifier(req, c.getApplication());
+        verifier(req, c.getEnvironment(), c.getPrefixeSecretHerite());
         if (!c.getName().equals(req.name())) {
-            if (repository.existsByApplicationIdAndName(c.getApplication().getId(), req.name())) {
+            if (repository.existsByEnvironment_IdAndName(c.getEnvironment().getId(), req.name())) {
                 throw new ConflictException("Connexion déjà définie : " + req.name());
             }
             refuserSiReferencee(c, "renommée");
@@ -161,13 +141,13 @@ public class ConnexionController {
     @Transactional
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         Connexion c = find(id);
-        auth.assertDroit(c.getEnvironment(), c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
+        auth.assertDroit(c.getEnvironment(), TypeDroit.CONNEXION, ActionDroit.WRITE);
         refuserSiReferencee(c, "supprimée");
         String nom = c.getName();
-        String codeApplication = c.getApplication().getCode();
+        AuditService.Contexte contexte = audit.contexteDe(cible(id)); // avant la suppression
         repository.delete(c);
         audit.record("DELETE_CONNEXION", cible(id), OperatorIdentity.resolve(who),
-                "connexion « " + nom + " » supprimée", codeApplication);
+                "connexion « " + nom + " » supprimée", contexte);
     }
 
     /** Diagnostic sans lancer de job : toujours 200, {@code ok=false} + message (sans secret) en cas d'échec. */
@@ -177,7 +157,7 @@ public class ConnexionController {
         if (c == null) {
             throw new ResourceNotFoundException("Connexion introuvable : " + id);
         }
-        auth.assertDroit(c.getEnvironment(), c.getApplication(), TypeDroit.CONNEXION, ActionDroit.WRITE);
+        auth.assertDroit(c.getEnvironment(), TypeDroit.CONNEXION, ActionDroit.WRITE);
         return connexionTester.tester(c);
     }
 
@@ -189,14 +169,18 @@ public class ConnexionController {
         }
     }
 
-    private static void verifier(ConnexionRequest req, Application app) {
+    private static void verifier(ConnexionRequest req, Environment environnement) {
+        verifier(req, environnement, null);
+    }
+
+    private static void verifier(ConnexionRequest req, Environment environnement, String prefixeHerite) {
         String probleme = ConnexionService.probleme(req.name(), req.type(), req.options());
         if (probleme == null) {
             probleme = ConnexionService.problemeDeSmtp(req.type(), req.host(), req.port(), req.username(),
                     req.secretRef(), req.options());
         }
         if (probleme == null) {
-            probleme = ConnexionService.problemeDeReference(app.getCode(), req.secretRef());
+            probleme = ConnexionService.problemeDeReference(environnement.getCode(), prefixeHerite, req.secretRef());
         }
         if (probleme == null) {
             probleme = ConnexionService.problemeDeChamps(req.type(), req.host(), req.port(), req.username(),
@@ -232,8 +216,8 @@ public class ConnexionController {
                 .orElseThrow(() -> new ResourceNotFoundException("Connexion introuvable : " + id));
     }
 
-    private Application application(Long id) {
-        return applicationRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + id));
+    private Environment environnement(Long id) {
+        return environmentRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Environnement introuvable : " + id));
     }
 }

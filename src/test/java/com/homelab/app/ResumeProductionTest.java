@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
@@ -12,7 +12,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
@@ -54,7 +53,7 @@ class ResumeProductionTest extends AbstractPostgresTest {
     @Autowired RunScheduler runScheduler;
     @Autowired RunRepository runRepository;
     @Autowired JobRepository jobRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired ChainDependencyRepository dependencyRepository;
@@ -247,18 +246,17 @@ class ResumeProductionTest extends AbstractPostgresTest {
 
     /** Jeu de données : une application, une chaîne et sa production, des étapes SHELL. */
     private class Fixture {
-        final Application app;
+        final Environment app;
         final Chain chain;
         final Production production;
         int ordre = 0;
 
         Fixture(String code, ProductionStatus statut) {
-            Application a = new Application();
+            Environment a = new Environment();
             a.setCode(code);
-            a.setName(code);
-            app = applicationRepository.save(a);
+            app = environmentRepository.save(a);
             Chain c = new Chain();
-            c.setApplication(app);
+            c.setEnvironment(app);
             c.setName("chaine-" + code);
             chain = chainRepository.save(c);
             Production p = new Production();
@@ -274,7 +272,7 @@ class ResumeProductionTest extends AbstractPostgresTest {
 
         ChainStep step(String nom, String commande) {
             Job job = new Job();
-            job.setApplication(app);
+            job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
             job.setName(chain.getName() + "-" + nom);
             job.setType(JobType.SHELL);
             job.setTaskPayload(commande);

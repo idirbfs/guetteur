@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
@@ -11,7 +11,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
@@ -43,6 +42,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class SqlScriptExecutorTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement du test (code = code de l'application de test, préfixe des secrets) : chaîne et connexions s'y résolvent. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return environnementD(app);
+    }
+
+    private com.homelab.app.domain.Environment environnementD(Environment a) {
+        return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SECRET = "tr0p-secret";
@@ -68,26 +79,25 @@ class SqlScriptExecutorTest {
     }
 
     @Autowired SqlScriptExecutor executor;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ConnexionRepository connexionRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ProductionRepository productionRepository;
     @Autowired RunRepository runRepository;
 
-    private Application app;
+    private Environment app;
     private Production production;
     private String url;
 
     @BeforeEach
     void preparer() {
         int n = SEQ.incrementAndGet();
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("SQL" + n + "_" + System.nanoTime());
-        a.setName("App SQL");
-        app = applicationRepository.save(a);
+        app = environmentRepository.save(a);
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName("chaine-sql-" + n);
         c = chainRepository.save(c);
         Production p = new Production();
@@ -100,9 +110,9 @@ class SqlScriptExecutorTest {
         connexion(app, "cible", app.getCode() + "_h2pwd");
     }
 
-    private Connexion connexion(Application a, String nom, String secretRef) {
+    private Connexion connexion(Environment a, String nom, String secretRef) {
         Connexion c = new Connexion();
-        c.setApplication(a);
+        c.setEnvironment(environnementD(a));
         c.setName(nom);
         c.setType(ConnexionType.JDBC);
         c.setUsername("sa");
@@ -118,7 +128,7 @@ class SqlScriptExecutorTest {
 
     private Run demarrer(String payload, int timeoutSeconds) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("sql-" + SEQ.incrementAndGet());
         job.setType(JobType.SQL_SCRIPT);
         job.setTaskPayload(payload);
@@ -243,10 +253,9 @@ class SqlScriptExecutorTest {
 
     @Test
     void connexionDUneAutreApplication() throws Exception {
-        Application autre = new Application();
+        Environment autre = new Environment();
         autre.setCode("AUTRE" + System.nanoTime());
-        autre.setName("Autre");
-        autre = applicationRepository.save(autre);
+        autre = environmentRepository.save(autre);
         connexion(autre, "etrangere", autre.getCode() + "_h2pwd");
         Run r = lancer(MAPPER.writeValueAsString(Map.of("connexion", "etrangere", "sql", "SELECT 1")));
         assertThat(r.getStatus()).isEqualTo(RunStatus.DONE_KO);

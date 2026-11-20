@@ -23,9 +23,9 @@ class SortiesJobApiTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     @Autowired MockMvc mockMvc;
 
-    private Map<String, Object> job(long appId, String sorties) {
+    private Map<String, Object> job(long chaineId, String sorties) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("applicationId", appId);
+        m.put("chainId", chaineId);
         m.put("name", "sorties-" + System.nanoTime());
         m.put("type", "HTTP");
         m.put("taskPayload", "http://localhost/x");
@@ -37,30 +37,33 @@ class SortiesJobApiTest {
 
     @Test
     void creerModifierEffacerEtRefuserLesNomsInvalides() throws Exception {
-        long app = MAPPER.readTree(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
+        long app = MAPPER.readTree(mockMvc.perform(post("/api/v1/environments").contentType("application/json")
                 .content("{\"code\":\"SJ" + System.nanoTime() % 100000 + "\",\"name\":\"n\"}")).andReturn()
+                .getResponse().getContentAsString()).get("id").asLong();
+        long chaine = MAPPER.readTree(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
+                .content("{\"environmentId\":" + app + ",\"name\":\"chaine-sorties\"}")).andReturn()
                 .getResponse().getContentAsString()).get("id").asLong();
 
         String cree = mockMvc.perform(post("/api/v1/jobs").contentType("application/json")
-                        .content(MAPPER.writeValueAsString(job(app, "ID=data.id"))))
+                        .content(MAPPER.writeValueAsString(job(chaine, "ID=data.id"))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.sorties").value("ID=data.id"))
                 .andReturn().getResponse().getContentAsString();
         long id = MAPPER.readTree(cree).get("id").asLong();
 
         // absent : inchangé
         mockMvc.perform(put("/api/v1/jobs/" + id).contentType("application/json")
-                        .content(MAPPER.writeValueAsString(job(app, null))))
+                        .content(MAPPER.writeValueAsString(job(chaine, null))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.sorties").value("ID=data.id"));
         // vide : effacé
         mockMvc.perform(put("/api/v1/jobs/" + id).contentType("application/json")
-                        .content(MAPPER.writeValueAsString(job(app, ""))))
+                        .content(MAPPER.writeValueAsString(job(chaine, ""))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.sorties").doesNotExist());
         // noms réservés ou mal formés : 400
         mockMvc.perform(post("/api/v1/jobs").contentType("application/json")
-                        .content(MAPPER.writeValueAsString(job(app, "PATH=a"))))
+                        .content(MAPPER.writeValueAsString(job(chaine, "PATH=a"))))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(post("/api/v1/jobs").contentType("application/json")
-                        .content(MAPPER.writeValueAsString(job(app, "pas une ligne"))))
+                        .content(MAPPER.writeValueAsString(job(chaine, "pas une ligne"))))
                 .andExpect(status().isBadRequest());
     }
 }

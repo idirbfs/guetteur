@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -8,7 +8,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -32,25 +31,24 @@ class OrphanReconciliationTest {
     @Autowired com.homelab.app.scheduler.run.RunStateService runState;
     @Autowired RunRepository runRepository;
     @Autowired JobRepository jobRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ProductionRepository productionRepository;
 
     @Test
     void runLocalOrphelinEstReconcilieKo() {
         // application + chaîne + production + run RUNNING avec startedAt il y a 2 h
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("ORPHAN");
-        app.setName("Orphan");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
 
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-orphan");
         chain = chainRepository.save(chain);
 
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("orphan-shell");
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo never");
@@ -83,18 +81,17 @@ class OrphanReconciliationTest {
 
     @Test
     void jobLongNEstPasUnOrphelin() {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("ORPHAN-LONG");
-        app.setName("Orphan long");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
 
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-orphan-long");
         chain = chainRepository.save(chain);
 
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("long-shell");
         job.setType(JobType.SHELL);
         job.setTaskPayload("sleep 9999");
@@ -126,16 +123,15 @@ class OrphanReconciliationTest {
     void nouvelleTentativeMesureeDepuisSonDebut() {
         // timeout 1800 s, 1 relance : seuil d'orphelin max(15, 30 + 5) = 35 min. La 1re tentative a
         // commencé il y a 40 min ; la 2e démarre maintenant et ne doit pas être déclarée orpheline.
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("ORPHAN-RETRY");
-        app.setName("Orphan retry");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-orphan-retry");
         chain = chainRepository.save(chain);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("retry-shell");
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");

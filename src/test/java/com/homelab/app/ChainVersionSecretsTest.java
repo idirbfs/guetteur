@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -28,7 +28,7 @@ class ChainVersionSecretsTest extends AbstractVersionsTest {
 
     @Test
     void aucuneValeurSensibleDansLesReponsesDeLecture() throws Exception {
-        Application app = application("VS-FUITE");
+        Environment app = application("VS-FUITE");
         Job job = job(app, "appel", "echo ok", 60);
         Chain chain = chaine(app, "fuite");
 
@@ -78,7 +78,7 @@ class ChainVersionSecretsTest extends AbstractVersionsTest {
     @Test
     void lePayloadNEstPasUnSecretMaisSeulLOperateurLeVoit() throws Exception {
         // sécurité désactivée (mode ouvert) : tout le monde est opérateur, le payload est rendu
-        Application app = application("VS-PAYLOAD");
+        Environment app = application("VS-PAYLOAD");
         Job job = job(app, "appel", "curl -H 'Authorization: Bearer PAYLOAD-SENSIBLE' https://x", 60);
         Chain chain = chaine(app, "payload");
         publierABC(chain, job);

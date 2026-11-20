@@ -36,11 +36,15 @@ class PostgresMigrationsTest extends AbstractPostgresTest {
 
     @Test
     void lesTablesDuMoteurExistent() {
-        for (String table : new String[]{"application", "job", "chain", "production", "run", "scheduler_lease"}) {
+        for (String table : new String[]{"job", "chain", "production", "run", "scheduler_lease"}) {
             Integer n = jdbc.queryForObject(
                     "select count(*) from information_schema.tables where table_schema = 'public' and table_name = ?",
                     Integer.class, table);
             assertThat(n).as("table %s", table).isEqualTo(1);
         }
+        // l'ancien regroupement a disparu (V44)
+        assertThat(jdbc.queryForObject(
+                "select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'application'",
+                Integer.class)).isZero();
     }
 }

@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
@@ -11,7 +11,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
@@ -38,7 +37,7 @@ import java.util.function.BooleanSupplier;
 @AutoConfigureMockMvc
 abstract class SubChainTestBase {
 
-    @Autowired protected ApplicationRepository applicationRepository;
+    @Autowired protected com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired protected ChainRepository chainRepository;
     @Autowired protected ChainStepRepository stepRepository;
     @Autowired protected ChainDependencyRepository dependencyRepository;
@@ -51,16 +50,15 @@ abstract class SubChainTestBase {
 
     protected static final LocalDate DATE = LocalDate.of(2031, 3, 14);
 
-    protected Application app(String code) {
-        Application a = new Application();
+    protected Environment app(String code) {
+        Environment a = new Environment();
         a.setCode(code);
-        a.setName(code);
-        return applicationRepository.save(a);
+        return environmentRepository.save(a);
     }
 
-    protected Chain chain(Application app, String nom) {
+    protected Chain chain(Environment app, String nom) {
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName(nom);
         return chainRepository.save(c);
     }
@@ -80,7 +78,8 @@ abstract class SubChainTestBase {
 
     protected ChainStep etape(Chain chain, String nom, JobType type, String payload, int retry, int delaiRetry) {
         Job job = new Job();
-        job.setApplication(chain.getApplication());
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, chain.getEnvironment()));
+        job.setChainId(chain.getId()); // propriétaire : les droits d'un job se jugent sur sa chaîne
         job.setName(chain.getName() + "-" + nom);
         job.setType(type);
         job.setTaskPayload(payload);

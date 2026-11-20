@@ -1,14 +1,13 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.KafkaTestSupport.Doubles;
 import com.homelab.app.KafkaTestSupport.SecretsDeTest;
 import com.homelab.app.KafkaTestSupport.SondeDeTest;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.scheduler.message.SondeKafka;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +32,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(Doubles.class)
 class ConnexionTestKafkaTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement propre au test (code = code de l'application de test, préfixe des secrets). */
+    private com.homelab.app.domain.Environment environnementD(com.homelab.app.domain.Environment a) {
+        return a;
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SECRET = KafkaTestSupport.SECRET;
@@ -40,7 +47,7 @@ class ConnexionTestKafkaTest {
     @Autowired MockMvc mockMvc;
     @Autowired SondeDeTest sonde;
     @Autowired SecretsDeTest secrets;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ConnexionRepository connexionRepository;
 
     @BeforeEach
@@ -50,12 +57,11 @@ class ConnexionTestKafkaTest {
     }
 
     private Connexion connexion(String secretRef, String options, String username) {
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("TK" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        a.setName("App test Kafka");
-        a = applicationRepository.save(a);
+        a = environmentRepository.save(a);
         Connexion c = new Connexion();
-        c.setApplication(a);
+        c.setEnvironment(environnementD(a));
         c.setName("cluster");
         c.setType(ConnexionType.KAFKA);
         c.setHost("kafka.homelab.local");
@@ -113,7 +119,7 @@ class ConnexionTestKafkaTest {
         connexionRepository.save(c);
         JsonNode r = tester(c);
         assertThat(r.get("ok").asBoolean()).isFalse();
-        assertThat(r.get("message").asText()).contains("hors de l'application");
+        assertThat(r.get("message").asText()).contains("hors de l'environnement");
         assertThat(secrets.lectures.get()).isZero();
         assertThat(sonde.configurations).isEmpty();
     }

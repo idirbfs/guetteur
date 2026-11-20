@@ -1,9 +1,8 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,16 +37,15 @@ class PublicationObligatoirePropositionTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
 
     private Chain chaine(String code) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName("c-" + code);
         return chainRepository.save(c);
     }
@@ -62,7 +60,6 @@ class PublicationObligatoirePropositionTest {
 
     private Map<String, Object> etapeHttp(Chain c, String url) {
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", c.getApplication().getId());
         champs.put("name", "appel-" + System.nanoTime());
         champs.put("type", "HTTP");
         champs.put("taskPayload", url);

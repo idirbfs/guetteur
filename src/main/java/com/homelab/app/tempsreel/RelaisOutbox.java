@@ -102,7 +102,7 @@ class RelaisOutbox {
         try {
             transaction.executeWithoutResult(status -> jdbc.batchUpdate(
                     "INSERT INTO realtime_event (origin, type, chain_id, production_id, run_id, status,"
-                            + " application_code, created_at, agent_id, environment_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            + " created_at, agent_id, environment_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     evenements, evenements.size(), (ps, e) -> {
                         ps.setString(1, instance);
                         ps.setString(2, e.type().name());
@@ -110,10 +110,9 @@ class RelaisOutbox {
                         ps.setObject(4, e.productionId());
                         ps.setObject(5, e.runId());
                         ps.setString(6, e.statut());
-                        ps.setString(7, e.codeApplication());
-                        ps.setObject(8, OffsetDateTime.ofInstant(e.ts(), ZoneOffset.UTC));
-                        ps.setObject(9, e.agentId());
-                        ps.setString(10, e.codeEnvironnement());
+                        ps.setObject(7, OffsetDateTime.ofInstant(e.ts(), ZoneOffset.UTC));
+                        ps.setObject(8, e.agentId());
+                        ps.setString(9, e.codeEnvironnement());
                     }));
         } catch (RuntimeException e) {
             metrics.pertes(TempsReelMetrics.OUTBOX, evenements.size());
@@ -166,13 +165,13 @@ class RelaisOutbox {
             do {
                 long bas = Math.max(0, filigrane - RECOUVREMENT);
                 lignes = jdbc.query("SELECT id, origin, type, chain_id, production_id, run_id, status,"
-                                + " application_code, created_at, agent_id, environment_code FROM realtime_event WHERE id > ? ORDER BY id LIMIT ?",
+                                + " created_at, agent_id, environment_code FROM realtime_event WHERE id > ? ORDER BY id LIMIT ?",
                         (rs, i) -> new Ligne(rs.getLong("id"), rs.getString("origin"),
                                 new EvenementTempsReel(type(rs.getString("type")),
                                         (Long) rs.getObject("chain_id"), (Long) rs.getObject("production_id"),
                                         (Long) rs.getObject("run_id"), rs.getString("status"),
                                         rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                                        rs.getString("application_code"), (Long) rs.getObject("agent_id"),
+                                        (Long) rs.getObject("agent_id"),
                                         rs.getString("environment_code"))),
                         bas, LOT);
                 List<Ligne> nouvelles = new ArrayList<>();

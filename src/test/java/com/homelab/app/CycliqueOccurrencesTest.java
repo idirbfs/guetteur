@@ -1,7 +1,6 @@
 package com.homelab.app;
 
 import com.homelab.app.domain.*;
-import com.homelab.app.domain.Application;
 import com.homelab.app.repository.*;
 import com.homelab.app.scheduler.Engine;
 import com.homelab.app.scheduler.TriggerScheduler;
@@ -30,7 +29,7 @@ class CycliqueOccurrencesTest {
     @Autowired TriggerScheduler triggerScheduler;
     @Autowired Engine engine;
     @Autowired RunScheduler runScheduler;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired JobRepository jobRepository;
@@ -40,7 +39,7 @@ class CycliqueOccurrencesTest {
     @Autowired RunRepository runRepository;
     @Autowired MeterRegistry registry;
 
-    private Application app;
+    private Environment app;
     private Job job;
 
     /** Jour fixe et lointain : aucune autre classe de test n'y produit. Chaque test prend son jour. */
@@ -50,19 +49,18 @@ class CycliqueOccurrencesTest {
 
     private Chain chaine(String nom) {
         if (app == null) {
-            app = new Application();
+            app = new Environment();
             app.setCode("CYC-" + N.incrementAndGet());
-            app.setName(app.getCode());
-            app = applicationRepository.save(app);
+            app = environmentRepository.save(app);
             job = new Job();
-            job.setApplication(app);
+            job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
             job.setName("job-" + app.getCode());
             job.setType(JobType.SHELL);
             job.setTaskPayload("sleep 3");
             job = jobRepository.save(job);
         }
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName(nom + "-" + N.incrementAndGet());
         c = chainRepository.save(c);
         ChainStep s = new ChainStep();
@@ -117,6 +115,25 @@ class CycliqueOccurrencesTest {
         assertThat(ps).extracting(Production::getOccurrence).containsExactly(0, 1, 2);
         assertThat(ps).extracting(Production::getDateProduction).containsOnly(ps.get(0).getDateProduction());
         assertThat(sautes(a)).isZero();
+        t.setEnabled(false);
+        triggerRepository.save(t);
+    }
+
+    @Test
+    void creneauIgnoreCompteUneSeuleFoisQuandLeLotEstRejoue() {
+        Chain a = chaine("A");
+        Instant t0 = debut(4);
+        JobTrigger t = cyclique(a, t0);
+        triggerScheduler.computeProductions(t0.plusSeconds(60)); // occurrence 0, reste PENDING
+        // déclencheur vers une chaîne inexistante dans le même lot : le lot est annulé puis rejoué un par un
+        JobTrigger fantome = cyclique(a, t0);
+        fantome.setTargetId(999_999L);
+        fantome = triggerRepository.save(fantome);
+        triggerScheduler.computeProductions(t0.plusSeconds(120)); // créneau ignoré, compté après commit seulement
+        assertThat(sautes(a)).isEqualTo(1.0);
+        fantome.setEnabled(false);
+        triggerRepository.save(fantome);
+        terminerTout(a);
         t.setEnabled(false);
         triggerRepository.save(t);
     }

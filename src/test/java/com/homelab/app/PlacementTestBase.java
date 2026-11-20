@@ -1,8 +1,8 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
@@ -14,7 +14,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
@@ -46,7 +45,7 @@ abstract class PlacementTestBase {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -164,23 +163,29 @@ abstract class PlacementTestBase {
 
     // ---- Jeu de données ----
 
-    Application application(String code) {
-        Application app = new Application();
+    Environment application(String code) {
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+    Chain chaine(Environment app, String nom) {
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 
-    Job job(Application app, String nom) {
+    /** Job créé directement dans la chaîne donnée. */
+    Job jobDe(Chain chain, String nom) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(chain.getId());
+        job.setName(nom);
+        job.setType(JobType.SHELL);
+        job.setTaskPayload("echo ok");
+        return jobRepository.save(job);
+    }
+
+    Job job(Environment app, String nom) {
+        Job job = new Job();
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");

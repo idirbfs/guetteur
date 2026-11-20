@@ -144,9 +144,9 @@ public class StatistiquesRuns {
     }
 
     private static final String JOINTURES = " join chain ch on ch.id = s.chain_id"
-            + " join application a on a.id = ch.application_id join environment e on e.id = ch.environment_id";
+            + " join environment e on e.id = ch.environment_id";
 
-    private static final Colonnes CUMUL = new Colonnes("s.statut", "s.job_type", "a.code", "e.code", "s.chain_id",
+    private static final Colonnes CUMUL = new Colonnes("s.statut", "s.job_type", "e.code", "s.chain_id",
             "s.job_id", "s.agent_id", "s.instance_id");
 
     private final JdbcTemplate jdbc;
@@ -185,7 +185,7 @@ public class StatistiquesRuns {
             return calculerSansCache(f, acces);
         }
         FiltresRuns normalise = new FiltresRuns(f.du().truncatedTo(ChronoUnit.SECONDS), f.au().truncatedTo(ChronoUnit.SECONDS),
-                f.statuts(), f.types(), f.applications(), f.environnements(), f.chaines(), f.jobs(), f.agents(),
+                f.statuts(), f.types(), f.environnements(), f.chaines(), f.jobs(), f.agents(),
                 f.instances(), f.codeSortie(), f.tentativesMin(), f.dureeMin(), f.dureeMax(), f.retardMin(), f.texte(),
                 f.detailsTexte(), f.forces(), f.orphelins());
         CleCache cle = new CleCache(normalise, acces.tout(), Set.copyOf(acces.portees()));
@@ -253,13 +253,11 @@ public class StatistiquesRuns {
         }, principale.params().toArray());
 
         Map<String, Long> parType = new HashMap<>();
-        Map<String, Long> parApplication = new HashMap<>();
         Map<String, Long> parEnvironnement = new HashMap<>();
-        jdbc.query("select s.job_type, a.code, e.code, sum(s.nb)" + principale.sql() + " group by s.job_type, a.code, e.code",
+        jdbc.query("select s.job_type, e.code, sum(s.nb)" + principale.sql() + " group by s.job_type, e.code",
                 rs -> {
-                    parType.merge(rs.getString(1), rs.getLong(4), Long::sum);
-                    parApplication.merge(rs.getString(2), rs.getLong(4), Long::sum);
-                    parEnvironnement.merge(rs.getString(3), rs.getLong(4), Long::sum);
+                    parType.merge(rs.getString(1), rs.getLong(3), Long::sum);
+                    parEnvironnement.merge(rs.getString(2), rs.getLong(3), Long::sum);
                 }, principale.params().toArray());
 
         Requete enEchec = requete(pas, f, acces, " and s.statut = 'DONE_KO'");
@@ -290,7 +288,7 @@ public class StatistiquesRuns {
 
         return new StatistiquesVue(indicateurs(global, parStatut, periode), enCours(f, acces), pas.name(),
                 serie(pas, f, zone, tranches, demarres),
-                repartitions(parStatut, parType, parApplication, parEnvironnement, parAgent, parInstance),
+                repartitions(parStatut, parType, parEnvironnement, parAgent, parInstance),
                 classements(jobs, chainesEchecs),
                 new Histogramme(bornes(Tranches.BORNES_DUREE_MS), liste(global.d)),
                 new Histogramme(bornes(Tranches.BORNES_RETARD_MS), liste(global.r)), f.filtresDeListeActifs());
@@ -318,7 +316,7 @@ public class StatistiquesRuns {
     private Map<Instant, Long> demarres(Pas pas, FiltresRuns f, AppAuth.Acces acces, ZoneId zone, Map<Instant, Tranche> tranches) {
         Instant debut = pas.aligner(f.du(), zone);
         Instant fin = pas.suivant(pas.aligner(f.au().minusMillis(1), zone), zone);
-        FiltresRuns allege = new FiltresRuns(f.du(), f.au(), List.of(), f.types(), f.applications(), f.environnements(),
+        FiltresRuns allege = new FiltresRuns(f.du(), f.au(), List.of(), f.types(), f.environnements(),
                 f.chaines(), List.of(), List.of(), List.of(), null, null, null, null, null, null, null, false, false);
         StringBuilder where = new StringBuilder(" where s.tranche >= ? and s.tranche < ? and s.statut = 'DEMARRE'");
         List<Object> params = new ArrayList<>(List.of(Timestamp.from(debut), Timestamp.from(fin)));
@@ -375,12 +373,11 @@ public class StatistiquesRuns {
     }
 
     private static Map<String, List<Part>> repartitions(Map<String, Long> statut, Map<String, Long> type,
-                                                        Map<String, Long> application, Map<String, Long> environnement,
+                                                        Map<String, Long> environnement,
                                                         List<Part> agent, List<Part> instance) {
         Map<String, List<Part>> res = new LinkedHashMap<>();
         res.put("statut", parts(statut));
         res.put("type", parts(type));
-        res.put("application", parts(application));
         res.put("environnement", parts(environnement));
         res.put("agent", agent);
         res.put("instance", instance);
@@ -441,7 +438,7 @@ public class StatistiquesRuns {
         f.sql(where, params);
         FiltresRuns.restreindre(acces, where, params, Colonnes.RUN);
         String from = " from run r join production p on p.id = r.production_id join chain ch on ch.id = p.chain_id"
-                + " join application a on a.id = ch.application_id join environment e on e.id = ch.environment_id"
+                + " join environment e on e.id = ch.environment_id"
                 + " join job j on j.id = r.job_id";
         long[] compteurs = new long[2];
         Map<String, Long> parType = new LinkedHashMap<>();

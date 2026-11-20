@@ -63,13 +63,12 @@ public class ListeRuns {
     }
 
     private static final String SELECT = "select r.id, r.production_id, p.date_production, ch.id as chaine_id, ch.name as chaine,"
-            + " a.code as application, e.code as environnement, j.id as job_id, j.name as job, j.type as type,"
+            + " e.code as environnement, j.id as job_id, j.name as job, j.type as type,"
             + " r.status, r.attempt, r.started_at, r.ended_at, r.retard_ms, r.exit_code, ag.nom as agent, r.instance_id,"
             + " substring(r.details, 1, " + LONGUEUR_EXTRAIT + ") as extrait, ";
     private static final String FROM = " from run r"
             + " join production p on p.id = r.production_id"
             + " join chain ch on ch.id = p.chain_id"
-            + " join application a on a.id = ch.application_id"
             + " join environment e on e.id = ch.environment_id"
             + " join job j on j.id = r.job_id"
             + " left join agent ag on ag.id = r.agent_id";
@@ -174,7 +173,7 @@ public class ListeRuns {
         int sortie = rs.getInt("exit_code");
         Integer codeSortie = rs.wasNull() ? null : sortie;
         return new RunLigne(rs.getLong("id"), rs.getLong("production_id"), rs.getObject("date_production", java.time.LocalDate.class),
-                rs.getLong("chaine_id"), rs.getString("chaine"), rs.getString("application"), rs.getString("environnement"),
+                rs.getLong("chaine_id"), rs.getString("chaine"), rs.getString("environnement"),
                 rs.getLong("job_id"), rs.getString("job"), rs.getString("type"), rs.getString("status"),
                 rs.getInt("attempt"), debut, fin, duree, retardMs, codeSortie, rs.getString("agent"),
                 rs.getString("instance_id"), rs.getString("extrait"));

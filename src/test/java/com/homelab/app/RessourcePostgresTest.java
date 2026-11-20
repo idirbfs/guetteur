@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobRessource;
@@ -11,7 +11,6 @@ import com.homelab.app.domain.Ressource;
 import com.homelab.app.domain.RessourceType;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.JobRessourceRepository;
@@ -48,7 +47,7 @@ class RessourcePostgresTest extends AbstractPostgresTest {
     @Autowired RessourceService ressourceService;
     @Autowired RunRepository runRepository;
     @Autowired JobRepository jobRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ProductionRepository productionRepository;
     @Autowired RessourceRepository ressourceRepository;
@@ -139,17 +138,16 @@ class RessourcePostgresTest extends AbstractPostgresTest {
 
     // ---- fabrique ----
 
-    private record Scene(Application app, Chain chain, Production prod) {
+    private record Scene(Environment app, Chain chain, Production prod) {
     }
 
     private Scene scene() {
         String code = "RPG-" + SEQ.incrementAndGet();
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-" + code);
         chain = chainRepository.save(chain);
         Production prod = new Production();
@@ -172,7 +170,7 @@ class RessourcePostgresTest extends AbstractPostgresTest {
 
     private Job job(Scene s, String nom, Ressource... ressources) {
         Job j = new Job();
-        j.setApplication(s.app);
+        j.setChainId(JobsDeTest.chaineDe(chainRepository, s.app));
         j.setName(nom + "-" + SEQ.incrementAndGet());
         j.setType(JobType.SHELL);
         j.setTaskPayload("true");

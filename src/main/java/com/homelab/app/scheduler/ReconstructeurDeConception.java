@@ -59,7 +59,7 @@ import java.util.stream.Collectors;
 @Component
 class ReconstructeurDeConception {
 
-    /** Que faire d'un job partagé avec une autre chaîne dont les champs ont changé depuis la version. */
+    /** Politique d'un job partagé : sans objet depuis V43 (un job n'appartient qu'à une application), acceptée pour le contrat JSON. */
     enum JobsPartages {
         REFUSE, MODIFY, DUPLICATE;
 
@@ -212,10 +212,17 @@ class ReconstructeurDeConception {
             }
             agentId = agent.getId();
         }
+        final String nomInstantane = j.path("name").asText();
         Job courant = jobRepository.findById(jobId).orElse(null);
-        Long application = courant == null ? chain.getApplication().getId() : courant.getApplication().getId();
+        if (courant != null && !chain.getId().equals(courant.getChainId())) {
+            // job d'une autre application (instantané antérieur à la séparation des jobs partagés, V43) : le job de même
+            // nom de CETTE application le remplace, à défaut il est recréé
+            courant = jobRepository.findByChainIdOrderByName(chain.getId()).stream()
+                    .filter(autre -> autre.getName().equalsIgnoreCase(nomInstantane)).findFirst().orElse(null);
+            jobId = courant == null ? jobId : courant.getId();
+        }
         // description et enabled ne sont pas dans l'instantané : valeurs actuelles gardées (job recréé : défauts)
-        JobRequest champs = new JobRequest(application, j.path("name").asText(), courant == null ? null
+        JobRequest champs = new JobRequest(j.path("name").asText(), courant == null ? null
                 : courant.getDescription(), type, j.hasNonNull("taskPayload") ? j.get("taskPayload").asText() : null,
                 entier(j, "timeoutSeconds"), entier(j, "retryCount"), entier(j, "retryDelaySeconds"), null, agentId,
                 // instantanés antérieurs à V18 : pas de champ, donc comportement historique (vrai)
@@ -224,36 +231,19 @@ class ReconstructeurDeConception {
                 ressourcesDeLInstantane(chain, ref, j, numeroSource, problemes),
                 // instantanés antérieurs à V27 : pas de champ ; vide = effacer (l'instantané est l'état voulu)
                 j.hasNonNull("sorties") ? j.get("sorties").asText() : "");
-        signalerConnexionAbsente(application, jobId, champs, jobsSignales, avertissements);
+        signalerConnexionAbsente(chain.getEnvironment().getId(), jobId, champs, jobsSignales, avertissements);
         if (courant == null) {
             return new JobDesign(null, champs, null, null);
         }
         if (!champs.differeDe(courant)) {
             return new JobDesign(jobId, null, null, null);
         }
-        List<Long> autres = stepRepository.findChainIdsUsingJob(jobId).stream()
-                .filter(id -> !id.equals(chain.getId())).toList();
-        if (autres.isEmpty()) {
-            return new JobDesign(jobId, champs, null, null);
-        }
-        return switch (politique) {
-            case MODIFY -> new JobDesign(jobId, champs, true, null);
-            case DUPLICATE -> new JobDesign(jobId, champs, null, true);
-            case REFUSE -> {
-                String noms = chainRepository.findAllById(autres).stream()
-                        .map(c -> "« " + c.getName() + " » (id " + c.getId() + ")").sorted()
-                        .collect(Collectors.joining(", "));
-                problemes.add(new Problem(ref, "job.sharedJobs", "Le job « " + courant.getName() + " » (id " + jobId
-                        + ") a été modifié depuis la version " + numeroSource + " et est utilisé par d'autres chaînes : "
-                        + noms + " ; choisir sharedJobs = MODIFY (rétablir pour toutes les chaînes) ou DUPLICATE"
-                        + " (une copie rétablie pour cette étape)"));
-                yield null;
-            }
-        };
+        // un job n'appartient qu'à sa chaîne (V43) : la politique sharedJobs est acceptée mais sans objet
+        return new JobDesign(jobId, champs, null, null);
     }
 
     /** Job SQL_SCRIPT ou SSH dont la connexion nommée dans le payload n'existe pas (le moteur la résout au lancement). */
-    private void signalerConnexionAbsente(Long application, long jobId, JobRequest champs, Set<Long> signales,
+    private void signalerConnexionAbsente(Long environnement, long jobId, JobRequest champs, Set<Long> signales,
                                           List<String> avertissements) {
         if ((champs.type() != JobType.SQL_SCRIPT && champs.type() != JobType.SSH) || champs.taskPayload() == null
                 || !signales.add(jobId)) {
@@ -262,9 +252,9 @@ class ReconstructeurDeConception {
         try {
             JsonNode payload = json.readTree(champs.taskPayload());
             String nom = payload.path("connexion").asText("");
-            if (!nom.isBlank() && !connexionRepository.existsByApplicationIdAndName(application, nom)) {
+            if (!nom.isBlank() && !connexionRepository.existsByEnvironment_IdAndName(environnement, nom)) {
                 avertissements.add("Le job « " + champs.name() + " » référence la connexion « " + nom
-                        + " », qui n'existe pas dans l'application : à (re)créer avant la prochaine exécution");
+                        + " », qui n'existe pas dans l'environnement : à (re)créer avant la prochaine exécution");
             }
         } catch (Exception e) {
             // payload illisible : rien à signaler ici, le moteur le refusera à l'exécution

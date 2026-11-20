@@ -11,22 +11,14 @@ public class Chain {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(optional = false)
-    @JoinColumn(name = "application_id", nullable = false)
-    private Application application;
-
     @Column(nullable = false, length = 128)
     private String name;
 
-    /** Environnement de l'application (V20) ; {@code _OLD_} pour les chaînes migrées, défaut posé par {@code ChainRepository.save}. */
+    /** Environnement de l'application ; {@code _OLD_} pour les chaînes migrées, défaut posé par {@code ChainRepository.save} (tests). */
     @ManyToOne(fetch = FetchType.EAGER, optional = false)
     @JoinColumn(name = "environment_id", nullable = false)
     @JsonIgnore
     private Environment environment;
-
-    /** Étiquette : ancien code d'application (regroupement disparu comme niveau). */
-    @Column(length = 64)
-    private String groupe;
 
     /**
      * Position dans le graphe de l'environnement. Jamais écrite par un {@code save} (updatable = false) :
@@ -60,14 +52,6 @@ public class Chain {
         this.id = id;
     }
 
-    public Application getApplication() {
-        return application;
-    }
-
-    public void setApplication(Application application) {
-        this.application = application;
-    }
-
     public String getName() {
         return name;
     }
@@ -95,14 +79,6 @@ public class Chain {
      */
     public String getEnvironmentCode() {
         return environment == null ? null : environment.getCode();
-    }
-
-    public String getGroupe() {
-        return groupe;
-    }
-
-    public void setGroupe(String groupe) {
-        this.groupe = groupe;
     }
 
     public Double getEnvX() {

@@ -1,6 +1,5 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.*;
 import com.homelab.app.repository.*;
 import com.homelab.app.scheduler.Engine;
@@ -43,6 +42,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class AnticipationTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement par défaut des chaînes de test ({@code _OLD_}) : celui où se résolvent connexions et calendriers. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return envRepoD.findByCode("_OLD_").orElseThrow();
+    }
+
     private static final AtomicInteger N = new AtomicInteger();
     private static final ZoneId PARIS = ZoneId.of("Europe/Paris");
     /** Créneau de référence (cycle de 30 s aligné sur minuit) : jour lointain, aucune autre classe n'y produit. */
@@ -72,7 +79,7 @@ class AnticipationTest {
     @Autowired Engine engine;
     @Autowired TriggerScheduler triggerScheduler;
     @Autowired SchedulerProperties properties;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired JobRepository jobRepository;
@@ -85,7 +92,7 @@ class AnticipationTest {
     @Autowired MockMvc mvc;
     @Autowired TransactionTemplate tx;
 
-    private Application app;
+    private Environment app;
     private Job job;
     private final List<Chain> creees = new java.util.ArrayList<>();
 
@@ -97,12 +104,11 @@ class AnticipationTest {
             t.setEnabled(false);
             triggerRepository.save(t);
         });
-        app = new Application();
+        app = new Environment();
         app.setCode("ANT-" + N.incrementAndGet());
-        app.setName(app.getCode());
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-" + app.getCode());
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");
@@ -134,7 +140,7 @@ class AnticipationTest {
 
     private Chain chaine() {
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName("chaine-" + N.incrementAndGet());
         c = chainRepository.save(c);
         ChainStep s = new ChainStep();
@@ -268,7 +274,7 @@ class AnticipationTest {
     void creneauAnticipeHorsCalendrierPasCree() {
         Chain c = chaine();
         Calendar cal = new Calendar();
-        cal.setApplication(app);
+        cal.setEnvironment(environnementD());
         cal.setName("cal-" + N.incrementAndGet());
         cal.setKind(CalendarKind.STANDARD);
         cal = calendarRepository.save(cal);

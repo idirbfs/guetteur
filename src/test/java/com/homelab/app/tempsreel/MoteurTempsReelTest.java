@@ -1,7 +1,7 @@
 package com.homelab.app.tempsreel;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
@@ -15,7 +15,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.domain.TargetType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -51,7 +50,7 @@ class MoteurTempsReelTest extends AbstractTempsReelTest {
     @Autowired Engine engine;
     @Autowired RunScheduler runScheduler;
     @Autowired OperatorService operatorService;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired ChainDependencyRepository dependencyRepository;
@@ -396,19 +395,18 @@ class MoteurTempsReelTest extends AbstractTempsReelTest {
 
     /** Jeu de données : une application, une chaîne et sa production (aucune si le statut est {@code null}). */
     private class Fx {
-        final Application app;
+        final Environment app;
         final Chain chain;
         final Production production;
         int ordre = 0;
 
         Fx(ProductionStatus statut) {
             String code = "RT" + NUMERO.incrementAndGet() + "-" + System.nanoTime() % 100000;
-            Application a = new Application();
+            Environment a = new Environment();
             a.setCode(code);
-            a.setName(code);
-            app = applicationRepository.save(a);
+            app = environmentRepository.save(a);
             Chain c = new Chain();
-            c.setApplication(app);
+            c.setEnvironment(app);
             c.setName("chaine-" + code);
             chain = chainRepository.save(c);
             if (statut == null) {
@@ -428,7 +426,7 @@ class MoteurTempsReelTest extends AbstractTempsReelTest {
 
         ChainStep step(String nom, String commande) {
             Job job = new Job();
-            job.setApplication(app);
+            job.setChainId(chain.getId());
             job.setName(chain.getName() + "-" + nom);
             job.setType(JobType.SHELL);
             job.setTaskPayload(commande);

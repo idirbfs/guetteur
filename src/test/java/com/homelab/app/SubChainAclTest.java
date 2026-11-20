@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,8 +40,8 @@ class SubChainAclTest extends SubChainTestBase {
 
     @Test
     void cibleDansUneApplicationNonAutoriseeRefuseeSansRevelerSonExistence() throws Exception {
-        Application a1 = app("SCA-1");
-        Application a2 = app("SCA-2");
+        Environment a1 = app("SCA-1");
+        Environment a2 = app("SCA-2");
         Chain secrete = chain(a2, "chaine-secrete");
         Chain parent = chain(a1, "parent");
 
@@ -53,28 +53,28 @@ class SubChainAclTest extends SubChainTestBase {
                 .andExpect(status().isBadRequest())
                 .andReturn().getResponse().getContentAsString();
 
-        assertThat(interdite).contains("SCA-2:CHAINE:READ").doesNotContain("chaine-secrete");
+        assertThat(interdite).contains("APP:" + secrete.getId() + ":CHAINE:READ").doesNotContain("chaine-secrete");
         assertThat(inconnue).contains("Chaîne cible introuvable");
         assertThat(stepRepository.findByChainIdOrderByOrderHintAscNameAsc(parent.getId())).isEmpty();
     }
 
     @Test
     void cibleParNomDansUneApplicationNonAutoriseeEstAussiRefusee() throws Exception {
-        Application a1 = app("SCA-N1");
-        Application a2 = app("SCA-N2");
-        chain(a2, "dwh-nuit");
+        Environment a1 = app("SCA-N1");
+        Environment a2 = app("SCA-N2");
+        Chain dwh = chain(a2, "dwh-nuit");
         Chain parent = chain(a1, "parent");
 
         publier(parent, 0, a1, "{\"chain\": \"dwh-nuit\", \"application\": \"SCA-N2\"}", concepteur("SCA-N1"))
                 .andExpect(status().isForbidden())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
-                        .string(org.hamcrest.Matchers.containsString("SCA-N2:CHAINE:READ")));
+                        .string(org.hamcrest.Matchers.containsString("APP:" + dwh.getId() + ":CHAINE:READ")));
     }
 
     @Test
     void operateurDesDeuxApplicationsPeutChainer() throws Exception {
-        Application a1 = app("SCA-OK1");
-        Application a2 = app("SCA-OK2");
+        Environment a1 = app("SCA-OK1");
+        Environment a2 = app("SCA-OK2");
         Chain cible = chain(a2, "cible");
         Chain parent = chain(a1, "parent");
 
@@ -84,8 +84,8 @@ class SubChainAclTest extends SubChainTestBase {
 
     @Test
     void administrateurPeutChainerEntreApplications() throws Exception {
-        Application a1 = app("SCA-AD1");
-        Application a2 = app("SCA-AD2");
+        Environment a1 = app("SCA-AD1");
+        Environment a2 = app("SCA-AD2");
         Chain cible = chain(a2, "cible");
         Chain parent = chain(a1, "parent");
 
@@ -98,8 +98,8 @@ class SubChainAclTest extends SubChainTestBase {
     @Test
     void lecteurDeLaCibleNeSuffitPas() throws Exception {
         // la lecture des deux applications ne donne pas le droit de publier : CHAINE:WRITE est exigé
-        Application a1 = app("SCA-RD1");
-        Application a2 = app("SCA-RD2");
+        Environment a1 = app("SCA-RD1");
+        Environment a2 = app("SCA-RD2");
         Chain cible = chain(a2, "cible");
         Chain parent = chain(a1, "parent");
 
@@ -109,13 +109,14 @@ class SubChainAclTest extends SubChainTestBase {
 
     @Test
     void creationDeJobSubChainVersUneApplicationInterditeEstRefusee() throws Exception {
-        Application a1 = app("SCA-J1");
-        Application a2 = app("SCA-J2");
+        Environment a1 = app("SCA-J1");
+        Environment a2 = app("SCA-J2");
         Chain secrete = chain(a2, "secrete");
+        Chain proprietaire = chain(a1, "proprietaire");
 
         mvc.perform(post("/api/v1/jobs").with(concepteur("SCA-J1"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("applicationId", a1.getId(), "name", "sc",
+                        .content(json.writeValueAsString(Map.of("environmentId", a1.getId(), "chainId", proprietaire.getId(), "name", "sc",
                                 "type", "SUB_CHAIN", "taskPayload", payload(secrete)))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("introuvable ou application")));
@@ -127,10 +128,9 @@ class SubChainAclTest extends SubChainTestBase {
                 codeApp + ":JOB:WRITE");
     }
 
-    private ResultActions publier(Chain chain, long version, Application app, String payload,
+    private ResultActions publier(Chain chain, long version, Environment app, String payload,
                                   RequestPostProcessor jeton) throws Exception {
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", app.getId());
         champs.put("name", "job-s");
         champs.put("type", "SUB_CHAIN");
         champs.put("taskPayload", payload);

@@ -1,6 +1,8 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.repository.EnvironmentRepository;
+
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -8,7 +10,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -33,22 +34,21 @@ class RetentionFixtures {
     final Job job;
     private int jour = 0;
 
-    RetentionFixtures(ApplicationRepository apps, ChainRepository chains, JobRepository jobs, ProductionRepository productions,
+    RetentionFixtures(EnvironmentRepository apps, ChainRepository chains, JobRepository jobs, ProductionRepository productions,
                       RunRepository runs, JdbcTemplate jdbc) {
         this.jdbc = jdbc;
         this.productions = productions;
         this.runs = runs;
         String code = "RET-" + SEQ.incrementAndGet() + "-" + System.nanoTime() % 100000;
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
         app = apps.save(app);
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName("chaine-" + code);
         this.chain = chains.save(c);
         Job j = new Job();
-        j.setApplication(app);
+        j.setChainId(JobsDeTest.chaineDe(chains, app));
         j.setName("job-" + code);
         j.setType(JobType.SHELL);
         j.setTaskPayload("echo ok");

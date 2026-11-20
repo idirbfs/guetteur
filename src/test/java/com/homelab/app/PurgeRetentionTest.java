@@ -1,10 +1,11 @@
 package com.homelab.app;
 
+import com.homelab.app.repository.EnvironmentRepository;
+
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -39,7 +40,7 @@ class PurgeRetentionTest {
     @Autowired SchedulerProperties proprietes;
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired ApplicationRepository apps;
+    @Autowired EnvironmentRepository apps;
     @Autowired ChainRepository chains;
     @Autowired JobRepository jobs;
     @Autowired ProductionRepository productions;

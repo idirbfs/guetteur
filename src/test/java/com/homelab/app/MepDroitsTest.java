@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.CatalogueDroits;
@@ -66,11 +66,11 @@ class MepDroitsTest extends SubChainTestBase {
 
     @Test
     void publierExigeMepEnPlusDeChaineWrite() throws Exception {
-        Application a = app("MEP-A");
+        Environment a = app("MEP-A");
         Chain c = chain(a, "c");
         long avant = chainRepository.currentVersion(c.getId());
         RequestPostProcessor editeur = utilisateur("mep-ed", "MEP-A:CHAINE:WRITE", "MEP-A:CHAINE:READ");
-        publier(editeur, c, null).andExpect(status().isForbidden()).andExpect(content().string(containsString("MEP-A:MEP:EXECUTE")));
+        publier(editeur, c, null).andExpect(status().isForbidden()).andExpect(content().string(containsString("APP:" + c.getId() + ":MEP:EXECUTE")));
         assertThat(chainRepository.currentVersion(c.getId())).isEqualTo(avant);
 
         RequestPostProcessor mep = utilisateur("mep-ok", "MEP-A:CHAINE:WRITE", "MEP-A:MEP:EXECUTE");
@@ -86,8 +86,8 @@ class MepDroitsTest extends SubChainTestBase {
 
     @Test
     void proposerSeulementAvecChaineWrite_etVisibiliteParMep() throws Exception {
-        Application a = app("MEP-C");
-        Application b = app("MEP-D");
+        Environment a = app("MEP-C");
+        Environment b = app("MEP-D");
         Chain c = chain(a, "c");
         Chain autre = chain(b, "autre");
         RequestPostProcessor alice = utilisateur("mep-alice", "MEP-C:CHAINE:WRITE");
@@ -104,13 +104,13 @@ class MepDroitsTest extends SubChainTestBase {
         mvc.perform(get("/api/v1/chains/" + c.getId() + "/proposals").with(alice)).andExpect(jsonPath("$.length()").value(1));
         mvc.perform(get("/api/v1/chains/" + c.getId() + "/proposals").with(chef)).andExpect(jsonPath("$.length()").value(1));
         // « à publier » : seulement pour les applications où l'on a MEP
-        mvc.perform(get("/api/v1/proposals").with(chef)).andExpect(jsonPath("$[?(@.applicationCode=='MEP-C')]").exists());
+        mvc.perform(get("/api/v1/proposals").with(chef)).andExpect(jsonPath("$[?(@.environmentCode=='MEP-C')]").exists());
         mvc.perform(get("/api/v1/proposals").with(bob)).andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
     void refuserEtPublierDepuisUnePropositionExigentMep() throws Exception {
-        Application a = app("MEP-E");
+        Environment a = app("MEP-E");
         Chain c = chain(a, "c");
         RequestPostProcessor alice = utilisateur("mep-alice2", "MEP-E:CHAINE:WRITE");
         RequestPostProcessor chef = utilisateur("mep-chef2", "MEP-E:MEP:EXECUTE", "MEP-E:CHAINE:WRITE");
@@ -139,14 +139,14 @@ class MepDroitsTest extends SubChainTestBase {
     /** Mise en place du droit : les profils qui peuvent déjà modifier les chaînes d'une application reçoivent MEP, une seule fois. */
     @Test
     void retroattributionAuxProfilsQuiEcrivent() throws Exception {
-        Application a = app("MEP-G");
-        chain(a, "c");
+        Environment a = app("MEP-G");
+        String portee = "APP:" + chain(a, "c").getId();
         utilisateur("mep-ecrit", "MEP-G:CHAINE:WRITE");
         utilisateur("mep-lit", "MEP-G:CHAINE:READ");
         // l'état d'avant MEP : droits MEP de l'application absents du catalogue et des profils
         tx.executeWithoutResult(s -> {
-            List<Droit> mep = droits.findAll().stream().filter(d -> d.getType() == TypeDroit.MEP && d.getApplication() != null
-                    && d.getApplication().getCode().equals("MEP-G")).toList();
+            List<Droit> mep = droits.findAll().stream().filter(d -> d.getType() == TypeDroit.MEP
+                    && d.getPortee().equals(portee)).toList();
             for (Profil p : profils.findAll()) {
                 p.getDroits().removeAll(mep);
             }
@@ -157,7 +157,7 @@ class MepDroitsTest extends SubChainTestBase {
         tx.executeWithoutResult(s -> {
             boolean ecritAMep = profils.findByCode("T-mep-ecrit").orElseThrow().getDroits().stream()
                     .anyMatch(d -> d.getType() == TypeDroit.MEP && d.getAction() == ActionDroit.EXECUTE
-                            && d.getApplication() != null && d.getApplication().getCode().equals("MEP-G"));
+                            && d.getPortee().equals(portee));
             boolean litAMep = profils.findByCode("T-mep-lit").orElseThrow().getDroits().stream()
                     .anyMatch(d -> d.getType() == TypeDroit.MEP);
             assertThat(ecritAMep).as("le profil qui écrit les chaînes reçoit MEP").isTrue();

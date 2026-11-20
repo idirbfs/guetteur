@@ -121,7 +121,7 @@ class StatistiquesRunsControllerTest {
                 .andExpect(jsonPath("$.repartitions.statut[0].libelle").exists())
                 .andExpect(jsonPath("$.repartitions.statut[0].n").value(1))
                 .andExpect(jsonPath("$.repartitions.type[0].cle").value("SHELL"))
-                .andExpect(jsonPath("$.repartitions.application[0].cle").value(c.application().getCode()))
+                .andExpect(jsonPath("$.repartitions.environnement[0].cle").value(c.environnement().getCode()))
                 .andExpect(jsonPath("$.repartitions.environnement").isArray())
                 .andExpect(jsonPath("$.repartitions.agent").isArray())
                 .andExpect(jsonPath("$.repartitions.instance").isArray())
@@ -170,14 +170,14 @@ class StatistiquesRunsControllerTest {
         termine(b, RunStatus.DONE_KO);
         fixtures.run(b, RunStatus.RUNNING);
         cumul.passer();
-        var droits = new DroitsDeTest(contexte).utilisateur("lecteur-" + a.application().getCode(),
-                a.application().getCode() + ":PRODUCTION:READ");
+        var droits = new DroitsDeTest(contexte).utilisateur("lecteur-" + a.environnement().getCode(),
+                a.environnement().getCode() + ":PRODUCTION:READ");
         String chaines = "&chaines=" + a.chaine().getId() + "," + b.chaine().getId();
         mvc.perform(get("/api/v1/runs/statistiques?" + periode() + chaines).with(droits))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.indicateurs.total").value(1))
-                .andExpect(jsonPath("$.repartitions.application.length()").value(1))
-                .andExpect(jsonPath("$.repartitions.application[0].cle").value(a.application().getCode()))
+                .andExpect(jsonPath("$.repartitions.environnement.length()").value(1))
+                .andExpect(jsonPath("$.repartitions.environnement[0].cle").value(a.environnement().getCode()))
                 .andExpect(jsonPath("$.enCours.enCours").value(0));
         mvc.perform(get("/api/v1/runs/statistiques?" + periode() + chaines).with(admin()))
                 .andExpect(jsonPath("$.indicateurs.total").value(3))

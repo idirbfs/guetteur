@@ -1,13 +1,12 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.CatchUpPolicy;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.JobTrigger;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.domain.TargetType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobTriggerRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -31,18 +30,17 @@ class OrphanTriggerTest {
     @Autowired TriggerScheduler triggerScheduler;
     @Autowired JobTriggerRepository triggerRepository;
     @Autowired ChainRepository chainRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ProductionRepository productionRepository;
 
     @Test
     void unDeclencheurOrphelinNeBloquePasLesAutres() {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("ORPHAN-TRIGGER");
-        app.setName("Déclencheur orphelin");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
 
         Chain saine = new Chain();
-        saine.setApplication(app);
+        saine.setEnvironment(app);
         saine.setName("chaine-saine");
         saine = chainRepository.save(saine);
 

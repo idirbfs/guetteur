@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
@@ -41,7 +41,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
     @Autowired ChainSnapshotService snapshotService;
 
     /** Chaîne à deux versions dont seul le payload du job diffère. */
-    private Chain chaineVersionnee(Application app) {
+    private Chain chaineVersionnee(Environment app) {
         Job job = job(app, "appel", PAYLOAD1, 60);
         Chain chain = chaine(app, "acl");
         ChainStep a = new ChainStep();
@@ -97,7 +97,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
 
     @Test
     void unLecteurVoitLesVersionsSansLesPayloads() throws Exception {
-        Application app = application("VA-LECTEUR");
+        Environment app = application("VA-LECTEUR");
         Chain chain = chaineVersionnee(app);
         RequestPostProcessor jeton = lecteur(app.getCode());
 
@@ -121,7 +121,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
 
     @Test
     void unOperateurEtUnAdminVoientLesPayloads() throws Exception {
-        Application app = application("VA-OPERATEUR");
+        Environment app = application("VA-OPERATEUR");
         Chain chain = chaineVersionnee(app);
 
         JsonNode operateur = obtenir(versions(chain) + "/1", operateur(app.getCode()));
@@ -141,9 +141,9 @@ class ChainVersionAclTest extends AbstractVersionsTest {
 
     @Test
     void uneApplicationEtrangereEstRefuseePartout() throws Exception {
-        Application app = application("VA-ETRANGER");
+        Environment app = application("VA-ETRANGER");
         Chain chain = chaineVersionnee(app);
-        Application autre = application("VA-AUTRE");
+        Environment autre = application("VA-AUTRE");
 
         for (RequestPostProcessor jeton : List.of(lecteur(autre.getCode()), operateur(autre.getCode()),
                 sansDroit("sans-profil-" + app.getCode()))) {
@@ -156,7 +156,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
 
     @Test
     void sansJetonRefuse() throws Exception {
-        Application app = application("VA-ANONYME");
+        Environment app = application("VA-ANONYME");
         Chain chain = chaineVersionnee(app);
 
         mvc.perform(get(versions(chain))).andExpect(status().isUnauthorized());
@@ -164,9 +164,9 @@ class ChainVersionAclTest extends AbstractVersionsTest {
 
     @Test
     void leRetourArriereExigeLeDroitDEcritureSurLApplication() throws Exception {
-        Application app = application("VA-RESTORE");
+        Environment app = application("VA-RESTORE");
         Chain chain = chaineVersionnee(app);
-        Application autre = application("VA-RESTORE-AUTRE");
+        Environment autre = application("VA-RESTORE-AUTRE");
         String url = versions(chain) + "/1/restore";
         String corps = "{\"version\":2}";
 
@@ -189,7 +189,7 @@ class ChainVersionAclTest extends AbstractVersionsTest {
         mvc.perform(post(url).with(concepteur(app.getCode())).contentType("application/json").content(corps))
                 .andExpect(status().isOk());
         assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(3);
-        assertThat(jobRepository.findByApplicationIdOrderByName(app.getId()).get(0).getTaskPayload())
+        assertThat(JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId()).get(0).getTaskPayload())
                 .isEqualTo(PAYLOAD1);
         assertThat(audits(chain, "RESTORE_CHAIN_VERSION")).hasSize(1);
     }

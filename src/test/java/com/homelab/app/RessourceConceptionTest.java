@@ -1,7 +1,6 @@
 package com.homelab.app;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainVersion;
 import com.homelab.app.domain.Environment;
@@ -40,11 +39,10 @@ class RessourceConceptionTest extends PlacementTestBase {
     }
 
     /** Étape existante dont le job est renvoyé avec ses champs et la priorité / les ressources voulues. */
-    private Map<String, Object> etapeAvecJob(com.homelab.app.domain.ChainStep step, Application app, Integer priorite,
+    private Map<String, Object> etapeAvecJob(com.homelab.app.domain.ChainStep step, Environment app, Integer priorite,
                                              List<Map<String, Object>> ressources) {
         Job j = step.getJob();
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", app.getId());
         champs.put("name", j.getName());
         champs.put("type", "SHELL");
         champs.put("taskPayload", j.getTaskPayload());
@@ -64,7 +62,7 @@ class RessourceConceptionTest extends PlacementTestBase {
 
     @Test
     void laPubicationEcritPrioriteEtRessourcesPuisLesTraceDansAuditEtInstantane() throws Exception {
-        Application app = application("RC-OK");
+        Environment app = application("RC-OK");
         Chain chain = chaine(app, "c-ok");
         var a = etape(chain, job(app, "extraire"), "A", null, null);
         Ressource m = ressource(chain.getEnvironment(), "verrou-base", RessourceType.MUTEX, 1);
@@ -88,7 +86,7 @@ class RessourceConceptionTest extends PlacementTestBase {
 
     @Test
     void uneRessourceAbsenteLaisseLesRessourcesInchangeesEtUneListeVideLesRetire() throws Exception {
-        Application app = application("RC-ABS");
+        Environment app = application("RC-ABS");
         Chain chain = chaine(app, "c-abs");
         var a = etape(chain, job(app, "extraire"), "A", null, null);
         Ressource m = ressource(chain.getEnvironment(), "r1", RessourceType.MUTEX, 1);
@@ -104,7 +102,7 @@ class RessourceConceptionTest extends PlacementTestBase {
 
     @Test
     void uneRessourceDUnAutreEnvironnementUneQuantiteTropGrandeEtUnDoublonSontRefuses() throws Exception {
-        Application app = application("RC-KO");
+        Environment app = application("RC-KO");
         Chain chain = chaine(app, "c-ko");
         var a = etape(chain, job(app, "extraire"), "A", null, null);
         Environment autre = environmentRepository.save(new Environment("AUTRE-" + System.nanoTime() % 100000));

@@ -19,7 +19,9 @@ public final class PortabiliteDto {
     public record Document(String format, String environment, List<ChaineDoc> chains) {
     }
 
-    public record ChaineDoc(String name, String description, String groupe, List<EtapeDoc> steps,
+    /** {@code groupe} (ancien regroupement, archives antérieures à V44) est ignoré à la lecture. */
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(value = "groupe", allowSetters = true)
+    public record ChaineDoc(String name, String description, List<EtapeDoc> steps,
                             List<LienDoc> dependencies, List<DeclencheurDoc> triggers,
                             List<VariableDoc> variables, AlerteDoc alertRule) {
     }

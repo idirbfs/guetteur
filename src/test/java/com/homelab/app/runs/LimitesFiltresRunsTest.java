@@ -57,6 +57,6 @@ class LimitesFiltresRunsTest {
             mvc.perform(get("/api/v1/runs?" + nom + "=" + trop).with(admin())).andExpect(status().isBadRequest());
             mvc.perform(get("/api/v1/runs?" + nom + "=" + limite).with(admin())).andExpect(status().isOk());
         }
-        mvc.perform(get("/api/v1/runs?applications=" + trop.replace(",", "A,") + "A").with(admin())).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/runs?environnements=" + trop.replace(",", "A,") + "A").with(admin())).andExpect(status().isBadRequest());
     }
 }

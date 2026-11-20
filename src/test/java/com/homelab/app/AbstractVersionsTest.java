@@ -1,9 +1,9 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.AuditLog;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -15,7 +15,6 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
 import com.homelab.app.repository.AlertRuleRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
@@ -57,8 +56,9 @@ abstract class AbstractVersionsTest {
     private static final AtomicInteger COMPTEUR = new AtomicInteger();
 
     @Autowired protected MockMvc mvc;
+    @Autowired protected org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired protected ObjectMapper json;
-    @Autowired protected ApplicationRepository applicationRepository;
+    @Autowired protected com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired protected ChainRepository chainRepository;
     @Autowired protected JobRepository jobRepository;
     @Autowired protected ChainStepRepository stepRepository;
@@ -74,23 +74,20 @@ abstract class AbstractVersionsTest {
 
     // ---- Jeu de données ----
 
-    protected Application application(String prefixe) {
-        Application app = new Application();
+    protected Environment application(String prefixe) {
+        Environment app = new Environment();
         app.setCode(prefixe + "-" + COMPTEUR.incrementAndGet());
-        app.setName(app.getCode());
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    protected Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+    protected Chain chaine(Environment app, String nom) {
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 
-    protected Job job(Application app, String nom, String payload, int timeout) {
+    /** Job créé directement dans la chaîne donnée. */
+    protected Job jobDe(Chain chain, String nom, String payload, int timeout) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(chain.getId());
         job.setName(nom);
         job.setType(JobType.SHELL);
         job.setTaskPayload(payload);
@@ -98,7 +95,17 @@ abstract class AbstractVersionsTest {
         return jobRepository.save(job);
     }
 
-    protected Job job(Application app, String nom) {
+    protected Job job(Environment app, String nom, String payload, int timeout) {
+        Job job = new Job();
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
+        job.setName(nom);
+        job.setType(JobType.SHELL);
+        job.setTaskPayload(payload);
+        job.setTimeoutSeconds(timeout);
+        return jobRepository.save(job);
+    }
+
+    protected Job job(Environment app, String nom) {
         return job(app, nom, "echo ok", 60);
     }
 
@@ -163,18 +170,17 @@ abstract class AbstractVersionsTest {
         return Map.of("id", job.getId());
     }
 
-    protected static Map<String, Object> jobNeuf(Application app, String nom, String payload, int timeout) {
+    protected static Map<String, Object> jobNeuf(Environment app, String nom, String payload, int timeout) {
         return Map.of("fields", champsDeJob(app, nom, payload, timeout));
     }
 
-    protected static Map<String, Object> jobModifie(Job job, Application app, String nom, String payload,
+    protected static Map<String, Object> jobModifie(Job job, Environment app, String nom, String payload,
                                                     int timeout) {
         return Map.of("id", job.getId(), "fields", champsDeJob(app, nom, payload, timeout));
     }
 
-    protected static Map<String, Object> champsDeJob(Application app, String nom, String payload, int timeout) {
+    protected static Map<String, Object> champsDeJob(Environment app, String nom, String payload, int timeout) {
         Map<String, Object> f = new LinkedHashMap<>();
-        f.put("applicationId", app.getId());
         f.put("name", nom);
         f.put("type", "SHELL");
         f.put("taskPayload", payload);

@@ -10,13 +10,9 @@ public class Calendar {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(optional = false)
-    @JoinColumn(name = "application_id", nullable = false)
-    private Application application;
-
-    /** Environnement de rattachement (V20) ; {@code _OLD_} pour l'existant. Nul toléré pour les anciens écrans. */
-    @jakarta.persistence.ManyToOne(fetch = jakarta.persistence.FetchType.EAGER)
-    @jakarta.persistence.JoinColumn(name = "environment_id")
+    /** Environnement propriétaire (V42, obligatoire) : le nom du calendrier y est unique. */
+    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @JoinColumn(name = "environment_id", nullable = false)
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Environment environment;
 
@@ -30,6 +26,10 @@ public class Calendar {
 
     public Long getEnvironmentId() {
         return environment == null ? null : environment.getId();
+    }
+
+    public String getEnvironmentCode() {
+        return environment == null ? null : environment.getCode();
     }
 
     @Column(nullable = false, length = 128)
@@ -52,14 +52,6 @@ public class Calendar {
 
     public Long getId() {
         return id;
-    }
-
-    public Application getApplication() {
-        return application;
-    }
-
-    public void setApplication(Application application) {
-        this.application = application;
     }
 
     public String getName() {

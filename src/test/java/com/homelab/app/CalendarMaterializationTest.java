@@ -1,13 +1,12 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Calendar;
 import com.homelab.app.domain.CalendarDay;
 import com.homelab.app.domain.CalendarDayStatus;
 import com.homelab.app.domain.CalendarKind;
 import com.homelab.app.scheduler.CalendarService;
 import com.homelab.app.scheduler.material.CalendarMaterializationService;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.CalendarDayRepository;
 import com.homelab.app.repository.CalendarOpeningRepository;
 import com.homelab.app.repository.CalendarRepository;
@@ -23,16 +22,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class CalendarMaterializationTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement par défaut des chaînes de test ({@code _OLD_}) : celui où se résolvent connexions et calendriers. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return envRepoD.findByCode("_OLD_").orElseThrow();
+    }
+
     @Autowired CalendarMaterializationService materializer;
     @Autowired CalendarService calendarService;
     @Autowired CalendarRepository calendarRepository;
     @Autowired CalendarDayRepository dayRepository;
     @Autowired CalendarOpeningRepository openingRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
 
     @Test
     void jourFerrmeEstMaterialiseEtPreviousOpenDayLit() {
-        Application app = applicationRepository.save(newApplication());
+        Environment app = environmentRepository.save(newApplication());
         Calendar calendar = calendarRepository.save(newCalendar(app));
 
         CalendarDay closed = new CalendarDay();
@@ -59,16 +66,15 @@ class CalendarMaterializationTest {
                 .isEqualTo(LocalDate.of(2026, 1, 4));
     }
 
-    private Application newApplication() {
-        Application app = new Application();
+    private Environment newApplication() {
+        Environment app = new Environment();
         app.setCode("MAT-" + System.nanoTime());
-        app.setName("Calendriers matérialisés");
         return app;
     }
 
-    private Calendar newCalendar(Application app) {
+    private Calendar newCalendar(Environment app) {
         Calendar c = new Calendar();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName("cal-" + System.nanoTime());
         c.setKind(CalendarKind.STANDARD);
         return c;

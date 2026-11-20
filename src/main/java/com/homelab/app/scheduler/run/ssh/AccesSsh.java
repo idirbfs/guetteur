@@ -81,14 +81,14 @@ public class AccesSsh {
     }
 
     /**
-     * Connexion SSH nommée de l'application, contrôlée puis son secret lu. N'ouvre AUCUNE connexion : l'appelant doit
+     * Connexion SSH nommée de l'environnement de la chaîne du run, contrôlée puis son secret lu. N'ouvre AUCUNE connexion : l'appelant doit
      * ajouter {@link Cible#secret()} aux secrets à masquer avant {@link #ouvrir}.
      *
      * @throws IllegalArgumentException connexion introuvable, d'un autre type ou non conforme
      * @throws com.homelab.app.scheduler.secrets.SecretIntrouvableException référence de secret sans valeur
      */
-    public Cible preparer(Long applicationId, String nom) {
-        Connexion connexion = connexions.resoudre(applicationId, nom);
+    public Cible preparer(com.homelab.app.domain.Run run, String nom) {
+        Connexion connexion = connexions.resoudre(run, nom);
         if (connexion.getType() != ConnexionType.SSH) {
             throw new IllegalArgumentException("La connexion « " + nom + " » n'est pas de type SSH");
         }
@@ -97,7 +97,7 @@ public class AccesSsh {
 
     /** Idem pour une connexion déjà chargée (test de connexion). */
     public Cible preparer(Connexion connexion) {
-        connexions.verifierPourUsage(connexion); // options saines, secret propre à l'application, AVANT de le lire
+        connexions.verifierPourUsage(connexion); // options saines, secret propre à l'environnement, AVANT de le lire
         try {
             JsonNode options = MAPPER.readTree(connexion.getOptions());
             String attendue = options.path("hostKeySha256").asText("");

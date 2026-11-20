@@ -1,12 +1,11 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
@@ -41,7 +40,7 @@ class SubChainPostgresTest extends AbstractPostgresTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired JobRepository jobRepository;
@@ -51,16 +50,15 @@ class SubChainPostgresTest extends AbstractPostgresTest {
 
     @Test
     void deuxPublicationsSimultaneesQuiFermeraientUnCycleSontSerialisees() throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("SCP-CYC");
-        app.setName("SCP-CYC");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain a = chaine(app, "a");
         Chain b = chaine(app, "b");
 
         CountDownLatch depart = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
-        Application appFinale = app;
+        Environment appFinale = app;
         try {
             Future<Integer> versB = pool.submit(() -> publier(depart, a, appFinale, b));
             Future<Integer> versA = pool.submit(() -> publier(depart, b, appFinale, a));
@@ -77,13 +75,12 @@ class SubChainPostgresTest extends AbstractPostgresTest {
 
     @Test
     void laFilleCreeeEnMemeTempsQuUnDeclencheurNEstCreeeQuUneFois() throws Exception {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("SCP-DOUBLE");
-        app.setName("SCP-DOUBLE");
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain b = chaine(app, "fille");
         com.homelab.app.domain.Job jb = new com.homelab.app.domain.Job();
-        jb.setApplication(app);
+        jb.setChainId(b.getId());
         jb.setName("b1");
         jb.setType(com.homelab.app.domain.JobType.SHELL);
         jb.setTaskPayload("true");
@@ -124,9 +121,9 @@ class SubChainPostgresTest extends AbstractPostgresTest {
         assertThat(productionRepository.findById(pp2.getId()).orElseThrow().getStatus()).isEqualTo(ProductionStatus.DONE_OK);
     }
 
-    private Production produireSousChaine(Chain parent, Application app, Chain cible) {
+    private Production produireSousChaine(Chain parent, Environment app, Chain cible) {
         com.homelab.app.domain.Job j = new com.homelab.app.domain.Job();
-        j.setApplication(app);
+        j.setChainId(parent.getId());
         j.setName(parent.getName() + "-sc");
         j.setType(com.homelab.app.domain.JobType.SUB_CHAIN);
         j.setTaskPayload("{\"chainId\": " + cible.getId() + "}");
@@ -151,10 +148,9 @@ class SubChainPostgresTest extends AbstractPostgresTest {
         return p;
     }
 
-    private int publier(CountDownLatch depart, Chain chain, Application app, Chain cible) throws Exception {
+    private int publier(CountDownLatch depart, Chain chain, Environment app, Chain cible) throws Exception {
         depart.await();
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", app.getId());
         champs.put("name", "vers-" + cible.getName());
         champs.put("type", "SUB_CHAIN");
         champs.put("taskPayload", "{\"chainId\": " + cible.getId() + "}");
@@ -167,9 +163,9 @@ class SubChainPostgresTest extends AbstractPostgresTest {
                 .andReturn().getResponse().getStatus();
     }
 
-    private Chain chaine(Application app, String nom) {
+    private Chain chaine(Environment app, String nom) {
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName(nom);
         return chainRepository.save(c);
     }

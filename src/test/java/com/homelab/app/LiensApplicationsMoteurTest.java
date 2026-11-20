@@ -1,7 +1,6 @@
 package com.homelab.app;
 
 import com.homelab.app.domain.*;
-import com.homelab.app.domain.Application;
 import com.homelab.app.repository.*;
 import com.homelab.app.scheduler.OperatorService;
 import com.homelab.app.scheduler.TriggerScheduler;
@@ -26,7 +25,7 @@ class LiensApplicationsMoteurTest {
     @Autowired RunScheduler runScheduler;
     @Autowired TriggerScheduler triggerScheduler;
     @Autowired OperatorService operatorService;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired JobRepository jobRepository;
@@ -35,24 +34,23 @@ class LiensApplicationsMoteurTest {
     @Autowired ProductionRepository productionRepository;
     @Autowired RunRepository runRepository;
 
-    private Application app;
+    private Environment app;
     private Job job;
 
     private Chain chaine(String nom) {
         if (app == null) {
-            app = new Application();
+            app = new Environment();
             app.setCode("LIENS-" + N.incrementAndGet());
-            app.setName(app.getCode());
-            app = applicationRepository.save(app);
+            app = environmentRepository.save(app);
             job = new Job();
-            job.setApplication(app);
+            job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
             job.setName("job-" + app.getCode());
             job.setType(JobType.SHELL);
             job.setTaskPayload("true");
             job = jobRepository.save(job);
         }
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(app);
         c.setName(nom + "-" + N.incrementAndGet());
         c = chainRepository.save(c);
         ChainStep s = new ChainStep();

@@ -217,16 +217,13 @@ public class VariableService {
      */
     @Transactional(readOnly = true)
     public Map<Long, Map<String, String>> resolveLot(java.util.Collection<Run> runs) {
-        Set<Long> applications = new java.util.LinkedHashSet<>();
         Set<Long> chaines = new java.util.LinkedHashSet<>();
         Set<Long> productions = new java.util.LinkedHashSet<>();
         for (Run run : runs) {
             Chain chain = run.getProduction().getChain();
-            applications.add(chain.getApplication().getId());
             chaines.add(chain.getId());
             productions.add(run.getProduction().getId());
         }
-        Map<Long, List<Variable>> parApplication = regrouper(applications, VariableScope.APPLICATION);
         Map<Long, List<Variable>> parChaine = regrouper(chaines, VariableScope.CHAIN);
         Map<Long, Map<String, String>> parProduction = new java.util.HashMap<>();
         if (productionVariables != null && !productions.isEmpty()) {
@@ -243,7 +240,6 @@ public class VariableService {
             result.put(CHAINE, chain.getName());
             result.put(RUN_ID, String.valueOf(run.getId()));
             Map<String, Variable> byName = new LinkedHashMap<>();
-            parApplication.getOrDefault(chain.getApplication().getId(), List.of()).forEach(v -> byName.put(v.getName(), v));
             parChaine.getOrDefault(chain.getId(), List.of()).forEach(v -> byName.put(v.getName(), v));
             byName.values().forEach(v -> result.put(v.getName(), v.getValue()));
             result.putAll(parProduction.getOrDefault(run.getProduction().getId(), Map.of()));
@@ -261,27 +257,21 @@ public class VariableService {
     }
 
     /**
-     * Empreinte, par run, de tout ce qui alimente {@link #resolveLot} côté variables : portées application et chaîne
+     * Empreinte, par run, de tout ce qui alimente {@link #resolveLot} côté variables : portée chaîne
      * (nombre, somme des id, somme des compteurs de modification) et variables de la production (nombre, somme des id).
      * Deux requêtes d'agrégats au plus, quel que soit le nombre de runs ; aucune valeur n'est lue ni gardée. Sert à valider
      * un LANCER préparé à l'avance, possiblement par une autre réplique que celle qui a modifié une variable.
      */
     @Transactional(readOnly = true)
     public Map<Long, String> empreintes(java.util.Collection<Run> runs) {
-        Set<Long> applications = new java.util.LinkedHashSet<>();
         Set<Long> chaines = new java.util.LinkedHashSet<>();
         Set<Long> productions = new java.util.LinkedHashSet<>();
         for (Run run : runs) {
             Chain chain = run.getProduction().getChain();
-            applications.add(chain.getApplication().getId());
             chaines.add(chain.getId());
             productions.add(run.getProduction().getId());
         }
         Map<String, String> agregats = new java.util.HashMap<>();
-        if (!applications.isEmpty()) {
-            repository.empreintes(VariableScope.APPLICATION, applications)
-                    .forEach(l -> agregats.put("A" + l[1], l[2] + ":" + l[3] + ":" + l[4]));
-        }
         if (!chaines.isEmpty()) {
             repository.empreintes(VariableScope.CHAIN, chaines)
                     .forEach(l -> agregats.put("C" + l[1], l[2] + ":" + l[3] + ":" + l[4]));
@@ -292,8 +282,7 @@ public class VariableService {
         Map<Long, String> resultat = new LinkedHashMap<>();
         for (Run run : runs) {
             Chain chain = run.getProduction().getChain();
-            resultat.put(run.getId(), agregats.getOrDefault("A" + chain.getApplication().getId(), "-")
-                    + "|" + agregats.getOrDefault("C" + chain.getId(), "-")
+            resultat.put(run.getId(), agregats.getOrDefault("C" + chain.getId(), "-")
                     + "|" + agregats.getOrDefault("P" + run.getProduction().getId(), "-"));
         }
         return resultat;
@@ -301,8 +290,6 @@ public class VariableService {
 
     private Map<String, Variable> effective(Chain chain) {
         Map<String, Variable> byName = new LinkedHashMap<>();
-        repository.findByScopeAndScopeIdOrderByName(VariableScope.APPLICATION, chain.getApplication().getId())
-                .forEach(v -> byName.put(v.getName(), v));
         repository.findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, chain.getId())
                 .forEach(v -> byName.put(v.getName(), v));
         return byName;

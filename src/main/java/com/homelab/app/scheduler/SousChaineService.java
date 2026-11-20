@@ -2,12 +2,12 @@ package com.homelab.app.scheduler;
 
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
-import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.repository.EnvironmentRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.web.AppAuth;
@@ -41,27 +41,27 @@ public class SousChaineService {
     public static final String PREFIXE_REF = "subchain:";
 
     private final ChainRepository chainRepository;
-    private final ApplicationRepository applicationRepository;
+    private final EnvironmentRepository environmentRepository;
     private final ChainStepRepository stepRepository;
     private final AppAuth auth;
     private final SchedulerProperties properties;
     private final JdbcTemplate jdbc;
 
-    public SousChaineService(ChainRepository chainRepository, ApplicationRepository applicationRepository,
+    public SousChaineService(ChainRepository chainRepository, EnvironmentRepository environmentRepository,
                              ChainStepRepository stepRepository, AppAuth auth, SchedulerProperties properties,
                              JdbcTemplate jdbc) {
         this.chainRepository = chainRepository;
-        this.applicationRepository = applicationRepository;
+        this.environmentRepository = environmentRepository;
         this.stepRepository = stepRepository;
         this.auth = auth;
         this.properties = properties;
         this.jdbc = jdbc;
     }
 
-    /** Un job tel qu'il sera après l'écriture en cours : type, payload et application de rattachement. */
-    public record VueJob(JobType type, String payload, Application application) {
-        public static VueJob de(Job job) {
-            return new VueJob(job.getType(), job.getTaskPayload(), job.getApplication());
+    /** Un job tel qu'il sera après l'écriture en cours : type, payload et environnement de son application. */
+    public record VueJob(JobType type, String payload, Environment environment) {
+        public static VueJob de(Job job, Environment environment) {
+            return new VueJob(job.getType(), job.getTaskPayload(), environment);
         }
     }
 
@@ -78,24 +78,40 @@ public class SousChaineService {
      *
      * @throws SousChaineInvalide si le payload, la cible ou les droits ne conviennent pas
      */
-    public Chain controlerJob(Application appDuJob, String payload) {
-        return resoudre(SousChaineCible.analyser(payload), appDuJob, true);
+    public Chain controlerJob(Environment envDuJob, String payload) {
+        return resoudre(SousChaineCible.analyser(payload), envDuJob, true);
     }
 
     /**
      * Comme {@link #controlerJob} sans contrôle de droit : la conception d'une chaîne contrôle les droits en amont
      * (403, seulement pour une étape nouvelle ou dont la cible change), une étape inchangée n'est pas revérifiée.
      */
-    public Chain controlerJobSansDroit(Application appDuJob, String payload) {
-        return resoudre(SousChaineCible.analyser(payload), appDuJob, false);
+    public Chain controlerJobSansDroit(Environment envDuJob, String payload) {
+        return resoudre(SousChaineCible.analyser(payload), envDuJob, false);
     }
 
     /** Cible d'un job à l'exécution : le moteur agit en son nom propre, sans contrôle de droit. */
-    public Chain resoudreALExecution(SousChaineCible cible, Application appDuJob) {
-        return resoudre(cible, appDuJob, false);
+    public Chain resoudreALExecution(SousChaineCible cible, Environment envDuJob) {
+        return resoudre(cible, envDuJob, false);
     }
 
-    private Chain resoudre(SousChaineCible cible, Application appDuJob, boolean avecDroits) {
+    /**
+     * Environnement visé par une cible désignée par nom : {@code environment} (code), sinon {@code application} lu comme un
+     * code d'environnement (payloads antérieurs à la suppression de l'ancien regroupement ; V43 les réécrit en
+     * {@code chainId}), sinon l'environnement de la chaîne parente. Nul si {@code environment} ou {@code application}
+     * ne désigne aucun environnement (refus, même message que cible inconnue).
+     */
+    public Environment environnementDeCible(SousChaineCible cible, Environment parDefaut) {
+        if (cible.environment() != null) {
+            return environmentRepository.findByCode(cible.environment()).orElse(null);
+        }
+        if (cible.application() != null) {
+            return environmentRepository.findByCode(cible.application()).orElse(null);
+        }
+        return parDefaut;
+    }
+
+    private Chain resoudre(SousChaineCible cible, Environment envDuJob, boolean avecDroits) {
         String designation = cible.chainId() != null ? "id " + cible.chainId() : "« " + cible.chain() + " »";
         String introuvable = avecDroits
                 ? "Chaîne cible introuvable ou application non autorisée : " + designation
@@ -105,14 +121,13 @@ public class SousChaineService {
             exigerDroit(chain, avecDroits, introuvable);
             return chain;
         }
-        Application application = appDuJob;
-        if (cible.application() != null) {
-            application = applicationRepository.findByCode(cible.application())
-                    .orElseThrow(() -> new SousChaineInvalide(introuvable + " (application « " + cible.application() + " »)"));
+        Environment environnement = environnementDeCible(cible, envDuJob);
+        if (environnement == null) {
+            throw new SousChaineInvalide(introuvable + " (environnement « " + (cible.environment() != null ? cible.environment() : cible.application()) + " »)");
         }
-        List<Chain> trouvees = chainRepository.findByApplicationIdAndName(application.getId(), cible.chain());
-        if (avecDroits && !auth.possede(application, TypeDroit.CHAINE, ActionDroit.READ)) {
-            // pas de droit sur l'ancien regroupement : seules comptent les chaînes lisibles par environnement ou application ;
+        List<Chain> trouvees = chainRepository.findByEnvironmentIdAndName(environnement.getId(), cible.chain());
+        if (avecDroits) {
+            // seules comptent les chaînes lisibles par environnement ou application ;
             // même message qu'une chaîne inconnue (aucun indice sur l'existence)
             trouvees = trouvees.stream().filter(c -> auth.possede(c, TypeDroit.CHAINE, ActionDroit.READ)).toList();
             if (trouvees.isEmpty()) {
@@ -120,11 +135,11 @@ public class SousChaineService {
             }
         }
         if (trouvees.isEmpty()) {
-            throw new SousChaineInvalide(introuvable + " (application « " + application.getCode() + " »)");
+            throw new SousChaineInvalide(introuvable + " (environnement « " + environnement.getCode() + " »)");
         }
         if (trouvees.size() > 1) {
             throw new SousChaineInvalide("Le nom « " + cible.chain() + " » désigne " + trouvees.size()
-                    + " chaînes de l'application « " + application.getCode() + " » : utiliser chainId");
+                    + " applications de l'environnement « " + environnement.getCode() + " » : utiliser chainId");
         }
         return trouvees.get(0);
     }
@@ -147,7 +162,7 @@ public class SousChaineService {
             if (cible.chainId() != null) {
                 return cible.chainId();
             }
-            return resoudre(cible, vue.application(), false).getId();
+            return resoudre(cible, vue.environment(), false).getId();
         } catch (SousChaineInvalide e) {
             return null; // cible illisible : pas un arc (l'étape échouera à l'exécution avec son message)
         }
@@ -173,7 +188,7 @@ public class SousChaineService {
     public Map<Long, Set<Long>> arcs(Map<Long, VueJob> surcharges, Long chaineRemplacee, Set<Long> ciblesVoulues) {
         Map<Long, Set<Long>> arcs = new HashMap<>();
         for (ChainStep s : stepRepository.findActiveByJobType(JobType.SUB_CHAIN)) {
-            VueJob vue = surcharges.getOrDefault(s.getJob().getId(), VueJob.de(s.getJob()));
+            VueJob vue = surcharges.getOrDefault(s.getJob().getId(), VueJob.de(s.getJob(), s.getChain().getEnvironment()));
             ajouter(arcs, s.getChain().getId(), vue);
         }
         for (Map.Entry<Long, VueJob> surcharge : surcharges.entrySet()) {
@@ -261,7 +276,7 @@ public class SousChaineService {
             return;
         }
         verrouillerLeGraphe();
-        Chain cible = controlerJob(job.getApplication(), job.getTaskPayload());
+        Chain cible = controlerJob(chain.getEnvironment(), job.getTaskPayload());
         Map<Long, Set<Long>> arcs = arcs(Map.of(), null, null);
         arcs.computeIfAbsent(chain.getId(), k -> new HashSet<>()).add(cible.getId());
         refuser(problemes(arcs, List.of(chain.getId())));
@@ -277,7 +292,7 @@ public class SousChaineService {
             return;
         }
         verrouillerLeGraphe();
-        controlerJob(voulu.application(), voulu.payload());
+        controlerJob(voulu.environment(), voulu.payload());
         if (jobId == null) {
             return; // nouveau job : aucune chaîne ne l'utilise encore
         }

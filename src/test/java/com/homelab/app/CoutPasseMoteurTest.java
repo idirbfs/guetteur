@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
@@ -11,7 +11,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -47,7 +46,7 @@ class CoutPasseMoteurTest {
     @Autowired RunScheduler runScheduler;
     @Autowired RunRepository runRepository;
     @Autowired JobRepository jobRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository chainStepRepository;
     @Autowired ChainDependencyRepository dependencyRepository;
@@ -67,6 +66,7 @@ class CoutPasseMoteurTest {
                     productionRepository.save(p);
                 });
         var stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        attendreLeCalme(stats);
         stats.clear();
 
         runScheduler.advance();
@@ -92,6 +92,7 @@ class CoutPasseMoteurTest {
                         && occupees.stream().noneMatch(o -> o.getId().equals(p.getId())))
                 .forEach(p -> { p.setStatus(ProductionStatus.ABORTED); productionRepository.save(p); });
         var stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        attendreLeCalme(stats);
         stats.clear();
 
         runScheduler.advance();
@@ -110,6 +111,28 @@ class CoutPasseMoteurTest {
         assertThat(runsLus).as("seuls les runs des productions occupées sont lus").isLessThanOrEqualTo(5L * 20 + 50);
     }
 
+    /**
+     * Les statistiques Hibernate sont globales : les SHELL lancés par un test précédent de la classe finissent dans d'autres
+     * threads et leurs lectures de runs seraient comptées dans la passe mesurée. On attend 300 ms sans lecture de run
+     * (10 s au plus) avant de mesurer.
+     */
+    private static void attendreLeCalme(org.hibernate.stat.Statistics stats) {
+        long limite = System.currentTimeMillis() + 10_000;
+        while (System.currentTimeMillis() < limite) {
+            stats.clear();
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            var runs = stats.getEntityStatistics(Run.class.getName());
+            if (runs.getLoadCount() + runs.getFetchCount() == 0) {
+                return;
+            }
+        }
+    }
+
     /** Production dont les `n` runs sont des SHELL RUNNING (leur fin n'est pas à interroger). */
     private Production enCours(int n) {
         Production prod = chaine(n, 0);
@@ -124,18 +147,17 @@ class CoutPasseMoteurTest {
     /** `racines` étapes DONE_OK, puis `dependants` étapes WAITING qui dépendent chacune de deux racines. */
     private Production chaine(int racines, int dependants) {
         String code = "COUT-" + SEQUENCE.incrementAndGet();
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        app = applicationRepository.save(app);
+        app = environmentRepository.save(app);
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-" + code);
         chain = chainRepository.save(chain);
         List<Job> jobs = new ArrayList<>();
         for (int i = 0; i < racines + dependants; i++) {
             Job job = new Job();
-            job.setApplication(app);
+            job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
             job.setName("job-" + code + "-" + i);
             job.setType(JobType.SHELL);
             job.setTaskPayload("true");

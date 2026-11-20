@@ -1,9 +1,8 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,20 +23,27 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {"scheduler.security.enabled=true", "scheduler.security.admins-initiaux=chef-test"})
 class ConnexionTestAclTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement propre au test (code = code de l'application de test, préfixe des secrets). */
+    private com.homelab.app.domain.Environment environnementD(com.homelab.app.domain.Environment a) {
+        return a;
+    }
+
     @MockitoBean JwtDecoder jwtDecoder;
     @Autowired MockMvc mockMvc;
     @Autowired ApplicationContext contexte;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ConnexionRepository connexionRepository;
 
     @Test
     void unLecteurNePeutPasTester() throws Exception {
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("ACL" + System.nanoTime());
-        a.setName("Acl");
-        a = applicationRepository.save(a);
+        a = environmentRepository.save(a);
         Connexion c = new Connexion();
-        c.setApplication(a);
+        c.setEnvironment(environnementD(a));
         c.setName("cible");
         c.setType(ConnexionType.JDBC);
         c.setOptions("{\"url\":\"jdbc:h2:mem:x\"}");
@@ -46,11 +52,11 @@ class ConnexionTestAclTest {
 
         DroitsDeTest droits = new DroitsDeTest(contexte);
         mockMvc.perform(post("/api/v1/connexions/" + c.getId() + "/test")
-                        .with(droits.utilisateur("lecteur-" + code, code + ":CONNEXION:READ")))
+                        .with(droits.utilisateur("lecteur-" + code, "ENV:" + code + ":CONNEXION:READ")))
                 .andExpect(status().isForbidden());
         // le droit d'écriture sur la connexion suffit : le test part (ok=false, la cible n'existe pas, mais 200)
         mockMvc.perform(post("/api/v1/connexions/" + c.getId() + "/test")
-                        .with(droits.utilisateur("redacteur-" + code, code + ":CONNEXION:WRITE")))
+                        .with(droits.utilisateur("redacteur-" + code, "ENV:" + code + ":CONNEXION:WRITE")))
                 .andExpect(status().isOk());
     }
 }

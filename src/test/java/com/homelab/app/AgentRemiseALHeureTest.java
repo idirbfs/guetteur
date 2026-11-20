@@ -1,11 +1,11 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.homelab.app.agent.AgentRegistry;
 import com.homelab.app.agent.AgentService;
 import com.homelab.app.agent.CacheLancers;
 import com.homelab.app.agent.RemiseDesRuns;
 import com.homelab.app.agent.protocole.MessageAgent;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
@@ -18,7 +18,6 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -73,7 +72,7 @@ class AgentRemiseALHeureTest {
     @Autowired CacheLancers cache;
     @Autowired VariableService variablesService;
     @Autowired VariableRepository variables;
-    @Autowired ApplicationRepository applications;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chains;
     @Autowired ChainStepRepository etapes;
     @Autowired ChainDependencyRepository dependances;
@@ -104,11 +103,10 @@ class AgentRemiseALHeureTest {
         List<Run> tetes = new ArrayList<>();
         for (int i = 0; i < 6; i++) {
             Run r = tete(job, t);
-            // variables propres à la chaîne et à l'application : le LANCER préparé doit les contenir
+            // variables propres à la chaîne : le LANCER préparé doit les contenir
             variable(VariableScope.CHAIN, r.getProduction().getChain().getId(), "VAR_CHAINE", "valeur-" + i, i % 2 == 0);
             tetes.add(r);
         }
-        variable(VariableScope.APPLICATION, job.getApplication().getId(), "VAR_APP", "app", false);
         double utilisesAvant = compteur("utilise");
 
         // préparation pendant la fenêtre d'anticipation : le cache se remplit avant T
@@ -167,7 +165,7 @@ class AgentRemiseALHeureTest {
     }
 
     @Test
-    void unChangementDeVariableDeChaineOuDApplicationOuDeVersionInvalideLeLancerPrepare() throws Exception {
+    void unChangementDeVariableDeChaineOuDeVersionInvalideLeLancerPrepare() throws Exception {
         Decl a = declarer(50);
         FauxAgent fa = connecter(a);
         Job job = jobAgent(a, PAYLOAD, 120, null);
@@ -177,11 +175,11 @@ class AgentRemiseALHeureTest {
         Run rVersion = tete(job, t);
         Run rJob = tete(job, t);
         Variable vChaine = variable(VariableScope.CHAIN, rChaine.getProduction().getChain().getId(), "X", "ancienne", false);
-        Variable vApp = variable(VariableScope.APPLICATION, job.getApplication().getId(), "Y", "ancienne", false);
+        Variable vApp = variable(VariableScope.CHAIN, rApp.getProduction().getChain().getId(), "Y", "ancienne", false);
         sonder("LANCER préparés", () -> cache.taille() >= 4);
         double invalidesAvant = compteur("invalide");
 
-        // variable de chaîne modifiée (entité : compteur de modification), variable d'application modifiée
+        // variables de deux chaînes modifiées (entité : compteur de modification)
         vChaine.setValue("nouvelle");
         variables.saveAndFlush(vChaine);
         vApp.setValue("nouvelle-app");
@@ -197,7 +195,7 @@ class AgentRemiseALHeureTest {
             MessageAgent.Lancer l = fa.attendre(MessageAgent.Lancer.class, DELAI);
             recus.put(l.runId(), l);
         }
-        assertThat(recus.get(rChaine.getId()).variables()).containsEntry("X", "nouvelle").containsEntry("Y", "nouvelle-app");
+        assertThat(recus.get(rChaine.getId()).variables()).containsEntry("X", "nouvelle");
         assertThat(recus.get(rApp.getId()).variables()).containsEntry("Y", "nouvelle-app");
         for (MessageAgent.Lancer l : recus.values()) {
             assertThat(l.script()).as("le job modifié est relu").isEqualTo("/opt/scripts/autre.sh");
@@ -254,7 +252,6 @@ class AgentRemiseALHeureTest {
             Job j = jobAgent(a, PAYLOAD, 60, null); // application distincte par run : le pire cas pour la lecture groupée
             Run r = tete(j, Instant.now().plusSeconds(3600));
             variable(VariableScope.CHAIN, r.getProduction().getChain().getId(), "V" + i, "v" + i, false);
-            variable(VariableScope.APPLICATION, j.getApplication().getId(), "APP", "a" + i, false);
             jdbc.update("insert into production_variable (production_id, run_id, name, var_value) values (?, null, 'ENTREE', ?)",
                     r.getProduction().getId(), "e" + i);
             deuxCents.add(r);
@@ -287,8 +284,7 @@ class AgentRemiseALHeureTest {
         assertThat(q200).as("nombre de requêtes constant").isEqualTo(q20).isLessThanOrEqualTo(4);
         assertThat(lot200).isEqualTo(unitaire);
         assertThat(lot20.keySet()).hasSize(20);
-        assertThat(lot200.get(deuxCents.get(7).getId())).containsEntry("ENTREE", "e7").containsEntry("V7", "v7")
-                .containsEntry("APP", "a7");
+        assertThat(lot200.get(deuxCents.get(7).getId())).containsEntry("ENTREE", "e7").containsEntry("V7", "v7");
     }
 
     // ------------------------------------------------------------------ outils
@@ -322,12 +318,11 @@ class AgentRemiseALHeureTest {
     }
 
     private Job jobAgent(Decl a, String payload, Integer timeout, Integer priorite) {
-        Application app = new Application();
+        Environment app = new Environment();
         app.setCode("ALH" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App remise à l'heure");
-        app = applications.save(app);
+        app = environmentRepository.save(app);
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chains, app));
         job.setName("job-alheure-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setTaskPayload(payload);
@@ -341,7 +336,7 @@ class AgentRemiseALHeureTest {
     /** Étape de tête WAITING d'une production anticipée (PENDING, créneau {@code t}) : une chaîne par appel. */
     private Run tete(Job job, Instant t) {
         Chain chain = new Chain();
-        chain.setApplication(job.getApplication());
+        chain.setEnvironment(JobsDeTest.applicationDe(chains, job));
         chain.setName("chaine-alheure-" + SEQ.incrementAndGet() + "-" + System.nanoTime());
         chain = chains.save(chain);
         ChainStep etape = new ChainStep();

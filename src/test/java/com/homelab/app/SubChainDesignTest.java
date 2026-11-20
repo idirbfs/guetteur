@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -37,7 +37,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void publieUneEtapeSousChaineAvecUnNouveauJob() throws Exception {
-        Application app = app("SCD-OK");
+        Environment app = app("SCD-OK");
         Chain cible = chain(app, "cible");
         shell(cible, "c1", "true");
         Chain a = chain(app, "parent");
@@ -53,7 +53,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void lAncienPrefixDeRouteFonctionneAussi() throws Exception {
-        Application app = app("SCD-ROUTE");
+        Environment app = app("SCD-ROUTE");
         Chain cible = chain(app, "cible");
         shell(cible, "c1", "true");
         Chain a = chain(app, "parent");
@@ -64,7 +64,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void instantaneEtAuditNExposentPasLePayload() throws Exception {
-        Application app = app("SCD-SNAP");
+        Environment app = app("SCD-SNAP");
         Chain cible = chain(app, "cible");
         shell(cible, "c1", "true");
         Chain a = chain(app, "parent");
@@ -84,7 +84,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void payloadInvalideDonneUnProblemeSurLEtapeEtNEcritRien() throws Exception {
-        Application app = app("SCD-INV");
+        Environment app = app("SCD-INV");
         Chain a = chain(app, "parent");
 
         publier("/api/v1", a, 0, List.of(etapeSousChaine("s", "lancer", app, "{\"dateMode\": \"SAME\"}")))
@@ -99,7 +99,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void cibleInconnueEstRefusee() throws Exception {
-        Application app = app("SCD-INC");
+        Environment app = app("SCD-INC");
         Chain a = chain(app, "parent");
 
         publier("/api/v1", a, 0, List.of(etapeSousChaine("s", "lancer", app, "{\"chainId\": 987654321}")))
@@ -110,7 +110,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void cibleParNomAmbigueEstRefusee() throws Exception {
-        Application app = app("SCD-AMB");
+        Environment app = app("SCD-AMB");
         chain(app, "double");
         chain(app, "double");
         Chain a = chain(app, "parent");
@@ -124,7 +124,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void chaineQuiSeCibleElleMemeEstRefusee() throws Exception {
-        Application app = app("SCD-AUTO");
+        Environment app = app("SCD-AUTO");
         Chain a = chain(app, "a");
 
         publier("/api/v1", a, 0, List.of(etapeSousChaine("s", "boucle", app, payload(a))))
@@ -135,7 +135,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void cycleDirectABAEstRefuse() throws Exception {
-        Application app = app("SCD-AB");
+        Environment app = app("SCD-AB");
         Chain a = chain(app, "a");
         Chain b = chain(app, "b");
         sub(b, "vers-a", a); // B -> A déjà en base
@@ -150,7 +150,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void cycleIndirectABCAEstRefuse() throws Exception {
-        Application app = app("SCD-ABC");
+        Environment app = app("SCD-ABC");
         Chain a = chain(app, "a");
         Chain b = chain(app, "b");
         Chain c = chain(app, "c");
@@ -165,8 +165,8 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void cycleViaUneCibleParNomEntreApplicationsEstRefuse() throws Exception {
-        Application app1 = app("SCD-NOM1");
-        Application app2 = app("SCD-NOM2");
+        Environment app1 = app("SCD-NOM1");
+        Environment app2 = app("SCD-NOM2");
         Chain a = chain(app1, "a");
         Chain b = chain(app2, "b");
         sub(b, "vers-a", "{\"chain\": \"a\", \"application\": \"SCD-NOM1\"}");
@@ -178,36 +178,41 @@ class SubChainDesignTest extends SubChainTestBase {
     }
 
     @Test
-    void modifierUnJobPartageQuiFermeraitUnCycleSurUneAutreChaineEstRefuse() throws Exception {
-        Application app = app("SCD-PART");
+    void champApplicationSansEnvironnementCorrespondantEstRefuse() throws Exception {
+        Environment app1 = app("SCD-INCONNU");
+        Chain a = chain(app1, "a");
+        chain(app1, "b");
+
+        publier("/api/v1", a, 0, List.of(etapeSousChaine("s", "vers-b", app1,
+                "{\"chain\": \"b\", \"application\": \"N-EXISTE-PAS\"}")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.problems[0].message").value(org.hamcrest.Matchers.containsString("introuvable")));
+    }
+
+    @Test
+    void publierUnJobQuiFermeraitUnCycleEstRefuse() throws Exception {
+        Environment app = app("SCD-PART");
         Chain a = chain(app, "a");
         Chain b = chain(app, "b");
-        Chain c = chain(app, "c");
-        shell(c, "c1", "true");
         sub(a, "vers-b", b);                       // A -> B
-        ChainStep partage = shell(b, "partage", "echo"); // le job SHELL est partagé par B et C
-        ChainStep chezC = stepRepository.save(nouvelleEtape(c, partage.getJob(), "partage-c"));
-        Job job = partage.getJob();
+        ChainStep chezB = shell(b, "partage", "echo");
+        Job job = chezB.getJob();
 
-        // C publie : le job partagé devient une sous-chaîne vers A ; B (qui l'utilise) irait alors vers A : A -> B -> A
+        // B publie : son job devient une sous-chaîne vers A : A -> B -> A
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", app.getId());
         champs.put("name", job.getName());
         champs.put("type", "SUB_CHAIN");
         champs.put("taskPayload", payload(a));
         Map<String, Object> jobModifie = new LinkedHashMap<>();
         jobModifie.put("id", job.getId());
         jobModifie.put("fields", champs);
-        jobModifie.put("confirmShared", true);
         Map<String, Object> etape = new LinkedHashMap<>();
         etape.put("ref", "p");
-        etape.put("id", chezC.getId());
-        etape.put("name", "partage-c");
+        etape.put("id", chezB.getId());
+        etape.put("name", "partage");
         etape.put("job", jobModifie);
-        Map<String, Object> autre = Map.of("ref", "x", "name", "autre", "job", Map.of("fields", Map.of(
-                "applicationId", app.getId(), "name", "c-autre", "type", "SHELL", "taskPayload", "true")));
 
-        publier("/api/v1", c, 0, List.of(etape, autre))
+        publier("/api/v1", b, 0, List.of(etape))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.problems[0].ref").value("p"))
                 .andExpect(jsonPath("$.problems[0].message").value(org.hamcrest.Matchers.containsString("Cycle")));
@@ -218,7 +223,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void profondeurAuDelaDuMaximumEstRefusee() throws Exception {
-        Application app = app("SCD-PROF");
+        Environment app = app("SCD-PROF");
         // c1 -> c2 -> c3 -> c4 -> c5 -> c6 : 5 arcs ; c0 -> c1 en ferait 6 (maximum 5)
         Chain tete = chain(app, "c6");
         for (int i = 5; i >= 1; i--) {
@@ -236,7 +241,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void profondeurAuMaximumEstAcceptee() throws Exception {
-        Application app = app("SCD-PMAX");
+        Environment app = app("SCD-PMAX");
         // c1 -> ... -> c5 : 4 arcs ; c0 -> c1 en fait 5 = le maximum
         Chain tete = chain(app, "c5");
         for (int i = 4; i >= 1; i--) {
@@ -254,23 +259,25 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void creerUnJobSubChainInvalideEstRefuse() throws Exception {
-        Application app = app("SCD-JOB");
+        Environment app = app("SCD-JOB");
+        Chain hote = chain(app, "hote");
 
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("applicationId", app.getId(), "name", "sc",
+                        .content(json.writeValueAsString(Map.of("chainId", hote.getId(), "name", "sc",
                                 "type", "SUB_CHAIN", "taskPayload", "{}"))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("chainId")));
-        assertThat(jobRepository.findByApplicationIdOrderByName(app.getId())).isEmpty();
+        assertThat(JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId())).isEmpty();
     }
 
     @Test
     void creerUnJobSubChainValideFonctionne() throws Exception {
-        Application app = app("SCD-JOB2");
+        Environment app = app("SCD-JOB2");
         Chain cible = chain(app, "cible");
+        Chain hote = chain(app, "hote");
 
         mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("applicationId", app.getId(), "name", "sc",
+                        .content(json.writeValueAsString(Map.of("chainId", hote.getId(), "name", "sc",
                                 "type", "SUB_CHAIN", "taskPayload", payload(cible)))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.type").value("SUB_CHAIN"));
@@ -278,14 +285,14 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void modifierUnJobQuiFermeraitUnCycleEstRefuse() throws Exception {
-        Application app = app("SCD-JOBUP");
+        Environment app = app("SCD-JOBUP");
         Chain a = chain(app, "a");
         Chain b = chain(app, "b");
         sub(a, "vers-b", b);
         ChainStep chezB = shell(b, "x", "echo");
 
         mvc.perform(put("/api/v1/jobs/" + chezB.getJob().getId()).contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("applicationId", app.getId(), "name", "x",
+                        .content(json.writeValueAsString(Map.of("environmentId", app.getId(), "name", "x",
                                 "type", "SUB_CHAIN", "taskPayload", payload(a)))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("Cycle")));
@@ -294,7 +301,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void ajouterUneEtapeQuiFermeraitUnCycleEstRefuse() throws Exception {
-        Application app = app("SCD-STEP");
+        Environment app = app("SCD-STEP");
         Chain a = chain(app, "a");
         Chain b = chain(app, "b");
         sub(b, "vers-a", a);
@@ -309,7 +316,7 @@ class SubChainDesignTest extends SubChainTestBase {
 
     @Test
     void ajouterUneEtapeSousChaineValideFonctionne() throws Exception {
-        Application app = app("SCD-STEP2");
+        Environment app = app("SCD-STEP2");
         Chain a = chain(app, "a");
         Chain b = chain(app, "b");
         Job jobVersB = jobRepository.save(jobSubChain(app, "vers-b", payload(b)));
@@ -321,9 +328,9 @@ class SubChainDesignTest extends SubChainTestBase {
 
     // ---- Outils ----
 
-    private Job jobSubChain(Application app, String nom, String payload) {
+    private Job jobSubChain(Environment app, String nom, String payload) {
         Job j = new Job();
-        j.setApplication(app);
+        j.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         j.setName(nom);
         j.setType(JobType.SUB_CHAIN);
         j.setTaskPayload(payload);
@@ -338,9 +345,8 @@ class SubChainDesignTest extends SubChainTestBase {
         return s;
     }
 
-    private Map<String, Object> etapeSousChaine(String ref, String nom, Application app, String payload) {
+    private Map<String, Object> etapeSousChaine(String ref, String nom, Environment app, String payload) {
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", app.getId());
         champs.put("name", "job-" + nom);
         champs.put("type", "SUB_CHAIN");
         champs.put("taskPayload", payload);

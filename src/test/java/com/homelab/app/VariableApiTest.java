@@ -51,10 +51,10 @@ class VariableApiTest {
 
     private void creerApplicationEtChaine() throws Exception {
         int n = SEQ.incrementAndGet();
-        applicationId = id(mockMvc.perform(post("/api/v1/applications").contentType("application/json")
+        applicationId = id(mockMvc.perform(post("/api/v1/environments").contentType("application/json")
                 .content(json(Map.of("code", "VAR" + n, "name", "Variables " + n)))).andReturn());
         chainId = id(mockMvc.perform(post("/api/v1/chains").contentType("application/json")
-                .content(json(Map.of("applicationId", applicationId, "name", "chaine-var-" + n)))).andReturn());
+                .content(json(Map.of("environmentId", applicationId, "name", "chaine-var-" + n)))).andReturn());
     }
 
     private MvcResult creer(String scope, long scopeId, String name, String value, boolean secret) throws Exception {
@@ -70,7 +70,7 @@ class VariableApiTest {
         production.setDateProduction(date);
         production = productionRepository.save(production);
         Job job = new Job();
-        job.setApplication(chain.getApplication());
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, chain.getEnvironment()));
         job.setName("job-var-" + SEQ.incrementAndGet());
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");
@@ -86,10 +86,10 @@ class VariableApiTest {
         creerApplicationEtChaine();
         for (String nom : new String[]{"PATH", "HOME", "IFS", "USER", "SHELL", "PWD", "LD_PRELOAD",
                 "LD_LIBRARY_PATH", "DATE_PRODUCTION", "CHAINE", "RUN_ID", "2X", "a-b", "minuscule", ""}) {
-            assertThat(creer("APPLICATION", applicationId, nom, "v", false).getResponse().getStatus())
+            assertThat(creer("CHAIN", chainId, nom, "v", false).getResponse().getStatus())
                     .as("nom %s", nom).isEqualTo(400);
         }
-        assertThat(creer("APPLICATION", applicationId, "MA_VAR_1", "v", false).getResponse().getStatus())
+        assertThat(creer("CHAIN", chainId, "MA_VAR_1", "v", false).getResponse().getStatus())
                 .isEqualTo(200);
     }
 
@@ -98,9 +98,6 @@ class VariableApiTest {
         creerApplicationEtChaine();
         assertThat(creer("CHAIN", chainId, "DOUBLON", "a", false).getResponse().getStatus()).isEqualTo(200);
         assertThat(creer("CHAIN", chainId, "DOUBLON", "b", false).getResponse().getStatus()).isEqualTo(409);
-        // même nom dans une autre portée : autorisé
-        assertThat(creer("APPLICATION", applicationId, "DOUBLON", "c", false).getResponse().getStatus())
-                .isEqualTo(200);
     }
 
     @Test
@@ -111,14 +108,19 @@ class VariableApiTest {
     }
 
     @Test
-    void chainePrimeSurApplication() throws Exception {
+    void laPorteeApplicationDeLAncienRegroupementEstRefusee() throws Exception {
         creerApplicationEtChaine();
-        creer("APPLICATION", applicationId, "ENVIRONNEMENT", "app", false);
-        creer("APPLICATION", applicationId, "SEULEMENT_APP", "a", false);
-        creer("CHAIN", chainId, "ENVIRONNEMENT", "chaine", false);
+        assertThat(creer("APPLICATION", applicationId, "X", "v", false).getResponse().getStatus()).isEqualTo(400);
+        mockMvc.perform(get("/api/v1/variables?scope=APPLICATION&scopeId=" + applicationId))
+                .andExpect(status().isBadRequest());
+    }
 
+    @Test
+    void uneVariableDeChaineEstSeuleResolue() throws Exception {
+        creerApplicationEtChaine();
+        creer("CHAIN", chainId, "ENVIRONNEMENT", "chaine", false);
         Map<String, String> vars = variableService.resolve(nouveauRun(LocalDate.of(2026, 3, 9)));
-        assertThat(vars).containsEntry("ENVIRONNEMENT", "chaine").containsEntry("SEULEMENT_APP", "a");
+        assertThat(vars).containsEntry("ENVIRONNEMENT", "chaine");
     }
 
     @Test
@@ -134,12 +136,12 @@ class VariableApiTest {
     @Test
     void secretMasqueEnLecture() throws Exception {
         creerApplicationEtChaine();
-        MvcResult cree = creer("APPLICATION", applicationId, "MOT_DE_PASSE", "s3cr3t", true);
+        MvcResult cree = creer("CHAIN", chainId, "MOT_DE_PASSE", "s3cr3t", true);
         assertThat(cree.getResponse().getContentAsString(StandardCharsets.UTF_8)).doesNotContain("s3cr3t");
         long id = id(cree);
-        creer("APPLICATION", applicationId, "PUBLIC", "visible", false);
+        creer("CHAIN", chainId, "PUBLIC", "visible", false);
 
-        MvcResult liste = mockMvc.perform(get("/api/v1/variables?scope=APPLICATION&scopeId=" + applicationId))
+        MvcResult liste = mockMvc.perform(get("/api/v1/variables?scope=CHAIN&scopeId=" + chainId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2))
                 .andReturn();
@@ -149,7 +151,7 @@ class VariableApiTest {
 
         // une mise à jour qui renvoie "***" conserve la valeur réelle
         MvcResult maj = mockMvc.perform(put("/api/v1/variables/" + id).contentType("application/json")
-                .content(json(Map.of("scope", "APPLICATION", "scopeId", applicationId, "name", "MOT_DE_PASSE",
+                .content(json(Map.of("scope", "CHAIN", "scopeId", chainId, "name", "MOT_DE_PASSE",
                         "value", "***", "secret", true)))).andExpect(status().isOk()).andReturn();
         assertThat(maj.getResponse().getContentAsString(StandardCharsets.UTF_8)).doesNotContain("s3cr3t");
         Run run = nouveauRun(LocalDate.of(2026, 3, 9));
@@ -158,7 +160,7 @@ class VariableApiTest {
 
         // une vraie nouvelle valeur remplace l'ancienne
         mockMvc.perform(put("/api/v1/variables/" + id).contentType("application/json")
-                .content(json(Map.of("scope", "APPLICATION", "scopeId", applicationId, "name", "MOT_DE_PASSE",
+                .content(json(Map.of("scope", "CHAIN", "scopeId", chainId, "name", "MOT_DE_PASSE",
                         "value", "nouveau", "secret", true)))).andExpect(status().isOk());
         assertThat(variableService.secretValues(run)).containsExactly("nouveau");
 
@@ -175,8 +177,8 @@ class VariableApiTest {
     @Test
     void retirerLeSecretSansNouvelleValeurRefuse() throws Exception {
         creerApplicationEtChaine();
-        long id = id(creer("APPLICATION", applicationId, "JETON", "s3cr3t", true));
-        MvcResult r = maj(id, "APPLICATION", applicationId, "JETON", "***", false);
+        long id = id(creer("CHAIN", chainId, "JETON", "s3cr3t", true));
+        MvcResult r = maj(id, "CHAIN", chainId, "JETON", "***", false);
         assertThat(r.getResponse().getStatus()).isEqualTo(400);
         assertThat(r.getResponse().getContentAsString(StandardCharsets.UTF_8))
                 .contains("fournir la nouvelle valeur pour retirer le secret");
@@ -188,8 +190,8 @@ class VariableApiTest {
     @Test
     void retirerLeSecretAvecNouvelleValeurFonctionne() throws Exception {
         creerApplicationEtChaine();
-        long id = id(creer("APPLICATION", applicationId, "JETON", "s3cr3t", true));
-        assertThat(maj(id, "APPLICATION", applicationId, "JETON", "clair", false).getResponse().getStatus())
+        long id = id(creer("CHAIN", chainId, "JETON", "s3cr3t", true));
+        assertThat(maj(id, "CHAIN", chainId, "JETON", "clair", false).getResponse().getStatus())
                 .isEqualTo(200);
         mockMvc.perform(get("/api/v1/variables/" + id))
                 .andExpect(jsonPath("$.value").value("clair")).andExpect(jsonPath("$.secret").value(false));
@@ -201,30 +203,6 @@ class VariableApiTest {
         creer("CHAIN", chainId, "LOCALE", "v", true);
         mockMvc.perform(delete("/api/v1/chains/" + chainId)).andExpect(status().isOk());
         assertThat(variableRepository.findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, chainId)).isEmpty();
-    }
-
-    @Test
-    void supprimerUneApplicationSupprimeSesVariablesEtCellesDeSesChaines() throws Exception {
-        // une application qui a encore une chaîne ne peut pas être supprimée (clé étrangère) :
-        // on supprime d'abord la chaîne, puis l'application vide
-        creerApplicationEtChaine();
-        creer("APPLICATION", applicationId, "GLOBALE", "v", false);
-        creer("CHAIN", chainId, "LOCALE", "v", false);
-        mockMvc.perform(delete("/api/v1/chains/" + chainId)).andExpect(status().isOk());
-        mockMvc.perform(delete("/api/v1/applications/" + applicationId)).andExpect(status().isOk());
-        assertThat(variableRepository.findByScopeAndScopeIdOrderByName(VariableScope.APPLICATION, applicationId))
-                .isEmpty();
-        assertThat(variableRepository.findByScopeAndScopeIdOrderByName(VariableScope.CHAIN, chainId)).isEmpty();
-    }
-
-    @Test
-    void secretValuesExclutUnSecretMasqueParUneVariableDeChaineNonSecrete() throws Exception {
-        creerApplicationEtChaine();
-        creer("APPLICATION", applicationId, "JETON", "secret-app", true);
-        creer("CHAIN", chainId, "JETON", "clair-chaine", false);
-        Run run = nouveauRun(LocalDate.of(2026, 3, 9));
-        assertThat(variableService.resolve(run)).containsEntry("JETON", "clair-chaine");
-        assertThat(variableService.secretValues(run)).isEmpty();
     }
 
     private static long id(MvcResult r) throws Exception {

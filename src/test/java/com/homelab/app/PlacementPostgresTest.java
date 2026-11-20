@@ -1,13 +1,12 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -44,7 +43,7 @@ class PlacementPostgresTest extends AbstractPostgresTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -72,12 +71,12 @@ class PlacementPostgresTest extends AbstractPostgresTest {
 
     @Test
     void deuxDeplacementsSimultanesDepuisLaMemeVersionUnSeulPasse() throws Exception {
-        Application app = application("PGP-CONCUR");
+        Environment app = application("PGP-CONCUR");
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             for (int tour = 0; tour < 8; tour++) {
                 Chain chain = new Chain();
-                chain.setApplication(app);
+                chain.setEnvironment(app);
                 chain.setName("concur-" + tour);
                 chain = chainRepository.save(chain);
                 ChainStep a = etape(chain, "A");
@@ -117,23 +116,22 @@ class PlacementPostgresTest extends AbstractPostgresTest {
         }
     }
 
-    private Application application(String code) {
-        Application app = new Application();
+    private Environment application(String code) {
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
     private Chain chaine(String code) {
         Chain chain = new Chain();
-        chain.setApplication(application(code));
+        chain.setEnvironment(application(code));
         chain.setName("chaine-" + code);
         return chainRepository.save(chain);
     }
 
     private ChainStep etape(Chain chain, String nom) {
         Job job = new Job();
-        job.setApplication(chain.getApplication());
+        job.setChainId(chain.getId());
         job.setName("job-" + nom + "-" + chain.getId());
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");

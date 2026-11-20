@@ -79,7 +79,7 @@ public class DroitsEffectifs {
     }
 
     /**
-     * Portées non globales sur lesquelles l'utilisateur a ce droit : codes de l'ancien regroupement, {@code ENV:<code>}
+     * Portées non globales sur lesquelles l'utilisateur a ce droit : {@code ENV:<code>}
      * (environnement) et {@code APP:<id>} (application). Les droits globaux sont exclus.
      */
     public Set<String> applicationsAvec(String sujet, TypeDroit type, ActionDroit action) {

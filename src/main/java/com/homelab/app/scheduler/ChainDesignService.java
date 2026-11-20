@@ -9,7 +9,7 @@ import com.homelab.app.domain.ChainVersion;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
-import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.repository.EnvironmentRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.ChainVersionRepository;
@@ -23,7 +23,7 @@ import com.homelab.app.web.DesignDto.StepDesign;
 import com.homelab.app.web.DesignDto.JobDesign;
 import com.homelab.app.web.DesignDto.StepRef;
 import com.homelab.app.web.JobController.JobRequest;
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.web.VersionDto.RestoreRequest;
 import com.homelab.app.web.VersionDto.RestoreResult;
@@ -79,7 +79,7 @@ public class ChainDesignService {
     static final int AUTEUR_MAX = 64;
 
     private final ChainRepository chainRepository;
-    private final ApplicationRepository applicationRepository;
+    private final SousChaineService sousChaines;
     private final ChainStepRepository stepRepository;
     private final JobRepository jobRepository;
     private final ProductionRepository productionRepository;
@@ -105,9 +105,9 @@ public class ChainDesignService {
                               DetecteurDeDeplacements deplacements, ChainVersionRepository versionRepository,
                               AuditService audit, ClockService clock, ObjectMapper json,
                               ReconstructeurDeConception reconstructeur,
-                              ApplicationRepository applicationRepository, SchedulerProperties properties) {
+                              SousChaineService sousChaines, SchedulerProperties properties) {
         this.properties = properties;
-        this.applicationRepository = applicationRepository;
+        this.sousChaines = sousChaines;
         this.reconstructeur = reconstructeur;
         this.snapshots = snapshots;
         this.deplacements = deplacements;
@@ -275,20 +275,25 @@ public class ChainDesignService {
             }
             // une étape SUB_CHAIN inchangée (même job, même cible) ne revérifie pas sa cible : déplacer des boîtes
             // reste possible ; seules une étape nouvelle ou dont la cible change sont contrôlées
-            Application cible = applicationCibleDeSousChaine(chain, job);
-            if (cible != null && ciblesChangee(step, job, cible)) {
+            Environment cible = environnementCibleDeSousChaine(chain, job);
+            if (cible != null && ciblesChangee(chain, step, job, cible)) {
                 Chain chaineCible = chaineCibleDeSousChaine(job);
                 if (chaineCible != null) {
-                    auth.assertDroit(chaineCible, TypeDroit.CHAINE, ActionDroit.READ); // règle (a, b, c) de la chaîne désignée
+                    auth.assertDroit(chaineCible, TypeDroit.CHAINE, ActionDroit.READ); // règle (a, b) de la chaîne désignée
                 } else {
-                    auth.assertDroit(cible, TypeDroit.CHAINE, ActionDroit.READ);
+                    // cible désignée par nom : au moins une chaîne de ce nom dans l'environnement visé, lisible
+                    String nom = nomChaineCible(chain, job);
+                    List<Chain> homonymes = nom == null ? List.of() : chainRepository.findByEnvironmentIdAndName(cible.getId(), nom);
+                    if (homonymes.stream().noneMatch(c -> auth.possede(c, TypeDroit.CHAINE, ActionDroit.READ))) {
+                        auth.assertDroit(homonymes.isEmpty() ? null : homonymes.get(0), TypeDroit.CHAINE, ActionDroit.READ);
+                    }
                 }
             }
         }
     }
 
     /** Vrai si l'étape est nouvelle, ou si son job est nouveau/dupliqué, ou si la cible diffère de l'actuelle. */
-    private boolean ciblesChangee(StepDesign step, JobDesign job, Application cible) {
+    private boolean ciblesChangee(Chain chain, StepDesign step, JobDesign job, Environment cible) {
         if (step.id() == null || job.id() == null || Boolean.TRUE.equals(job.duplicate())) {
             return true;
         }
@@ -298,20 +303,15 @@ public class ChainDesignService {
         }
         try {
             SousChaineCible actuelle = SousChaineCible.analyser(existant.getTaskPayload());
-            Application actuelleApp;
-            if (actuelle.chainId() != null) {
-                actuelleApp = chainRepository.findById(actuelle.chainId()).map(Chain::getApplication).orElse(null);
-            } else {
-                actuelleApp = actuelle.application() == null ? existant.getApplication()
-                        : applicationRepository.findByCode(actuelle.application()).orElse(null);
-            }
-            return actuelleApp == null || !actuelleApp.getId().equals(cible.getId());
+            Environment actuelleEnv = actuelle.chainId() != null
+                    ? chainRepository.findById(actuelle.chainId()).map(Chain::getEnvironment).orElse(null)
+                    : sousChaines.environnementDeCible(actuelle, chain.getEnvironment());
+            return actuelleEnv == null || !actuelleEnv.getId().equals(cible.getId());
         } catch (SousChaineInvalide e) {
             return true;
         }
     }
 
-    /** Application de la chaîne visée par le job SUB_CHAIN voulu de l'étape ; null si autre type ou irrésoluble. */
     /** Chaîne désignée par {@code chainId} dans le payload d'une étape SUB_CHAIN (nul si désignée par son nom ou introuvable). */
     private Chain chaineCibleDeSousChaine(JobDesign job) {
         String payload = job.fields() != null ? job.fields().taskPayload()
@@ -327,20 +327,34 @@ public class ChainDesignService {
         }
     }
 
-    private Application applicationCibleDeSousChaine(Chain chain, JobDesign job) {
+    /** Nom de la chaîne visée par un job SUB_CHAIN désigné par nom ; nul si le payload est invalide ou désigne un identifiant. */
+    private String nomChaineCible(Chain chain, JobDesign job) {
+        Job existant = job.id() == null ? null : jobRepository.findById(job.id()).orElse(null);
+        String payload = job.fields() != null ? job.fields().taskPayload() : existant == null ? null : existant.getTaskPayload();
+        if (payload == null) {
+            return null;
+        }
+        try {
+            return SousChaineCible.analyser(payload).chain();
+        } catch (SousChaineInvalide e) {
+            return null;
+        }
+    }
+
+    /** Environnement de la chaîne visée par le job SUB_CHAIN voulu de l'étape ; null si autre type ou irrésoluble. */
+    private Environment environnementCibleDeSousChaine(Chain chain, JobDesign job) {
         JobType type;
         String payload;
-        Application appDuJob;
+        Environment envDuJob;
         Job existant = job.id() == null ? null : jobRepository.findById(job.id()).orElse(null);
         if (job.fields() != null) {
             type = job.fields().type();
             payload = job.fields().taskPayload();
-            appDuJob = existant != null && !Boolean.TRUE.equals(job.duplicate())
-                    ? existant.getApplication() : chain.getApplication();
+            envDuJob = chain.getEnvironment();
         } else if (existant != null) {
             type = existant.getType();
             payload = existant.getTaskPayload();
-            appDuJob = existant.getApplication();
+            envDuJob = chain.getEnvironment();
         } else {
             return null;
         }
@@ -350,10 +364,9 @@ public class ChainDesignService {
         try {
             SousChaineCible cible = SousChaineCible.analyser(payload);
             if (cible.chainId() != null) {
-                return chainRepository.findById(cible.chainId()).map(Chain::getApplication).orElse(null);
+                return chainRepository.findById(cible.chainId()).map(Chain::getEnvironment).orElse(null);
             }
-            return cible.application() == null ? appDuJob
-                    : applicationRepository.findByCode(cible.application()).orElse(null);
+            return sousChaines.environnementDeCible(cible, envDuJob);
         } catch (SousChaineInvalide e) {
             return null; // payload invalide : la validation répondra 400
         }
@@ -375,7 +388,7 @@ public class ChainDesignService {
                 Job existant = jobRepository.findById(j.id()).orElse(null);
                 if (existant != null && existant.getTaskPayload() != null) {
                     JobRequest f = j.fields();
-                    JobRequest garde = new JobRequest(f.applicationId(), f.name(), f.description(), f.type(),
+                    JobRequest garde = new JobRequest(f.name(), f.description(), f.type(),
                             existant.getTaskPayload(), f.timeoutSeconds(), f.retryCount(), f.retryDelaySeconds(),
                             f.enabled(), f.agentId(), f.propagerErreur(), f.priorite(), f.ressources(), f.sorties());
                     s = new StepDesign(s.ref(), s.id(), s.name(),
@@ -479,8 +492,7 @@ public class ChainDesignService {
 
     /**
      * Tout est validé avant la première écriture de conception ; une erreur annule aussi le CAS.
-     * Validation avant la garde des jobs partagés : un job d'une autre application qu'on tenterait de
-     * modifier donne 400 (job.id) et non un 409 nommant une chaîne de cette autre application.
+     * Un job d'une autre application donne 400 (job.id) : une étape ne vise que les jobs de sa propre chaîne.
      * Problèmes des étapes, des liens et des sections réunis dans une seule réponse 400.
      */
     private Appliquee validerEtAppliquer(Chain chain, DesignRequest req, Optional<Production> enCours) {
@@ -496,7 +508,6 @@ public class ChainDesignService {
         if (!problemes.isEmpty()) {
             throw new DesignValidationException(problemes);
         }
-        refuserSiJobPartageEnCours(chain, req.steps());
         ChangementsDePublication changements = new ChangementsDePublication();
         List<StepRef> etapes = etapesInchangees ? List.of() : applier.appliquer(chain, plan, changements);
         ApplicateurDesSections.Identifiants ids = applicateurDesSections.appliquer(chain, sections, changements);
@@ -576,35 +587,6 @@ public class ChainDesignService {
         return new ConflictException("Publication refusée : la production " + p.getId() + " de la chaîne « "
                 + chain.getName() + " » (id " + chain.getId() + ") est en cours (" + p.getStatus()
                 + ") ; attendre sa fin ou l'arrêter (POST /productions/" + p.getId() + "/abort)");
-    }
-
-    /**
-     * Un job existant réellement modifié par la publication (champs différents de l'existant, pas en copie)
-     * ne doit pas servir à une autre chaîne en cours d'exécution.
-     */
-    private void refuserSiJobPartageEnCours(Chain chain, List<StepDesign> steps) {
-        Set<Long> jobsModifies = new LinkedHashSet<>();
-        for (StepDesign step : steps) {
-            if (step != null && validator.modifieReellementUnJob(step.job())) {
-                jobsModifies.add(step.job().id());
-            }
-        }
-        for (Long jobId : jobsModifies) {
-            for (Long autreChaineId : stepRepository.findChainIdsUsingJob(jobId)) {
-                if (autreChaineId.equals(chain.getId())) {
-                    continue;
-                }
-                premiereEnCours(autreChaineId).ifPresent(p -> {
-                    String nomJob = jobRepository.findById(jobId).map(Job::getName).orElse("?");
-                    Chain autre = p.getChain();
-                    throw new ConflictException("Publication refusée : le job « " + nomJob + " » (id " + jobId
-                            + ") est aussi utilisé par la chaîne « " + autre.getName() + " » (id " + autre.getId()
-                            + ") dont la production " + p.getId() + " est en cours (" + p.getStatus()
-                            + ") ; attendre sa fin, l'arrêter (POST /productions/" + p.getId()
-                            + "/abort) ou dupliquer le job pour cette étape");
-                });
-            }
-        }
     }
 
     private Optional<Production> premiereEnCours(Long chainId) {

@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Connexion;
 import com.homelab.app.domain.ConnexionType;
@@ -13,7 +13,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.Variable;
 import com.homelab.app.domain.VariableScope;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ConnexionRepository;
 import com.homelab.app.repository.JobRepository;
@@ -65,6 +64,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest
 class FileWatchExecutorTest {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.homelab.app.repository.EnvironmentRepository envRepoD;
+
+    /** Environnement du test (code = code de l'application de test, préfixe des secrets) : chaîne et connexions s'y résolvent. */
+    private com.homelab.app.domain.Environment environnementD() {
+        return environnementD(app);
+    }
+
+    private com.homelab.app.domain.Environment environnementD(Environment a) {
+        return envRepoD.findByCode(a.getCode()).orElseGet(() -> envRepoD.save(new com.homelab.app.domain.Environment(a.getCode())));
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String MDP = "tr0p-secret";
@@ -102,7 +113,7 @@ class FileWatchExecutorTest {
         }
     }
 
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ConnexionRepository connexionRepository;
     @Autowired JobRepository jobRepository;
@@ -122,7 +133,7 @@ class FileWatchExecutorTest {
     private Path distant;
     private Path racineLocale;
     private String sousRepertoire;
-    private Application app;
+    private Environment app;
     private Production production;
 
     @BeforeEach
@@ -133,12 +144,11 @@ class FileWatchExecutorTest {
         racineLocale = Files.createDirectories(Path.of(racineConfiguree));
         sousRepertoire = "fw-" + n + "-" + System.nanoTime();
         Files.createDirectories(racineLocale.resolve(sousRepertoire));
-        Application a = new Application();
+        Environment a = new Environment();
         a.setCode("FW" + n + "_" + System.nanoTime());
-        a.setName("App FW");
-        app = applicationRepository.save(a);
+        app = environmentRepository.save(a);
         Chain c = new Chain();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName("chaine-fw-" + n);
         c = chainRepository.save(c);
         Production p = new Production();
@@ -171,7 +181,7 @@ class FileWatchExecutorTest {
 
     private Connexion connexion(String nom, String empreinte, String secretRef, int port) throws Exception {
         Connexion c = new Connexion();
-        c.setApplication(app);
+        c.setEnvironment(environnementD());
         c.setName(nom);
         c.setType(ConnexionType.SSH);
         c.setHost("127.0.0.1");
@@ -212,7 +222,7 @@ class FileWatchExecutorTest {
 
     private Job job(String payloadJson, int timeoutSeconds, int retries) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("fw-" + SEQ.incrementAndGet());
         job.setType(JobType.FILE_WATCH);
         job.setTaskPayload(payloadJson);
@@ -285,8 +295,8 @@ class FileWatchExecutorTest {
 
     private void variable(String nom, String valeur) {
         Variable v = new Variable();
-        v.setScope(VariableScope.APPLICATION);
-        v.setScopeId(app.getId());
+        v.setScope(VariableScope.CHAIN);
+        v.setScopeId(production.getChain().getId());
         v.setName(nom);
         v.setValue(valeur);
         variableRepository.save(v);

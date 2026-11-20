@@ -53,12 +53,26 @@ public class SchedulerMetrics {
                 .register(registry).increment();
     }
 
-    /** Créneau d'un déclencheur CYCLIC ignoré parce que le cycle précédent de la chaîne n'est pas terminé. */
-    public void cycleSaute(String application, String chaine) {
-        Counter.builder("scheduler_cycles_sautes_total")
+    /**
+     * Créneau d'un déclencheur CYCLIC ignoré parce que le cycle précédent de la chaîne n'est pas terminé. Compté après
+     * commit : un lot de déclencheurs annulé puis rejoué un par un ({@code TriggerScheduler}) ne le compte qu'une fois.
+     */
+    public void cycleSaute(String environnement, String chaine) {
+        Runnable compter = () -> Counter.builder("scheduler_cycles_sautes_total")
                 .description("Créneaux cycliques ignorés : cycle précédent encore actif")
-                .tags("application", application, "chaine", chaine)
+                .tags("environnement", environnement, "chaine", chaine)
                 .register(registry).increment();
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            compter.run();
+                        }
+                    });
+        } else {
+            compter.run();
+        }
     }
 
     /** Production créée en avance de son créneau (création anticipée). */

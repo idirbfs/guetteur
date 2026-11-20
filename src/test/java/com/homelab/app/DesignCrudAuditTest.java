@@ -1,9 +1,8 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.AuditLog;
 import com.homelab.app.domain.Chain;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.AuditLogRepository;
 import com.homelab.app.repository.ChainRepository;
 import org.junit.jupiter.api.Test;
@@ -28,14 +27,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DesignCrudAuditTest {
 
     @Autowired MockMvc mvc;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired AuditLogRepository auditLogRepository;
 
     @Test
     void modifierUnJobTraceAncienneEtNouvelleValeur() throws Exception {
-        Application app = application("DA-JOB");
-        String corps = "{\"applicationId\":" + app.getId() + ",\"name\":\"extraction\",\"type\":\"SHELL\","
+        Environment app = application("DA-JOB");
+        String corps = "{\"chainId\":" + chaine(app, "chaine-da-job").getId() + ",\"name\":\"extraction\",\"type\":\"SHELL\","
                 + "\"taskPayload\":\"echo 1\",\"timeoutSeconds\":60}";
         String reponse = mvc.perform(post("/api/v1/jobs").header("X-Operator", "alice")
                         .contentType(MediaType.APPLICATION_JSON).content(corps))
@@ -68,49 +67,52 @@ class DesignCrudAuditTest {
 
     @Test
     void variableSecreteJamaisEnClairDansLAudit() throws Exception {
-        Application app = application("DA-VAR");
+        Environment app = application("DA-VAR");
+        Chain chaine = chaine(app, "chaine-var-audit");
+        String cible = "chain " + chaine.getId();
         String reponse = mvc.perform(post("/api/v1/variables").header("X-Operator", "alice")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(variable(app, "TOKEN", "s3cr3t-initial", true)))
+                        .content(variable(chaine, "TOKEN", "s3cr3t-initial", true)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.value").value("***"))
                 .andReturn().getResponse().getContentAsString();
         long id = ((Number) com.jayway.jsonpath.JsonPath.read(reponse, "$.id")).longValue();
 
         mvc.perform(put("/api/v1/variables/" + id).header("X-Operator", "alice")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(variable(app, "TOKEN", "s3cr3t-nouveau", true)))
+                        .content(variable(chaine, "TOKEN", "s3cr3t-nouveau", true)))
                 .andExpect(status().isOk());
         // retrait du secret : ni l'ancienne ni la nouvelle valeur
         mvc.perform(put("/api/v1/variables/" + id).header("X-Operator", "alice")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(variable(app, "TOKEN", "s3cr3t-clair", false)))
+                        .content(variable(chaine, "TOKEN", "s3cr3t-clair", false)))
                 .andExpect(status().isOk());
 
         List<AuditLog> logs = auditLogRepository.findAll().stream()
-                .filter(l -> l.getTarget().equals("variable " + id)).toList();
+                .filter(l -> l.getTarget().equals(cible)).toList();
         assertThat(logs).hasSize(3);
         for (AuditLog l : logs) {
             assertThat(l.getDetails()).doesNotContain("s3cr3t");
         }
-        assertThat(unique("CREATE_VARIABLE", "variable " + id).getDetails()).contains("secret « TOKEN » créé");
+        assertThat(unique("CREATE_VARIABLE", cible).getDetails()).contains("variable TOKEN : secret créé");
         assertThat(logs.stream().filter(l -> l.getAction().equals("UPDATE_VARIABLE")).map(AuditLog::getDetails)
                 .toList()).anyMatch(d -> d.contains("valeur modifiée"));
 
         // variable non secrète : anciennes et nouvelles valeurs tracées
+        Chain chaine2 = chaine(app, "chaine-var-audit-2");
         String r2 = mvc.perform(post("/api/v1/variables").contentType(MediaType.APPLICATION_JSON)
-                        .content(variable(app, "ENV", "dev", false)))
+                        .content(variable(chaine2, "ENV", "dev", false)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         long id2 = ((Number) com.jayway.jsonpath.JsonPath.read(r2, "$.id")).longValue();
         mvc.perform(put("/api/v1/variables/" + id2).contentType(MediaType.APPLICATION_JSON)
-                .content(variable(app, "ENV", "prod", false))).andExpect(status().isOk());
-        assertThat(unique("UPDATE_VARIABLE", "variable " + id2).getDetails()).contains("value dev → prod");
+                .content(variable(chaine2, "ENV", "prod", false))).andExpect(status().isOk());
+        assertThat(unique("UPDATE_VARIABLE", "chain " + chaine2.getId()).getDetails()).contains("value dev → prod");
     }
 
     @Test
     void supprimerUnDeclencheurTrace() throws Exception {
-        Application app = application("DA-TRG");
+        Environment app = application("DA-TRG");
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-DA-TRG");
         chain = chainRepository.save(chain);
         String reponse = mvc.perform(post("/api/v1/triggers").header("X-Operator", "alice")
@@ -137,9 +139,9 @@ class DesignCrudAuditTest {
 
     @Test
     void modifierUneRegleDAlerteTrace() throws Exception {
-        Application app = application("DA-ALR");
+        Environment app = application("DA-ALR");
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-DA-ALR");
         chain = chainRepository.save(chain);
         mvc.perform(put("/api/v1/chains/" + chain.getId() + "/alert-rule").header("X-Operator", "alice")
@@ -164,8 +166,8 @@ class DesignCrudAuditTest {
 
     @Test
     void modifierUnJobNeJournalisePasLePayload() throws Exception {
-        Application app = application("DA-PAY");
-        String base = "{\"applicationId\":" + app.getId() + ",\"name\":\"appel\",\"type\":\"SHELL\",\"taskPayload\":\"";
+        Environment app = application("DA-PAY");
+        String base = "{\"chainId\":" + chaine(app, "chaine-da-pay").getId() + ",\"name\":\"appel\",\"type\":\"SHELL\",\"taskPayload\":\"";
         String reponse = mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
                         .content(base + "curl -H 'Authorization: Bearer ANCIEN456' x\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
@@ -184,26 +186,27 @@ class DesignCrudAuditTest {
 
     @Test
     void variablePassantEnSecretNeJournalisePasLesValeurs() throws Exception {
-        Application app = application("DA-PROMO");
+        Environment app = application("DA-PROMO");
+        Chain chaine = chaine(app, "chaine-promo-audit");
         String reponse = mvc.perform(post("/api/v1/variables").contentType(MediaType.APPLICATION_JSON)
-                        .content(variable(app, "CLE", "abc-visible", false)))
+                        .content(variable(chaine, "CLE", "abc-visible", false)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         long id = ((Number) com.jayway.jsonpath.JsonPath.read(reponse, "$.id")).longValue();
         mvc.perform(put("/api/v1/variables/" + id).contentType(MediaType.APPLICATION_JSON)
-                .content(variable(app, "CLE", "def-secrete", true))).andExpect(status().isOk());
-        String details = unique("UPDATE_VARIABLE", "variable " + id).getDetails();
+                .content(variable(chaine, "CLE", "def-secrete", true))).andExpect(status().isOk());
+        String details = unique("UPDATE_VARIABLE", "chain " + chaine.getId()).getDetails();
         assertThat(details).doesNotContain("abc-visible").doesNotContain("def-secrete").contains("valeur modifiée");
     }
 
     @Test
     void supprimerUnJobUtiliseParUneEtapeReste() throws Exception {
-        Application app = application("DA-JOBUSED");
+        Environment app = application("DA-JOBUSED");
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-DA-JOBUSED");
         chain = chainRepository.save(chain);
         String reponse = mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"applicationId\":" + app.getId() + ",\"name\":\"utilise\",\"type\":\"SHELL\"}"))
+                        .content("{\"chainId\":" + chain.getId() + ",\"name\":\"utilise\",\"type\":\"SHELL\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         long id = ((Number) com.jayway.jsonpath.JsonPath.read(reponse, "$.id")).longValue();
         mvc.perform(post("/api/v1/chains/" + chain.getId() + "/steps").contentType(MediaType.APPLICATION_JSON)
@@ -215,16 +218,19 @@ class DesignCrudAuditTest {
         assertThat(auditLogRepository.findAll()).noneMatch(l -> l.getAction().equals("DELETE_JOB") && l.getTarget().equals("job " + id));
     }
 
-    private String variable(Application app, String nom, String valeur, boolean secret) {
-        return "{\"scope\":\"APPLICATION\",\"scopeId\":" + app.getId() + ",\"name\":\"" + nom
+    private Chain chaine(Environment app, String nom) {
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
+    }
+
+    private String variable(Chain chaine, String nom, String valeur, boolean secret) {
+        return "{\"scope\":\"CHAIN\",\"scopeId\":" + chaine.getId() + ",\"name\":\"" + nom
                 + "\",\"value\":\"" + valeur + "\",\"secret\":" + secret + "}";
     }
 
-    private Application application(String code) {
-        Application app = new Application();
+    private Environment application(String code) {
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
     private AuditLog unique(String action, String cible) {

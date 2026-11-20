@@ -471,8 +471,8 @@ public class TriggerScheduler {
                 if (slot.isAfter(now)) {
                     return null; // créneau à venir : pas encore perdu, réévalué à son heure (voir processTrigger)
                 }
-                metrics.cycleSaute(chain.getApplication() != null && chain.getApplication().getCode() != null
-                        ? chain.getApplication().getCode() : "?", String.valueOf(chain.getName()));
+                metrics.cycleSaute(chain.getEnvironmentCode() != null ? chain.getEnvironmentCode() : "?",
+                        String.valueOf(chain.getName()));
                 return null;
             }
             occurrence = existing.get().getOccurrence() + 1;

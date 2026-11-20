@@ -41,7 +41,7 @@ class ListeRunsPostgresTest extends AbstractPostgresTest {
         Map<String, String> p = new HashMap<>();
         String[] kv = {"du", BASE.minusSeconds(60).toString(), "au", BASE.plusSeconds(3600).toString(),
                 "chaines", String.valueOf(c.chaine().getId()), "statuts", "DONE_KO", "types", "SHELL",
-                "applications", c.application().getCode(), "codeSortie", "2", "tentativesMin", "1", "dureeMin", "0",
+                "environnements", c.environnement().getCode(), "codeSortie", "2", "tentativesMin", "1", "dureeMin", "0",
                 "dureeMax", "100000", "retardMin", "0", "texte", "chaine", "detailsTexte", "50%", "forces", "true",
                 "orphelins", "true"};
         for (int i = 0; i < kv.length; i += 2) {

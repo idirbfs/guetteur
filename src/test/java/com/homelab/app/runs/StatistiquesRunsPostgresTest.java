@@ -62,7 +62,7 @@ class StatistiquesRunsPostgresTest extends AbstractPostgresTest {
             p.put("au", maintenant.toString());
             p.put("chaines", String.valueOf(c.chaine().getId()));
             p.put("types", "SHELL");
-            p.put("applications", c.application().getCode());
+            p.put("environnements", c.environnement().getCode());
             p.put("statuts", "DONE_OK,DONE_KO,SKIPPED");
             p.put("jobs", String.valueOf(c.job().getId()));
             p.put("instances", "inst-pg");

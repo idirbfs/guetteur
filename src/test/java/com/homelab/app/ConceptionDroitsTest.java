@@ -1,8 +1,8 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -67,21 +67,21 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
     @Test
     void sectionTriggersSansDroit403EtRienEcrit() throws Exception {
-        Application app = app("CD-A");
+        Environment app = app("CD-A");
         Chain chain = chain(app, "c");
         long avant = version(chain);
         RequestPostProcessor jeton = utilisateur("cd-trig", "CD-A:CHAINE:WRITE", "CD-A:MEP:EXECUTE");
 
         publier(jeton, chain, avant, null, null, Map.of("triggers", List.of()))
                 .andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("CD-A:DECLENCHEUR:WRITE")));
+                .andExpect(content().string(containsString("APP:" + chain.getId() + ":DECLENCHEUR:WRITE")));
 
         assertThat(version(chain)).isEqualTo(avant);
     }
 
     @Test
     void deplacementSeulAvecChaineWrite() throws Exception {
-        Application app = app("CD-B");
+        Environment app = app("CD-B");
         Chain chain = chain(app, "c");
         ChainStep s = etape(chain, "e1", com.homelab.app.domain.JobType.SHELL, SECRET, 0, 60);
         Job j = s.getJob();
@@ -89,7 +89,6 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
         // le front renvoie ce qu'il a lu : payload masqué (nul), donc job « inchangé »
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", app.getId());
         champs.put("name", j.getName());
         champs.put("type", j.getType().name());
         champs.put("taskPayload", null);
@@ -108,15 +107,14 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
     @Test
     void sousChaineVersApplicationIllisible403() throws Exception {
-        Application a = app("CD-C");
-        Application b = app("CD-D");
+        Environment a = app("CD-C");
+        Environment b = app("CD-D");
         Chain cible = chain(b, "cible");
         Chain chain = chain(a, "parent");
         long avant = version(chain);
         RequestPostProcessor jeton = utilisateur("cd-sub", "CD-C:CHAINE:WRITE", "CD-C:MEP:EXECUTE", "CD-C:JOB:WRITE");
 
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", a.getId());
         champs.put("name", "lancer");
         champs.put("type", "SUB_CHAIN");
         champs.put("taskPayload", payload(cible));
@@ -127,14 +125,14 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
         publier(jeton, chain, avant, null, List.of(etape), null)
                 .andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("CD-D:CHAINE:READ")));
+                .andExpect(content().string(containsString("APP:" + cible.getId() + ":CHAINE:READ")));
 
         assertThat(version(chain)).isEqualTo(avant);
     }
 
     @Test
     void payloadMasqueSansJobRead() throws Exception {
-        Application app = app("CD-E");
+        Environment app = app("CD-E");
         Chain chain = chain(app, "c");
         etape(chain, "e1", com.homelab.app.domain.JobType.SHELL, SECRET, 0, 60);
         RequestPostProcessor sans = utilisateur("cd-lect", "CD-E:CHAINE:READ");
@@ -148,20 +146,19 @@ class ConceptionDroitsTest extends SubChainTestBase {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         assertThat(clair.get(0).get("job").get("taskPayload").asText()).isEqualTo(SECRET);
         // le masquage ne modifie jamais la base
-        assertThat(jobRepository.findAll().stream().filter(j -> j.getApplication().getId().equals(app.getId()))
+        assertThat(jobRepository.findAll().stream().filter(j -> JobsDeTest.applicationDe(chainRepository, j).getId().equals(app.getId()))
                 .findFirst().orElseThrow().getTaskPayload()).isEqualTo(SECRET);
     }
 
     @Test
     void modifierUnJobSansJobWrite403EtPayloadIntact() throws Exception {
-        Application app = app("CD-F");
+        Environment app = app("CD-F");
         Chain chain = chain(app, "c");
         ChainStep s = etape(chain, "e1", com.homelab.app.domain.JobType.SHELL, SECRET, 0, 60);
         Job j = s.getJob();
         RequestPostProcessor jeton = utilisateur("cd-mod", "CD-F:CHAINE:WRITE", "CD-F:MEP:EXECUTE");
 
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", app.getId());
         champs.put("name", "renomme");
         champs.put("type", "SHELL");
         champs.put("taskPayload", null);
@@ -174,7 +171,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         // payload nul (masqué) mais nom changé : c'est bien une modification, qui exige JOB:WRITE (WRITE implique READ)
         publier(jeton, chain, version(chain), null, List.of(etape), null)
                 .andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("CD-F:JOB:WRITE")));
+                .andExpect(content().string(containsString("APP:" + chain.getId() + ":JOB:WRITE")));
 
         Job relu = jobRepository.findById(j.getId()).orElseThrow();
         assertThat(relu.getName()).isNotEqualTo("renomme");
@@ -183,12 +180,11 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
     @Test
     void creerUnJobSansJobWrite403() throws Exception {
-        Application app = app("CD-G");
+        Environment app = app("CD-G");
         Chain chain = chain(app, "c");
         long avant = version(chain);
         RequestPostProcessor jeton = utilisateur("cd-cre", "CD-G:CHAINE:WRITE", "CD-G:MEP:EXECUTE");
         Map<String, Object> champs = new LinkedHashMap<>();
-        champs.put("applicationId", app.getId());
         champs.put("name", "neuf");
         champs.put("type", "SHELL");
         champs.put("taskPayload", "true");
@@ -199,7 +195,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
         publier(jeton, chain, avant, null, List.of(etape), null)
                 .andExpect(status().isForbidden())
-                .andExpect(content().string(containsString("CD-G:JOB:WRITE")));
+                .andExpect(content().string(containsString("APP:" + chain.getId() + ":JOB:WRITE")));
         assertThat(version(chain)).isEqualTo(avant);
     }
 
@@ -209,7 +205,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
         job.put("id", j.getId());
         if (avecChamps) {
             Map<String, Object> champs = new LinkedHashMap<>();
-            champs.put("applicationId", j.getApplication().getId());
+            champs.put("chainId", j.getChainId());
             champs.put("name", j.getName());
             champs.put("type", j.getType().name());
             champs.put("taskPayload", payload);
@@ -227,7 +223,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
     @Test
     void jobRenvoyeInchangeSansJobWrite200() throws Exception {
-        Application app = app("CD-H");
+        Environment app = app("CD-H");
         Chain chain = chain(app, "c");
         ChainStep s = etape(chain, "e1", com.homelab.app.domain.JobType.SHELL, SECRET, 0, 60);
         RequestPostProcessor jeton = utilisateur("cd-same", "CD-H:CHAINE:WRITE", "CD-H:MEP:EXECUTE");
@@ -238,7 +234,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
     @Test
     void payloadNulReinjecteSansJobReadResteEnBase() throws Exception {
-        Application app = app("CD-I");
+        Environment app = app("CD-I");
         Chain chain = chain(app, "c");
         ChainStep s = etape(chain, "e1", com.homelab.app.domain.JobType.SHELL, SECRET, 0, 60);
         RequestPostProcessor jeton = utilisateur("cd-null", "CD-I:CHAINE:WRITE", "CD-I:MEP:EXECUTE");
@@ -251,8 +247,8 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
     @Test
     void sousChaineInchangeeVersApplicationIllisibleNeBloquePasUnDeplacement() throws Exception {
-        Application a = app("CD-J");
-        Application b = app("CD-K");
+        Environment a = app("CD-J");
+        Environment b = app("CD-K");
         Chain cible = chain(b, "cible");
         Chain chain = chain(a, "parent");
         ChainStep s = sub(chain, "s", cible);
@@ -267,7 +263,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
     @Test
     void payloadAbsentDesRunsSansJobRead() throws Exception {
-        Application app = app("CD-L");
+        Environment app = app("CD-L");
         Chain chain = chain(app, "c");
         etape(chain, "e1", com.homelab.app.domain.JobType.SHELL, SECRET, 0, 60);
         com.homelab.app.domain.Production p = produire(chain, DATE);
@@ -286,7 +282,7 @@ class ConceptionDroitsTest extends SubChainTestBase {
 
     @Test
     void lectureMasqueeDansUneTransactionNEffacePasLePayloadEnBase() throws Exception {
-        Application app = app("CD-M");
+        Environment app = app("CD-M");
         Chain chain = chain(app, "c");
         ChainStep s = etape(chain, "e1", com.homelab.app.domain.JobType.SHELL, SECRET, 0, 60);
         utilisateur("cd-tx", "CD-M:CHAINE:READ");

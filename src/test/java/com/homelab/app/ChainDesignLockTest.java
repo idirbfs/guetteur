@@ -1,7 +1,7 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.AlertRule;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -14,7 +14,6 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.domain.TargetType;
 import com.homelab.app.repository.AlertRuleRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
@@ -107,7 +106,7 @@ class ChainDesignLockTest {
         /** Durée pendant laquelle la publication garde le verrou après avoir écrit. */
         private static final long TENUE_MS = 600;
 
-        @Autowired ApplicationRepository applicationRepository;
+        @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
         @Autowired ChainRepository chainRepository;
         @Autowired JobRepository jobRepository;
         @Autowired ChainStepRepository stepRepository;
@@ -374,7 +373,7 @@ class ChainDesignLockTest {
             Chain chain = chaineAvecUneEtape(code, "E1");
             Job petit = etapes(chain).get(0).getJob();
             Job grand = new Job();
-            grand.setApplication(chain.getApplication());
+            grand.setChainId(JobsDeTest.chaineDe(chainRepository, chain.getEnvironment()));
             grand.setName("j2");
             grand.setType(JobType.SHELL);
             grand.setTaskPayload("echo ok");
@@ -442,7 +441,7 @@ class ChainDesignLockTest {
         }
 
         private static com.homelab.app.web.JobController.JobRequest champs(Chain chain, String nom, String payload) {
-            return new com.homelab.app.web.JobController.JobRequest(chain.getApplication().getId(), nom, null,
+            return new com.homelab.app.web.JobController.JobRequest(nom, null,
                     JobType.SHELL, payload, null, null, null, null, null);
         }
 
@@ -505,7 +504,7 @@ class ChainDesignLockTest {
          * thread : elle doit attendre le commit de la publication.
          */
         private <T> T pendantUnePublication(Chain chain, String nouvelle, Supplier<T> action) throws Exception {
-            Job job = jobRepository.findByApplicationIdOrderByName(chain.getApplication().getId()).get(0);
+            Job job = jobRepository.findByChainIdOrderByName(chain.getId()).get(0);
             DesignRequest req = new DesignRequest(0L, null,
                     List.of(new StepDesign("n", null, nouvelle, new JobDesign(job.getId(), null, null, null))),
                     List.of());
@@ -544,20 +543,16 @@ class ChainDesignLockTest {
         }
 
         private Chain chaineAvecUneEtape(String code, String nomEtape) {
-            Application app = new Application();
+            Environment app = new Environment();
             app.setCode(code);
-            app.setName(code);
-            app = applicationRepository.save(app);
+            app = environmentRepository.save(app);
             Job job = new Job();
-            job.setApplication(app);
+            job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
             job.setName("j");
             job.setType(JobType.SHELL);
             job.setTaskPayload("echo ok");
             job = jobRepository.save(job);
-            Chain chain = new Chain();
-            chain.setApplication(app);
-            chain.setName(code);
-            chain = chainRepository.save(chain);
+            Chain chain = JobsDeTest.chaineNommee(chainRepository, app, code);
             ChainStep step = new ChainStep();
             step.setChain(chain);
             step.setJob(job);

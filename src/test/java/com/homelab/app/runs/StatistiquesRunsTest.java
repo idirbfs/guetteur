@@ -241,7 +241,7 @@ class StatistiquesRunsTest {
         var autreJob = fixtures.run(a, RunStatus.RUNNING);
         // un second job dans la même chaîne
         com.homelab.app.domain.Job j2 = new com.homelab.app.domain.Job();
-        j2.setApplication(a.application());
+        j2.setChainId(a.chaine().getId());
         j2.setName("job2-" + System.nanoTime());
         j2.setType(JobType.SHELL);
         j2.setTaskPayload("true");
@@ -314,14 +314,13 @@ class StatistiquesRunsTest {
 
         var vue = statistiques.calculer(filtres(Duration.ofHours(1), c), tout());
         var rep = vue.repartitions();
-        assertThat(rep.keySet()).containsExactly("statut", "type", "application", "environnement", "agent", "instance");
+        assertThat(rep.keySet()).containsExactly("statut", "type", "environnement", "agent", "instance");
         assertThat(rep.get("statut")).extracting(StatistiquesVue.Part::cle, StatistiquesVue.Part::n)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple("DONE_KO", 3L), org.assertj.core.groups.Tuple.tuple("DONE_OK", 1L));
         assertThat(rep.get("type")).singleElement().satisfies(p -> {
             assertThat(p.cle()).isEqualTo("SHELL");
             assertThat(p.n()).isEqualTo(4);
         });
-        assertThat(rep.get("application")).singleElement().satisfies(p -> assertThat(p.cle()).isEqualTo(c.application().getCode()));
         assertThat(rep.get("environnement")).hasSize(1);
         assertThat(rep.get("agent")).singleElement().satisfies(p -> {
             assertThat(p.cle()).isEqualTo(String.valueOf(ag.getId()));

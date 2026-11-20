@@ -14,6 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 class SecuriteSchemaTest {
@@ -35,13 +36,16 @@ class SecuriteSchemaTest {
 
     @Test
     void codeDroitAllerRetour() {
-        String code = "CHARGE-REPRISE:CONNEXION:READ";
+        String code = "ENV:CHARGE-REPRISE:CONNEXION:READ";
         assertThat(CodeDroit.parse(code).code()).isEqualTo(code);
         CodeDroit global = CodeDroit.parse("GLOBAL:AGENT:WRITE");
-        assertThat(global.application()).isNull();
+        assertThat(global.portee()).isNull();
         assertThat(global.code()).isEqualTo("GLOBAL:AGENT:WRITE");
-        assertThat(CodeDroit.parse(code).libelle()).isEqualTo("Lecture des connexions de CHARGE-REPRISE");
+        assertThat(CodeDroit.parse(code).libelle()).isEqualTo("Lecture des connexions de l'environnement CHARGE-REPRISE");
         assertThat(global.libelle()).isEqualTo("Écriture des agents");
+        // plus de portée d'ancien regroupement
+        assertThatThrownBy(() -> CodeDroit.parse("CHARGE-REPRISE:CONNEXION:READ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> CodeDroit.parse("APP:abc:CONNEXION:READ")).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

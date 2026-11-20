@@ -1,8 +1,8 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDependency;
 import com.homelab.app.domain.ChainStep;
@@ -13,7 +13,6 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainDependencyRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
@@ -51,7 +50,7 @@ class ChainDesignApplyTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -63,7 +62,7 @@ class ChainDesignApplyTest {
 
     @Test
     void creeEtapesEtLiensAvecRefs() throws Exception {
-        Application app = application("DA-CREE");
+        Environment app = application("DA-CREE");
         Job job = job(app, "extraire");
         Chain chain = chaine(app, "cree");
 
@@ -94,7 +93,7 @@ class ChainDesignApplyTest {
 
     @Test
     void etapeAbsenteSansHistoriqueEstSupprimee() throws Exception {
-        Application app = application("DA-SUPPR");
+        Environment app = application("DA-SUPPR");
         Job job = job(app, "j");
         Chain chain = chaine(app, "suppr");
         ChainStep a = etape(chain, job, "A");
@@ -111,7 +110,7 @@ class ChainDesignApplyTest {
 
     @Test
     void toutesLesEtapesRetireesDonneUnGrapheVide() throws Exception {
-        Application app = application("DA-VIDE");
+        Environment app = application("DA-VIDE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "vide");
         ChainStep a = etape(chain, job, "A");
@@ -138,7 +137,7 @@ class ChainDesignApplyTest {
 
     @Test
     void etapeAbsenteAvecRunsEstRetiree() throws Exception {
-        Application app = application("DA-RETIRE");
+        Environment app = application("DA-RETIRE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "retire");
         ChainStep a = etape(chain, job, "A");
@@ -170,7 +169,7 @@ class ChainDesignApplyTest {
 
     @Test
     void nomReutiliseApresRetrait() throws Exception {
-        Application app = application("DA-NOM");
+        Environment app = application("DA-NOM");
         Job job = job(app, "j");
         Chain chain = chaine(app, "nom");
         ChainStep ancienne = etape(chain, job, "extraire");
@@ -190,7 +189,7 @@ class ChainDesignApplyTest {
 
     @Test
     void etapeExistanteRenommeeEtChangeDeJob() throws Exception {
-        Application app = application("DA-RENOM");
+        Environment app = application("DA-RENOM");
         Job j1 = job(app, "j1");
         Job j2 = job(app, "j2");
         Chain chain = chaine(app, "renom");
@@ -216,7 +215,7 @@ class ChainDesignApplyTest {
 
     @Test
     void conditionDUnLienExistantModifiee() throws Exception {
-        Application app = application("DA-COND");
+        Environment app = application("DA-COND");
         Job job = job(app, "j");
         Chain chain = chaine(app, "cond");
         ChainStep a = etape(chain, job, "A");
@@ -237,7 +236,7 @@ class ChainDesignApplyTest {
 
     @Test
     void lienAbsentDuCorpsEstSupprime() throws Exception {
-        Application app = application("DA-LIEN-SUPPR");
+        Environment app = application("DA-LIEN-SUPPR");
         Job job = job(app, "j");
         Chain chain = chaine(app, "lien-suppr");
         ChainStep a = etape(chain, job, "A");
@@ -257,7 +256,7 @@ class ChainDesignApplyTest {
 
     @Test
     void cycleRefuseSansRienModifier() throws Exception {
-        Application app = application("DA-CYCLE");
+        Environment app = application("DA-CYCLE");
         Job job = job(app, "j");
         Chain chain = chaine(app, "cycle");
         ChainStep a = etape(chain, job, "A");
@@ -280,7 +279,7 @@ class ChainDesignApplyTest {
 
     @Test
     void refDupliqueeRefusee() throws Exception {
-        Application app = application("DA-REFDUP");
+        Environment app = application("DA-REFDUP");
         Job job = job(app, "j");
         Chain chain = chaine(app, "refdup");
         String avant = etatDeLaBase(chain, app);
@@ -298,7 +297,7 @@ class ChainDesignApplyTest {
 
     @Test
     void lienVersRefInconnueRefuse() throws Exception {
-        Application app = application("DA-REFINC");
+        Environment app = application("DA-REFINC");
         Job job = job(app, "j");
         Chain chain = chaine(app, "refinc");
         String avant = etatDeLaBase(chain, app);
@@ -313,7 +312,7 @@ class ChainDesignApplyTest {
 
     @Test
     void tousLesProblemesRemontesEnUneReponse() throws Exception {
-        Application app = application("DA-MULTI");
+        Environment app = application("DA-MULTI");
         Job job = job(app, "j");
         Chain chain = chaine(app, "multi");
         Chain autre = chaine(app, "multi-autre");
@@ -348,7 +347,7 @@ class ChainDesignApplyTest {
 
     @Test
     void publicationEnEchecLaisseLaBaseStrictementInchangee() throws Exception {
-        Application app = application("DA-ATOM");
+        Environment app = application("DA-ATOM");
         Job job = job(app, "j");
         Chain chain = chaine(app, "atom");
         ChainStep a = etape(chain, job, "A");
@@ -378,7 +377,7 @@ class ChainDesignApplyTest {
 
     @Test
     void jobCreeDansLaPublication() throws Exception {
-        Application app = application("DA-JOBNEUF");
+        Environment app = application("DA-JOBNEUF");
         Chain chain = chaine(app, "jobneuf");
 
         JsonNode reponse = publier(chain, 0, List.of(
@@ -391,14 +390,14 @@ class ChainDesignApplyTest {
         Job cree = jobRepository.findById(jobId).orElseThrow();
         assertThat(cree.getName()).isEqualTo("nouveau-job");
         assertThat(cree.getTaskPayload()).isEqualTo("echo neuf");
-        assertThat(cree.getApplication().getId()).isEqualTo(app.getId());
+        assertThat(cree.getChainId()).isEqualTo(chain.getId());
         ChainStep etape = stepRepository.findById(reponse.at("/steps/0/id").asLong()).orElseThrow();
         assertThat(etape.getJob().getId()).isEqualTo(jobId);
     }
 
     @Test
     void jobNonPartageModifieDirectement() throws Exception {
-        Application app = application("DA-JOBMODIF");
+        Environment app = application("DA-JOBMODIF");
         Job job = job(app, "j");
         Chain chain = chaine(app, "jobmodif");
         ChainStep a = etape(chain, job, "A");
@@ -415,52 +414,84 @@ class ChainDesignApplyTest {
     }
 
     @Test
-    void jobPartageSansConfirmationRefuse400() throws Exception {
-        Application app = application("DA-PARTAGE");
-        Job partage = job(app, "job-partage");
-        Chain editee = chaine(app, "editee");
-        Chain autre = chaine(app, "autre");
-        ChainStep e1 = etape(editee, partage, "E1");
-        etape(autre, partage, "A1");
-        String avant = etatDeLaBase(editee, app);
+    void permutationDeNomsEntreDeuxJobsEstAcceptee() throws Exception {
+        Environment app = application("DA-PERMUT");
+        Chain chain = chaine(app, "permut");
+        Job ja = jobDe(chain, "alpha");
+        Job jb = jobDe(chain, "beta");
+        ChainStep a = etape(chain, ja, "A");
+        ChainStep b = etape(chain, jb, "B");
 
-        publier(editee, 0, List.of(etapeExistante("s1", e1, "E1",
-                        Map.of("id", partage.getId(), "fields", champs(app, "job-partage", "echo modifie")))),
+        publier(chain, 0, List.of(
+                        etapeExistante("a", a, "A", Map.of("id", ja.getId(), "fields", champs(app, "beta", "echo ok"))),
+                        etapeExistante("b", b, "B", Map.of("id", jb.getId(), "fields", champs(app, "alpha", "echo ok")))),
                 List.of())
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.problems[0].ref").value("s1"))
-                .andExpect(jsonPath("$.problems[0].field").value("job.confirmShared"));
+                .andExpect(status().isOk());
 
-        assertThat(etatDeLaBase(editee, app)).isEqualTo(avant);
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo ok");
+        assertThat(jobRepository.findById(ja.getId()).orElseThrow().getName()).isEqualTo("beta");
+        assertThat(jobRepository.findById(jb.getId()).orElseThrow().getName()).isEqualTo("alpha");
     }
 
     @Test
-    void jobPartageConfirmeModifiePourToutes() throws Exception {
-        Application app = application("DA-PARTAGE-OK");
-        Job partage = job(app, "job-partage");
-        Chain editee = chaine(app, "editee");
-        Chain autre = chaine(app, "autre");
-        ChainStep e1 = etape(editee, partage, "E1");
-        etape(autre, partage, "A1");
+    void renommerUnJobVersLeNomDUnAutreQuiResteEstToujoursRefuse() throws Exception {
+        Environment app = application("DA-PERMUT-KO");
+        Chain chain = chaine(app, "permut-ko");
+        Job ja = jobDe(chain, "alpha");
+        Job jb = jobDe(chain, "beta");
+        ChainStep a = etape(chain, ja, "A");
+        ChainStep b = etape(chain, jb, "B");
 
-        publier(editee, 0, List.of(etapeExistante("s1", e1, "E1", Map.of("id", partage.getId(),
-                        "confirmShared", true, "fields", champs(app, "job-partage", "echo modifie")))),
+        publier(chain, 0, List.of(
+                        etapeExistante("a", a, "A", Map.of("id", ja.getId(), "fields", champs(app, "beta", "echo ok"))),
+                        etapeExistante("b", b, "B", jobParId(jb))),
+                List.of())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.problems[0].field").value("job.name"));
+    }
+
+    @Test
+    void jobDUneAutreApplicationRefuse400() throws Exception {
+        Environment app = application("DA-PARTAGE");
+        Chain autre = chaine(app, "autre");
+        Job etranger = job(app, "job-etranger"); // créé avec la chaîne « autre » (première chaîne de l'application)
+        Chain editee = chaine(app, "editee");
+        ChainStep e1 = etape(editee, jobDe(editee, "propre"), "E1");
+        String avant = etatDeLaBase(editee, app);
+
+        publier(editee, 0, List.of(etapeExistante("s1", e1, "E1",
+                        Map.of("id", etranger.getId(), "fields", champs(app, "job-etranger", "echo modifie")))),
+                List.of())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.problems[0].ref").value("s1"))
+                .andExpect(jsonPath("$.problems[0].field").value("job.id"));
+
+        assertThat(etatDeLaBase(editee, app)).isEqualTo(avant);
+        assertThat(jobRepository.findById(etranger.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo ok");
+        assertThat(etranger.getChainId()).isEqualTo(autre.getId());
+    }
+
+    @Test
+    void confirmSharedEstAccepteMaisSansObjet() throws Exception {
+        Environment app = application("DA-PARTAGE-OK");
+        Job job = job(app, "job-propre");
+        Chain editee = chaine(app, "editee");
+        ChainStep e1 = etape(editee, job, "E1");
+
+        publier(editee, 0, List.of(etapeExistante("s1", e1, "E1", Map.of("id", job.getId(),
+                        "confirmShared", true, "fields", champs(app, "job-propre", "echo modifie")))),
                 List.of())
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.steps[0].jobId").value(partage.getId()));
+                .andExpect(jsonPath("$.steps[0].jobId").value(job.getId()));
 
-        assertThat(jobRepository.findById(partage.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo modifie");
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getTaskPayload()).isEqualTo("echo modifie");
     }
 
     @Test
     void jobPartageDupliqueCreeUneCopie() throws Exception {
-        Application app = application("DA-COPIE");
+        Environment app = application("DA-COPIE");
         Job partage = job(app, "job-partage");
         Chain editee = chaine(app, "editee");
-        Chain autre = chaine(app, "autre");
         ChainStep e1 = etape(editee, partage, "E1");
-        ChainStep a1 = etape(autre, partage, "A1");
 
         JsonNode reponse = publier(editee, 0, List.of(etapeExistante("s1", e1, "E1", Map.of("id", partage.getId(),
                         "duplicate", true, "fields", champs(app, "job-partage", "echo copie")))),
@@ -473,23 +504,20 @@ class ChainDesignApplyTest {
         Job copie = jobRepository.findById(copieId).orElseThrow();
         assertThat(copie.getName()).isEqualTo("job-partage (copie)");
         assertThat(copie.getTaskPayload()).isEqualTo("echo copie");
-        assertThat(copie.getApplication().getId()).isEqualTo(app.getId());
+        assertThat(copie.getChainId()).isEqualTo(editee.getId());
         Job origine = jobRepository.findById(partage.getId()).orElseThrow();
         assertThat(origine.getName()).isEqualTo("job-partage");
         assertThat(origine.getTaskPayload()).isEqualTo("echo ok");
         assertThat(stepRepository.findById(e1.getId()).orElseThrow().getJob().getId()).isEqualTo(copieId);
-        assertThat(stepRepository.findById(a1.getId()).orElseThrow().getJob().getId()).isEqualTo(partage.getId());
     }
 
     @Test
     void copieNumeroteeSiLeNomExisteDeja() throws Exception {
-        Application app = application("DA-COPIE2");
+        Environment app = application("DA-COPIE2");
         Job partage = job(app, "job-partage");
         job(app, "job-partage (copie)");
         Chain editee = chaine(app, "editee");
-        Chain autre = chaine(app, "autre");
         ChainStep e1 = etape(editee, partage, "E1");
-        etape(autre, partage, "A1");
 
         JsonNode reponse = publier(editee, 0, List.of(etapeExistante("s1", e1, "E1", Map.of("id", partage.getId(),
                         "duplicate", true, "fields", champs(app, "job-partage", "echo copie")))),
@@ -505,7 +533,7 @@ class ChainDesignApplyTest {
     void dupliquerUnJobUtiliseParUneSeuleChaineCreeAussiUneCopie() throws Exception {
         // job utilisé par deux étapes de la même chaîne et par aucune autre : « dupliquer pour cette
         // étape » ne doit pas modifier le job en place (ce qui changerait aussi l'autre étape)
-        Application app = application("DA-COPIE-SEULE");
+        Environment app = application("DA-COPIE-SEULE");
         Job job = job(app, "job-local");
         Chain chain = chaine(app, "seule");
         ChainStep e1 = etape(chain, job, "E1");
@@ -533,7 +561,7 @@ class ChainDesignApplyTest {
 
     @Test
     void jobRenvoyeInchangeNEstPasModifie() throws Exception {
-        Application app = application("DA-INCHANGE");
+        Environment app = application("DA-INCHANGE");
         Job partage = job(app, "job-partage");
         Chain editee = chaine(app, "editee");
         Chain autre = chaine(app, "autre");
@@ -584,9 +612,8 @@ class ChainDesignApplyTest {
     }
 
     /** Champs d'un job SHELL tels que les envoie l'éditeur (mêmes valeurs par défaut que {@link #job}). */
-    private static Map<String, Object> champs(Application app, String nom, String payload) {
+    private static Map<String, Object> champs(Environment app, String nom, String payload) {
         Map<String, Object> f = new LinkedHashMap<>();
-        f.put("applicationId", app.getId());
         f.put("name", nom);
         f.put("type", "SHELL");
         f.put("taskPayload", payload);
@@ -623,7 +650,7 @@ class ChainDesignApplyTest {
     }
 
     /** Photographie lisible de tout ce qu'une publication peut toucher, pour comparer avant/après. */
-    private String etatDeLaBase(Chain chain, Application app) {
+    private String etatDeLaBase(Chain chain, Environment app) {
         List<String> lignes = new ArrayList<>();
         lignes.add("version=" + version(chain));
         stepRepository.findByChainIdOrderByOrderHintAscNameAsc(chain.getId()).stream()
@@ -634,7 +661,7 @@ class ChainDesignApplyTest {
                 .sorted(java.util.Comparator.comparing(ChainDependency::getId))
                 .forEach(d -> lignes.add("dep " + d.getId() + " " + d.getDependsOnStep().getId() + ">"
                         + d.getStep().getId() + " " + d.getCondition()));
-        jobRepository.findByApplicationIdOrderByName(app.getId())
+        JobsDeTest.jobsDe(jobRepository, chainRepository, app.getId())
                 .forEach(j -> lignes.add("job " + j.getId() + " " + j.getName() + " " + j.getType() + " "
                         + j.getTaskPayload() + " " + j.getTimeoutSeconds() + " " + j.getRetryCount() + " "
                         + j.getRetryDelaySeconds() + " " + j.getEnabled()));
@@ -645,23 +672,29 @@ class ChainDesignApplyTest {
         return chainRepository.findById(chain.getId()).orElseThrow().getVersion();
     }
 
-    private Application application(String code) {
-        Application app = new Application();
+    private Environment application(String code) {
+        Environment app = new Environment();
         app.setCode(code);
-        app.setName(code);
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    private Chain chaine(Application app, String nom) {
-        Chain chain = new Chain();
-        chain.setApplication(app);
-        chain.setName(nom);
-        return chainRepository.save(chain);
+    private Chain chaine(Environment app, String nom) {
+        return JobsDeTest.chaineNommee(chainRepository, app, nom);
     }
 
-    private Job job(Application app, String nom) {
+    /** Job créé directement dans la chaîne donnée. */
+    private Job jobDe(Chain chain, String nom) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(chain.getId());
+        job.setName(nom);
+        job.setType(JobType.SHELL);
+        job.setTaskPayload("echo ok");
+        return jobRepository.save(job);
+    }
+
+    private Job job(Environment app, String nom) {
+        Job job = new Job();
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName(nom);
         job.setType(JobType.SHELL);
         job.setTaskPayload("echo ok");

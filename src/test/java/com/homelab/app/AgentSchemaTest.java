@@ -1,8 +1,8 @@
 package com.homelab.app;
 
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.AgentOrdreEnAttente;
-import com.homelab.app.domain.Application;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.JobType;
@@ -12,7 +12,6 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.AgentOrdreEnAttenteRepository;
 import com.homelab.app.repository.AgentRepository;
-import com.homelab.app.repository.ApplicationRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -42,7 +41,7 @@ class AgentSchemaTest {
 
     @Autowired AgentRepository agentRepository;
     @Autowired AgentOrdreEnAttenteRepository ordreRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired com.homelab.app.repository.EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired JobRepository jobRepository;
     @Autowired ProductionRepository productionRepository;
@@ -57,25 +56,24 @@ class AgentSchemaTest {
         return agentRepository.save(a);
     }
 
-    private Application application() {
-        Application app = new Application();
+    private Environment application() {
+        Environment app = new Environment();
         app.setCode("AGT" + SEQ.incrementAndGet() + "_" + System.nanoTime());
-        app.setName("App agents");
-        return applicationRepository.save(app);
+        return environmentRepository.save(app);
     }
 
-    private Job jobAgent(Application app, Agent agent) {
+    private Job jobAgent(Environment app, Agent agent) {
         Job job = new Job();
-        job.setApplication(app);
+        job.setChainId(JobsDeTest.chaineDe(chainRepository, app));
         job.setName("job-agent-" + SEQ.incrementAndGet());
         job.setType(JobType.AGENT);
         job.setAgent(agent);
         return jobRepository.save(job);
     }
 
-    private Production production(Application app, ProductionStatus statut, int jourDeLAnnee) {
+    private Production production(Environment app, ProductionStatus statut, int jourDeLAnnee) {
         Chain chain = new Chain();
-        chain.setApplication(app);
+        chain.setEnvironment(app);
         chain.setName("chaine-agent-" + SEQ.incrementAndGet());
         chain = chainRepository.save(chain);
         Production p = new Production();
@@ -156,7 +154,7 @@ class AgentSchemaTest {
 
     @Test
     void jobEtRunExposentAgentIdSansJamaisSerialiserLEntiteAgent() {
-        Application app = application();
+        Environment app = application();
         Agent a = agent("agent-json");
         Job job = jobAgent(app, a);
         Production p = production(app, ProductionStatus.RUNNING, 12);
@@ -178,7 +176,7 @@ class AgentSchemaTest {
 
     @Test
     void deuxRunsNePeuventPartagerUnLancementId() {
-        Application app = application();
+        Environment app = application();
         Production p = production(app, ProductionStatus.RUNNING, 10);
         Job job = jobAgent(app, agent("agent-lancement"));
         String lancementId = UUID.randomUUID().toString();
@@ -202,7 +200,7 @@ class AgentSchemaTest {
 
     @Test
     void plusieursRunsSansLancementIdCohabitent() {
-        Application app = application();
+        Environment app = application();
         Production p = production(app, ProductionStatus.RUNNING, 11);
         Job job = jobAgent(app, agent("agent-sans-lancement"));
         runRepository.saveAndFlush(run(p, job, RunStatus.PENDING, null));
@@ -211,7 +209,7 @@ class AgentSchemaTest {
 
     @Test
     void pendingsPourAgentIgnoreLesRetriesDifferesEtLesAutresAgents() {
-        Application app = application();
+        Environment app = application();
         Agent a = agent("agent-a");
         Agent b = agent("agent-b");
         Job jobA = jobAgent(app, a);
@@ -243,7 +241,7 @@ class AgentSchemaTest {
 
     @Test
     void compterRunningDeLAgentCompteLesRunsFigesSurLAgent() {
-        Application app = application();
+        Environment app = application();
         Agent a = agent("agent-compte");
         Agent b = agent("agent-compte-autre");
         Job job = jobAgent(app, a);
@@ -261,7 +259,7 @@ class AgentSchemaTest {
 
     @Test
     void remisSansRecuNeRendQueLesRunsRemisSansAccuseAvantLeSeuil() {
-        Application app = application();
+        Environment app = application();
         Agent a = agent("agent-remis");
         Job job = jobAgent(app, a);
         Production p = production(app, ProductionStatus.RUNNING, 40);
@@ -278,7 +276,7 @@ class AgentSchemaTest {
 
     @Test
     void unRunPorteSonAgentEtSesHorodatagesDeRemise() {
-        Application app = application();
+        Environment app = application();
         Agent a = agent("agent-run");
         Job job = jobAgent(app, a);
         Production p = production(app, ProductionStatus.RUNNING, 50);
