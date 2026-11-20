@@ -83,9 +83,11 @@ spec:
             - name: SCHEDULER_SECURITY_CONSOLE_UTILISATEURS_URL
               value: "https://keycloak.homelab.local/auth/admin/master/console/#/infra/groups/729dd4b8-193c-4a0a-86cc-ecd082bb92a7/members"
             # --- Réglages du test de charge à 200 exécutions parallèles (voir docs/CHARGE-1000.md) ---
-            # pool par exécuteur (SHELL, HTTP, SSH...) : 8 par défaut, insuffisant pour 200 runs simultanés
+            # pool par exécuteur (SHELL, HTTP, SSH...) : 8 par défaut, insuffisant pour 200 runs simultanés.
+            # 1000 (#125) : 1000 runs SHELL simultanés sur la réplique du lease (~3 fils + 1 processus par run,
+            # d'où la limite mémoire à 4 Gio plus bas) ; au-delà, les runs attendent PENDING une place (#92).
             - name: SCHEDULER_WORKERTHREADS
-              value: "400"
+              value: "1000"
             # parallélisme de l'ordonnancement (création des productions, démarrage des runs) : borné par le pool Hikari
             # (230) moins une réserve de 10 % ; chaque fil n'emprunte qu'une connexion à la fois et attend la sienne
             - name: SCHEDULER_CREATIONTHREADS
@@ -168,10 +170,11 @@ spec:
           resources:
             requests:
               cpu: "1"
-              memory: 1Gi
+              memory: 1536Mi
             limits:
               cpu: "3"
-              memory: 3Gi
+              # 4 Gio (#125) : 1000 runs SHELL simultanés = ~3000 fils et 1000 processus en plus du tas (65 %)
+              memory: 4Gi
       volumes:
         - name: mkcert-ca
           configMap:
