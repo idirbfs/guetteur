@@ -133,31 +133,38 @@ public class V43__JobsPropresObligatoires extends BaseJavaMigration {
             }
         }
 
-        // jobs sans propriétaire ni étape : rattachés (runs) ou supprimés
-        List<String> supprimes = new ArrayList<>();
-        for (long id : sansEtapeSansProprietaire) {
-            Long chaineDuDernierRun = null;
-            try (PreparedStatement ps = c.prepareStatement("SELECT p.chain_id FROM run r JOIN production p ON p.id = r.production_id "
-                    + "WHERE r.job_id = ? ORDER BY r.id DESC LIMIT 1")) {
-                ps.setLong(1, id);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        chaineDuDernierRun = rs.getLong(1);
+        // jobs sans propriétaire ni étape : rattachés (runs) ou supprimés. Ensembliste : la production en compte
+        // ~90 000 (jobs de charge) ; une requête par job (dernier run, puis 4 suppressions) prenait des dizaines de
+        // minutes et la sonde de démarrage tuait le pod. Chaîne du run le plus récent de chaque job : une seule lecture.
+        Map<Long, Long> chaineDuDernierRun = new HashMap<>();
+        if (!sansEtapeSansProprietaire.isEmpty()) {
+            Set<Long> cherches = new HashSet<>(sansEtapeSansProprietaire);
+            try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT r.job_id, p.chain_id FROM run r "
+                    + "JOIN production p ON p.id = r.production_id ORDER BY r.id")) {
+                while (rs.next()) {
+                    long job = rs.getLong(1);
+                    if (cherches.contains(job)) {
+                        chaineDuDernierRun.put(job, rs.getLong(2)); // ordre croissant : le dernier lu est le plus récent
                     }
                 }
             }
-            if (chaineDuDernierRun != null) {
-                attribuer(c, id, chaineDuDernierRun, nomJob.get(id), pris, nomChaine, nomJob, chaineJob);
+        }
+        List<String> supprimes = new ArrayList<>();
+        for (long id : sansEtapeSansProprietaire) {
+            Long chaine = chaineDuDernierRun.get(id);
+            if (chaine != null) {
+                attribuer(c, id, chaine, nomJob.get(id), pris, nomChaine, nomJob, chaineJob);
                 rattaches++;
             } else {
                 aSupprimer.add(id);
             }
         }
+        // suppressions par lots JDBC, chaque forme pour tous les jobs avant la suivante (copie_de vidé avant tout DELETE)
+        enLots(c, "UPDATE job SET copie_de = NULL WHERE copie_de = ?", aSupprimer);
+        enLots(c, "DELETE FROM job_ressource WHERE job_id = ?", aSupprimer);
+        enLots(c, "DELETE FROM job_trigger WHERE target_type = 'JOB' AND target_id = ?", aSupprimer);
+        enLots(c, "DELETE FROM job WHERE id = ?", aSupprimer);
         for (long id : aSupprimer) {
-            requete(c, "UPDATE job SET copie_de = NULL WHERE copie_de = ?", id);
-            requete(c, "DELETE FROM job_ressource WHERE job_id = ?", id);
-            requete(c, "DELETE FROM job_trigger WHERE target_type = 'JOB' AND target_id = ?", id);
-            requete(c, "DELETE FROM job WHERE id = ?", id);
             supprimes.add(nomJob.get(id));
         }
 
@@ -248,10 +255,20 @@ public class V43__JobsPropresObligatoires extends BaseJavaMigration {
         }
     }
 
-    private static void requete(Connection c, String sql, long id) throws Exception {
+    /** Exécute la requête à un paramètre pour chaque id, par lots de 1000 (peu d'allers-retours). */
+    private static void enLots(Connection c, String sql, List<Long> ids) throws Exception {
         try (PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setLong(1, id);
-            ps.executeUpdate();
+            int n = 0;
+            for (long id : ids) {
+                ps.setLong(1, id);
+                ps.addBatch();
+                if (++n % 1000 == 0) {
+                    ps.executeBatch();
+                }
+            }
+            if (n % 1000 != 0) {
+                ps.executeBatch();
+            }
         }
     }
 
