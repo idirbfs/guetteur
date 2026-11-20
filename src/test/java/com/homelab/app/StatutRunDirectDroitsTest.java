@@ -1,6 +1,6 @@
 package com.homelab.app;
 
-import com.homelab.app.domain.Application;
+import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
@@ -9,7 +9,7 @@ import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
-import com.homelab.app.repository.ApplicationRepository;
+import com.homelab.app.repository.EnvironmentRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
@@ -45,18 +45,15 @@ class StatutRunDirectDroitsTest extends AbstractPostgresTest {
     @Autowired MockMvc mvc;
     @Autowired RunRepository runRepository;
     @Autowired JobRepository jobRepository;
-    @Autowired ApplicationRepository applicationRepository;
+    @Autowired EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
     @Autowired ProductionRepository productionRepository;
 
     private Run run(String code) {
-        Application a = new Application();
-        a.setCode(code);
-        a.setName(code);
-        a = applicationRepository.save(a);
+        Environment a = environmentRepository.save(new Environment(code));
         Chain c = new Chain();
-        c.setApplication(a);
+        c.setEnvironment(a);
         c.setName("chaine-" + code);
         c = chainRepository.save(c);
         Production p = new Production();
@@ -66,7 +63,7 @@ class StatutRunDirectDroitsTest extends AbstractPostgresTest {
         p.setStartedAt(Instant.now());
         p = productionRepository.save(p);
         Job job = new Job();
-        job.setApplication(a);
+        job.setChainId(c.getId());
         job.setName("job-" + code);
         job.setType(JobType.SHELL);
         job.setTaskPayload("true");
@@ -89,7 +86,7 @@ class StatutRunDirectDroitsTest extends AbstractPostgresTest {
     void sansDroitExecuteInterdit() throws Exception {
         String code = "SRD" + N.incrementAndGet();
         Run r = run(code);
-        var lecteur = new DroitsDeTest(contexte).utilisateur("lecteur-" + code, code + ":PRODUCTION:READ");
+        var lecteur = new DroitsDeTest(contexte).utilisateur("lecteur-" + code, "APP:" + r.getProduction().getChain().getId() + ":PRODUCTION:READ");
 
         mvc.perform(post("/api/v1/runs/{id}/statut", r.getId()).with(lecteur)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"statut\":\"DONE_OK\"}"))
@@ -102,7 +99,7 @@ class StatutRunDirectDroitsTest extends AbstractPostgresTest {
     void avecDroitExecuteAutorise() throws Exception {
         String code = "SRD" + N.incrementAndGet();
         Run r = run(code);
-        var operateur = new DroitsDeTest(contexte).utilisateur("operateur-" + code, code + ":PRODUCTION:EXECUTE");
+        var operateur = new DroitsDeTest(contexte).utilisateur("operateur-" + code, "APP:" + r.getProduction().getChain().getId() + ":PRODUCTION:EXECUTE");
 
         mvc.perform(post("/api/runs/{id}/statut", r.getId()).with(operateur)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"statut\":\"DONE_OK\"}"))
