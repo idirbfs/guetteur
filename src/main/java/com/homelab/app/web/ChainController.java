@@ -52,6 +52,7 @@ public class ChainController {
     private final AlertRuleRepository alertRuleRepository;
     private final ChainVersionRepository versionRepository;
     private final RunRepository runRepository;
+    private final ProductionRepository productionRepository;
     private final AppAuth auth;
     private final EnvironmentRepository environmentRepository;
     private final com.homelab.app.scheduler.ChainLinkService liensDeLApplication;
@@ -72,8 +73,10 @@ public class ChainController {
                            AppAuth auth, AuditService audit, SousChaineService sousChaines,
                            PublicateurTempsReel temps, EnvironmentRepository environmentRepository,
                            com.homelab.app.scheduler.ChainLinkService liensDeLApplication,
-                           com.homelab.app.securite.CatalogueDroits catalogueDroits) {
+                           com.homelab.app.securite.CatalogueDroits catalogueDroits,
+                           ProductionRepository productionRepository) {
         this.catalogueDroits = catalogueDroits;
+        this.productionRepository = productionRepository;
         this.environmentRepository = environmentRepository;
         this.liensDeLApplication = liensDeLApplication;
         this.sousChaines = sousChaines;
@@ -177,13 +180,26 @@ public class ChainController {
         return saved;
     }
 
+    /** Valeur de {@code ?historique=} qui autorise la suppression des productions et runs de l'application. */
+    static final String SUPPRIMER_HISTORIQUE = "supprimer";
+
+    /**
+     * Supprime l'application. Ses exécutions (productions, runs) sont de l'historique : sans
+     * {@code ?historique=supprimer}, une application qui en a répond 409 (jamais 500, #121) ; avec, elles sont
+     * supprimées dans la même transaction, sauf si une production est encore {@code PENDING}/{@code RUNNING} (409).
+     */
     @DeleteMapping("/{id}")
     @Transactional
-    public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
+    public void delete(@PathVariable Long id, @RequestParam(value = "historique", required = false) String historique,
+                       @RequestHeader(value = "X-Operator", required = false) String who) {
+        if (historique != null && !SUPPRIMER_HISTORIQUE.equals(historique)) {
+            throw new RequeteInvalide("historique : seule la valeur « " + SUPPRIMER_HISTORIQUE + " » est acceptée");
+        }
         Chain chain = findChainForUpdate(id);
         auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.WRITE);
         String nom = chain.getName();
         anticipees.annulerPourChaine(id); // productions créées d'avance, jamais démarrées : sans elles la chaîne reste supprimable
+        String historiqueSupprime = supprimerLHistorique(id, historique != null);
         // les déclencheurs de la chaîne ne survivent pas (pas de clé étrangère : ils deviendraient orphelins)
         triggerRepository.deleteAll(triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, id));
         dependencyRepository.deleteAll(dependencyRepository.findByStepChainId(id));
@@ -197,7 +213,7 @@ public class ChainController {
         chainRepository.deleteById(id);
         catalogueDroits.porteeSupprimee(); // les droits APP:<id> partent par cascade ; invalide les caches
         audit.record("DELETE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
-                "chaîne « " + nom + " » supprimée",
+                "chaîne « " + nom + " » supprimée" + historiqueSupprime,
                 new AuditService.Contexte(chain.getEnvironmentCode(), id));
         // le code d'environnement est fourni : la chaîne n'existera plus quand l'événement sera diffusé
         temps.publier(EvenementTempsReel.chaine(id, chain.getEnvironmentCode()));
@@ -423,6 +439,32 @@ public class ChainController {
      * Les jobs appartiennent à la chaîne (V43) : ils partent avec elle, ainsi que leurs déclencheurs {@code JOB} (pas de
      * clé étrangère) ; leurs ressources partent en cascade et les exemplaires qui en dérivent perdent leur origine.
      */
+    /**
+     * Productions et runs de la chaîne : 409 s'il y en a et que la suppression de l'historique n'est pas demandée,
+     * ou si une production est encore active ; sinon supprimés (avant les étapes et les jobs qu'ils désignent).
+     * Rend le complément du message d'audit (vide sans historique).
+     */
+    private String supprimerLHistorique(Long chaineId, boolean demande) {
+        long productions = productionRepository.compterDeLaChaine(chaineId);
+        if (productions == 0) {
+            return "";
+        }
+        if (!demande) {
+            long runs = productionRepository.compterLesRunsDeLaChaine(chaineId);
+            throw new ConflictException("Suppression impossible : l'application a " + productions
+                    + " production(s) et " + runs + " exécution(s) de job. Pour les supprimer avec elle, "
+                    + "relancer avec ?historique=" + SUPPRIMER_HISTORIQUE);
+        }
+        long actives = productionRepository.compterActivesDeLaChaine(chaineId);
+        if (actives > 0) {
+            throw new ConflictException("Suppression impossible : " + actives
+                    + " production(s) de l'application sont en attente ou en cours ; les arrêter d'abord");
+        }
+        int runs = productionRepository.supprimerLesRunsDeLaChaine(chaineId);
+        int supprimees = productionRepository.supprimerLesProductionsDeLaChaine(chaineId);
+        return " avec son historique (" + supprimees + " production(s), " + runs + " run(s))";
+    }
+
     private void supprimerLesJobsDeLaChaine(Long chaineId) {
         List<Job> jobs = jobRepository.findByChainIdOrderByName(chaineId);
         for (Job job : jobs) {
