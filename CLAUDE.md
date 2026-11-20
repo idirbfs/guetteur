@@ -18,6 +18,8 @@ mvn spring-boot:run                       # nécessite Postgres (DB_URL/DB_USER/
 
 Pas de linter configuré. Swagger UI via springdoc ; métriques sur `/actuator/prometheus`.
 
+**Configuration** : `src/main/resources/application.properties` est la référence de TOUS les réglages (26 sections commentées, chaque clé avec sa valeur par défaut et son explication). Tout nouveau réglage : champ dans `SchedulerProperties` (ou `TempsReelProperties`) + ligne commentée dans ce fichier, mêmes valeurs ; `ConfigurationParDefautTest` échoue si le fichier et les valeurs par défaut du code divergent. Surcharge sans recompiler par variable d'environnement (`SCHEDULER_…`, `k8s/deployment.yaml`). Restent volontairement en dur : limites de validation et contrats (codes WebSocket, labels K8S, variables `APP0000_*`, `ExecutorSupport.SORTIE_MAX`).
+
 ## Architecture
 
 **Couches** : `web/` (contrôleurs REST) → `scheduler/` (services du moteur) → `repository/` (Spring Data JPA) → `domain/` (entités). Le schéma est géré uniquement par Flyway (`src/main/resources/db/migration/V*.sql`, `ddl-auto=none`) : toute évolution de modèle = nouvelle migration `V<n>__*.sql`, jamais de modification des anciennes. Les tests exécutent aussi les migrations sur H2 en `MODE=PostgreSQL` — le SQL doit rester compatible avec les deux.
@@ -138,6 +140,14 @@ Pas de linter configuré. Swagger UI via springdoc ; métriques sur `/actuator/p
 ## Tests
 
 JUnit 5 + `@SpringBootTest`/MockMvc, profil `src/test/resources/application.properties` : H2 en mémoire, `scheduler.enabled=false` (le tick est déclenché manuellement via `Engine.tick()` dans les tests). `EngineFlowTest` est un bout-en-bout ordonné (`@TestMethodOrder`) avec exécution SHELL réelle.
+
+## Suivi du projet (Gitea)
+
+Tableau d'organisation **« APP0000 — Ordonnanceur »** (`spring-boot`, projet 2) : tout le projet y est suivi (back, agent ; le front `nodejs/APP0000-UI` par des tickets labellisés `frontend` dans ce dépôt, le tableau ne voyant que les dépôts `spring-boot`). Colonnes À trier → Prêt → En cours → En revue → Terminé. Labels d'organisation exclusifs `priorite/P0..P3`, `complexite/S..XL`, `estimation/0.5j..8j`, plus `type/*`, `zone/*`, `impact/*`.
+- **Tout travail a un ticket** (créé avant de coder s'il n'existe pas), déplacé dans la colonne qui correspond à son état.
+- **Branche** `<type>/<n>-<sujet>` (ex. `fix/93-shell-apres-echec`) ; à défaut `git config branch.<branche>.ticket <n>`.
+- **Commits** : le hook `.githooks/commit-msg` ajoute `Refs #<n>` (numéro tiré de la branche) ; le commit apparaît alors sur le ticket. Activation une fois par clone : `git config core.hooksPath .githooks`.
+- **PR** : corps commençant par `Closes #<n>` (le ticket se ferme à la fusion).
 
 ## CI/CD
 

@@ -74,8 +74,6 @@ public class EmailExecutor extends ExecutorSupport implements RunExecutor {
     static final int MAX_CORPS = 100_000;
     /** Longueur minimale d'un secret pour être recherché DANS un texte (évite qu'un secret de 1 caractère bloque tout). */
     private static final int SEUIL_RECHERCHE_SECRET = 4;
-    private static final int DELAI_DEFAUT_SECONDES = 60;
-    private static final int DELAI_TEST_SECONDES = 10;
     private static final Set<String> CHAMPS = Set.of("connexion", "to", "cc", "bcc", "subject", "body", "html");
 
     private final ConnexionService connexions;
@@ -109,9 +107,12 @@ public class EmailExecutor extends ExecutorSupport implements RunExecutor {
         }
     }
 
+    private final SchedulerProperties properties;
+
     public EmailExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService,
                          ConnexionService connexions, SecretProvider secrets) {
         super(runState, variableService);
+        this.properties = properties;
         this.variableService = variableService;
         this.connexions = connexions;
         this.secrets = secrets;
@@ -149,7 +150,7 @@ public class EmailExecutor extends ExecutorSupport implements RunExecutor {
             enCours.put(run.getId(), etat);
         }
         int delai = Math.max(1, run.getJob().getTimeoutSeconds() != null
-                ? run.getJob().getTimeoutSeconds() : DELAI_DEFAUT_SECONDES);
+                ? run.getJob().getTimeoutSeconds() : properties.getEmail().getTimeoutDefautSecondes());
         ScheduledFuture<?> garde = gardeDuDelai.schedule(() -> {
             etat.delaiDepasse = true;
             etat.sockets.fermerTout();
@@ -518,17 +519,17 @@ public class EmailExecutor extends ExecutorSupport implements RunExecutor {
         ScheduledFuture<?> garde = gardeDuDelai.schedule(() -> {
             etat.delaiDepasse = true;
             etat.sockets.fermerTout();
-        }, DELAI_TEST_SECONDES, TimeUnit.SECONDS);
+        }, properties.getEmail().getDelaiTestSecondes(), TimeUnit.SECONDS);
         try {
             connexions.verifierPourUsage(connexion);
             motDePasse = lireMotDePasse(connexion);
-            SMTPTransport transport = ouvrir(new Session[1], connexion, motDePasse, etat, DELAI_TEST_SECONDES);
+            SMTPTransport transport = ouvrir(new Session[1], connexion, motDePasse, etat, properties.getEmail().getDelaiTestSecondes());
             fermerSansErreur(transport);
             return new ConnexionTester.Resultat(true, motDePasse == null
                     ? "Connexion SMTP établie (sans authentification)"
                     : "Connexion SMTP établie, authentification réussie");
         } catch (Exception e) {
-            String message = motifDEchec(e, etat, DELAI_TEST_SECONDES);
+            String message = motifDEchec(e, etat, properties.getEmail().getDelaiTestSecondes());
             return new ConnexionTester.Resultat(false,
                     redact(message, motDePasse == null ? Set.of() : Set.of(motDePasse)));
         } finally {

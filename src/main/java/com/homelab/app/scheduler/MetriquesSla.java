@@ -85,12 +85,9 @@ public class MetriquesSla {
     private final long seuilMs;
     private final long retardMaxMs;
     /** Exécuteur dédié de la mesure des paquets : un fil, file bornée, refus si pleine (jamais d'attente de l'appelant). */
-    private final ThreadPoolExecutor executeur = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<>(256), r -> {
-                Thread t = new Thread(r, "sla-mesure");
-                t.setDaemon(true);
-                return t;
-            }, new ThreadPoolExecutor.AbortPolicy());
+    private final ThreadPoolExecutor executeur;
+    /** Taille par défaut de la file de mesure ({@code scheduler.metriques.sla-file}). */
+    static final int FILE_PAR_DEFAUT = 256;
 
     /** Un run passé RUNNING (premier essai) : instant posé au CAS et dernier jeton acquis, lus avant toute terminaison. */
     public record Demarrage(Long runId, Instant demarreLe, Instant acquisLe) {
@@ -101,8 +98,15 @@ public class MetriquesSla {
                         ChainDependencyRepository dependencyRepository, ExpectedDurationService expectedDuration,
                         RessourceJetonRepository jetons,
                         @Value("${scheduler.metriques.sla-demarrage-ms:1000}") long seuilMs,
-                        @Value("${scheduler.metriques.retard-max-ms:3600000}") long retardMaxMs) {
+                        @Value("${scheduler.metriques.retard-max-ms:3600000}") long retardMaxMs,
+                        @Value("${scheduler.metriques.sla-file:" + FILE_PAR_DEFAUT + "}") int file) {
         this.registry = registry;
+        this.executeur = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(Math.max(1, file)), r -> {
+                    Thread t = new Thread(r, "sla-mesure");
+                    t.setDaemon(true);
+                    return t;
+                }, new ThreadPoolExecutor.AbortPolicy());
         this.runRepository = runRepository;
         this.dependencyRepository = dependencyRepository;
         this.expectedDuration = expectedDuration;
@@ -115,7 +119,7 @@ public class MetriquesSla {
     public MetriquesSla(MeterRegistry registry, RunRepository runRepository,
                         ChainDependencyRepository dependencyRepository, ExpectedDurationService expectedDuration,
                         long seuilMs, long retardMaxMs) {
-        this(registry, runRepository, dependencyRepository, expectedDuration, null, seuilMs, retardMaxMs);
+        this(registry, runRepository, dependencyRepository, expectedDuration, null, seuilMs, retardMaxMs, FILE_PAR_DEFAUT);
     }
 
     @PreDestroy

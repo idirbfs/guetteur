@@ -1,5 +1,7 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.RunStatus;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -42,7 +44,7 @@ public class PurgeRetention {
     /** Plancher de {@code productions-jours} : le rattrapage regarde 48 h, une production purgée ne doit pas être régénérée. */
     static final int PRODUCTIONS_JOURS_MIN = 7;
     private static final int HISTORIQUE_MAX = 500;
-    private static final String TERMINALES = "'DONE_OK','DONE_KO','ABORTED','SKIPPED'";
+    private static final String TERMINALES = RunStatus.enSql(ProductionStatus.TERMINAUX);
 
     public static final String AUTO = "AUTO";
     public static final String MANUEL = "MANUEL";

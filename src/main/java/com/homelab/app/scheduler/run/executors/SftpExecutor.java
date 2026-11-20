@@ -66,7 +66,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
     private static final Logger LOG = LoggerFactory.getLogger(SftpExecutor.class);
 
     /** Taille maximale de sortie conservée par run (caractères). */
-    private static final int MAX_OUTPUT = 24_000;
+    private static final int MAX_OUTPUT = ExecutorSupport.SORTIE_MAX;
 
     /** Nombre maximal d'entrées lues dans un répertoire pour un LIST (au-delà : échec, utiliser un motif). */
     private static final int MAX_LECTURE_REPERTOIRE = 200_000;
@@ -140,7 +140,7 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     private void executer(Run run, EtatAnnulable etat) {
-        int delai = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 3600);
+        int delai = properties.timeoutDe(run.getJob().getTimeoutSeconds());
         ScheduledFuture<?> garde = null;
         try {
             Map<String, String> variables = variables(run);

@@ -67,7 +67,8 @@ public class SurveillanceAgents {
         this.proprietes = proprietes;
     }
 
-    @Scheduled(fixedDelay = 30000, initialDelay = 30000)
+    /** Période : {@code scheduler.agents.surveillance-ms} (30 s par défaut). */
+    @Scheduled(fixedDelayString = "${scheduler.agents.surveillance-ms:30000}", initialDelay = 30000)
     public void tick() {
         if (!proprietes.isEnabled() || !lease.acquireEngineTick(proprietes.getLeaseTtlMs())) {
             return;

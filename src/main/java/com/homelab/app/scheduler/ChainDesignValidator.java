@@ -48,7 +48,7 @@ class ChainDesignValidator {
     private static final int NOM_MAX = 128;
 
     /** Borne des coordonnées d'une boîte (valeur absolue) ; même valeur que la contrainte de la migration V10. */
-    static final double POSITION_MAX = 100_000;
+    static final double POSITION_MAX = ChainDesignService.POSITION_MAX;
 
     private final ChainStepRepository stepRepository;
     private final JobRepository jobRepository;

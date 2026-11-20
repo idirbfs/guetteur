@@ -48,7 +48,7 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** Taille maximale de sortie conservée par run (caractères). */
-    private static final int MAX_OUTPUT = 24_000;
+    private static final int MAX_OUTPUT = ExecutorSupport.SORTIE_MAX;
 
     private final AccesSsh acces;
     private final ExecutorService workers;
@@ -61,9 +61,12 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
         volatile ClientSession session;
     }
 
+    private final SchedulerProperties properties;
+
     public SshExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService,
                        AccesSsh acces) {
         super(runState, variableService);
+        this.properties = properties;
         this.acces = acces;
         this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
             Thread t = new Thread(r, "ssh-executor");
@@ -115,7 +118,7 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
             if (cible.secret() != null) {
                 ajouterSecrets(run, Set.of(cible.secret())); // avant toute connexion
             }
-            int delai = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 3600);
+            int delai = properties.timeoutDe(run.getJob().getTimeoutSeconds());
             lancerCommande(run, etat, cible, script(variables, commande), delai);
         } catch (Exception e) {
             fail(run, null, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());

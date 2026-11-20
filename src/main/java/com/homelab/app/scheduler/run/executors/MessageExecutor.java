@@ -113,10 +113,13 @@ public class MessageExecutor extends ExecutorSupport implements RunExecutor {
         }
     }
 
+    private final SchedulerProperties properties;
+
     public MessageExecutor(RunStateService runState, SchedulerProperties properties, VariableService variableService,
                            ConnexionService connexions, SecretProvider secrets, FabriqueProducteur fabrique,
                            SondeKafka sonde) {
         super(runState, variableService);
+        this.properties = properties;
         this.variableService = variableService;
         this.connexions = connexions;
         this.secrets = secrets;
@@ -199,9 +202,10 @@ public class MessageExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     /** Délai du job borné ; les délais du client sont posés à cette valeur. */
-    private static int delai(Run run) {
+    private int delai(Run run) {
         Integer demande = run.getJob().getTimeoutSeconds();
-        return Math.min(DELAI_MAX_SECONDES, Math.max(1, demande != null ? demande : 60));
+        return Math.min(DELAI_MAX_SECONDES, Math.max(1, demande != null ? demande
+                : properties.getMessage().getTimeoutDefautSecondes()));
     }
 
     /**

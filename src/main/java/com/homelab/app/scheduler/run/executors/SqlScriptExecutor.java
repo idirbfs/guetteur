@@ -53,9 +53,8 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** Taille maximale de sortie conservée par run (caractères). */
-    private static final int MAX_OUTPUT = 24_000;
+    private static final int MAX_OUTPUT = ExecutorSupport.SORTIE_MAX;
     private static final int MAX_ROWS_DEFAUT = 100;
-    private static final int LOGIN_TIMEOUT_SECONDES = 30;
 
     private final ConnexionService connexions;
     private final SecretProvider secrets;
@@ -70,13 +69,17 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
         volatile Connection connexion;
     }
 
+    private final SchedulerProperties properties;
+
     public SqlScriptExecutor(RunStateService runState, SchedulerProperties properties,
                              VariableService variableService, ConnexionService connexions, SecretProvider secrets) {
         super(runState, variableService);
+        this.properties = properties;
         this.connexions = connexions;
         this.secrets = secrets;
         // un hôte qui accepte la connexion TCP sans répondre ne doit pas bloquer un worker indéfiniment
-        DriverManager.setLoginTimeout(LOGIN_TIMEOUT_SECONDES);
+        // (scheduler.sql.login-timeout-secondes)
+        DriverManager.setLoginTimeout(properties.getSql().getLoginTimeoutSecondes());
         this.workers = Executors.newFixedThreadPool(Math.max(1, properties.getWorkerThreads()), r -> {
             Thread t = new Thread(r, "sql-executor");
             t.setDaemon(true);
@@ -130,7 +133,7 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
             }
             Properties props = proprietes(connexion, mdp -> ajouterSecrets(run, Set.of(mdp)));
             String url = MAPPER.readTree(connexion.getOptions()).path("url").asText();
-            int delai = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 3600);
+            int delai = properties.timeoutDe(run.getJob().getTimeoutSeconds());
 
             // échéance globale du script : le délai du job porte sur l'ensemble, pas sur chaque instruction
             long echeance = System.nanoTime() + TimeUnit.SECONDS.toNanos(delai);

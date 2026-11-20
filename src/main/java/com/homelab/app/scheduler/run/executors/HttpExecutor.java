@@ -102,7 +102,8 @@ public class HttpExecutor extends ExecutorSupport implements RunExecutor {
                     url = payloadTrimmed;
                 }
 
-                long timeout = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 60);
+                long timeout = Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds()
+                        : properties.getHttp().getTimeoutDefautSecondes());
                 URI cible = URI.create(url);
                 HttpResponse<String> response;
                 try {

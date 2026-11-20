@@ -196,8 +196,8 @@ public class FileWatchExecutor extends ExecutorSupport implements RunExecutor {
         }
     }
 
-    private static int delai(Run run) {
-        return Math.max(1, run.getJob().getTimeoutSeconds() != null ? run.getJob().getTimeoutSeconds() : 3600);
+    private int delai(Run run) {
+        return properties.timeoutDe(run.getJob().getTimeoutSeconds());
     }
 
     private void echouerSurDelai(Run run, int delai) {

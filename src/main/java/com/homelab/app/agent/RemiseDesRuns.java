@@ -69,9 +69,6 @@ public class RemiseDesRuns {
 
     private static final Logger log = LoggerFactory.getLogger(RemiseDesRuns.class);
 
-    /** Délai par défaut d'un job sans {@code timeoutSeconds} (s). */
-    static final int TIMEOUT_PAR_DEFAUT = 3600;
-
     /** Taille d'un paquet de remise (un CAS groupé, un commit). */
     static final int TAILLE_LOT = 50;
 
@@ -90,6 +87,8 @@ public class RemiseDesRuns {
     private final ClockService horloge;
     private final ObjectMapper json;
     private final SchedulerProperties.Agents proprietes;
+    /** Délai d'un job sans {@code timeoutSeconds} ({@code scheduler.timeout-defaut-secondes}). */
+    private final int timeoutDefautSecondes;
     private final MetriquesRemise metriques;
     private final CacheLancers cache;
 
@@ -118,6 +117,7 @@ public class RemiseDesRuns {
         this.horloge = horloge;
         this.json = json;
         this.proprietes = proprietes.getAgents();
+        this.timeoutDefautSecondes = proprietes.getTimeoutDefautSecondes();
         this.metriques = metriques;
         this.cache = cache;
     }
@@ -649,7 +649,7 @@ public class RemiseDesRuns {
         vars.put(VAR_JOB, job.getName());
         vars.put(VAR_CHAINE, run.getProduction().getChain().getName());
         vars.put(VAR_DATE_PRODUCTION, run.getProduction().getDateProduction().toString());
-        int timeout = job.getTimeoutSeconds() != null ? job.getTimeoutSeconds() : TIMEOUT_PAR_DEFAUT;
+        int timeout = job.getTimeoutSeconds() != null ? job.getTimeoutSeconds() : timeoutDefautSecondes;
         return new MessageAgent.Lancer(lancementId, run.getId(), script.asText(), args, vars, timeout);
     }
 

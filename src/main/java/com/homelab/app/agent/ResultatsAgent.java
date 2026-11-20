@@ -46,7 +46,7 @@ public class ResultatsAgent {
     private static final Logger log = LoggerFactory.getLogger(ResultatsAgent.class);
 
     /** Taille maximale conservée de la sortie remontée (caractères), comme SHELL. */
-    static final int SORTIE_MAX = 24_000;
+    static final int SORTIE_MAX = com.homelab.app.scheduler.run.ExecutorSupport.SORTIE_MAX;
     static final String PREFIXE_REFUSE = "script refusé par l'agent";
     static final String PREFIXE_INTERROMPU = "interrompu par l'arrêt de l'agent ou de la machine";
     static final String PREFIXE_DELAI = "délai du job dépassé";

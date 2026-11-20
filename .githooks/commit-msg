@@ -1,0 +1,33 @@
+#!/bin/sh
+# Ajoute « Refs #<n> » au message de commit pour que le commit apparaisse sur le ticket Gitea <n>.
+#
+# Numéro du ticket, dans l'ordre :
+#   1. nom de la branche de la forme <type>/<n>-<sujet> (ex. feat/112-favoris, fix/93-shell-apres-echec) ;
+#   2. réglage git de la branche : git config branch.<branche>.ticket <n>.
+# Rien n'est ajouté si le message référence déjà un ticket (#<n>), si aucun numéro n'est trouvé,
+# ou pour un commit de fusion / fixup / squash.
+# Activation (une fois par clone) : git config core.hooksPath .githooks
+
+fichier="$1"
+branche=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || exit 0
+
+numero=$(printf '%s\n' "$branche" | sed -n 's#^[^/]*/\([0-9][0-9]*\)-.*#\1#p')
+[ -n "$numero" ] || numero=$(git config --get "branch.$branche.ticket")
+[ -n "$numero" ] || exit 0
+
+premiere=$(head -n 1 "$fichier")
+case "$premiere" in
+  Merge*|fixup!*|squash!*|amend!*) exit 0 ;;
+esac
+# message déjà relié à un ticket (lignes de commentaire ignorées)
+grep -v '^#' "$fichier" | grep -Eq '(^|[^&[:alnum:]])#[0-9]+' && exit 0
+
+# insertion avant les trailers Co-Authored-By s'il y en a, sinon à la fin
+if grep -q '^Co-Authored-By:' "$fichier"; then
+  awk -v ref="Refs #$numero" '
+    !fait && /^Co-Authored-By:/ { print ref; fait = 1 }
+    { print }
+  ' "$fichier" > "$fichier.tmp" && mv "$fichier.tmp" "$fichier"
+else
+  printf '\nRefs #%s\n' "$numero" >> "$fichier"
+fi

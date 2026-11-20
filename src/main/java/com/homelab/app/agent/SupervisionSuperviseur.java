@@ -34,7 +34,6 @@ public class SupervisionSuperviseur {
 
     static final int MESSAGE_MAX = 512;
     private static final Logger log = LoggerFactory.getLogger(SupervisionSuperviseur.class);
-    static final Duration ABANDON_APRES = Duration.ofMinutes(15);
     private static final Set<MajEtat> EN_COURS =
             EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION);
     private static final Set<MajEtat> COMMENCEE =
@@ -45,15 +44,22 @@ public class SupervisionSuperviseur {
     private final AgentPaquetRepository paquets;
     private final AuditService audit;
     private final ClockService horloge;
+    /**
+     * Une mise à jour commencée sans nouveau rapport depuis cette durée peut être abandonnée par l'opérateur
+     * ({@code scheduler.agents.maj-abandon-minutes}, 15 min par défaut).
+     */
+    private final Duration abandonApres;
     private final PublicateurTempsReel tempsReel;
 
     public SupervisionSuperviseur(AgentService agentService, AgentRepository agents, AgentPaquetRepository paquets,
-                                  AuditService audit, ClockService horloge, PublicateurTempsReel tempsReel) {
+                                  AuditService audit, ClockService horloge, PublicateurTempsReel tempsReel,
+                                  com.homelab.app.scheduler.SchedulerProperties proprietes) {
         this.agentService = agentService;
         this.agents = agents;
         this.paquets = paquets;
         this.audit = audit;
         this.horloge = horloge;
+        this.abandonApres = Duration.ofMinutes(proprietes.getAgents().getMajAbandonMinutes());
         this.tempsReel = tempsReel;
     }
 
@@ -116,7 +122,7 @@ public class SupervisionSuperviseur {
                     + a.getSuperviseurMajEtat() + ")");
         }
         Instant dernier = a.getSuperviseurMajModifieLe();
-        boolean perimee = dernier == null || dernier.isBefore(horloge.now().minus(ABANDON_APRES));
+        boolean perimee = dernier == null || dernier.isBefore(horloge.now().minus(abandonApres));
         if (agentService.enLigne(a) && !perimee) {
             throw new ConflictException("L'agent « " + a.getNom() + " » est en ligne et la mise à jour du superviseur "
                     + "a progressé il y a moins de 15 minutes : abandon refusé");

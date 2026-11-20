@@ -28,8 +28,8 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
 
     public static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ShellExecutor.class);
 
-    /** Taille maximale de sortie conservée par run (caractères). */
-    private static final int MAX_OUTPUT = 24_000;
+    /** Taille maximale de sortie conservée par run (caractères) : valeur commune à tous les exécuteurs. */
+    private static final int MAX_OUTPUT = ExecutorSupport.SORTIE_MAX;
 
     // Registre des process vivants pour abort réel (run id -> process)
     private final Map<Long, Process> processes = new ConcurrentHashMap<>();
@@ -59,8 +59,7 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
             return;
         }
         String payload = run.getJob().getTaskPayload();
-        int timeoutSeconds = run.getJob().getTimeoutSeconds() != null
-                ? run.getJob().getTimeoutSeconds() : 3600;
+        int timeoutSeconds = properties.timeoutDe(run.getJob().getTimeoutSeconds());
 
         workers.submit(() -> {
             java.nio.file.Path repertoire = null;

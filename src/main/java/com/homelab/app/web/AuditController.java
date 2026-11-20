@@ -28,6 +28,9 @@ public class AuditController {
     private final AuditLogRepository repository;
     private final AppAuth auth;
 
+    /** Nombre maximal d'entrées renvoyées par l'ancien format (sans {@code page}). */
+    static final int LIMITE_MAX = 500;
+
     public AuditController(AuditLogRepository repository, AppAuth auth) {
         this.repository = repository;
         this.auth = auth;
@@ -51,12 +54,13 @@ public class AuditController {
                        @RequestParam(required = false) String target) {
         Specification<AuditLog> visibles = visibles();
         if (page == null) {
-            List<AuditLog> logs = repository.findAll(vide(target) ? visibles : visibles.and(parCible(target)));
-            // tri desc par ts, limité
-            return logs.stream()
-                    .sorted((a, b) -> b.getTs().compareTo(a.getTs()))
-                    .limit(Math.max(1, Math.min(limit, 500)))
-                    .toList();
+            // tri desc par ts et limite faits en SQL (ORDER BY … LIMIT) : jamais tout l'audit chargé en mémoire
+            Specification<AuditLog> spec = vide(target) ? visibles : visibles.and(parCible(target));
+            int n = Math.max(1, Math.min(limit, LIMITE_MAX));
+            return repository.findBy(spec, requete -> requete
+                    .sortBy(Sort.by(Sort.Order.desc("ts"), Sort.Order.desc("id")))
+                    .limit(n)
+                    .all());
         }
         Pageable pageable = PageResponse.pageable(page, size,
                 Sort.by(Sort.Order.desc("ts"), Sort.Order.desc("id")));
