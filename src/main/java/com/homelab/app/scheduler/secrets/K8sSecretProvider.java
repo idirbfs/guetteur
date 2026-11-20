@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler.secrets;
 
+import com.homelab.app.web.RequeteInvalide;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Map;
@@ -22,7 +23,7 @@ public class K8sSecretProvider implements SecretProvider {
     public String resolve(String ref) {
         int barre = ref == null ? -1 : ref.indexOf('/');
         if (barre <= 0 || barre == ref.length() - 1) {
-            throw new IllegalArgumentException("Référence de secret Kubernetes invalide (attendu nom/clé) : " + ref);
+            throw new RequeteInvalide("Référence de secret Kubernetes invalide (attendu nom/clé) : " + ref);
         }
         Map<String, String> data = lecteur.apply(ref.substring(0, barre));
         String encode = data == null ? null : data.get(ref.substring(barre + 1));

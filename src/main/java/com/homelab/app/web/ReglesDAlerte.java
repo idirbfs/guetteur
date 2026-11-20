@@ -28,10 +28,10 @@ public final class ReglesDAlerte {
             return AlertRule.FACTEUR_PAR_DEFAUT;
         }
         if (facteur.compareTo(FACTEUR_MIN) < 0 || facteur.compareTo(FACTEUR_MAX) > 0) {
-            throw new IllegalArgumentException("Le facteur de dépassement doit être compris entre 1.0 et 100.0");
+            throw new RequeteInvalide("Le facteur de dépassement doit être compris entre 1.0 et 100.0");
         }
         if (facteur.stripTrailingZeros().scale() > 1) {
-            throw new IllegalArgumentException("Le facteur de dépassement admet au plus une décimale");
+            throw new RequeteInvalide("Le facteur de dépassement admet au plus une décimale");
         }
         return facteur.setScale(1);
     }
@@ -46,18 +46,18 @@ public final class ReglesDAlerte {
         }
         String u = url.trim();
         if (u.length() > URL_MAX) {
-            throw new IllegalArgumentException("L'URL du webhook dépasse " + URL_MAX + " caractères");
+            throw new RequeteInvalide("L'URL du webhook dépasse " + URL_MAX + " caractères");
         }
         URI uri;
         try {
             uri = new URI(u);
         } catch (Exception e) {
-            throw new IllegalArgumentException("L'URL du webhook est invalide");
+            throw new RequeteInvalide("L'URL du webhook est invalide");
         }
         String scheme = uri.getScheme();
         if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
                 || uri.getHost() == null || uri.getHost().isBlank()) {
-            throw new IllegalArgumentException("L'URL du webhook doit être une adresse http(s) absolue");
+            throw new RequeteInvalide("L'URL du webhook doit être une adresse http(s) absolue");
         }
         return u;
     }

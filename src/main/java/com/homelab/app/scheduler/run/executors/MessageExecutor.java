@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler.run.executors;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Connexion;
@@ -325,23 +326,23 @@ public class MessageExecutor extends ExecutorSupport implements RunExecutor {
             spec = null;
         }
         if (spec == null || !spec.isObject()) {
-            throw new IllegalArgumentException("Payload MESSAGE invalide : JSON attendu "
+            throw new RequeteInvalide("Payload MESSAGE invalide : JSON attendu "
                     + "{\"connexion\",\"topic\",\"value\"}");
         }
         String connexion = texteObligatoire(spec, "connexion");
         String topic = texteObligatoire(spec, "topic");
         if (connexion.isBlank() || topic.isBlank() || !spec.hasNonNull("value")) {
-            throw new IllegalArgumentException(
+            throw new RequeteInvalide(
                     "Payload MESSAGE invalide : champs « connexion », « topic » et « value » obligatoires");
         }
         if (!TOPIC.matcher(topic).matches() || topic.equals(".") || topic.equals("..")) {
-            throw new IllegalArgumentException(
+            throw new RequeteInvalide(
                     "Topic invalide (attendu : [A-Za-z0-9._-]{1,249}, ni « . » ni « .. ») : " + topic);
         }
         String cle = null;
         if (spec.hasNonNull("key")) {
             if (!spec.get("key").isValueNode()) {
-                throw new IllegalArgumentException("Payload MESSAGE invalide : « key » doit être un texte");
+                throw new RequeteInvalide("Payload MESSAGE invalide : « key » doit être un texte");
             }
             cle = spec.get("key").asText();
         }
@@ -350,7 +351,7 @@ public class MessageExecutor extends ExecutorSupport implements RunExecutor {
         try {
             valeur = v.isContainerNode() ? MAPPER.writeValueAsString(v) : v.asText();
         } catch (Exception e) {
-            throw new IllegalArgumentException("Payload MESSAGE invalide : « value » non sérialisable");
+            throw new RequeteInvalide("Payload MESSAGE invalide : « value » non sérialisable");
         }
         Map<String, String> entetes = lireEnTetes(spec.get("headers"));
         long octets = octets(cle) + octets(valeur);
@@ -358,7 +359,7 @@ public class MessageExecutor extends ExecutorSupport implements RunExecutor {
             octets += octets(e.getKey()) + octets(e.getValue());
         }
         if (octets > MAX_OCTETS) {
-            throw new IllegalArgumentException("Le message dépasse la taille maximale (" + octets + " octets > "
+            throw new RequeteInvalide("Le message dépasse la taille maximale (" + octets + " octets > "
                     + MAX_OCTETS + ")");
         }
         return new Message(connexion, topic, cle, valeur, entetes);
@@ -370,19 +371,19 @@ public class MessageExecutor extends ExecutorSupport implements RunExecutor {
             return entetes;
         }
         if (!noeud.isObject()) {
-            throw new IllegalArgumentException("Payload MESSAGE invalide : « headers » doit être un objet");
+            throw new RequeteInvalide("Payload MESSAGE invalide : « headers » doit être un objet");
         }
         if (noeud.size() > MAX_EN_TETES) {
-            throw new IllegalArgumentException("Payload MESSAGE invalide : " + MAX_EN_TETES + " en-têtes au plus");
+            throw new RequeteInvalide("Payload MESSAGE invalide : " + MAX_EN_TETES + " en-têtes au plus");
         }
         noeud.fields().forEachRemaining(e -> {
             if (!NOM_EN_TETE.matcher(e.getKey()).matches()) {
-                throw new IllegalArgumentException(
+                throw new RequeteInvalide(
                         "Payload MESSAGE invalide : nom d'en-tête invalide (attendu [A-Za-z0-9_.-]{1,128}) : "
                                 + e.getKey());
             }
             if (!e.getValue().isValueNode() || e.getValue().isNull()) {
-                throw new IllegalArgumentException(
+                throw new RequeteInvalide(
                         "Payload MESSAGE invalide : la valeur de l'en-tête « " + e.getKey() + " » doit être un texte");
             }
             entetes.put(e.getKey(), e.getValue().asText());

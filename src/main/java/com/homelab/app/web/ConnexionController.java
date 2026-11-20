@@ -63,7 +63,7 @@ public class ConnexionController {
     @Transactional(readOnly = true)
     public List<ConnexionView> list(@RequestParam(required = false) Long environmentId) {
         if (environmentId == null) {
-            throw new IllegalArgumentException("environmentId est obligatoire");
+            throw new RequeteInvalide("environmentId est obligatoire");
         }
         // seules les connexions lisibles : un environnement sans droit de lecture donne une liste vide
         AppAuth.Acces lisibles = auth.acces(TypeDroit.CONNEXION, ActionDroit.READ);
@@ -111,7 +111,7 @@ public class ConnexionController {
         Connexion c = find(id);
         auth.assertDroit(c.getEnvironment(), TypeDroit.CONNEXION, ActionDroit.WRITE);
         if (!c.getEnvironment().getId().equals(req.environmentId())) {
-            throw new IllegalArgumentException("L'environnement d'une connexion ne peut pas être modifié");
+            throw new RequeteInvalide("L'environnement d'une connexion ne peut pas être modifié");
         }
         verifier(req, c.getEnvironment(), c.getPrefixeSecretHerite());
         if (!c.getName().equals(req.name())) {
@@ -187,7 +187,7 @@ public class ConnexionController {
                     req.secretRef(), req.options());
         }
         if (probleme != null) {
-            throw new IllegalArgumentException(probleme);
+            throw new RequeteInvalide(probleme);
         }
     }
 

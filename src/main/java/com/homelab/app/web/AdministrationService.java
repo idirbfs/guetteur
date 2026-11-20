@@ -167,7 +167,7 @@ public class AdministrationService {
         Profil p = chargerProfil(id);
         refuserSysteme(p, "modifié");
         if (libelle == null || libelle.isBlank()) {
-            throw new IllegalArgumentException("Le libellé est obligatoire");
+            throw new RequeteInvalide("Le libellé est obligatoire");
         }
         p.setLibelle(libelle.trim());
         p.setDescription(description);
@@ -301,11 +301,11 @@ public class AdministrationService {
 
     private Profil nouveau(String code, String libelle, String description) {
         if (code == null || !CODE_PROFIL.matcher(code).matches()) {
-            throw new IllegalArgumentException(
+            throw new RequeteInvalide(
                     "Code de profil invalide (lettres, chiffres, _ et -, 64 caractères maximum) : " + code);
         }
         if (libelle == null || libelle.isBlank()) {
-            throw new IllegalArgumentException("Le libellé est obligatoire");
+            throw new RequeteInvalide("Le libellé est obligatoire");
         }
         if (profils.findByCode(code).isPresent()) {
             throw new ConflictException("Un profil de code " + code + " existe déjà");

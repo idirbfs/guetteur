@@ -98,7 +98,7 @@ public class OperatorController {
             cible = null;
         }
         if (cible == null) {
-            throw new IllegalArgumentException("statut obligatoire : DONE_OK, DONE_KO, RUNNING ou WAITING");
+            throw new RequeteInvalide("statut obligatoire : DONE_OK, DONE_KO, RUNNING ou WAITING");
         }
         return operatorService.definirStatut(id, cible, OperatorIdentity.resolve(who));
     }
@@ -124,7 +124,7 @@ public class OperatorController {
             @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateEtape(stepId);
         if (demande == null || demande.dateProduction() == null) {
-            throw new IllegalArgumentException("dateProduction obligatoire");
+            throw new RequeteInvalide("dateProduction obligatoire");
         }
         return operatorService.prevoirSaut(stepId, demande.dateProduction(), OperatorIdentity.resolve(who));
     }

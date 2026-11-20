@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.Variable;
@@ -133,7 +134,7 @@ public class VariableService {
     public static void validateName(String name) {
         String probleme = problemeDeNom(name);
         if (probleme != null) {
-            throw new IllegalArgumentException(probleme);
+            throw new RequeteInvalide(probleme);
         }
     }
 

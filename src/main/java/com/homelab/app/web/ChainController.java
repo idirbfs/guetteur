@@ -123,7 +123,7 @@ public class ChainController {
     @Transactional
     public Chain create(@Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         if (req.environmentId() == null) {
-            throw new IllegalArgumentException("environmentId est obligatoire : une application se crée dans un environnement");
+            throw new RequeteInvalide("environmentId est obligatoire : une application se crée dans un environnement");
         }
         Environment env = environmentRepository.findById(req.environmentId())
                 .orElseThrow(() -> new ResourceNotFoundException("Environnement introuvable : " + req.environmentId()));
@@ -259,7 +259,7 @@ public class ChainController {
         auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.WRITE);
         ChainStep step = findStep(id, stepId);
         if (step.isRetired()) {
-            throw new IllegalArgumentException("L'étape « " + step.getName()
+            throw new RequeteInvalide("L'étape « " + step.getName()
                     + " » est retirée (conservée pour l'historique) : elle ne peut plus être modifiée");
         }
         if (!step.getJob().getId().equals(req.jobId())) {
@@ -324,13 +324,13 @@ public class ChainController {
         ChainStep step = findStep(id, req.stepId());
         ChainStep dependsOn = findStep(id, req.dependsOnStepId());
         if (step.isRetired() || dependsOn.isRetired()) {
-            throw new IllegalArgumentException("Une étape retirée ne peut pas porter ni recevoir de dépendance");
+            throw new RequeteInvalide("Une étape retirée ne peut pas porter ni recevoir de dépendance");
         }
         if (step.getId().equals(dependsOn.getId())) {
-            throw new IllegalArgumentException("Une étape ne peut pas dépendre d'elle-même");
+            throw new RequeteInvalide("Une étape ne peut pas dépendre d'elle-même");
         }
         if (createsCycle(id, step.getId(), dependsOn.getId())) {
-            throw new IllegalArgumentException("Cette dépendance créerait un cycle dans la chaîne");
+            throw new RequeteInvalide("Cette dépendance créerait un cycle dans la chaîne");
         }
         ChainDependency dep = new ChainDependency();
         dep.setStep(step);
@@ -450,7 +450,7 @@ public class ChainController {
     /** Un job appartient à une seule application : une étape ne vise que les jobs de sa propre chaîne (400 sinon). */
     private static void verifierJobDeLaChaine(Chain chain, Job job) {
         if (!chain.getId().equals(job.getChainId())) {
-            throw new IllegalArgumentException("Le job « " + job.getName()
+            throw new RequeteInvalide("Le job « " + job.getName()
                     + " » appartient à une autre application : une étape ne peut utiliser que les jobs de sa propre application");
         }
     }

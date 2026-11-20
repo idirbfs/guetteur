@@ -103,7 +103,7 @@ public class VariableController {
         Variable v = find(id);
         assertVariable(v.getScope(), v.getScopeId(), ActionDroit.WRITE);
         if (v.getScope() != req.scope() || !v.getScopeId().equals(req.scopeId())) {
-            throw new IllegalArgumentException("La portée d'une variable ne peut pas être modifiée");
+            throw new RequeteInvalide("La portée d'une variable ne peut pas être modifiée");
         }
         VariableService.validateName(req.name());
         if (!v.getName().equals(req.name())
@@ -113,7 +113,7 @@ public class VariableController {
         boolean secret = Boolean.TRUE.equals(req.secret());
         String retrait = VariableService.problemeDeRetraitDuSecret(v.isSecret(), secret, req.value());
         if (retrait != null) {
-            throw new IllegalArgumentException(retrait);
+            throw new RequeteInvalide(retrait);
         }
         boolean inchangee = VariableService.valeurSecreteInchangee(v.isSecret(), secret, req.value());
         String ancienNom = v.getName();

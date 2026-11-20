@@ -168,7 +168,7 @@ public class RessourceController {
                 .orElseThrow(() -> new ResourceNotFoundException("Ressource introuvable : " + id));
         auth.assertDroit(r.getEnvironment(), TypeDroit.RESSOURCE, ActionDroit.WRITE);
         if (!r.getEnvironment().getId().equals(req.environmentId())) {
-            throw new IllegalArgumentException("L'environnement d'une ressource ne peut pas être modifié");
+            throw new RequeteInvalide("L'environnement d'une ressource ne peut pas être modifié");
         }
         Parametres p = verifier(req);
         String nom = req.name().trim();
@@ -233,22 +233,22 @@ public class RessourceController {
     private static Parametres verifier(RessourceRequest req) {
         String nom = req.name().trim();
         if (nom.isEmpty() || nom.length() > NOM_MAX) {
-            throw new IllegalArgumentException("Le nom de la ressource est obligatoire (" + NOM_MAX + " caractères au plus)");
+            throw new RequeteInvalide("Le nom de la ressource est obligatoire (" + NOM_MAX + " caractères au plus)");
         }
         int capacite;
         if (req.type() == RessourceType.MUTEX) {
             if (req.capacite() != null && req.capacite() != 1) {
-                throw new IllegalArgumentException("La capacité d'un mutex est 1");
+                throw new RequeteInvalide("La capacité d'un mutex est 1");
             }
             capacite = 1;
         } else {
             if (req.capacite() == null || req.capacite() < 1) {
-                throw new IllegalArgumentException("La capacité d'un quota doit être d'au moins 1");
+                throw new RequeteInvalide("La capacité d'un quota doit être d'au moins 1");
             }
             capacite = req.capacite();
         }
         if (req.ttlSecondes() != null && req.ttlSecondes() < 1) {
-            throw new IllegalArgumentException("Le TTL d'un jeton doit être d'au moins 1 seconde");
+            throw new RequeteInvalide("Le TTL d'un jeton doit être d'au moins 1 seconde");
         }
         return new Parametres(capacite, req.ttlSecondes() == null ? 3600 : req.ttlSecondes());
     }

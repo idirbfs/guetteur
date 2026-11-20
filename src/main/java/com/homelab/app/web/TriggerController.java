@@ -221,13 +221,13 @@ public class TriggerController {
     public java.util.Map<String, Object> renouvelerJeton(@PathVariable Long id,
                                                          @RequestHeader(value = "X-Operator", required = false) String who) {
         if (!deChaine(id)) {
-            throw new IllegalArgumentException("Un webhook cible une chaîne");
+            throw new RequeteInvalide("Un webhook cible une chaîne");
         }
         Long chaine = repository.cibleDe(id).map(JobTriggerRepository.Cible::getTargetId).orElseThrow();
         verrouillerChaine(chaine);
         JobTrigger trigger = find(id);
         if (trigger.getScheduleType() != ScheduleType.WEBHOOK) {
-            throw new IllegalArgumentException("Le déclencheur " + id + " n'est pas de type WEBHOOK");
+            throw new RequeteInvalide("Le déclencheur " + id + " n'est pas de type WEBHOOK");
         }
         String jeton = webhooks.renouvelerJeton(trigger);
         repository.save(trigger);
@@ -277,7 +277,7 @@ public class TriggerController {
                     .orElseThrow(() -> new ResourceNotFoundException("Calendrier introuvable : " + req.calendarId()));
         }
         ReglesDeDeclencheur.verifierPlanification(req).stream().findFirst().ifPresent(p -> {
-            throw new IllegalArgumentException(p.message());
+            throw new RequeteInvalide(p.message());
         });
         ReglesDeDeclencheur.appliquerA(trigger, req, req.targetId(), calendrier);
     }

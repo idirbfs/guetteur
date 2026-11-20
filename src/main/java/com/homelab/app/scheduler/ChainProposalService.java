@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainProposal;
@@ -115,18 +116,18 @@ public class ChainProposalService {
         Chain c = chaine(chainId);
         auth.assertDroit(c, TypeDroit.CHAINE, ActionDroit.WRITE);
         if (baseVersion == null || baseVersion < 0) {
-            throw new IllegalArgumentException("baseVersion obligatoire (entier positif ou nul)");
+            throw new RequeteInvalide("baseVersion obligatoire (entier positif ou nul)");
         }
         if (state == null || !state.isObject()) {
-            throw new IllegalArgumentException("state obligatoire : l'instantané du brouillon (objet JSON)");
+            throw new RequeteInvalide("state obligatoire : l'instantané du brouillon (objet JSON)");
         }
         String contenu = state.toString();
         if (contenu.length() > CONTENU_MAX) {
-            throw new IllegalArgumentException("Proposition trop volumineuse (maximum " + CONTENU_MAX + " caractères)");
+            throw new RequeteInvalide("Proposition trop volumineuse (maximum " + CONTENU_MAX + " caractères)");
         }
         String note = commentaire == null || commentaire.isBlank() ? null : commentaire.trim();
         if (note != null && note.length() > 500) {
-            throw new IllegalArgumentException("Le commentaire dépasse 500 caractères");
+            throw new RequeteInvalide("Le commentaire dépasse 500 caractères");
         }
         Instant now = Instant.now();
         // une seule proposition active par auteur et par chaîne : la nouvelle remplace la précédente
@@ -199,10 +200,10 @@ public class ChainProposalService {
         verifierVisible(p, c, qui);
         auth.assertDroit(c, TypeDroit.MEP, ActionDroit.EXECUTE);
         if (motif == null || motif.isBlank()) {
-            throw new IllegalArgumentException("Le motif du refus est obligatoire");
+            throw new RequeteInvalide("Le motif du refus est obligatoire");
         }
         if (motif.trim().length() > 500) {
-            throw new IllegalArgumentException("Le motif dépasse 500 caractères");
+            throw new RequeteInvalide("Le motif dépasse 500 caractères");
         }
         enAttente(p);
         p.decider(Statut.REJECTED, qui, Instant.now(), motif.trim(), null);
@@ -235,7 +236,7 @@ public class ChainProposalService {
     public void verifierAvantPublication(Long chainId, Long id, String qui) {
         ChainProposal p = proposition(id);
         if (!p.getChainId().equals(chainId)) {
-            throw new IllegalArgumentException("La proposition " + id + " ne concerne pas cette chaîne");
+            throw new RequeteInvalide("La proposition " + id + " ne concerne pas cette chaîne");
         }
         Chain c = chaine(chainId);
         auth.assertDroit(c, TypeDroit.MEP, ActionDroit.EXECUTE);
@@ -256,7 +257,7 @@ public class ChainProposalService {
         try {
             etat = json.readTree(p.getContent());
         } catch (Exception e) {
-            throw new IllegalArgumentException("Le contenu de la proposition est illisible");
+            throw new RequeteInvalide("Le contenu de la proposition est illisible");
         }
         java.util.List<VerificationExterne.Controle> r = verification.verifier(c, etat);
         try {
@@ -276,7 +277,7 @@ public class ChainProposalService {
     public DesignResult publierDepuis(Long chainId, Long id, DesignRequest req, String qui) {
         ChainProposal p = proposition(id);
         if (!p.getChainId().equals(chainId)) {
-            throw new IllegalArgumentException("La proposition " + id + " ne concerne pas cette chaîne");
+            throw new RequeteInvalide("La proposition " + id + " ne concerne pas cette chaîne");
         }
         enAttente(p);
         DesignResult r = design.publierViaProposition(chainId, req, qui);

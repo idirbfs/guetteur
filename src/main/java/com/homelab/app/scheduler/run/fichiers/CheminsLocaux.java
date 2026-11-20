@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler.run.fichiers;
 
+import com.homelab.app.web.RequeteInvalide;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -34,21 +35,21 @@ public final class CheminsLocaux {
      */
     public static CheminsLocaux ouvrir(String racine) {
         if (racine == null || racine.isBlank()) {
-            throw new IllegalArgumentException(
+            throw new RequeteInvalide(
                     "Accès local refusé : aucune racine configurée (scheduler.sftp.local-root / scheduler.filewatch.local-root)");
         }
         try {
             Path configuree = Path.of(racine.trim()).toAbsolutePath().normalize();
             Path reelle = configuree.toRealPath();
             if (!Files.isDirectory(reelle)) {
-                throw new IllegalArgumentException("Racine locale invalide (répertoire attendu) : local-root");
+                throw new RequeteInvalide("Racine locale invalide (répertoire attendu) : local-root");
             }
             if (reelle.getNameCount() == 0) {
-                throw new IllegalArgumentException("Racine locale trop large (la racine du système de fichiers est interdite) : local-root");
+                throw new RequeteInvalide("Racine locale trop large (la racine du système de fichiers est interdite) : local-root");
             }
             return new CheminsLocaux(configuree, reelle);
         } catch (IOException | InvalidPathException e) {
-            throw new IllegalArgumentException("Racine locale inaccessible : local-root");
+            throw new RequeteInvalide("Racine locale inaccessible : local-root");
         }
     }
 
@@ -64,14 +65,14 @@ public final class CheminsLocaux {
      */
     public Path resoudre(String demande) {
         if (demande == null || demande.isBlank()) {
-            throw new IllegalArgumentException("Chemin local vide");
+            throw new RequeteInvalide("Chemin local vide");
         }
         if (demande.indexOf('\0') >= 0) {
-            throw new IllegalArgumentException("Chemin local refusé (caractère NUL) : " + visible(demande));
+            throw new RequeteInvalide("Chemin local refusé (caractère NUL) : " + visible(demande));
         }
         for (String segment : demande.split("[/\\\\]")) {
             if (segment.equals("..")) {
-                throw new IllegalArgumentException("Chemin local refusé (« .. » interdit) : " + demande);
+                throw new RequeteInvalide("Chemin local refusé (« .. » interdit) : " + demande);
             }
         }
         Path relatif;
@@ -84,17 +85,17 @@ public final class CheminsLocaux {
                 } else if (normal.startsWith(racineReelle)) {
                     relatif = racineReelle.relativize(normal);
                 } else {
-                    throw new IllegalArgumentException("Chemin local hors de la racine autorisée : " + demande);
+                    throw new RequeteInvalide("Chemin local hors de la racine autorisée : " + demande);
                 }
             } else {
                 relatif = brut;
             }
         } catch (InvalidPathException e) {
-            throw new IllegalArgumentException("Chemin local invalide : " + visible(demande));
+            throw new RequeteInvalide("Chemin local invalide : " + visible(demande));
         }
         Path cible = racineReelle.resolve(relatif).normalize();
         if (!cible.startsWith(racineReelle)) {
-            throw new IllegalArgumentException("Chemin local hors de la racine autorisée : " + demande);
+            throw new RequeteInvalide("Chemin local hors de la racine autorisée : " + demande);
         }
         verifierLiens(cible, demande);
         return cible;
@@ -113,10 +114,10 @@ public final class CheminsLocaux {
         try {
             Path reel = existant.toRealPath();
             if (!reel.startsWith(racineReelle)) {
-                throw new IllegalArgumentException("Chemin local refusé (lien symbolique sortant de la racine) : " + demande);
+                throw new RequeteInvalide("Chemin local refusé (lien symbolique sortant de la racine) : " + demande);
             }
         } catch (IOException e) {
-            throw new IllegalArgumentException("Chemin local refusé (lien symbolique non résolu) : " + demande);
+            throw new RequeteInvalide("Chemin local refusé (lien symbolique non résolu) : " + demande);
         }
     }
 

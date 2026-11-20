@@ -1,5 +1,6 @@
 package com.homelab.app.agent;
 
+import com.homelab.app.web.RequeteInvalide;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -30,7 +31,7 @@ public final class Jetons {
     /** Empreinte SHA-256 du jeton, en hexadécimal minuscule (64 caractères). */
     public static String empreinte(String jeton) {
         if (jeton == null) {
-            throw new IllegalArgumentException("Jeton absent");
+            throw new RequeteInvalide("Jeton absent");
         }
         try {
             return HexFormat.of().formatHex(

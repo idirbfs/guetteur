@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler.run.executors;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Connexion;
@@ -183,7 +184,7 @@ public class SqlScriptExecutor extends ExecutorSupport implements RunExecutor {
         } catch (Exception e) {
             // traité ci-dessous
         }
-        throw new IllegalArgumentException("Payload SQL_SCRIPT invalide : JSON attendu {\"connexion\",\"sql\"}");
+        throw new RequeteInvalide("Payload SQL_SCRIPT invalide : JSON attendu {\"connexion\",\"sql\"}");
     }
 
     /**

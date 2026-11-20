@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -42,30 +43,30 @@ public final class PorteLogique {
     /** Opérateur du payload ; {@link IllegalArgumentException} (message en français) si le payload est invalide. */
     public static Operateur lire(String payload) {
         if (payload == null || payload.isBlank()) {
-            throw new IllegalArgumentException("Le payload d'une porte logique est obligatoire ({\"operateur\":\"ET|OU|XOR|XAND|NON\"})");
+            throw new RequeteInvalide("Le payload d'une porte logique est obligatoire ({\"operateur\":\"ET|OU|XOR|XAND|NON\"})");
         }
         JsonNode racine;
         try {
             racine = JSON.readTree(payload);
         } catch (Exception e) {
-            throw new IllegalArgumentException("Payload de porte invalide (JSON attendu)");
+            throw new RequeteInvalide("Payload de porte invalide (JSON attendu)");
         }
         if (racine == null || !racine.isObject()) {
-            throw new IllegalArgumentException("Payload de porte invalide : un objet JSON est attendu");
+            throw new RequeteInvalide("Payload de porte invalide : un objet JSON est attendu");
         }
         racine.fieldNames().forEachRemaining(nom -> {
             if (!"operateur".equals(nom)) {
-                throw new IllegalArgumentException("Payload de porte : champ inconnu « " + nom + " »");
+                throw new RequeteInvalide("Payload de porte : champ inconnu « " + nom + " »");
             }
         });
         JsonNode v = racine.get("operateur");
         if (v == null || !v.isTextual()) {
-            throw new IllegalArgumentException("Payload de porte : operateur obligatoire (ET, OU, XOR, XAND ou NON)");
+            throw new RequeteInvalide("Payload de porte : operateur obligatoire (ET, OU, XOR, XAND ou NON)");
         }
         try {
             return Operateur.valueOf(v.asText().trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Payload de porte : opérateur inconnu « " + v.asText() + " » (ET, OU, XOR, XAND, NON)");
+            throw new RequeteInvalide("Payload de porte : opérateur inconnu « " + v.asText() + " » (ET, OU, XOR, XAND, NON)");
         }
     }
 

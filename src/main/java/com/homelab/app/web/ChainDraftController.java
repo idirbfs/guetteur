@@ -86,14 +86,14 @@ public class ChainDraftController {
                                     @RequestHeader(value = "X-Operator", required = false) String who) {
         chaine(id);
         if (req == null || req.baseVersion() == null || req.baseVersion() < 0) {
-            throw new IllegalArgumentException("baseVersion obligatoire (entier positif ou nul)");
+            throw new RequeteInvalide("baseVersion obligatoire (entier positif ou nul)");
         }
         if (req.state() == null || !req.state().isObject()) {
-            throw new IllegalArgumentException("state obligatoire : l'instantané du brouillon (objet JSON)");
+            throw new RequeteInvalide("state obligatoire : l'instantané du brouillon (objet JSON)");
         }
         String contenu = req.state().toString();
         if (contenu.length() > CONTENU_MAX) {
-            throw new IllegalArgumentException("Brouillon trop volumineux (maximum " + CONTENU_MAX + " caractères)");
+            throw new RequeteInvalide("Brouillon trop volumineux (maximum " + CONTENU_MAX + " caractères)");
         }
         String auteur = auteur(who);
         ChainDraft d = drafts.findByChainIdAndOwner(id, auteur).orElseGet(() -> new ChainDraft(id, auteur));

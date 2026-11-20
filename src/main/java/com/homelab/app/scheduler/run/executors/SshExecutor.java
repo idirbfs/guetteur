@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler.run.executors;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Connexion;
@@ -201,7 +202,7 @@ public class SshExecutor extends ExecutorSupport implements RunExecutor {
         } catch (Exception e) {
             // traité ci-dessous
         }
-        throw new IllegalArgumentException("Payload SSH invalide : JSON attendu {\"connexion\",\"command\"}");
+        throw new RequeteInvalide("Payload SSH invalide : JSON attendu {\"connexion\",\"command\"}");
     }
 
     /**

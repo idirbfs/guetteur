@@ -250,7 +250,7 @@ public class JobController {
     @Transactional
     public Job create(@Valid @RequestBody JobRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         if (req.chainId() == null) {
-            throw new IllegalArgumentException("chainId est obligatoire : un job se crée dans une application");
+            throw new RequeteInvalide("chainId est obligatoire : un job se crée dans une application");
         }
         // un job se juge sur sa chaîne propriétaire (droit d'environnement ou d'application)
         Chain proprietaire = chainRepository.findById(req.chainId())
@@ -286,7 +286,7 @@ public class JobController {
         Job job = find(id);
         auth.assertDroit(job, TypeDroit.JOB, ActionDroit.WRITE);
         if (req.chainId() != null && !req.chainId().equals(job.getChainId())) {
-            throw new IllegalArgumentException("Un job ne change pas d'application");
+            throw new RequeteInvalide("Un job ne change pas d'application");
         }
         Chain proprietaire = chainRepository.findById(job.getChainId())
                 .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + job.getChainId()));
@@ -378,7 +378,7 @@ public class JobController {
     private void verifierSorties(JobRequest req) {
         String probleme = com.homelab.app.scheduler.run.sorties.DeclarationDeSorties.premierProbleme(req.sorties());
         if (probleme != null) {
-            throw new IllegalArgumentException("Sorties : " + probleme);
+            throw new RequeteInvalide("Sorties : " + probleme);
         }
     }
 
@@ -396,14 +396,14 @@ public class JobController {
         }
         List<String> problemes = liensRessources.problemes(proprietaire.getEnvironmentId(), req.ressources());
         if (!problemes.isEmpty()) {
-            throw new IllegalArgumentException(String.join(" ; ", problemes));
+            throw new RequeteInvalide(String.join(" ; ", problemes));
         }
     }
 
     private void verifierAgent(JobRequest req) {
         String probleme = validationAgent.probleme(req.type(), req.taskPayload(), req.agentId());
         if (probleme != null) {
-            throw new IllegalArgumentException(probleme);
+            throw new RequeteInvalide(probleme);
         }
     }
 

@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -177,23 +178,23 @@ public class PortabiliteService {
 
     public Document lireYaml(String texte) {
         if (texte == null || texte.isBlank()) {
-            throw new IllegalArgumentException("Document YAML vide");
+            throw new RequeteInvalide("Document YAML vide");
         }
         if (texte.length() > TAILLE_MAX) {
-            throw new IllegalArgumentException("Document YAML trop volumineux (maximum 1 Mio)");
+            throw new RequeteInvalide("Document YAML trop volumineux (maximum 1 Mio)");
         }
         Document doc;
         try {
             doc = yaml.readValue(texte, Document.class);
         } catch (Exception e) {
             String detail = e.getMessage() == null ? "" : e.getMessage().lines().findFirst().orElse("");
-            throw new IllegalArgumentException("Document YAML invalide : " + detail);
+            throw new RequeteInvalide("Document YAML invalide : " + detail);
         }
         if (doc == null || !FORMAT.equals(doc.format())) {
-            throw new IllegalArgumentException("Format non reconnu : « format: " + FORMAT + " » attendu");
+            throw new RequeteInvalide("Format non reconnu : « format: " + FORMAT + " » attendu");
         }
         if (doc.chains() == null) {
-            throw new IllegalArgumentException("Document sans liste « chains »");
+            throw new RequeteInvalide("Document sans liste « chains »");
         }
         return doc;
     }
@@ -256,17 +257,17 @@ public class PortabiliteService {
         Environment env = environnement(code);
         boolean proposition = properties.getPublication().isPropositionObligatoire();
         if (proposition && secretValues != null && !secretValues.isEmpty()) {
-            throw new IllegalArgumentException("Proposition obligatoire : une valeur de secret ne peut pas être transmise "
+            throw new RequeteInvalide("Proposition obligatoire : une valeur de secret ne peut pas être transmise "
                     + "(l'instantané d'une proposition est lisible des titulaires de MEP). Retirez « secretValues » : un "
                     + "secret déjà présent dans la cible est conservé, sinon créez-le d'abord dans l'environnement cible");
         }
         Set<String> noms = new HashSet<>();
         for (ChaineDoc c : doc.chains()) {
             if (c == null || c.name() == null || c.name().isBlank()) {
-                throw new IllegalArgumentException("Chaque chaîne du document doit avoir un nom");
+                throw new RequeteInvalide("Chaque chaîne du document doit avoir un nom");
             }
             if (!noms.add(c.name())) {
-                throw new IllegalArgumentException("Chaîne en double dans le document : " + c.name());
+                throw new RequeteInvalide("Chaîne en double dans le document : " + c.name());
             }
         }
         List<LigneRapport> lignes = new ArrayList<>();
@@ -438,7 +439,7 @@ public class PortabiliteService {
             case String t -> o.put(champ, t);
             case Integer i -> o.put(champ, i);
             case Boolean b -> o.put(champ, b);
-            default -> throw new IllegalArgumentException("Type de champ inattendu : " + champ);
+            default -> throw new RequeteInvalide("Type de champ inattendu : " + champ);
         }
     }
 
@@ -656,10 +657,10 @@ public class PortabiliteService {
     private Rapport promouvoir(Document doc, String cible, boolean dryRun, String commentaire,
                                Map<String, String> secretValues, String who) {
         if (cible == null || cible.isBlank()) {
-            throw new IllegalArgumentException("Environnement cible obligatoire (« to »)");
+            throw new RequeteInvalide("Environnement cible obligatoire (« to »)");
         }
         if (cible.equals(doc.environment())) {
-            throw new IllegalArgumentException("La source et la cible sont le même environnement : " + cible);
+            throw new RequeteInvalide("La source et la cible sont le même environnement : " + cible);
         }
         return importer(cible, doc, dryRun, commentaire, secretValues, who, "PROMOTE_CHAIN");
     }

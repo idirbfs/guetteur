@@ -44,7 +44,7 @@ public class ChainLinkController {
                     try {
                         ids.add(Long.parseLong(s.trim()));
                     } catch (NumberFormatException e) {
-                        throw new IllegalArgumentException("Identifiant d'application invalide : " + s);
+                        throw new RequeteInvalide("Identifiant d'application invalide : " + s);
                     }
                 }
             }

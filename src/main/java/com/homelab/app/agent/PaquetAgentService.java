@@ -1,5 +1,6 @@
 package com.homelab.app.agent;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.homelab.app.domain.AgentPaquet;
 import com.homelab.app.repository.AgentPaquetRepository;
 import com.homelab.app.scheduler.AuditService;
@@ -64,25 +65,25 @@ public class PaquetAgentService {
     /** Pas de transaction englobante : un conflit d'unicité d'un dépôt concurrent est rattrapé après le rollback. */
     public Depot deposerAvecStatut(byte[] jar, String who) {
         if (jar == null || jar.length < 4 || jar[0] != 'P' || jar[1] != 'K') {
-            throw new IllegalArgumentException("Le fichier n'est pas un jar");
+            throw new RequeteInvalide("Le fichier n'est pas un jar");
         }
         Manifest manifeste;
         try (JarInputStream in = new JarInputStream(new java.io.ByteArrayInputStream(jar))) {
             manifeste = in.getManifest();
         } catch (IOException e) {
-            throw new IllegalArgumentException("Le fichier n'est pas un jar lisible");
+            throw new RequeteInvalide("Le fichier n'est pas un jar lisible");
         }
         if (manifeste == null) {
-            throw new IllegalArgumentException("Manifeste absent du jar");
+            throw new RequeteInvalide("Manifeste absent du jar");
         }
         Attributes attrs = manifeste.getMainAttributes();
         String version = attrs.getValue("Implementation-Version");
         if (version == null || version.isBlank()) {
-            throw new IllegalArgumentException("Implementation-Version absente du manifeste");
+            throw new RequeteInvalide("Implementation-Version absente du manifeste");
         }
         version = version.trim();
         if (version.length() > 32) {
-            throw new IllegalArgumentException("Implementation-Version trop longue (32 caractères maximum)");
+            throw new RequeteInvalide("Implementation-Version trop longue (32 caractères maximum)");
         }
         int javaMinimum = JAVA_MINIMUM_DEFAUT;
         String jm = attrs.getValue("Java-Minimum");
@@ -90,7 +91,7 @@ public class PaquetAgentService {
             try {
                 javaMinimum = Integer.parseInt(jm.trim());
             } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("Java-Minimum illisible : " + jm);
+                throw new RequeteInvalide("Java-Minimum illisible : " + jm);
             }
         }
         String sha = sha256(jar);

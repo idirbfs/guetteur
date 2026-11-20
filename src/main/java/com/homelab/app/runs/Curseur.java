@@ -1,5 +1,6 @@
 package com.homelab.app.runs;
 
+import com.homelab.app.web.RequeteInvalide;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
@@ -24,7 +25,7 @@ public record Curseur(String tri, String cle, long id) {
             }
             return new Curseur(morceaux[0], morceaux[1], Long.parseLong(morceaux[2]));
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("« curseur » invalide");
+            throw new RequeteInvalide("« curseur » invalide");
         }
     }
 }
