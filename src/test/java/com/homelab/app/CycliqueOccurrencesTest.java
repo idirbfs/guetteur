@@ -120,6 +120,25 @@ class CycliqueOccurrencesTest {
     }
 
     @Test
+    void creneauIgnoreCompteUneSeuleFoisQuandLeLotEstRejoue() {
+        Chain a = chaine("A");
+        Instant t0 = debut(4);
+        JobTrigger t = cyclique(a, t0);
+        triggerScheduler.computeProductions(t0.plusSeconds(60)); // occurrence 0, reste PENDING
+        // déclencheur vers une chaîne inexistante dans le même lot : le lot est annulé puis rejoué un par un
+        JobTrigger fantome = cyclique(a, t0);
+        fantome.setTargetId(999_999L);
+        fantome = triggerRepository.save(fantome);
+        triggerScheduler.computeProductions(t0.plusSeconds(120)); // créneau ignoré, compté après commit seulement
+        assertThat(sautes(a)).isEqualTo(1.0);
+        fantome.setEnabled(false);
+        triggerRepository.save(fantome);
+        terminerTout(a);
+        t.setEnabled(false);
+        triggerRepository.save(t);
+    }
+
+    @Test
     void creneauPendantUneProductionActiveEstIgnore() {
         Chain a = chaine("A");
         Instant t0 = debut(1);

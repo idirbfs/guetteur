@@ -66,6 +66,7 @@ class CoutPasseMoteurTest {
                     productionRepository.save(p);
                 });
         var stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        attendreLeCalme(stats);
         stats.clear();
 
         runScheduler.advance();
@@ -91,6 +92,7 @@ class CoutPasseMoteurTest {
                         && occupees.stream().noneMatch(o -> o.getId().equals(p.getId())))
                 .forEach(p -> { p.setStatus(ProductionStatus.ABORTED); productionRepository.save(p); });
         var stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        attendreLeCalme(stats);
         stats.clear();
 
         runScheduler.advance();
@@ -107,6 +109,28 @@ class CoutPasseMoteurTest {
         assertThat(requetes).as("requêtes d'une passe sur 50 productions dont 45 sans travail").isLessThan(100L + 4L * 50);
         // + une lecture par dépendant lancé dans la même passe (50) ; les 900 runs des oisives ne sont jamais lus
         assertThat(runsLus).as("seuls les runs des productions occupées sont lus").isLessThanOrEqualTo(5L * 20 + 50);
+    }
+
+    /**
+     * Les statistiques Hibernate sont globales : les SHELL lancés par un test précédent de la classe finissent dans d'autres
+     * threads et leurs lectures de runs seraient comptées dans la passe mesurée. On attend 300 ms sans lecture de run
+     * (10 s au plus) avant de mesurer.
+     */
+    private static void attendreLeCalme(org.hibernate.stat.Statistics stats) {
+        long limite = System.currentTimeMillis() + 10_000;
+        while (System.currentTimeMillis() < limite) {
+            stats.clear();
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            var runs = stats.getEntityStatistics(Run.class.getName());
+            if (runs.getLoadCount() + runs.getFetchCount() == 0) {
+                return;
+            }
+        }
     }
 
     /** Production dont les `n` runs sont des SHELL RUNNING (leur fin n'est pas à interroger). */
