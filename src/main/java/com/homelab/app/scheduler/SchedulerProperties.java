@@ -39,6 +39,26 @@ public class SchedulerProperties {
     /** Threads d'exécution locale (SHELL / HTTP). */
     private int workerThreads = 8;
 
+    /**
+     * Timeout (s) d'un run dont le job ne fixe pas {@code timeoutSeconds} : SHELL, SSH, SQL_SCRIPT, SFTP, FILE_WATCH,
+     * AGENT ; sert aussi au seuil de réconciliation des runs orphelins (timeout + 5 min). HTTP, EMAIL et MESSAGE ont le
+     * leur ({@code scheduler.http.timeout-defaut-secondes}…).
+     */
+    private int timeoutDefautSecondes = 3600;
+
+    public int getTimeoutDefautSecondes() {
+        return timeoutDefautSecondes;
+    }
+
+    public void setTimeoutDefautSecondes(int timeoutDefautSecondes) {
+        this.timeoutDefautSecondes = Math.max(1, timeoutDefautSecondes);
+    }
+
+    /** Timeout (s) effectif d'un job : le sien s'il est fixé, sinon {@link #timeoutDefautSecondes}. Toujours >= 1. */
+    public int timeoutDe(Integer timeoutDuJob) {
+        return Math.max(1, timeoutDuJob != null ? timeoutDuJob : timeoutDefautSecondes);
+    }
+
     /** Threads de création des productions dues (un lot de chaînes par tâche) ; plafonné à Hikari moins 10 %. 1 = séquentiel. */
     private int creationThreads = 16;
     /** Nombre de déclencheurs (chaînes) créés dans une même transaction : un commit (fsync) par lot au lieu d'un par chaîne. 1 = un commit par chaîne. */
@@ -97,6 +117,17 @@ public class SchedulerProperties {
          * pour valider le TLS des serveurs SMTP. La validation du certificat reste toujours active.
          */
         private String caFile = "";
+
+        /** Délai global (s) d'un envoi quand le job ne fixe pas {@code timeoutSeconds}. */
+        private int timeoutDefautSecondes = 60;
+
+        /** Délai (s) du test de connexion SMTP (bouton « tester » et vérification avant publication). */
+        private int delaiTestSecondes = 10;
+
+        public int getTimeoutDefautSecondes() { return timeoutDefautSecondes; }
+        public void setTimeoutDefautSecondes(int v) { this.timeoutDefautSecondes = Math.max(1, v); }
+        public int getDelaiTestSecondes() { return delaiTestSecondes; }
+        public void setDelaiTestSecondes(int v) { this.delaiTestSecondes = Math.max(1, v); }
 
         public boolean isEnabled() {
             return enabled;
@@ -302,6 +333,22 @@ public class SchedulerProperties {
         /** Pause avant la 2e tentative (doublée avant la 3e), en ms. */
         private long retryPauseMs = 500;
 
+        /** Nombre de tentatives d'envoi d'une alerte (1 = aucun nouvel essai). */
+        private int tentatives = 3;
+
+        /** Threads d'envoi des alertes (les envois ne bloquent jamais le moteur). */
+        private int threads = 2;
+
+        /** Alertes en attente d'envoi ; file pleine = alerte abandonnée (journalisée). */
+        private int file = 200;
+
+        public int getTentatives() { return tentatives; }
+        public void setTentatives(int v) { this.tentatives = Math.max(1, v); }
+        public int getThreads() { return threads; }
+        public void setThreads(int v) { this.threads = Math.max(1, v); }
+        public int getFile() { return file; }
+        public void setFile(int v) { this.file = Math.max(1, v); }
+
         public long getTimeoutMs() {
             return timeoutMs;
         }
@@ -382,6 +429,22 @@ public class SchedulerProperties {
          */
         private boolean propositionObligatoire = true;
 
+        /** Threads des vérifications externes d'une proposition (une par job contrôlé, en parallèle). */
+        private int verificationThreads = 8;
+
+        /** Durée maximale (s) d'une vérification externe ; au-delà, le contrôle est rouge (« délai dépassé »). */
+        private int verificationDelaiSecondes = 12;
+
+        /** Délai (ms) d'ouverture TCP vers l'hôte d'un job HTTP lors de la vérification. */
+        private int verificationDelaiTcpMs = 5000;
+
+        public int getVerificationThreads() { return verificationThreads; }
+        public void setVerificationThreads(int v) { this.verificationThreads = Math.max(1, v); }
+        public int getVerificationDelaiSecondes() { return verificationDelaiSecondes; }
+        public void setVerificationDelaiSecondes(int v) { this.verificationDelaiSecondes = Math.max(1, v); }
+        public int getVerificationDelaiTcpMs() { return verificationDelaiTcpMs; }
+        public void setVerificationDelaiTcpMs(int v) { this.verificationDelaiTcpMs = Math.max(1, v); }
+
         public boolean isPropositionObligatoire() {
             return propositionObligatoire;
         }
@@ -446,6 +509,22 @@ public class SchedulerProperties {
          * fenêtre, le dernier changement étant toujours annoncé en fin de fenêtre. 0 = un événement par changement.
          */
         private long evenementRunsMs = 1000;
+        /** Période (ms) de la surveillance des agents (alerte « hors ligne », une notification par coupure). */
+        private long surveillanceMs = 30000;
+        /** Un superviseur est « présent » si son dernier contact date de moins de ce délai (s). */
+        private int superviseurPresenceSecondes = 120;
+        /**
+         * Une mise à jour (agent ou superviseur) commencée et sans rapport depuis ce délai (min) peut être abandonnée par
+         * un administrateur.
+         */
+        private int majAbandonMinutes = 15;
+
+        public long getSurveillanceMs() { return surveillanceMs; }
+        public void setSurveillanceMs(long v) { this.surveillanceMs = Math.max(1000, v); }
+        public int getSuperviseurPresenceSecondes() { return superviseurPresenceSecondes; }
+        public void setSuperviseurPresenceSecondes(int v) { this.superviseurPresenceSecondes = Math.max(1, v); }
+        public int getMajAbandonMinutes() { return majAbandonMinutes; }
+        public void setMajAbandonMinutes(int v) { this.majAbandonMinutes = Math.max(1, v); }
 
         public boolean isEnabled() {
             return enabled;
@@ -598,7 +677,11 @@ public class SchedulerProperties {
         private int battementSecondes = 5;
         /** Une instance sans battement depuis cette durée est considérée arrêtée (ses runs locaux sont orphelins). */
         private int silenceMaxSecondes = 30;
+        /** Les lignes d'instances arrêtées ou muettes depuis ce délai (h) sont supprimées de {@code instance_serveur}. */
+        private int oubliInstancesHeures = 24;
 
+        public int getOubliInstancesHeures() { return oubliInstancesHeures; }
+        public void setOubliInstancesHeures(int v) { this.oubliInstancesHeures = Math.max(1, v); }
         public int getMaxSecondes() { return maxSecondes; }
         public void setMaxSecondes(int v) { this.maxSecondes = v; }
         public int getBattementSecondes() { return battementSecondes; }
@@ -782,6 +865,11 @@ public class SchedulerProperties {
         /** Nombre maximal de redirections suivies (chacune est revérifiée). */
         private int maxRedirections = 5;
 
+        /** Timeout (s) d'un appel HTTP dont le job ne fixe pas {@code timeoutSeconds}. */
+        private int timeoutDefautSecondes = 60;
+
+        public int getTimeoutDefautSecondes() { return timeoutDefautSecondes; }
+        public void setTimeoutDefautSecondes(int v) { this.timeoutDefautSecondes = Math.max(1, v); }
         public java.util.List<String> getHotesAutorises() { return hotesAutorises; }
         public void setHotesAutorises(java.util.List<String> v) {
             this.hotesAutorises = v == null ? new java.util.ArrayList<>() : v;
@@ -848,6 +936,64 @@ public class SchedulerProperties {
         public void setAnticipationMs(long anticipationMs) {
             this.anticipationMs = Math.max(0, anticipationMs);
         }
+
+        /**
+         * Nombre de jours examinés pour trouver le prochain créneau CYCLIC (réveil à l'heure exacte). Un déclencheur sans
+         * créneau dans cet horizon n'est pas reprogrammé : le tick complet reste le filet.
+         */
+        private int horizonCycliqueJours = 3;
+
+        public int getHorizonCycliqueJours() { return horizonCycliqueJours; }
+        public void setHorizonCycliqueJours(int v) { this.horizonCycliqueJours = Math.max(1, v); }
+    }
+
+    private final Message message = new Message();
+
+    public Message getMessage() {
+        return message;
+    }
+
+    /** Jobs MESSAGE (Kafka) ; l'activation passe par {@code scheduler.message.enabled} ({@code @ConditionalOnProperty}). */
+    public static class Message {
+        /** Délai (s) d'une publication dont le job ne fixe pas {@code timeoutSeconds} (plafonné à 24 h). */
+        private int timeoutDefautSecondes = 60;
+
+        public int getTimeoutDefautSecondes() { return timeoutDefautSecondes; }
+        public void setTimeoutDefautSecondes(int v) { this.timeoutDefautSecondes = Math.max(1, v); }
+    }
+
+    private final Sql sql = new Sql();
+
+    public Sql getSql() {
+        return sql;
+    }
+
+    /** Jobs SQL_SCRIPT ; l'activation passe par {@code scheduler.sql.enabled} ({@code @ConditionalOnProperty}). */
+    public static class Sql {
+        /** Délai (s) d'ouverture de la connexion JDBC ({@code DriverManager.setLoginTimeout}). */
+        private int loginTimeoutSecondes = 30;
+
+        public int getLoginTimeoutSecondes() { return loginTimeoutSecondes; }
+        public void setLoginTimeoutSecondes(int v) { this.loginTimeoutSecondes = Math.max(1, v); }
+    }
+
+    private final DureePrevue dureePrevue = new DureePrevue();
+
+    public DureePrevue getDureePrevue() {
+        return dureePrevue;
+    }
+
+    /** Durée prévue d'un job (alerte ON_OVERRUN, métriques SLA) : voir {@code ExpectedDurationService}. */
+    public static class DureePrevue {
+        /** Nombre de dernières exécutions DONE_OK moyennées. */
+        private int fenetre = 10;
+        /** Nombre minimal d'exécutions exploitables avant de calculer une durée prévue (sinon : aucune). */
+        private int minEchantillons = 3;
+
+        public int getFenetre() { return fenetre; }
+        public void setFenetre(int v) { this.fenetre = Math.max(1, v); }
+        public int getMinEchantillons() { return minEchantillons; }
+        public void setMinEchantillons(int v) { this.minEchantillons = Math.max(1, v); }
     }
 
     private final Retention retention = new Retention();

@@ -50,8 +50,6 @@ public class VerificationExterne {
     private record Etape(String ref, String nom, JobType type, String payload, Long environnementId, Long agentId) {
     }
 
-    private static final long DELAI_CONTROLE_S = 12;
-    private static final int DELAI_TCP_MS = 5000;
 
     private final JobRepository jobs;
     private final ConnexionRepository connexions;
@@ -64,16 +62,25 @@ public class VerificationExterne {
     /** Session en lecture seule autour des contrôles qui lisent des entités (relations paresseuses) dans les threads du pool. */
     private final TransactionTemplate session;
     private final TemplateRenderer rendu = new TemplateRenderer();
-    private final ExecutorService pool = Executors.newFixedThreadPool(8, r -> {
-        Thread t = new Thread(r, "verification-externe");
-        t.setDaemon(true);
-        return t;
-    });
+    /** Pool des contrôles ({@code scheduler.publication.verification-threads}). */
+    private final ExecutorService pool;
+    /** Durée maximale d'un contrôle, en s ({@code scheduler.publication.verification-delai-secondes}). */
+    private final long delaiControleS;
+    /** Délai d'ouverture TCP, en ms ({@code scheduler.publication.verification-delai-tcp-ms}). */
+    private final int delaiTcpMs;
 
     public VerificationExterne(JobRepository jobs, ConnexionRepository connexions, ConnexionTester testeur,
                                AgentRepository agents, AgentService agentService, VariableService variables,
                                ObjectProvider<K8sJobExecutor> kubernetes, ObjectMapper json,
-                               PlatformTransactionManager transactions) {
+                               PlatformTransactionManager transactions, SchedulerProperties properties) {
+        SchedulerProperties.Publication reglages = properties.getPublication();
+        this.pool = Executors.newFixedThreadPool(reglages.getVerificationThreads(), r -> {
+            Thread t = new Thread(r, "verification-externe");
+            t.setDaemon(true);
+            return t;
+        });
+        this.delaiControleS = reglages.getVerificationDelaiSecondes();
+        this.delaiTcpMs = reglages.getVerificationDelaiTcpMs();
         this.session = new TransactionTemplate(transactions);
         this.session.setReadOnly(true);
         this.jobs = jobs;
@@ -101,10 +108,10 @@ public class VerificationExterne {
         for (Map.Entry<Future<Controle>, Etape> en : attente.entrySet()) {
             Etape e = en.getValue();
             try {
-                out.add(en.getKey().get(DELAI_CONTROLE_S, TimeUnit.SECONDS));
+                out.add(en.getKey().get(delaiControleS, TimeUnit.SECONDS));
             } catch (TimeoutException ex) {
                 en.getKey().cancel(true);
-                out.add(new Controle(e.ref(), e.nom(), e.type().name(), "", false, "Délai dépassé (" + DELAI_CONTROLE_S + " s)", DELAI_CONTROLE_S * 1000));
+                out.add(new Controle(e.ref(), e.nom(), e.type().name(), "", false, "Délai dépassé (" + delaiControleS + " s)", delaiControleS * 1000));
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 out.add(new Controle(e.ref(), e.nom(), e.type().name(), "", false, "Vérification interrompue", 0));
@@ -187,7 +194,7 @@ public class VerificationExterne {
             int port = uri.getPort() > 0 ? uri.getPort() : "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
             cible = hote + ":" + port;
             try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress(hote, port), DELAI_TCP_MS);
+                s.connect(new InetSocketAddress(hote, port), delaiTcpMs);
             }
             return fin(e, cible, true, "Hôte joignable (DNS et connexion TCP)", debut);
         } catch (UnknownVariableException ex) {

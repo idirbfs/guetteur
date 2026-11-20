@@ -21,8 +21,14 @@ public abstract class ExecutorSupport {
 
     private static final Logger LOG = LoggerFactory.getLogger(ExecutorSupport.class);
 
-    /** Remplace une valeur secrète dans tout texte conservé. */
-    public static final String MASQUE = "***";
+    /** Remplace une valeur secrète dans tout texte conservé (même masque que les variables secrètes). */
+    public static final String MASQUE = com.homelab.app.scheduler.VariableService.MASQUE;
+
+    /**
+     * Taille maximale (caractères) de la sortie conservée d'un run, commune à SHELL, SSH, SQL_SCRIPT, SFTP et aux agents
+     * (contrat d'affichage : ne pas la rendre réglable sans revoir la colonne et l'écran des détails).
+     */
+    public static final int SORTIE_MAX = 24_000;
 
     /** Détails conservés quand les secrets du run n'ont pas pu être déterminés (on ne prend aucun risque). */
     static final String SORTIE_NON_CONSERVEE = "[sortie non conservée : secrets du run indisponibles]";

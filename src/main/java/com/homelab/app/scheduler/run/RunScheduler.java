@@ -1148,7 +1148,7 @@ public class RunScheduler {
                 if (run.getStartedAt() == null) continue;
                 Integer limite = run.getJob().getTimeoutSeconds();
                 long minutes = Math.max(properties.getMaxReconciliationMinutes(),
-                        (limite == null ? 3600 : limite) / 60 + 5L);
+                        properties.timeoutDe(limite) / 60 + 5L);
                 if (java.time.Duration.between(run.getStartedAt(), now).toMinutes() > minutes
                         && runState.echouerSiLanceePar(run.getId(), run.getInstanceId(), 500,
                         "Réconcilié : exécution perdue, aucune fin après " + minutes + " min (instance "
@@ -1162,7 +1162,7 @@ public class RunScheduler {
             // seuil par run : un job long (timeout élevé) n'est pas un orphelin avant son timeout + 5 min
             Integer timeout = run.getJob().getTimeoutSeconds();
             long seuilMinutes = Math.max(properties.getMaxReconciliationMinutes(),
-                    (timeout == null ? 3600 : timeout) / 60 + 5L);
+                    properties.timeoutDe(timeout) / 60 + 5L);
             java.time.Duration seuil = java.time.Duration.ofMinutes(seuilMinutes);
             java.time.Duration age = java.time.Duration.between(run.getStartedAt(), now);
             if (age.compareTo(seuil) <= 0) {

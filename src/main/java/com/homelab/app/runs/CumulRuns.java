@@ -1,5 +1,6 @@
 package com.homelab.app.runs;
 
+import com.homelab.app.domain.RunStatus;
 import com.homelab.app.scheduler.ClockService;
 import com.homelab.app.scheduler.LeaseService;
 import jakarta.annotation.PostConstruct;
@@ -51,7 +52,7 @@ public class CumulRuns {
     static final String DEMARRES = "demarres";
     static final String HISTORIQUE = "historique";
     static final String STATUT_DEMARRE = "DEMARRE";
-    private static final String TERMINAUX = "'DONE_OK','DONE_KO','SKIPPED','ABORTED'";
+    private static final String TERMINAUX = RunStatus.enSql(RunStatus.TERMINAUX);
 
     private static final String[] MESURES = {"nb", "nb_relances", "somme_duree_ms", "max_duree_ms", "nb_retard",
             "somme_retard_ms", "max_retard_ms"};
@@ -466,8 +467,11 @@ public class CumulRuns {
             return;
         }
         dernierePurge = now;
-        jdbc.update("delete from run_stat_minute where tranche < ?", Timestamp.from(now.minus(Duration.ofHours(48))));
-        jdbc.update("delete from run_stat_heure where tranche < ?", Timestamp.from(now.minus(Duration.ofDays(14))));
-        jdbc.update("delete from run_stat_jour where tranche < ?", Timestamp.from(now.minus(Duration.ofDays(400))));
+        // durées partagées avec les lectures (StatistiquesRuns, FiltresRuns) : une seule source par table
+        jdbc.update("delete from run_stat_minute where tranche < ?",
+                Timestamp.from(now.minus(StatistiquesRuns.RETENTION_MINUTE)));
+        jdbc.update("delete from run_stat_heure where tranche < ?",
+                Timestamp.from(now.minus(StatistiquesRuns.PERIODE_MAX_HEURE)));
+        jdbc.update("delete from run_stat_jour where tranche < ?", Timestamp.from(now.minus(FiltresRuns.PERIODE_MAX)));
     }
 }

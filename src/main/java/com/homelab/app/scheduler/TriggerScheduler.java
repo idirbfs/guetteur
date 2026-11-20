@@ -249,7 +249,8 @@ public class TriggerScheduler {
         LocalTime winStart = trigger.getWindowStartTime() != null ? trigger.getWindowStartTime() : LocalTime.MIN;
         LocalTime winEnd = trigger.getWindowEndTime() != null ? trigger.getWindowEndTime() : LocalTime.MAX.minusNanos(1);
         LocalDate jour = LocalDateTime.ofInstant(apres, zone).toLocalDate();
-        for (int i = 0; i < 3; i++, jour = jour.plusDays(1)) {
+        // horizon : scheduler.creneaux.horizon-cyclique-jours (3 par défaut)
+        for (int i = 0; i < properties.getCreneaux().getHorizonCycliqueJours(); i++, jour = jour.plusDays(1)) {
             Instant debut = ZonedDateTime.of(jour, winStart, zone).toInstant();
             Instant fin = ZonedDateTime.of(jour, winEnd, zone).toInstant();
             // premier indice k tel que debut + k * cycle > apres (mêmes bornes que computeCyclicSlots : slot <= fin)

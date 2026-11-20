@@ -32,10 +32,6 @@ import java.util.Set;
 @Service
 public class SupervisionAgents {
 
-    /** Le superviseur est « présent » si son dernier contact date de moins de cette durée. */
-    static final Duration PRESENCE = Duration.ofMinutes(2);
-    /** Une mise à jour commencée sans nouveau rapport depuis cette durée peut être abandonnée par l'opérateur. */
-    static final Duration ABANDON_APRES = Duration.ofMinutes(15);
     private static final Set<MajEtat> EN_COURS =
             EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION);
     private static final Set<MajEtat> COMMENCEE =
@@ -47,25 +43,38 @@ public class SupervisionAgents {
     private final RunRepository runs;
     private final AuditService audit;
     private final ClockService horloge;
+    /**
+     * Le superviseur est « présent » si son dernier contact date de moins de cette durée
+     * ({@code scheduler.agents.superviseur-presence-secondes}, 2 min par défaut).
+     */
+    private final Duration presence;
+    /**
+     * Une mise à jour commencée sans nouveau rapport depuis cette durée peut être abandonnée par l'opérateur
+     * ({@code scheduler.agents.maj-abandon-minutes}, 15 min par défaut).
+     */
+    private final Duration abandonApres;
     private final ApplicationEventPublisher evenements;
     private final PublicateurTempsReel tempsReel;
 
     public SupervisionAgents(AgentService agentService, AgentRepository agents, AgentPaquetRepository paquets,
                              RunRepository runs, AuditService audit, ClockService horloge,
-                             ApplicationEventPublisher evenements, PublicateurTempsReel tempsReel) {
+                             ApplicationEventPublisher evenements, PublicateurTempsReel tempsReel,
+                             com.homelab.app.scheduler.SchedulerProperties proprietes) {
         this.agentService = agentService;
         this.agents = agents;
         this.paquets = paquets;
         this.runs = runs;
         this.audit = audit;
         this.horloge = horloge;
+        this.presence = Duration.ofSeconds(proprietes.getAgents().getSuperviseurPresenceSecondes());
+        this.abandonApres = Duration.ofMinutes(proprietes.getAgents().getMajAbandonMinutes());
         this.evenements = evenements;
         this.tempsReel = tempsReel;
     }
 
     public boolean superviseurPresent(Agent a) {
         Instant contact = a.getSuperviseurDernierContact();
-        return contact != null && contact.isAfter(horloge.now().minus(PRESENCE));
+        return contact != null && contact.isAfter(horloge.now().minus(presence));
     }
 
     @Transactional
@@ -128,7 +137,7 @@ public class SupervisionAgents {
             throw new ConflictException("Aucune mise à jour commencée à abandonner (état " + a.getMajEtat() + ")");
         }
         Instant dernier = a.getMajModifieLe();
-        boolean perimee = dernier == null || dernier.isBefore(horloge.now().minus(ABANDON_APRES));
+        boolean perimee = dernier == null || dernier.isBefore(horloge.now().minus(abandonApres));
         if (superviseurPresent(a) && !perimee) {
             throw new ConflictException("Le superviseur de l'agent « " + a.getNom() + " » est présent et la mise à jour "
                     + "a progressé il y a moins de 15 minutes : abandon refusé");

@@ -30,7 +30,7 @@ import java.util.Set;
 public class EnvironmentController {
 
     /** Limite des positions (même plage que les étapes, V10). */
-    static final double BORNE_POSITION = 100000;
+    static final double BORNE_POSITION = com.homelab.app.scheduler.ChainDesignService.POSITION_MAX;
 
     public record EnvironmentRequest(@NotBlank String code, String description) {
     }

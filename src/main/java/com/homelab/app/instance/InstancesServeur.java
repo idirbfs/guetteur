@@ -131,9 +131,12 @@ public class InstancesServeur {
                 });
     }
 
-    /** Ménage : les lignes ARRETEE ou muettes depuis plus d'un jour sont supprimées (appelé par le battement). */
+    /**
+     * Ménage : les lignes ARRETEE ou muettes depuis plus de {@code scheduler.vidange.oubli-instances-heures} (24 h par
+     * défaut) sont supprimées (appelé par le battement).
+     */
     public int oublierLesAnciennes() {
-        Timestamp avant = Timestamp.from(horloge.now().minus(Duration.ofDays(1)));
+        Timestamp avant = Timestamp.from(horloge.now().minus(Duration.ofHours(proprietes.getVidange().getOubliInstancesHeures())));
         return jdbc.update("delete from instance_serveur where battement_le < ?", avant);
     }
 

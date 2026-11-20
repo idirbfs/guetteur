@@ -33,7 +33,7 @@ import java.time.Instant;
 public class ChainDraftController {
 
     /** Taille maximale du contenu (caractères JSON) : un brouillon d'éditeur reste très en deçà. */
-    static final int CONTENU_MAX = 2_000_000;
+    static final int CONTENU_MAX = com.homelab.app.scheduler.ChainProposalService.CONTENU_MAX;
 
     public record BrouillonRequete(Long baseVersion, JsonNode state) {
     }

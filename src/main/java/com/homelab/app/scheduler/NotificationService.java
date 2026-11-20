@@ -25,10 +25,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Notifications webhook (JSON, POST).
  * <p>
- * Envoi toujours asynchrone sur un exécuteur dédié et borné ({@value #THREADS} threads, file de
- * {@value #FILE} messages ; file pleine = message abandonné avec un avertissement) : l'appelant (tick,
+ * Envoi toujours asynchrone sur un exécuteur dédié et borné ({@code scheduler.notifications.threads}, {@value #THREADS}
+ * par défaut, file de {@code scheduler.notifications.file}, {@value #FILE} messages par défaut ; file pleine = message
+ * abandonné avec un avertissement) : l'appelant (tick,
  * transition d'état) n'attend jamais le webhook et ne reçoit jamais d'exception. Chaque message fait
- * au plus {@value #TENTATIVES} tentatives, chacune bornée par {@code scheduler.notifications.timeout-ms}
+ * au plus {@code scheduler.notifications.tentatives} ({@value #TENTATIVES} par défaut) tentatives, chacune bornée par
+ * {@code scheduler.notifications.timeout-ms}
  * (5 s par défaut), séparées par une pause de {@code retry-pause-ms} puis du double. Une tentative
  * réussit sur une réponse 2xx.
  * <p>
@@ -43,6 +45,7 @@ public class NotificationService {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
 
+    /** Valeurs par défaut de {@code scheduler.notifications.tentatives}, {@code .threads} et {@code .file}. */
     public static final int TENTATIVES = 3;
     static final int THREADS = 2;
     static final int FILE = 200;
@@ -67,8 +70,9 @@ public class NotificationService {
                 .connectTimeout(Duration.ofMillis(properties.getNotifications().getTimeoutMs()))
                 .build();
         AtomicInteger seq = new AtomicInteger();
-        this.executor = new ThreadPoolExecutor(THREADS, THREADS, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(FILE), r -> {
+        int threads = properties.getNotifications().getThreads();
+        this.executor = new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(properties.getNotifications().getFile()), r -> {
                     Thread t = new Thread(r, "notify-" + seq.incrementAndGet());
                     t.setDaemon(true);
                     return t;
@@ -193,7 +197,7 @@ public class NotificationService {
             });
         } catch (RejectedExecutionException e) {
             enCours.decrementAndGet();
-            log.warn("File des notifications pleine ({} messages) : notification abandonnée", FILE);
+            log.warn("File des notifications pleine ({} messages) : notification abandonnée", properties.getNotifications().getFile());
         }
     }
 
@@ -212,7 +216,7 @@ public class NotificationService {
         String cible = cible(uri);
         long timeoutMs = properties.getNotifications().getTimeoutMs();
         long pause = properties.getNotifications().getRetryPauseMs();
-        for (int tentative = 1; tentative <= TENTATIVES; tentative++) {
+        for (int tentative = 1; tentative <= properties.getNotifications().getTentatives(); tentative++) {
             String erreur;
             try {
                 HttpRequest request = HttpRequest.newBuilder()
@@ -234,8 +238,8 @@ public class NotificationService {
                 erreur = e.getClass().getSimpleName();
             }
             log.warn("Échec de la notification webhook vers {} (tentative {}/{}) : {}",
-                    cible, tentative, TENTATIVES, erreur);
-            if (tentative < TENTATIVES && pause > 0) {
+                    cible, tentative, properties.getNotifications().getTentatives(), erreur);
+            if (tentative < properties.getNotifications().getTentatives() && pause > 0) {
                 try {
                     Thread.sleep(pause);
                 } catch (InterruptedException e) {

@@ -30,7 +30,8 @@ import java.util.Set;
 @Service
 public class ChainProposalService {
 
-    static final int CONTENU_MAX = 2_000_000;
+    /** Taille maximale (caractères) d'un instantané de brouillon ou de proposition. */
+    public static final int CONTENU_MAX = 2_000_000;
 
     /** Proposition vue de l'extérieur ; {@code state} n'est renseigné que pour la lecture d'une seule proposition. */
     public record Vue(long id, long chainId, String chainName, String environmentCode, String author, long baseVersion,

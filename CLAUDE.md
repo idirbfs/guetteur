@@ -18,6 +18,8 @@ mvn spring-boot:run                       # nécessite Postgres (DB_URL/DB_USER/
 
 Pas de linter configuré. Swagger UI via springdoc ; métriques sur `/actuator/prometheus`.
 
+**Configuration** : `src/main/resources/application.properties` est la référence de TOUS les réglages (26 sections commentées, chaque clé avec sa valeur par défaut et son explication). Tout nouveau réglage : champ dans `SchedulerProperties` (ou `TempsReelProperties`) + ligne commentée dans ce fichier, mêmes valeurs ; `ConfigurationParDefautTest` échoue si le fichier et les valeurs par défaut du code divergent. Surcharge sans recompiler par variable d'environnement (`SCHEDULER_…`, `k8s/deployment.yaml`). Restent volontairement en dur : limites de validation et contrats (codes WebSocket, labels K8S, variables `APP0000_*`, `ExecutorSupport.SORTIE_MAX`).
+
 ## Architecture
 
 **Couches** : `web/` (contrôleurs REST) → `scheduler/` (services du moteur) → `repository/` (Spring Data JPA) → `domain/` (entités). Le schéma est géré uniquement par Flyway (`src/main/resources/db/migration/V*.sql`, `ddl-auto=none`) : toute évolution de modèle = nouvelle migration `V<n>__*.sql`, jamais de modification des anciennes. Les tests exécutent aussi les migrations sur H2 en `MODE=PostgreSQL` — le SQL doit rester compatible avec les deux.

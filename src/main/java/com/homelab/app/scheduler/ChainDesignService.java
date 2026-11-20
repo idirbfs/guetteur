@@ -71,6 +71,12 @@ import java.util.Set;
 @Service
 public class ChainDesignService {
 
+    /**
+     * Borne (valeur absolue) des positions des boîtes : étapes dans une chaîne, applications dans un environnement
+     * (même borne que les contraintes CHECK de la base, migration V10).
+     */
+    public static final double POSITION_MAX = 100_000;
+
     /** Statuts non terminaux d'une production : le moteur relit la conception en direct. */
     static final List<ProductionStatus> EN_COURS = List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING);
 
