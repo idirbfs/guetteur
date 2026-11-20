@@ -141,6 +141,14 @@ Pas de linter configuré. Swagger UI via springdoc ; métriques sur `/actuator/p
 
 JUnit 5 + `@SpringBootTest`/MockMvc, profil `src/test/resources/application.properties` : H2 en mémoire, `scheduler.enabled=false` (le tick est déclenché manuellement via `Engine.tick()` dans les tests). `EngineFlowTest` est un bout-en-bout ordonné (`@TestMethodOrder`) avec exécution SHELL réelle.
 
+## Suivi du projet (Gitea)
+
+Tableau d'organisation **« APP0000 — Ordonnanceur »** (`spring-boot`, projet 2) : tout le projet y est suivi (back, agent ; le front `nodejs/APP0000-UI` par des tickets labellisés `frontend` dans ce dépôt, le tableau ne voyant que les dépôts `spring-boot`). Colonnes À trier → Prêt → En cours → En revue → Terminé. Labels d'organisation exclusifs `priorite/P0..P3`, `complexite/S..XL`, `estimation/0.5j..8j`, plus `type/*`, `zone/*`, `impact/*`.
+- **Tout travail a un ticket** (créé avant de coder s'il n'existe pas), déplacé dans la colonne qui correspond à son état.
+- **Branche** `<type>/<n>-<sujet>` (ex. `fix/93-shell-apres-echec`) ; à défaut `git config branch.<branche>.ticket <n>`.
+- **Commits** : le hook `.githooks/commit-msg` ajoute `Refs #<n>` (numéro tiré de la branche) ; le commit apparaît alors sur le ticket. Activation une fois par clone : `git config core.hooksPath .githooks`.
+- **PR** : corps commençant par `Closes #<n>` (le ticket se ferme à la fusion).
+
 ## CI/CD
 
 Gitea Actions (`.gitea/workflows/`) : build via Kaniko lancé par `kubectl run` dans le namespace `gitea-runner`. `ci.yaml` (push sur les branches ≠ main ; le statut s'affiche aussi sur la PR) construit sans pousser — les tests tournent dans le Dockerfile (`mvn test`, surefire en **2 JVM en parallèle** : `surefire.forkCount=2` dans `pom.xml`, `-Dsurefire.forkCount=1` pour le séquentiel ; chaque JVM a sa propre base H2) ; `deploy.yaml` (push sur main) **ne rejoue pas les tests** (`--build-arg=TESTS=non` : ils ont déjà tourné en CI sur la branche ; ne fusionner une PR que si son statut CI est vert) puis pousse l'image dans `registry.homelab.local` puis met à jour le manifeste pour ArgoCD (`docs/argocd-app.yaml`, manifestes dans `k8s/`). Les commits `chore: deploy <sha> [skip ci]` sont automatiques.
