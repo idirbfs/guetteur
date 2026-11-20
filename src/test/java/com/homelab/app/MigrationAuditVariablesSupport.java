@@ -40,6 +40,33 @@ final class MigrationAuditVariablesSupport {
         verifier(j, ids);
     }
 
+    /**
+     * Volume de production (100 000 jobs, 100 000 entrées d'audit « job <id> ») : V40 doit joindre par la clé primaire.
+     * La première version comparait {@code CAST(j.id AS VARCHAR)} et parcourait tous les jobs pour chaque ligne d'audit :
+     * plus de 10 minutes, la sonde de démarrage tuait le pod en boucle.
+     */
+    static long migrerEnVolume(DataSource ds, int n) {
+        flyway(ds, "39").migrate();
+        JdbcTemplate j = new JdbcTemplate(ds);
+        j.update("insert into application (code, name) values ('VOL', 'Volume')");
+        long app = id(j, "select id from application where code = 'VOL'");
+        long env = id(j, "select id from environment where code = '_OLD_'");
+        j.update("insert into chain (application_id, environment_id, name) values (?, ?, 'vol')", app, env);
+        long chaine = id(j, "select id from chain where name = 'vol'");
+        j.update("insert into job (application_id, chain_id, name, type, task_payload, timeout_seconds, retry_count,"
+                + " retry_delay_seconds, enabled) select ?, ?, 'job-' || g, 'SHELL', 'echo', 60, 0, 60, true"
+                + " from generate_series(1, ?) g", app, chaine, n);
+        j.update("insert into audit_log (ts, action, target, who, details, application_code)"
+                + " select CURRENT_TIMESTAMP, 'VOL', 'job ' || id, 'test', 'd', 'VOL' from job", new Object[0]);
+        j.update("analyze");
+        long debut = System.nanoTime();
+        flyway(ds, "40").migrate();
+        long ms = (System.nanoTime() - debut) / 1_000_000;
+        assertThat(j.queryForObject("select count(*) from audit_log where action = 'VOL' and chain_id = ?", Long.class, chaine))
+                .isEqualTo(n);
+        return ms;
+    }
+
     private static void audit(JdbcTemplate j, String action, String cible, String ancienCode) {
         j.update("insert into audit_log (ts, action, target, who, details, application_code)"
                 + " values (CURRENT_TIMESTAMP, ?, ?, 'test', ?, ?)", action, cible, "d-" + action, ancienCode);

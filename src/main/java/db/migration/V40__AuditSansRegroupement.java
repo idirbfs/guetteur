@@ -40,6 +40,16 @@ public class V40__AuditSansRegroupement extends BaseJavaMigration {
         return "(" + x + " <> '' AND LENGTH(" + x + ") <= 18 AND " + sansChiffres + " = '')";
     }
 
+    /**
+     * Jointure par identifiant : {@code <alias>.id} égal à l'entier de la cible (conversion gardée par {@link #entier}),
+     * ce qui permet l'index de clé primaire (une comparaison {@code CAST(id AS VARCHAR) = …} parcourait toute la table
+     * pour chaque ligne d'audit : des heures sur 100 000 jobs), puis égalité exacte des chaînes (pas de zéros en tête).
+     */
+    private static String memeId(String colonne, String type) {
+        return colonne + " = CASE WHEN " + entier(type) + " THEN CAST(" + suite(type) + " AS BIGINT) END"
+                + " AND CAST(" + colonne + " AS VARCHAR) = " + suite(type);
+    }
+
     private static String cible(String type) {
         return "audit_log.target LIKE '" + type + " %'";
     }
@@ -54,17 +64,17 @@ public class V40__AuditSansRegroupement extends BaseJavaMigration {
             // 1. chaîne visée, par forme de cible (l'identifiant d'une chaîne supprimée est conservé pour « chain »)
             s.execute("UPDATE audit_log SET chain_id = CAST(" + suite("chain") + " AS BIGINT) WHERE "
                     + cible("chain") + " AND " + entier("chain"));
-            s.execute("UPDATE audit_log SET chain_id = (SELECT j.chain_id FROM job j WHERE CAST(j.id AS VARCHAR) = "
-                    + suite("job") + ") WHERE " + cible("job"));
-            s.execute("UPDATE audit_log SET chain_id = (SELECT p.chain_id FROM production p WHERE CAST(p.id AS VARCHAR) = "
-                    + suite("production") + ") WHERE " + cible("production"));
+            s.execute("UPDATE audit_log SET chain_id = (SELECT j.chain_id FROM job j WHERE " + memeId("j.id", "job")
+                    + ") WHERE " + cible("job"));
+            s.execute("UPDATE audit_log SET chain_id = (SELECT p.chain_id FROM production p WHERE " + memeId("p.id", "production")
+                    + ") WHERE " + cible("production"));
             s.execute("UPDATE audit_log SET chain_id = (SELECT p.chain_id FROM run r JOIN production p ON p.id = r.production_id"
-                    + " WHERE CAST(r.id AS VARCHAR) = " + suite("run") + ") WHERE " + cible("run"));
+                    + " WHERE " + memeId("r.id", "run") + ") WHERE " + cible("run"));
             s.execute("UPDATE audit_log SET chain_id = (SELECT CASE WHEN t.target_type = 'JOB'"
                     + " THEN (SELECT j.chain_id FROM job j WHERE j.id = t.target_id) ELSE t.target_id END"
-                    + " FROM job_trigger t WHERE CAST(t.id AS VARCHAR) = " + suite("trigger") + ") WHERE " + cible("trigger"));
+                    + " FROM job_trigger t WHERE " + memeId("t.id", "trigger") + ") WHERE " + cible("trigger"));
             s.execute("UPDATE audit_log SET chain_id = (SELECT v.scope_id FROM variable v WHERE v.scope = 'CHAIN'"
-                    + " AND CAST(v.id AS VARCHAR) = " + suite("variable") + ") WHERE " + cible("variable"));
+                    + " AND " + memeId("v.id", "variable") + ") WHERE " + cible("variable"));
 
             // 2. environnement de la chaîne (chaîne supprimée : aucun)
             s.execute("UPDATE audit_log SET environment_code = (SELECT e.code FROM chain c"
@@ -75,11 +85,11 @@ public class V40__AuditSansRegroupement extends BaseJavaMigration {
             for (String type : new String[]{"connexion", "calendar", "ressource"}) {
                 String table = type;
                 s.execute("UPDATE audit_log SET environment_code = (SELECT e.code FROM " + table + " x"
-                        + " JOIN environment e ON e.id = x.environment_id WHERE CAST(x.id AS VARCHAR) = " + suite(type)
+                        + " JOIN environment e ON e.id = x.environment_id WHERE " + memeId("x.id", type)
                         + ") WHERE chain_id IS NULL AND " + cible(type));
             }
             s.execute("UPDATE audit_log SET environment_code = COALESCE("
-                    + "(SELECT e.code FROM environment e WHERE CAST(e.id AS VARCHAR) = " + suite("environment") + "),"
+                    + "(SELECT e.code FROM environment e WHERE " + memeId("e.id", "environment") + "),"
                     + "(SELECT e.code FROM environment e WHERE e.code = " + suite("environment") + "))"
                     + " WHERE chain_id IS NULL AND " + cible("environment"));
 
