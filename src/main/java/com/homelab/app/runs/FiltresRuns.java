@@ -1,5 +1,6 @@
 package com.homelab.app.runs;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.web.AppAuth;
@@ -55,14 +56,14 @@ public record FiltresRuns(
         Instant au = instant(p, "au", maintenant);
         Instant du = instant(p, "du", au.minus(Duration.ofHours(1)));
         if (!du.isBefore(au)) {
-            throw new IllegalArgumentException("« du » doit être antérieur à « au »");
+            throw new RequeteInvalide("« du » doit être antérieur à « au »");
         }
         if (Duration.between(du, au).compareTo(PERIODE_MAX) > 0) {
-            throw new IllegalArgumentException("La période est limitée à 400 jours");
+            throw new RequeteInvalide("La période est limitée à 400 jours");
         }
         String details = texte(p, "detailsTexte");
         if (details != null && Duration.between(du, au).compareTo(PERIODE_MAX_DETAILS) > 0) {
-            throw new IllegalArgumentException("« detailsTexte » est limité à une période de 7 jours");
+            throw new RequeteInvalide("« detailsTexte » est limité à une période de 7 jours");
         }
         return new FiltresRuns(du, au,
                 liste(p, "statuts", s -> enumeration(RunStatus.class, "statuts", s)),
@@ -219,7 +220,7 @@ public record FiltresRuns(
         try {
             return Instant.parse(v.trim());
         } catch (DateTimeParseException e) {
-            throw new IllegalArgumentException("« " + nom + " » invalide : instant ISO-8601 attendu");
+            throw new RequeteInvalide("« " + nom + " » invalide : instant ISO-8601 attendu");
         }
     }
 
@@ -232,7 +233,7 @@ public record FiltresRuns(
         try {
             return Long.parseLong(v.trim());
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("« " + nom + " » invalide : entier attendu");
+            throw new RequeteInvalide("« " + nom + " » invalide : entier attendu");
         }
     }
 
@@ -240,7 +241,7 @@ public record FiltresRuns(
         try {
             return Enum.valueOf(type, v);
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("« " + nom + " » invalide : valeur inconnue « " + v + " »");
+            throw new RequeteInvalide("« " + nom + " » invalide : valeur inconnue « " + v + " »");
         }
     }
 
@@ -253,7 +254,7 @@ public record FiltresRuns(
         for (String morceau : v.split(",")) {
             if (!morceau.isBlank()) {
                 if (res.size() >= VALEURS_MAX) {
-                    throw new IllegalArgumentException("« " + nom + " » : au plus " + VALEURS_MAX + " valeurs");
+                    throw new RequeteInvalide("« " + nom + " » : au plus " + VALEURS_MAX + " valeurs");
                 }
                 res.add(conversion.apply(morceau.trim()));
             }

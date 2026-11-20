@@ -1,5 +1,6 @@
 package com.homelab.app.securite;
 
+import com.homelab.app.web.RequeteInvalide;
 import java.util.regex.Pattern;
 
 /**
@@ -58,14 +59,14 @@ public record CodeDroit(String portee /* null = GLOBAL */, TypeDroit type, Actio
                     && !p[1].isBlank()) {
                 String portee = p[0] + ":" + p[1];
                 if (portee.startsWith(PREFIXE_ENVIRONNEMENT) ? !codeEnvironnementValide(p[1]) : !p[1].matches("[0-9]{1,18}")) {
-                    throw new IllegalArgumentException(code);
+                    throw new RequeteInvalide(code);
                 }
                 return new CodeDroit(portee, TypeDroit.valueOf(p[2]), ActionDroit.valueOf(p[3]));
             }
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Code de droit invalide : " + code, e);
+            throw new RequeteInvalide("Code de droit invalide : " + code, e);
         }
-        throw new IllegalArgumentException("Code de droit invalide : " + code);
+        throw new RequeteInvalide("Code de droit invalide : " + code);
     }
 
     public String libelle() {

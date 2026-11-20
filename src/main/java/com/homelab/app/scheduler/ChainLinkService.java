@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainLink;
 import com.homelab.app.domain.DependencyCondition;
@@ -59,28 +60,28 @@ public class ChainLinkService {
     @Transactional
     public ChainLink creer(Long fromId, Long toId, DependencyCondition condition, String who) {
         if (fromId == null || toId == null) {
-            throw new IllegalArgumentException("Les deux applications du lien sont obligatoires");
+            throw new RequeteInvalide("Les deux applications du lien sont obligatoires");
         }
         if (condition == null) {
-            throw new IllegalArgumentException("La condition du lien est obligatoire (ON_SUCCESS, ON_FAILURE ou ALWAYS)");
+            throw new RequeteInvalide("La condition du lien est obligatoire (ON_SUCCESS, ON_FAILURE ou ALWAYS)");
         }
         if (fromId.equals(toId)) {
-            throw new IllegalArgumentException("Une application ne peut pas dépendre d'elle-même");
+            throw new RequeteInvalide("Une application ne peut pas dépendre d'elle-même");
         }
         Chain from = chain(fromId);
         Chain to = chain(toId);
         auth.assertDroit(from, TypeDroit.CHAINE, ActionDroit.WRITE);
         auth.assertDroit(to, TypeDroit.CHAINE, ActionDroit.WRITE);
         if (!Objects.equals(from.getEnvironmentId(), to.getEnvironmentId())) {
-            throw new IllegalArgumentException("Un lien relie deux applications d'un même environnement : « " + from.getName()
+            throw new RequeteInvalide("Un lien relie deux applications d'un même environnement : « " + from.getName()
                     + " » est dans « " + from.getEnvironment().getCode() + " » et « " + to.getName() + " » dans « "
                     + to.getEnvironment().getCode() + " »");
         }
         if (links.existsByFromChainIdAndToChainId(fromId, toId)) {
-            throw new IllegalArgumentException("Ce lien existe déjà entre « " + from.getName() + " » et « " + to.getName() + " »");
+            throw new RequeteInvalide("Ce lien existe déjà entre « " + from.getName() + " » et « " + to.getName() + " »");
         }
         if (atteint(toId, fromId)) {
-            throw new IllegalArgumentException("Ce lien créerait un cycle : « " + from.getName()
+            throw new RequeteInvalide("Ce lien créerait un cycle : « " + from.getName()
                     + " » dépend déjà (directement ou non) de « " + to.getName() + " »");
         }
         ChainLink saved = links.save(new ChainLink(fromId, toId, condition));
@@ -92,7 +93,7 @@ public class ChainLinkService {
     @Transactional
     public ChainLink modifier(Long id, DependencyCondition condition, String who) {
         if (condition == null) {
-            throw new IllegalArgumentException("La condition du lien est obligatoire (ON_SUCCESS, ON_FAILURE ou ALWAYS)");
+            throw new RequeteInvalide("La condition du lien est obligatoire (ON_SUCCESS, ON_FAILURE ou ALWAYS)");
         }
         ChainLink l = lien(id);
         Chain from = chain(l.getFromChainId());

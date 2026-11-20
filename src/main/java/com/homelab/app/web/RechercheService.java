@@ -104,10 +104,10 @@ public class RechercheService {
     public Resultat rechercher(String q, int limite) {
         String brut = q == null ? "" : q.trim();
         if (brut.length() < LONGUEUR_MIN) {
-            throw new IllegalArgumentException("La recherche doit contenir au moins " + LONGUEUR_MIN + " caractères");
+            throw new RequeteInvalide("La recherche doit contenir au moins " + LONGUEUR_MIN + " caractères");
         }
         if (limite < 1) {
-            throw new IllegalArgumentException("limit doit être >= 1");
+            throw new RequeteInvalide("limit doit être >= 1");
         }
         int lim = Math.min(limite, LIMITE_MAX);
         String n = normaliser(brut);

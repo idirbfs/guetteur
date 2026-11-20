@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -20,28 +21,28 @@ public final class ErreurApplication {
     /** Message du payload (non rendu) ; {@link IllegalArgumentException} (message en français) si le payload est invalide. */
     public static String lireMessage(String payload) {
         if (payload == null || payload.isBlank()) {
-            throw new IllegalArgumentException("Le payload d'un job « erreur d'application » est obligatoire ({\"message\":\"texte\"})");
+            throw new RequeteInvalide("Le payload d'un job « erreur d'application » est obligatoire ({\"message\":\"texte\"})");
         }
         JsonNode racine;
         try {
             racine = JSON.readTree(payload);
         } catch (Exception e) {
-            throw new IllegalArgumentException("Payload d'erreur d'application invalide (JSON attendu)");
+            throw new RequeteInvalide("Payload d'erreur d'application invalide (JSON attendu)");
         }
         if (racine == null || !racine.isObject()) {
-            throw new IllegalArgumentException("Payload d'erreur d'application invalide : un objet JSON est attendu");
+            throw new RequeteInvalide("Payload d'erreur d'application invalide : un objet JSON est attendu");
         }
         racine.fieldNames().forEachRemaining(nom -> {
             if (!"message".equals(nom)) {
-                throw new IllegalArgumentException("Payload d'erreur d'application : champ inconnu « " + nom + " »");
+                throw new RequeteInvalide("Payload d'erreur d'application : champ inconnu « " + nom + " »");
             }
         });
         JsonNode v = racine.get("message");
         if (v == null || !v.isTextual() || v.asText().isBlank()) {
-            throw new IllegalArgumentException("Payload d'erreur d'application : message obligatoire");
+            throw new RequeteInvalide("Payload d'erreur d'application : message obligatoire");
         }
         if (v.asText().length() > MESSAGE_MAX) {
-            throw new IllegalArgumentException("Payload d'erreur d'application : message limité à " + MESSAGE_MAX + " caractères");
+            throw new RequeteInvalide("Payload d'erreur d'application : message limité à " + MESSAGE_MAX + " caractères");
         }
         return v.asText();
     }

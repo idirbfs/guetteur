@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Connexion;
@@ -42,7 +43,7 @@ public class ConnexionService {
     @Transactional(readOnly = true)
     public Connexion resoudre(Run run, String name) {
         Long environnement = repository.environnementDeLaProduction(run.getProduction().getId())
-                .orElseThrow(() -> new IllegalArgumentException("Environnement du run introuvable : connexion " + name));
+                .orElseThrow(() -> new RequeteInvalide("Environnement du run introuvable : connexion " + name));
         return resoudre(environnement, name);
     }
 
@@ -50,7 +51,7 @@ public class ConnexionService {
     @Transactional(readOnly = true)
     public Connexion resoudre(Long environmentId, String name) {
         Connexion c = repository.findByEnvironment_IdAndName(environmentId, name)
-                .orElseThrow(() -> new IllegalArgumentException("Connexion introuvable : " + name));
+                .orElseThrow(() -> new RequeteInvalide("Connexion introuvable : " + name));
         org.hibernate.Hibernate.initialize(c.getEnvironment()); // code de l'environnement lu hors transaction
         return c;
     }
@@ -302,7 +303,7 @@ public class ConnexionService {
                     connexion.getUsername(), connexion.getSecretRef(), connexion.getOptions());
         }
         if (probleme != null) {
-            throw new IllegalArgumentException(probleme);
+            throw new RequeteInvalide(probleme);
         }
     }
 

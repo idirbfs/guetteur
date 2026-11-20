@@ -1,5 +1,6 @@
 package com.homelab.app.runs;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.homelab.app.web.AppAuth;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -54,7 +55,7 @@ public class ListeRuns {
                     return t;
                 }
             }
-            throw new IllegalArgumentException("« tri » invalide : debut, fin, duree ou retard attendu");
+            throw new RequeteInvalide("« tri » invalide : debut, fin, duree ou retard attendu");
         }
     }
 
@@ -85,7 +86,7 @@ public class ListeRuns {
             return TAILLE_DEFAUT;
         }
         if (demandee < 1 || demandee > TAILLE_MAX) {
-            throw new IllegalArgumentException("« taille » doit être comprise entre 1 et " + TAILLE_MAX);
+            throw new RequeteInvalide("« taille » doit être comprise entre 1 et " + TAILLE_MAX);
         }
         return demandee;
     }
@@ -148,7 +149,7 @@ public class ListeRuns {
         try {
             return Instant.parse(s);
         } catch (RuntimeException e) {
-            throw new IllegalArgumentException("« curseur » invalide");
+            throw new RequeteInvalide("« curseur » invalide");
         }
     }
 
@@ -156,7 +157,7 @@ public class ListeRuns {
         try {
             return Long.parseLong(s);
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("« curseur » invalide");
+            throw new RequeteInvalide("« curseur » invalide");
         }
     }
 

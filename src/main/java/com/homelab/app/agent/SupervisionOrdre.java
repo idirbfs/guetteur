@@ -1,5 +1,6 @@
 package com.homelab.app.agent;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.AgentPaquet;
 import com.homelab.app.repository.AgentPaquetRepository;
@@ -147,7 +148,7 @@ public class SupervisionOrdre {
     /** Rapport : ordre courant exigé et transition permise, sinon 409 sans aucun changement. */
     public void rapporter(Long agentId, RapportSupervision r) {
         if (r == null || r.ordreId() == null || r.etape() == null) {
-            throw new IllegalArgumentException("ordreId et etape sont obligatoires");
+            throw new RequeteInvalide("ordreId et etape sont obligatoires");
         }
         long ordre = r.ordreId();
         String message = r.message() == null ? null : tronquer(r.message(), MESSAGE_MAX);

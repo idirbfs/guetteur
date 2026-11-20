@@ -62,7 +62,7 @@ public class RunsController {
         try {
             return Integer.valueOf(v.trim());
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("« taille » invalide : entier attendu");
+            throw new RequeteInvalide("« taille » invalide : entier attendu");
         }
     }
 }

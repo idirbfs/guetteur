@@ -26,10 +26,10 @@ public record PageResponse<T>(List<T> items, int page, int size, long total) {
         int p = page == null ? 0 : page;
         int s = size == null ? TAILLE_PAR_DEFAUT : size;
         if (p < 0) {
-            throw new IllegalArgumentException("page doit être >= 0");
+            throw new RequeteInvalide("page doit être >= 0");
         }
         if (s < 1) {
-            throw new IllegalArgumentException("size doit être >= 1");
+            throw new RequeteInvalide("size doit être >= 1");
         }
         return PageRequest.of(p, Math.min(s, TAILLE_MAX), sort);
     }

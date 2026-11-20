@@ -1,5 +1,6 @@
 package com.homelab.app.agent;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.homelab.app.domain.Agent;
 import com.homelab.app.repository.AgentOrdreEnAttenteRepository;
 import com.homelab.app.repository.AgentRepository;
@@ -316,13 +317,13 @@ public class AgentService {
     private static String validerNom(String nom) {
         String n = nom == null ? "" : nom.strip();
         if (n.isEmpty()) {
-            throw new IllegalArgumentException("Le nom de l'agent est obligatoire");
+            throw new RequeteInvalide("Le nom de l'agent est obligatoire");
         }
         if (n.length() > LONGUEUR_MAX_NOM) {
-            throw new IllegalArgumentException("Le nom de l'agent est limité à " + LONGUEUR_MAX_NOM + " caractères");
+            throw new RequeteInvalide("Le nom de l'agent est limité à " + LONGUEUR_MAX_NOM + " caractères");
         }
         if (n.chars().anyMatch(Character::isISOControl)) {
-            throw new IllegalArgumentException("Le nom de l'agent ne peut pas contenir de caractère de contrôle");
+            throw new RequeteInvalide("Le nom de l'agent ne peut pas contenir de caractère de contrôle");
         }
         return n;
     }
@@ -332,7 +333,7 @@ public class AgentService {
             return null;
         }
         if (description.length() > LONGUEUR_MAX_DESCRIPTION) {
-            throw new IllegalArgumentException(
+            throw new RequeteInvalide(
                     "La description est limitée à " + LONGUEUR_MAX_DESCRIPTION + " caractères");
         }
         return description;
@@ -340,7 +341,7 @@ public class AgentService {
 
     private static int validerRunsMax(int runsMax) {
         if (runsMax < 1) {
-            throw new IllegalArgumentException("runsMax doit être supérieur ou égal à 1");
+            throw new RequeteInvalide("runsMax doit être supérieur ou égal à 1");
         }
         return runsMax;
     }

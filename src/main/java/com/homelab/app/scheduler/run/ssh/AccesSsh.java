@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler.run.ssh;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Connexion;
@@ -90,7 +91,7 @@ public class AccesSsh {
     public Cible preparer(com.homelab.app.domain.Run run, String nom) {
         Connexion connexion = connexions.resoudre(run, nom);
         if (connexion.getType() != ConnexionType.SSH) {
-            throw new IllegalArgumentException("La connexion « " + nom + " » n'est pas de type SSH");
+            throw new RequeteInvalide("La connexion « " + nom + " » n'est pas de type SSH");
         }
         return preparer(connexion);
     }
@@ -106,7 +107,7 @@ public class AccesSsh {
                     ? null : secrets.resolve(connexion.getSecretRef());
             return new Cible(connexion, attendue, parCle, secret);
         } catch (IOException e) {
-            throw new IllegalArgumentException("Options de connexion illisibles");
+            throw new RequeteInvalide("Options de connexion illisibles");
         }
     }
 

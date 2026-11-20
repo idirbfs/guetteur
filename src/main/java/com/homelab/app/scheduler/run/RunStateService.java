@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler.run;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.homelab.app.domain.Agent;
 import com.homelab.app.domain.Job;
 import com.homelab.app.domain.ProductionStatus;
@@ -252,7 +253,7 @@ public class RunStateService {
     public java.util.Set<Long> casRunLot(List<Long> runIds, RunStatus expected, RunStatus target) {
         if (target == RunStatus.SKIPPED || target == RunStatus.ABORTED || target == RunStatus.DONE_OK
                 || target == RunStatus.DONE_KO) {
-            throw new IllegalArgumentException("cible terminale refusée pour un lot : " + target);
+            throw new RequeteInvalide("cible terminale refusée pour un lot : " + target);
         }
         java.util.Set<Long> changes = new java.util.LinkedHashSet<>();
         for (Long id : enOrdreDeVerrou(runIds)) {
@@ -626,7 +627,7 @@ public class RunStateService {
     public boolean terminerAgent(Long runId, String lancementId, RunStatus statut, Integer code, String details,
                                  Instant finCorrigee) {
         if (statut != RunStatus.DONE_OK && statut != RunStatus.DONE_KO) {
-            throw new IllegalArgumentException("statut final attendu (DONE_OK ou DONE_KO) : " + statut);
+            throw new RequeteInvalide("statut final attendu (DONE_OK ou DONE_KO) : " + statut);
         }
         return terminerAgentIci(runId, lancementId, statut, code, details, finCorrigee);
     }

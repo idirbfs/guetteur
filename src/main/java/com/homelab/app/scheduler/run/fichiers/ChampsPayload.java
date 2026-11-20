@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler.run.fichiers;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.scheduler.run.TemplateRenderer;
@@ -38,12 +39,12 @@ public final class ChampsPayload {
             racine = null;
         }
         if (racine == null || !racine.isObject()) {
-            throw new IllegalArgumentException("Payload " + type + " invalide : objet JSON attendu");
+            throw new RequeteInvalide("Payload " + type + " invalide : objet JSON attendu");
         }
         for (Iterator<String> noms = racine.fieldNames(); noms.hasNext(); ) {
             String nom = noms.next();
             if (!autorises.contains(nom)) {
-                throw new IllegalArgumentException("Payload " + type + " invalide : champ inconnu « " + nom + " »");
+                throw new RequeteInvalide("Payload " + type + " invalide : champ inconnu « " + nom + " »");
             }
         }
         return new ChampsPayload(racine, type);
@@ -51,7 +52,7 @@ public final class ChampsPayload {
 
     /** Erreur de payload au format commun, pour les contrôles propres à chaque type. */
     public IllegalArgumentException invalide(String detail) {
-        return new IllegalArgumentException("Payload " + type + " invalide : " + detail);
+        return new RequeteInvalide("Payload " + type + " invalide : " + detail);
     }
 
     /** Texte du champ, {@code null} s'il est absent ou nul ; refuse un champ qui n'est pas du texte. */

@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler.message;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Connexion;
@@ -197,7 +198,7 @@ public final class ConnexionKafka {
         }
         if (sasl(protocole)) {
             if (secret == null) {
-                throw new IllegalArgumentException("Secret SASL absent pour la connexion " + connexion.getName());
+                throw new RequeteInvalide("Secret SASL absent pour la connexion " + connexion.getName());
             }
             String mecanisme = texte(opts, "saslMechanism");
             String module = "PLAIN".equals(mecanisme)
@@ -232,7 +233,7 @@ public final class ConnexionKafka {
         } catch (Exception e) {
             // traité ci-dessous
         }
-        throw new IllegalArgumentException("Options de la connexion « " + connexion.getName() + " » invalides");
+        throw new RequeteInvalide("Options de la connexion « " + connexion.getName() + " » invalides");
     }
 
     private static String texte(JsonNode noeud, String champ) {

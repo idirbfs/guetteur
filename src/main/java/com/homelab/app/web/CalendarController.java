@@ -83,7 +83,7 @@ public class CalendarController {
         Calendar calendar = find(id);
         auth.assertDroit(calendar.getEnvironment(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
         if (!calendar.getEnvironment().getId().equals(req.environmentId())) {
-            throw new IllegalArgumentException("L'environnement d'un calendrier ne peut pas être modifié");
+            throw new RequeteInvalide("L'environnement d'un calendrier ne peut pas être modifié");
         }
         if (!calendar.getName().equals(req.name())
                 && calendarRepository.existsByEnvironment_IdAndName(calendar.getEnvironment().getId(), req.name())) {
@@ -138,7 +138,7 @@ public class CalendarController {
                                          @Valid @RequestBody List<CalendarDayRequest> days) {
         cal(find(id), ActionDroit.WRITE);
         if (year < 1970 || year > 2999) {
-            throw new IllegalArgumentException("Année invalide : " + year);
+            throw new RequeteInvalide("Année invalide : " + year);
         }
         LocalDate start = LocalDate.of(year, 1, 1);
         LocalDate end = LocalDate.of(year, 12, 31);

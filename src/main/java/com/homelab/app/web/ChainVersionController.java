@@ -36,7 +36,7 @@ public class ChainVersionController {
     public VersionDto.Comparaison compare(@PathVariable Long id, @RequestParam(required = false) Long from,
                                           @RequestParam(required = false) Long to) {
         if (from == null || to == null) {
-            throw new IllegalArgumentException("Les paramètres from et to (numéros de version) sont obligatoires");
+            throw new RequeteInvalide("Les paramètres from et to (numéros de version) sont obligatoires");
         }
         return versionService.comparer(id, from, to);
     }

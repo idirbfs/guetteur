@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.Production;
 import com.homelab.app.domain.ProductionStatus;
@@ -107,7 +108,7 @@ public class OperatorService {
     public Run holdRun(Long runId, String who) {
         Run run = findRun(runId);
         if (run.getStatus() != RunStatus.WAITING && run.getStatus() != RunStatus.PENDING) {
-            throw new IllegalArgumentException(
+            throw new RequeteInvalide(
                     "Le maintien n'est possible que sur les runs WAITING/PENDING (statut actuel : " + run.getStatus() + ")");
         }
         transiter(runId, run.getStatus(), RunStatus.HELD, null);
@@ -200,7 +201,7 @@ public class OperatorService {
     public Run releaseRun(Long runId, String who) {
         Run run = findRun(runId);
         if (run.getStatus() != RunStatus.HELD) {
-            throw new IllegalArgumentException("Seuls les runs HELD peuvent être libérés (statut actuel : " + run.getStatus() + ")");
+            throw new RequeteInvalide("Seuls les runs HELD peuvent être libérés (statut actuel : " + run.getStatus() + ")");
         }
         transiter(runId, RunStatus.HELD, RunStatus.WAITING, null);
         audit.record("RELEASE_RUN", "run " + runId, who, null); // événement temps réel : voir le CAS (aspect)
@@ -402,7 +403,7 @@ public class OperatorService {
     public Run definirStatut(Long runId, RunStatus cible, String who) {
         if (cible != RunStatus.DONE_OK && cible != RunStatus.DONE_KO && cible != RunStatus.RUNNING
                 && cible != RunStatus.WAITING) {
-            throw new IllegalArgumentException("Statut non modifiable : " + cible
+            throw new RequeteInvalide("Statut non modifiable : " + cible
                     + " (valeurs permises : DONE_OK, DONE_KO, RUNNING, WAITING)");
         }
         verrouillerLaChaineDuRun(runId);

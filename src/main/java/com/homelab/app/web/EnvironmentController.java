@@ -137,7 +137,7 @@ public class EnvironmentController {
         Set<Long> dejaVus = new HashSet<>();
         for (PositionRequest p : positions) {
             if (!dejaVus.add(p.id())) {
-                throw new IllegalArgumentException("Application en double dans les positions : " + p.id());
+                throw new RequeteInvalide("Application en double dans les positions : " + p.id());
             }
             valider(p);
         }
@@ -149,7 +149,7 @@ public class EnvironmentController {
             Chain chain = chainRepository.lockById(p.id())
                     .orElseThrow(() -> new ResourceNotFoundException("Application introuvable : " + p.id()));
             if (!id.equals(chain.getEnvironmentId())) {
-                throw new IllegalArgumentException("L'application " + p.id() + " n'appartient pas à l'environnement " + id);
+                throw new RequeteInvalide("L'application " + p.id() + " n'appartient pas à l'environnement " + id);
             }
             if (!toutEcrire) {
                 auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.WRITE);
@@ -166,10 +166,10 @@ public class EnvironmentController {
 
     private static void valider(PositionRequest p) {
         if ((p.x() == null) != (p.y() == null)) {
-            throw new IllegalArgumentException("Position de l'application " + p.id() + " : x et y vont ensemble");
+            throw new RequeteInvalide("Position de l'application " + p.id() + " : x et y vont ensemble");
         }
         if (p.x() != null && !(Math.abs(p.x()) <= BORNE_POSITION && Math.abs(p.y()) <= BORNE_POSITION)) {
-            throw new IllegalArgumentException("Position de l'application " + p.id() + " : x et y doivent être dans [-100000 ; 100000]");
+            throw new RequeteInvalide("Position de l'application " + p.id() + " : x et y doivent être dans [-100000 ; 100000]");
         }
     }
 
@@ -218,7 +218,7 @@ public class EnvironmentController {
     /** Le code sert de portée de droit ({@code ENV:<code>}) : lettres majuscules, chiffres, « _ » et « - », 32 au plus. */
     private static void verifierCode(String code) {
         if (!CodeDroit.codeEnvironnementValide(code)) {
-            throw new IllegalArgumentException(
+            throw new RequeteInvalide(
                     "Code d'environnement invalide : majuscules, chiffres, « _ » et « - » seulement (32 caractères au plus)");
         }
     }

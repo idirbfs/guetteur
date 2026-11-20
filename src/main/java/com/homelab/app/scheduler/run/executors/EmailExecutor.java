@@ -1,5 +1,6 @@
 package com.homelab.app.scheduler.run.executors;
 
+import com.homelab.app.web.RequeteInvalide;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Connexion;
@@ -160,13 +161,13 @@ public class EmailExecutor extends ExecutorSupport implements RunExecutor {
             JsonNode spec = lirePayload(run.getJob().getTaskPayload());
             String nom = spec.path("connexion").asText("");
             if (nom.isBlank()) {
-                throw new IllegalArgumentException("Payload EMAIL invalide : champ « connexion » obligatoire");
+                throw new RequeteInvalide("Payload EMAIL invalide : champ « connexion » obligatoire");
             }
             Map<String, String> variables = variables(run);
             Courrier courrier = composer(spec, variables);
             Connexion connexion = connexions.resoudre(run, nom);
             if (connexion.getType() != ConnexionType.SMTP) {
-                throw new IllegalArgumentException("La connexion « " + nom + " » n'est pas de type SMTP");
+                throw new RequeteInvalide("La connexion « " + nom + " » n'est pas de type SMTP");
             }
             connexions.verifierPourUsage(connexion); // options saines, secret propre à l'application, AVANT de le lire
             String motDePasse = lireMotDePasse(connexion);
@@ -203,13 +204,13 @@ public class EmailExecutor extends ExecutorSupport implements RunExecutor {
             // traité ci-dessous
         }
         if (spec == null || !spec.isObject()) {
-            throw new IllegalArgumentException("Payload EMAIL invalide : JSON attendu "
+            throw new RequeteInvalide("Payload EMAIL invalide : JSON attendu "
                     + "{\"connexion\",\"to\":[…],\"subject\",\"body\"}");
         }
         for (java.util.Iterator<String> noms = spec.fieldNames(); noms.hasNext(); ) {
             String champ = noms.next();
             if (!CHAMPS.contains(champ)) {
-                throw new IllegalArgumentException("Payload EMAIL invalide : champ inconnu « " + champ
+                throw new RequeteInvalide("Payload EMAIL invalide : champ inconnu « " + champ
                         + " » (admis : connexion, to, cc, bcc, subject, body, html ; l'expéditeur vient de la connexion)");
             }
         }
@@ -348,11 +349,11 @@ public class EmailExecutor extends ExecutorSupport implements RunExecutor {
     }
 
     private static IllegalArgumentException payloadInvalide(String message) {
-        return new IllegalArgumentException("Payload EMAIL invalide : " + message);
+        return new RequeteInvalide("Payload EMAIL invalide : " + message);
     }
 
     private static IllegalArgumentException refus(String message) {
-        return new IllegalArgumentException("Courrier refusé : " + message);
+        return new RequeteInvalide("Courrier refusé : " + message);
     }
 
     // ---------- connexion SMTP et envoi ----------

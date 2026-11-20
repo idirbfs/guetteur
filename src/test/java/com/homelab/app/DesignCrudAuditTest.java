@@ -211,10 +211,11 @@ class DesignCrudAuditTest {
         long id = ((Number) com.jayway.jsonpath.JsonPath.read(reponse, "$.id")).longValue();
         mvc.perform(post("/api/v1/chains/" + chain.getId() + "/steps").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"jobId\":" + id + ",\"name\":\"e\"}")).andExpect(status().isOk());
-        Throwable erreur = org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
-                () -> mvc.perform(delete("/api/v1/jobs/" + id)));
-        // comportement inchangé par le passage en @Transactional : violation de clé étrangère non gérée (500)
-        assertThat(erreur.getCause()).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        // violation de clé étrangère non prévue : erreur interne (500 avec une référence, pile dans le journal),
+        // et rien n'est écrit (la transaction est annulée)
+        mvc.perform(delete("/api/v1/jobs/" + id))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.reference").exists());
         assertThat(auditLogRepository.findAll()).noneMatch(l -> l.getAction().equals("DELETE_JOB") && l.getTarget().equals("job " + id));
     }
 
