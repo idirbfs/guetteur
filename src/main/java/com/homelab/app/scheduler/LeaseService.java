@@ -41,6 +41,46 @@ public class LeaseService {
         return instanceId;
     }
 
+    /**
+     * Jeton de fencing du passage moteur en cours (tick, créneaux, avancement) : epoch du lease lu à sa prise. Nul hors
+     * d'un passage (appels directs des tests, API) : aucune vérification. Les passages d'une instance sont exclusifs
+     * ({@code Engine.tickLock}) ; un renouvellement concurrent (surveillance des agents, purge) ne change pas l'epoch.
+     */
+    private volatile Long epochDuTick;
+
+    /**
+     * Début d'un passage moteur, juste après {@link #acquireEngineTick} réussi : mémorise l'epoch du lease détenu (jeton
+     * de fencing). Réservé à {@code Engine} : les autres preneurs du lease (surveillance des agents, purge) n'en posent pas.
+     */
+    @Transactional(readOnly = true)
+    public void debutDuTick() {
+        epochDuTick = repository.findByLeaseName(ENGINE_TICK)
+                .filter(l -> instanceId.equals(l.getHolder()))
+                .map(com.homelab.app.domain.EngineLease::getEpoch)
+                .orElse(null);
+    }
+
+    /** Fin d'un passage moteur : plus de jeton, plus de vérification. */
+    public void finDuTick() {
+        epochDuTick = null;
+    }
+
+    /**
+     * Fencing : à appeler au début de chaque transaction d'écriture du moteur (et entre deux passes). Lève
+     * {@link LeasePerdu} si une autre réplique a pris le lease depuis le début du passage en cours (porteur ou epoch
+     * changé) : l'écriture est annulée et le passage s'arrête. Sans passage en cours, ne fait rien.
+     */
+    public void verifierFencing() {
+        Long epoch = epochDuTick;
+        if (epoch == null) {
+            return;
+        }
+        if (repository.porteurAvecEpoch(ENGINE_TICK, instanceId, epoch) == 0) {
+            throw new LeasePerdu("Lease moteur repris par une autre réplique (epoch " + epoch + " périmé pour "
+                    + instanceId + ") : écriture refusée");
+        }
+    }
+
     /** Vidange (arrêt propre) : l'instance ne prend plus le lease moteur et ne lance donc plus aucun run. */
     private volatile boolean vidange;
 

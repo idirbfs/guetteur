@@ -48,6 +48,80 @@ public abstract class ExecutorSupport {
         this.variableService = variableService;
     }
 
+    /**
+     * Places d'exécution (#92) : une par thread du pool de l'exécuteur. Un run ne passe RUNNING que s'il en obtient une,
+     * et la garde jusqu'à la fin de son exécution : aucun run RUNNING n'attend dans une file mémoire. Nul = sans limite
+     * (exécuteurs qui ne tiennent pas un thread pendant le run : FILE_WATCH, K8S, sous-chaînes, agents).
+     */
+    private java.util.concurrent.Semaphore places;
+
+    /** Tentative en cours de chaque run lancé par {@link #lancer} : seuls ses résultats concluent le run (#93). */
+    private final Map<Long, Integer> tentatives = new ConcurrentHashMap<>();
+
+    /** À appeler par le constructeur d'un exécuteur qui occupe un thread pendant tout le run : {@code n} places. */
+    protected void limiterAuxThreads(int n) {
+        this.places = new java.util.concurrent.Semaphore(Math.max(1, n));
+    }
+
+    /** Places libres (le moteur ne prépare pas plus de démarrages par lot) ; sans limite : {@link Integer#MAX_VALUE}. */
+    public int placesLibres() {
+        java.util.concurrent.Semaphore p = places;
+        return p == null ? Integer.MAX_VALUE : p.availablePermits();
+    }
+
+    private void rendrePlace() {
+        java.util.concurrent.Semaphore p = places;
+        if (p != null) {
+            p.release();
+        }
+    }
+
+    /**
+     * Exécute {@code corps} sur {@code pool} pour un run que {@link #start} vient de passer RUNNING, en gardant sa place
+     * jusqu'à la fin. Juste avant d'exécuter, le thread relit le run (#93) : s'il n'est plus RUNNING ou plus à cette
+     * instance (abort, réconciliation, vidange pendant le lancement), RIEN n'est exécuté. La tentative lue est retenue :
+     * {@link #succeed} et {@link #fail} ne concluent que cette tentative-là.
+     */
+    protected void lancer(java.util.concurrent.ExecutorService pool, Run run, Runnable corps) {
+        lancer(pool, run, corps, () -> { });
+    }
+
+    /** Comme {@link #lancer(java.util.concurrent.ExecutorService, Run, Runnable)} ; {@code siNonLance} défait ce que
+     * l'exécuteur a préparé avant le lancement quand le run n'est finalement pas exécuté. */
+    protected void lancer(java.util.concurrent.ExecutorService pool, Run run, Runnable corps, Runnable siNonLance) {
+        try {
+            pool.submit(() -> {
+                try {
+                    Integer tentative = runState.tentativeLancable(run.getId());
+                    if (tentative == null) {
+                        LOG.warn("Run {} n'est plus RUNNING pour cette instance au moment de l'exécuter : rien n'est lancé",
+                                run.getId());
+                        siNonLance.run();
+                        return;
+                    }
+                    if (run.getId() != null) {
+                        tentatives.put(run.getId(), tentative);
+                    }
+                    corps.run();
+                } catch (RuntimeException e) {
+                    LOG.error("Run {} : erreur inattendue de l'exécuteur", run.getId(), e);
+                    fail(run, null, "Erreur interne de l'exécuteur : " + e.getClass().getSimpleName());
+                } finally {
+                    if (run.getId() != null) {
+                        tentatives.remove(run.getId());
+                    }
+                    rendrePlace();
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // pool arrêté (fin du contexte) : le run n'a jamais été exécuté, il repart PENDING sans perdre de tentative
+            rendrePlace();
+            siNonLance.run();
+            LOG.warn("Run {} : pool de l'exécuteur arrêté, run remis PENDING", run.getId());
+            runState.remettreEnAttenteSansLancement(run.getId());
+        }
+    }
+
     /** Le CAS PENDING -> RUNNING passe par {@link #start} : le moteur peut le regrouper par lot avant le lancement. */
     public boolean demarrageParLot() {
         return true;
@@ -59,10 +133,28 @@ public abstract class ExecutorSupport {
      * RIEN lancer.
      */
     protected boolean start(Run run) {
-        if (RunStateService.consommerPreDemarre(run.getId())) {
-            return true; // CAS déjà commité par lot (RunStateService#markRunningLot) juste avant ce lancement
+        boolean preDemarre = RunStateService.consommerPreDemarre(run.getId());
+        java.util.concurrent.Semaphore p = places;
+        if (p != null && !p.tryAcquire()) {
+            // aucune place : le run ne doit pas être RUNNING sans thread (#92). Démarré par lot : tentative annulée.
+            if (preDemarre) {
+                runState.remettreEnAttenteSansLancement(run.getId());
+            }
+            LOG.debug("Run {} : aucune place d'exécution libre, reste PENDING", run.getId());
+            return false;
         }
-        return runState.markRunning(run);
+        boolean ok;
+        try {
+            // CAS déjà commité par lot (RunStateService#markRunningLot) juste avant ce lancement, sinon CAS unitaire
+            ok = preDemarre || runState.markRunning(run);
+        } catch (RuntimeException e) {
+            rendrePlace();
+            throw e;
+        }
+        if (!ok) {
+            rendrePlace();
+        }
+        return ok;
     }
 
     /**
@@ -133,6 +225,12 @@ public abstract class ExecutorSupport {
     protected void succeed(Run run, Integer exitCode, String outputRef, String details, int maxDetails,
                            boolean fluxDeborde) {
         Set<String> secrets = secretsDuRun(run);
+        Integer tentative = run.getId() == null ? null : tentatives.get(run.getId());
+        if (tentative != null) {
+            runState.markTerminalTentative(run, tentative, RunStatus.DONE_OK, exitCode,
+                    masquer(outputRef, secrets), proteger(details, secrets, maxDetails, fluxDeborde));
+            return;
+        }
         runState.markTerminal(run, RunStatus.DONE_OK, exitCode,
                 masquer(outputRef, secrets), proteger(details, secrets, maxDetails, fluxDeborde));
     }
@@ -165,7 +263,13 @@ public abstract class ExecutorSupport {
 
     /** Échec avec détails limités à {@code maxDetails} caractères : voir {@link #succeed(Run, Integer, String, String, int, boolean)}. */
     protected void fail(Run run, Integer exitCode, String details, int maxDetails, boolean fluxDeborde) {
-        runState.handleFailure(run, exitCode, proteger(details, secretsDuRun(run), maxDetails, fluxDeborde));
+        String protege = proteger(details, secretsDuRun(run), maxDetails, fluxDeborde);
+        Integer tentative = run.getId() == null ? null : tentatives.get(run.getId());
+        if (tentative != null) {
+            runState.handleFailureTentative(run, tentative, exitCode, protege);
+            return;
+        }
+        runState.handleFailure(run, exitCode, protege);
     }
 
     /**

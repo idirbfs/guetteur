@@ -45,6 +45,8 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
             t.setDaemon(true);
             return t;
         });
+        // une place par thread : un run ne passe RUNNING que s'il a un thread (#92)
+        limiterAuxThreads(properties.getWorkerThreads());
     }
 
     @Override
@@ -61,7 +63,7 @@ public class ShellExecutor extends ExecutorSupport implements RunExecutor {
         String payload = run.getJob().getTaskPayload();
         int timeoutSeconds = properties.timeoutDe(run.getJob().getTimeoutSeconds());
 
-        workers.submit(() -> {
+        lancer(workers, run, () -> {
             java.nio.file.Path repertoire = null;
             java.nio.file.Path fichierSorties = null;
             try {

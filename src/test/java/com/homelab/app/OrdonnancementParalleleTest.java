@@ -25,6 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Création et démarrage parallèles sur un vrai PostgreSQL : une production par chaîne et par occurrence, jamais de doublon,
  * tous les runs démarrés, et le nombre de transactions validées (commits) par créneau avec et sans regroupement en lots.
  */
+// les 60 runs d'un créneau partent ensemble : un thread SHELL par run (sinon, à 8 threads, 52 restent PENDING faute de place)
+@org.springframework.test.context.TestPropertySource(properties = "scheduler.worker-threads=64")
 class OrdonnancementParalleleTest extends AbstractPostgresTest {
 
     private static final AtomicInteger N = new AtomicInteger();

@@ -100,6 +100,8 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
             t.setDaemon(true);
             return t;
         });
+        // une place par thread : un run ne passe RUNNING que s'il a un thread (#92)
+        limiterAuxThreads(properties.getWorkerThreads());
         ScheduledThreadPoolExecutor garde = new ScheduledThreadPoolExecutor(1, r -> {
             Thread t = new Thread(r, "sftp-delai");
             t.setDaemon(true);
@@ -136,7 +138,12 @@ public class SftpExecutor extends ExecutorSupport implements RunExecutor {
         if (run.getId() != null) {
             enCours.put(run.getId(), etat);
         }
-        workers.submit(() -> executer(run, etat));
+        // run finalement non exécuté (plus RUNNING au moment de partir) : l'état d'annulation est retiré
+        lancer(workers, run, () -> executer(run, etat), () -> {
+            if (run.getId() != null) {
+                enCours.remove(run.getId(), etat);
+            }
+        });
     }
 
     private void executer(Run run, EtatAnnulable etat) {

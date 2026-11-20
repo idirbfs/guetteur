@@ -368,7 +368,8 @@ class MoteurTempsReelTest extends AbstractTempsReelTest {
             engine.tick();
             JsonNode trame;
             while ((trame = client.suivante(150)) != null) {
-                if (trame.get("chainId").asLong() == chaine) {
+                // trames sans chaîne (RUNS_UPDATED, INSTANCE_UPDATED…) : ignorées
+                if (trame.hasNonNull("chainId") && trame.get("chainId").asLong() == chaine) {
                     lues.add(trame);
                     if (fin.test(trame)) {
                         return lues;

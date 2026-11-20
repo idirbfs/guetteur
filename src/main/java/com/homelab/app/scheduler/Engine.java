@@ -58,6 +58,7 @@ public class Engine {
             if (!leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
                 return;
             }
+            leaseService.debutDuTick();
             travaille = true;
             Instant now = clock.now();
             triggerScheduler.computeProductions(now);
@@ -68,13 +69,17 @@ public class Engine {
             } catch (Exception e) {
                 log.warn("Contrôle des dépassements de durée en échec", e);
             }
+            leaseService.verifierFencing();
             runScheduler.reconcileOrphans();
             if (metriquesRessources != null) {
                 metriquesRessources.synchroniser(); // jauges des ressources créées depuis le dernier tick
             }
+        } catch (LeasePerdu e) {
+            leasePerdu(e);
         } catch (Exception e) {
             log.error("Echec du tick", e);
         } finally {
+            leaseService.finDuTick();
             tickLock.unlock();
             if (travaille && metrics != null) {
                 metrics.tickDuree("complet", System.nanoTime() - debut);
@@ -96,13 +101,18 @@ public class Engine {
             if (!leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
                 return ReveilMoteur.Resultat.RIEN;
             }
+            leaseService.debutDuTick();
             triggerScheduler.computeProductions(clock.now());
             runScheduler.advanceEnChaine();
             return ReveilMoteur.Resultat.AVANCE;
+        } catch (LeasePerdu e) {
+            leasePerdu(e);
+            return ReveilMoteur.Resultat.RIEN;
         } catch (Exception e) {
             log.error("Echec du passage des créneaux", e);
             return ReveilMoteur.Resultat.RIEN;
         } finally {
+            leaseService.finDuTick();
             tickLock.unlock();
             if (metrics != null) {
                 metrics.tickDuree("creneaux", System.nanoTime() - debut);
@@ -131,17 +141,30 @@ public class Engine {
             if (!runScheduler.hasActiveProductions() || !leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
                 return ReveilMoteur.Resultat.RIEN;
             }
+            leaseService.debutDuTick();
             debutRapide = System.nanoTime();
             runScheduler.advanceEnChaine();
             return ReveilMoteur.Resultat.AVANCE;
+        } catch (LeasePerdu e) {
+            leasePerdu(e);
+            return ReveilMoteur.Resultat.RIEN;
         } catch (Exception e) {
             log.error("Echec du tick rapide", e);
             return ReveilMoteur.Resultat.RIEN;
         } finally {
+            leaseService.finDuTick();
             tickLock.unlock();
             if (debutRapide != 0 && metrics != null) {
                 metrics.tickDuree("rapide", System.nanoTime() - debutRapide);
             }
+        }
+    }
+
+    /** Lease repris par une autre réplique pendant le passage : il s'arrête là, sans erreur (la nouvelle porteuse prend la suite). */
+    private void leasePerdu(LeasePerdu e) {
+        log.warn("Passage moteur interrompu : {}", e.getMessage());
+        if (metrics != null) {
+            metrics.leasePerdu();
         }
     }
 

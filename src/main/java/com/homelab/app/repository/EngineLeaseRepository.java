@@ -15,10 +15,14 @@ public interface EngineLeaseRepository extends JpaRepository<EngineLease, String
      * Prise/reprise du lease : l'update porte SEULEMENT si le lease est périmé
      * ou détenu par nous (atomique en SQL). L'insertion initiale est gérée par le service
      * (try/catch duplicate). Portable H2/PostgreSQL.
+     * <p>
+     * L'epoch (jeton de fencing) n'augmente qu'au CHANGEMENT de porteur : un renouvellement par le même porteur (tick
+     * suivant, surveillance des agents, purge) le laisse intact, sinon chaque renouvellement invaliderait le tick en cours.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update EngineLease l" +
-           " set l.holder = :holder, l.epoch = l.epoch + 1, l.expiresAt = :expiresAt, l.updatedAt = :now" +
+           " set l.epoch = case when l.holder = :holder then l.epoch else l.epoch + 1 end," +
+           " l.holder = :holder, l.expiresAt = :expiresAt, l.updatedAt = :now" +
            " where l.leaseName = :name and (l.expiresAt < :now or l.holder = :holder)")
     int acquireOrRenew(@Param("name") String name, @Param("holder") String holder,
                        @Param("expiresAt") Instant expiresAt, @Param("now") Instant now);
@@ -36,6 +40,13 @@ public interface EngineLeaseRepository extends JpaRepository<EngineLease, String
                       @Param("expiresAt") Instant expiresAt, @Param("now") Instant now);
 
     Optional<EngineLease> findByLeaseName(String leaseName);
+
+    /**
+     * Fencing : 1 si le lease est toujours à {@code holder} avec l'epoch {@code epoch} (personne ne l'a pris depuis),
+     * 0 sinon. L'expiration n'entre pas en compte : un lease expiré que personne n'a repris n'a laissé écrire personne.
+     */
+    @Query("select count(l) from EngineLease l where l.leaseName = :name and l.holder = :holder and l.epoch = :epoch")
+    long porteurAvecEpoch(@Param("name") String name, @Param("holder") String holder, @Param("epoch") Long epoch);
 
     /** Libère le lease s'il est détenu par {@code holder} : expiré à {@code now}, repris par l'autre instance à son tick. */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
