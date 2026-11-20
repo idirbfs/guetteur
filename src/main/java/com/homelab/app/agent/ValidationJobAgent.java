@@ -17,7 +17,10 @@ import org.springframework.stereotype.Component;
  *   <li>autre type : {@code agentId} doit être absent.</li>
  * </ul>
  * Les méthodes renvoient le message du problème (en français), ou {@code null} si tout est valide. Le script est
- * un chemin absolu au sens de l'agent (système Unix) : il commence par {@code /}.
+ * un chemin absolu, Unix ({@code /opt/scripts/x.sh}) ou Windows avec lettre de lecteur ({@code C:\scripts\x.cmd},
+ * {@code C:/scripts/x.cmd}) : l'agent Windows refuse un chemin sans lecteur (#120). Le serveur ne contrôle que la
+ * forme ; l'agent reste juge (répertoires autorisés, type de fichier). Les chemins réseau UNC ({@code \\serveur\partage})
+ * sont refusés.
  */
 @Component
 public class ValidationJobAgent {
@@ -76,8 +79,9 @@ public class ValidationJobAgent {
         if (script == null || !script.isTextual() || script.asText().isBlank()) {
             return "Le payload d'un job AGENT doit contenir un « script » (chemin absolu non vide)" + attendu;
         }
-        if (!script.asText().startsWith("/") || script.asText().length() < 2) {
-            return "Le « script » d'un job AGENT doit être un chemin absolu (commençant par /)";
+        if (!estCheminAbsolu(script.asText())) {
+            return "Le « script » d'un job AGENT doit être un chemin absolu (/chemin/script.sh, ou C:\\chemin\\script.cmd"
+                    + " sous Windows)";
         }
         JsonNode args = racine.get("args");
         if (args != null && !args.isNull()) {
@@ -91,5 +95,19 @@ public class ValidationJobAgent {
             }
         }
         return null;
+    }
+
+    /**
+     * Chemin absolu Unix ({@code /} suivi d'au moins un caractère) ou Windows avec lettre de lecteur
+     * ({@code X:\} ou {@code X:/} suivi d'au moins un caractère). Pas de chemin réseau UNC ni de chemin relatif.
+     */
+    static boolean estCheminAbsolu(String chemin) {
+        if (chemin.startsWith("/")) {
+            return chemin.length() >= 2;
+        }
+        return chemin.length() >= 4
+                && Character.isLetter(chemin.charAt(0)) && chemin.charAt(0) < 128
+                && chemin.charAt(1) == ':'
+                && (chemin.charAt(2) == '\\' || chemin.charAt(2) == '/');
     }
 }

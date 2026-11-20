@@ -113,6 +113,33 @@ class JobAgentTest {
     }
 
     @Test
+    void scriptWindowsAvecLecteurAccepte() throws Exception {
+        Environment app = application();
+        Agent agent = agent("srv-windows");
+        for (String script : new String[]{"C:\\\\ProgramData\\\\App0000Agent\\\\scripts\\\\x.cmd",
+                "D:/scripts/x.ps1"}) {
+            mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
+                            .content(corpsJob(app, "win-" + script.charAt(0), "AGENT",
+                                    "{\"script\":\"" + script + "\"}", agent.getId())))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void scriptWindowsSansLecteurOuReseauRefuse400() throws Exception {
+        Environment app = application();
+        Agent agent = agent("srv-windows-ko");
+        for (String script : new String[]{"C:x.cmd", "C:\\\\", "\\\\\\\\serveur\\\\partage\\\\x.cmd",
+                "scripts\\\\x.cmd", "1:/x.cmd"}) {
+            mvc.perform(post("/api/v1/jobs").contentType(MediaType.APPLICATION_JSON)
+                            .content(corpsJob(app, "win-ko", "AGENT", "{\"script\":\"" + script + "\"}",
+                                    agent.getId())))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("absolu")));
+        }
+    }
+
+    @Test
     void payloadAgentInvalideRefuse400() throws Exception {
         Environment app = application();
         Agent agent = agent("srv-test");
