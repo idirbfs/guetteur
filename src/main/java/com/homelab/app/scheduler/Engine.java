@@ -10,7 +10,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Orchestrateur du moteur : à chaque tick, génère puis fait avancer les
@@ -32,7 +31,8 @@ public class Engine {
     private MetriquesRessources metriquesRessources;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SchedulerMetrics metrics;
-    private final ReentrantLock tickLock = new ReentrantLock();
+    /** Un passage à la fois sur cette instance, priorité au tick complet (#141). */
+    private final ExclusionMoteur exclusion = new ExclusionMoteur();
 
     public Engine(TriggerScheduler triggerScheduler, RunScheduler runScheduler,
                   JobTriggerRepository triggerRepository, LeaseService leaseService,
@@ -46,17 +46,24 @@ public class Engine {
         this.alertService = alertService;
     }
 
-    /** Un tick du moteur (appelé par le runner planifié et par les tests) : lease + génération + DAG + dépassements + réconciliation. */
-    public void tick() {
-        if (!tickLock.tryLock()) {
-            return; // un tick est déjà en cours sur cette instance
+    /**
+     * Un tick du moteur (appelé par le runner planifié et par les tests) : lease + génération + DAG + dépassements +
+     * réconciliation. Prioritaire (#141) : attend au plus {@code tick-ms} la fin du passage en cours, les autres passages
+     * cèdent pendant ce temps.
+     *
+     * @return faux seulement si le verrou n'a pas été obtenu dans le délai (le runner réessaie au passage suivant)
+     */
+    public boolean tick() {
+        if (!exclusion.entrerComplet(properties.getTickMs())) {
+            log.warn("Tick complet non lancé : un passage du moteur tient le verrou depuis plus de {} ms", properties.getTickMs());
+            return false;
         }
         long debut = System.nanoTime();
         boolean travaille = false;
         try {
             // jalon 2 : seule l'instance porteuse du lease tick (2 répliques possibles)
             if (!leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
-                return;
+                return true; // passage fait : c'est une autre réplique qui porte le lease
             }
             leaseService.debutDuTick();
             travaille = true;
@@ -80,11 +87,12 @@ public class Engine {
             log.error("Echec du tick", e);
         } finally {
             leaseService.finDuTick();
-            tickLock.unlock();
+            exclusion.sortir();
             if (travaille && metrics != null) {
                 metrics.tickDuree("complet", System.nanoTime() - debut);
             }
         }
+        return true;
     }
 
     /**
@@ -93,8 +101,8 @@ public class Engine {
      * locale ({@code OCCUPE} si un tick tourne, l'appelant réessaie) et lease (sans lui, {@code RIEN}).
      */
     public ReveilMoteur.Resultat tickCreneaux() {
-        if (!tickLock.tryLock()) {
-            return ReveilMoteur.Resultat.OCCUPE;
+        if (!exclusion.entrerSansAttente()) {
+            return ReveilMoteur.Resultat.OCCUPE; // un passage tourne, ou un tick complet attend : l'appelant rejoue
         }
         long debut = System.nanoTime();
         try {
@@ -113,7 +121,7 @@ public class Engine {
             return ReveilMoteur.Resultat.RIEN;
         } finally {
             leaseService.finDuTick();
-            tickLock.unlock();
+            exclusion.sortir();
             if (metrics != null) {
                 metrics.tickDuree("creneaux", System.nanoTime() - debut);
             }
@@ -133,8 +141,8 @@ public class Engine {
 
     /** Comme {@link #tickRapide()}, en distinguant « rien à faire » de « un tick tourne déjà » (le réveil rejoue alors son signal). */
     public ReveilMoteur.Resultat essayerAvancement() {
-        if (!tickLock.tryLock()) {
-            return ReveilMoteur.Resultat.OCCUPE;
+        if (!exclusion.entrerSansAttente()) {
+            return ReveilMoteur.Resultat.OCCUPE; // un passage tourne, ou un tick complet attend : l'appelant rejoue
         }
         long debutRapide = 0;
         try {
@@ -153,7 +161,7 @@ public class Engine {
             return ReveilMoteur.Resultat.RIEN;
         } finally {
             leaseService.finDuTick();
-            tickLock.unlock();
+            exclusion.sortir();
             if (debutRapide != 0 && metrics != null) {
                 metrics.tickDuree("rapide", System.nanoTime() - debutRapide);
             }
