@@ -243,6 +243,13 @@ public abstract class ExecutorSupport {
                     masquer(outputRef, secrets), proteger(details, secrets, maxDetails, fluxDeborde));
             return;
         }
+        CollecteurFins fins = CollecteurFins.courant();
+        if (fins != null) {
+            // succès conclu pendant une passe d'avancement (poll) : écrit avec les autres fins de la passe (#147)
+            fins.ajouter(new RunStateService.FinDeRun(run, exitCode, masquer(outputRef, secrets),
+                    proteger(details, secrets, maxDetails, fluxDeborde)));
+            return;
+        }
         runState.markTerminal(run, RunStatus.DONE_OK, exitCode,
                 masquer(outputRef, secrets), proteger(details, secrets, maxDetails, fluxDeborde));
     }
