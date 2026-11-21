@@ -26,6 +26,10 @@ public interface JobRessourceRepository extends JpaRepository<JobRessource, JobR
     @Query("delete from JobRessource j where j.jobId = :jobId")
     int supprimerDuJob(@Param("jobId") Long jobId);
 
+    /** Tous les jobs qui consomment au moins une ressource (liste rafraîchie à chaque balayage, #147). */
+    @Query("select distinct j.jobId from JobRessource j")
+    List<Long> jobsConsommateurs();
+
     /** Parmi ces jobs, ceux qui consomment au moins une ressource (une requête pour tout un paquet). */
     @Query("select distinct j.jobId from JobRessource j where j.jobId in :jobIds")
     List<Long> jobsAvecBesoins(@Param("jobIds") Collection<Long> jobIds);

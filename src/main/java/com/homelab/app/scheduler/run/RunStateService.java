@@ -88,11 +88,16 @@ public class RunStateService {
      * les libère. Appelé dans la transaction REQUIRES_NEW de la transition, donc commité avec elle.
      */
     private void libererJetons(Long runId) {
+        libererJetons(runId, null);
+    }
+
+    /** Comme {@link #libererJetons(Long)} ; avec le job, sans requête s'il ne consomme aucune ressource (#147). */
+    private void libererJetons(Long runId, Long jobId) {
         if (ressourceService == null) {
             return;
         }
         try {
-            ressourceService.liberer(runId);
+            ressourceService.liberer(runId, jobId);
         } catch (RuntimeException e) {
             log.warn("Libération des jetons du run {} impossible (le balayage du tick prendra le relais)", runId, e);
         }
@@ -519,28 +524,26 @@ public class RunStateService {
             return;
         }
         Instant now = clock.now();
-        int rows = runRepository.cas(run.getId(), fresh.getStatus(), finalStatus, fresh.getStartedAt(), now);
+        RunStatus avant = fresh.getStatus();
+        // lu avant le CAS, qui vide le contexte de persistance (clearAutomatically) : plus de relecture après (#147)
+        Long jobId = fresh.getJob().getId();
+        String type = fresh.getJob().getType().name();
+        Long productionId = fresh.getProduction().getId();
+        // une seule requête : transition + code de retour + sortie + détails (avant : CAS, relecture, sauvegarde complète)
+        int rows = runRepository.cas(run.getId(), avant, finalStatus, fresh.getStartedAt(), now, exitCode,
+                outputRef != null ? truncate(outputRef, 32768) : null, details != null ? truncate(details, 32 * 1024) : null);
         if (rows != 1) {
-            log.warn("Run {} : transition {} -> {} perdue (état modifié entre-temps)", run.getId(), fresh.getStatus(), finalStatus);
+            log.warn("Run {} : transition {} -> {} perdue (état modifié entre-temps)", run.getId(), avant, finalStatus);
             return;
         }
-        Run saved = runRepository.findById(run.getId()).orElseThrow();
-        saved.setExitCode(exitCode);
-        if (outputRef != null) {
-            saved.setOutputRef(truncate(outputRef, 32768));
-        }
-        if (details != null) {
-            saved.setDetails(truncate(details, 32 * 1024));
-        }
-        runRepository.saveAndFlush(saved);
-        libererJetons(run.getId());
-        log.info("Run {} (production {}) -> {}", run.getId(), saved.getProduction().getId(), finalStatus);
+        libererJetons(run.getId(), jobId);
+        log.info("Run {} (production {}) -> {}", run.getId(), productionId, finalStatus);
         demanderAvancement(run.getId());
-        metrics.runTermine(saved.getJob().getType().name(), finalStatus.name());
+        metrics.runTermine(type, finalStatus.name());
         mesurerFin(run.getId(), finalStatus);
         if (finalStatus == RunStatus.DONE_KO) {
-            // aiguillage et envoi après le commit, hors de cette transaction ; ne lève jamais d'exception
-            alerts.runFailed(saved);
+            // échec (rare) : relu pour l'alerte (chaîne, message), aiguillage et envoi après le commit ; ne lève jamais
+            runRepository.findById(run.getId()).ifPresent(alerts::runFailed);
         }
     }
 
