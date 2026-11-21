@@ -176,7 +176,7 @@ public class VerificationExterne {
             case K8S_JOB -> () -> k8s(e);
             case SSH, SQL_SCRIPT, EMAIL, MESSAGE, SFTP, FILE_WATCH -> () -> session.execute(st -> connexion(e));
             case AGENT -> () -> session.execute(st -> agent(e));
-            default -> null; // SHELL, SUB_CHAIN, GATE : rien d'externe
+            default -> null; // SHELL, SUB_CHAIN, GATE, SIMULE : rien d'externe
         };
     }
 

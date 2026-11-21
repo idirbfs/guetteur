@@ -18,7 +18,9 @@ public enum JobType {
     /** Porte logique (ET, OU, XOR, XAND, NON) : évaluée par le moteur à partir de ses prérequis, sans exécuteur ni exécution (voir {@code PorteLogique}). */
     GATE,
     /** Met la production en erreur avec un message (payload {"message":"…"}) : évalué par le moteur sans exécuteur (voir {@code ErreurApplication}). */
-    ERREUR_APPLICATION;
+    ERREUR_APPLICATION,
+    /** Job factice des tests de charge (payload {"dureeMs","jitterMs","tauxEchec"}) : n'exécute rien, voir {@code Simulation}. */
+    SIMULE;
 
     /**
      * Vrai si le job exécute du code arbitraire (commande, script SQL, script distant, conteneur) : le créer ou le modifier

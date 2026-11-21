@@ -149,6 +149,21 @@ public class SchedulerProperties {
 
     private final Filewatch filewatch = new Filewatch();
 
+    private final Simulation simulation = new Simulation();
+
+    public Simulation getSimulation() {
+        return simulation;
+    }
+
+    /** Jobs SIMULE des tests de charge ({@code scheduler.simulation.*}, #127). */
+    public static class Simulation {
+        /** Active les jobs SIMULE (exécuteur et création) ; jamais en production. */
+        private boolean enabled = false;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    }
+
     public Secrets getSecrets() {
         return secrets;
     }

@@ -670,3 +670,18 @@ Manifeste de référence : `k8s/cnpg/cluster.yaml` (cluster `scheduler-pg`, 3 in
 3. Restauration dans le service `scheduler-pg-rw` (`pg_restore`), puis changer `DB_URL` pour `jdbc:postgresql://scheduler-pg-rw.app0000.svc.cluster.local:5432/scheduler` et les identifiants (secret `scheduler-pg-app` généré par l'opérateur, à reporter dans `scheduler-db`).
 4. Remonter à 2 répliques et vérifier `/actuator/health`.
 5. **Retour arrière** : remettre l'ancien `DB_URL` ; l'ancien Postgres reste intact tant qu'il n'est pas supprimé (les écritures faites depuis la bascule sont perdues).
+
+## Jobs simulés (tests de charge, type `SIMULE`)
+
+Pour charger le moteur sans exécuter de vrais jobs (ticket #127). Un job `SIMULE` n'exécute rien : son run dure un temps
+tiré au sort puis réussit ou échoue. Tout le reste du moteur (déclencheurs, CAS, retries, liens, lease, temps réel) est réel.
+
+- **Activation** : `SCHEDULER_SIMULATION_ENABLED=true` sur le Deployment de l'environnement de charge **uniquement**.
+  Ne jamais l'activer en production : des jobs factices y passeraient pour des traitements réussis.
+- **Payload** : `{"dureeMs":30000,"jitterMs":10000,"tauxEchec":0.05}` → durée uniforme dans `[20 s, 40 s]`, 5 % d'échecs
+  (code 1). Le délai du job (`timeoutSeconds`) s'applique (code 124). Champs facultatifs, champs inconnus refusés.
+- **Reproductible** : même id de run et même tentative = même durée et même issue.
+- **Coût** : aucun thread ni processus ; un run RUNNING ne coûte qu'une ligne en base et un `poll` par passe
+  d'avancement. La fin est constatée à la passe suivante (tick rapide : 2 s).
+- **Réglage coupé** : création refusée (400) ; un run `SIMULE` déjà en base échoue (« Aucun exécuteur disponible »).
+
