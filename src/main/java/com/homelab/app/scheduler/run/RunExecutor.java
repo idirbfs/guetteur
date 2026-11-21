@@ -45,6 +45,15 @@ public interface RunExecutor {
         return true;
     }
 
+    /**
+     * Vrai si CE run s'exécute dans la JVM qui l'a lancé (perdu si elle s'arrête) alors que son type n'est pas compté parmi
+     * les types locaux (exécuteur sondé par poll) : SIMULE en mode thread (#143). La réconciliation le traite alors comme un
+     * run local : instance arrêtée = échec aussitôt (retries appliqués), au lieu d'attendre le seuil d'âge.
+     */
+    default boolean executionLocale(Run run) {
+        return false;
+    }
+
     default boolean remiseExterne() {
         return false;
     }
