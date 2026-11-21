@@ -50,11 +50,27 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
     /** Threads en attente (mode thread), pour {@link #abort} : run id -> thread. */
     private final Map<Long, Thread> enCours = new ConcurrentHashMap<>();
 
+    /**
+     * Fin des runs en mode poll par minuteur (#147) : à {@code début + durée tirée}, le run est conclu comme un vrai job
+     * (sa propre transaction, puis réveil du moteur), sans attendre une passe d'avancement. Un seul fil pour tous les
+     * minuteurs, aucun thread tenu par run. Le poll reste le filet (minuteurs perdus au redémarrage).
+     */
+    private final RunStateService etats;
+    private final java.util.concurrent.ScheduledThreadPoolExecutor minuteur;
+    private final Map<Long, java.util.concurrent.ScheduledFuture<?>> minuteurs = new ConcurrentHashMap<>();
+
     public SimuleExecutor(RunStateService runState, VariableService variableService, SchedulerProperties properties,
                           ClockService clock) {
         super(runState, variableService);
         this.properties = properties;
         this.clock = clock;
+        this.etats = runState;
+        this.minuteur = new java.util.concurrent.ScheduledThreadPoolExecutor(1, r -> {
+            Thread t = new Thread(r, "simule-minuteur");
+            t.setDaemon(true);
+            return t;
+        });
+        this.minuteur.setRemoveOnCancelPolicy(true);
         int threads = Math.max(1, properties.getWorkerThreads());
         limiterAuxThreads(threads);
         this.workers = Executors.newFixedThreadPool(threads, r -> {
@@ -67,6 +83,7 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
     @PreDestroy
     void arreter() {
         workers.shutdownNow();
+        minuteur.shutdownNow();
     }
 
     @Override
@@ -104,8 +121,75 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
         }
         if (mode(run) == Simulation.Mode.THREAD) {
             lancer(workers, run, () -> attendre(run));
+            return;
         }
-        // mode poll : rien d'autre, la fin est constatée par poll()
+        // mode poll : fin à l'échéance par minuteur, comme un vrai job ; poll() reste le filet
+        Instant debut = clock.now();
+        int supposee = (run.getAttempt() == null ? 0 : run.getAttempt()) + 1; // start vient d'incrémenter la tentative
+        try {
+            Simulation.Parametres p = Simulation.lire(run.getJob().getTaskPayload());
+            programmer(run, debut, echeanceMs(run, Simulation.tirer(p, run.getId(), supposee)));
+        } catch (RuntimeException e) {
+            // payload illisible ou minuteur arrêté : le poll conclura (ou fera échouer) le run
+        }
+    }
+
+    /** Délai du job en millisecondes. */
+    private long delaiMs(Run run) {
+        return properties.timeoutDe(run.getJob().getTimeoutSeconds()) * 1000L;
+    }
+
+    /** Attente avant l'échéance d'une tentative : durée tirée, bornée par le délai du job. */
+    private long echeanceMs(Run run, Simulation.Tirage tirage) {
+        return Math.min(tirage.dureeMs(), delaiMs(run));
+    }
+
+    private void programmer(Run run, Instant debut, long dansMs) {
+        if (run.getId() == null) {
+            return;
+        }
+        minuteurs.put(run.getId(), minuteur.schedule(() -> echeance(run, debut), Math.max(0, dansMs),
+                java.util.concurrent.TimeUnit.MILLISECONDS));
+    }
+
+    private void annulerMinuteur(Long runId) {
+        java.util.concurrent.ScheduledFuture<?> f = runId == null ? null : minuteurs.remove(runId);
+        if (f != null) {
+            f.cancel(false);
+        }
+    }
+
+    /** Vrai tant qu'un minuteur attend l'échéance de ce run (tests, diagnostic). */
+    public boolean aUnMinuteur(Long runId) {
+        return runId != null && minuteurs.containsKey(runId);
+    }
+
+    /**
+     * Échéance d'un run en mode poll (fil du minuteur) : relit la tentative en cours (rien si le run n'est plus RUNNING ou
+     * plus à cette instance), recalcule le tirage pour cette tentative (reprogramme si l'échéance n'est pas atteinte) et
+     * conclut comme un vrai job : succès ou échec par le chemin habituel, délai du job dépassé = code 124. Ne lève jamais.
+     */
+    private void echeance(Run run, Instant debut) {
+        minuteurs.remove(run.getId());
+        try {
+            Integer tentative = etats.tentativeLancable(run.getId());
+            if (tentative == null) {
+                return; // arrêté, réconcilié, déjà conclu par le poll ou repris par une autre instance
+            }
+            Simulation.Tirage tirage = Simulation.tirer(Simulation.lire(run.getJob().getTaskPayload()), run.getId(), tentative);
+            long reste = echeanceMs(run, tirage) - java.time.Duration.between(debut, clock.now()).toMillis();
+            if (reste > 5) {
+                programmer(run, debut, reste); // tentative supposée au départ différente : échéance recalculée
+                return;
+            }
+            if (tirage.dureeMs() > delaiMs(run)) {
+                fail(run, 124, "Délai dépassé (" + delaiMs(run) / 1000 + " s) : durée simulée " + tirage.dureeMs() + " ms");
+                return;
+            }
+            conclure(run, tirage, tentative);
+        } catch (RuntimeException e) {
+            LOG.warn("Run {} : échéance simulée en échec ({}), le poll conclura", run.getId(), e.getClass().getSimpleName());
+        }
     }
 
     /** Mode poll, sans entrée-sortie : conclut le run si sa durée tirée (ou le délai du job) est écoulée. */
@@ -131,12 +215,14 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
         Instant fin = run.getStartedAt().plusMillis(tirage.dureeMs());
         Instant limite = run.getStartedAt().plusSeconds(delai);
         if (limite.isBefore(fin) && !maintenant.isBefore(limite)) {
+            annulerMinuteur(run.getId());
             fail(run, 124, "Délai dépassé (" + delai + " s) : durée simulée " + tirage.dureeMs() + " ms");
             return true;
         }
         if (maintenant.isBefore(fin)) {
             return false;
         }
+        annulerMinuteur(run.getId()); // le poll conclut le premier (filet) : le minuteur ne doit pas conclure à nouveau
         conclure(run, tirage, tentative);
         return true;
     }
@@ -173,11 +259,16 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
         }
     }
 
-    /** Mode thread : interrompt l'attente. Mode poll : rien à interrompre, plus aucun poll ne conclura le run. */
+    /** Mode thread : interrompt l'attente. Mode poll : annule le minuteur (plus aucun poll ne conclura le run). */
     @Override
     public boolean abort(Run run) {
         if (run.getId() == null) {
             return false;
+        }
+        java.util.concurrent.ScheduledFuture<?> f = minuteurs.remove(run.getId());
+        if (f != null) {
+            f.cancel(false);
+            return true;
         }
         boolean[] interrompu = {false};
         // atomique avec le remove() de fin d'attente : jamais d'interruption d'un thread passé à un autre run

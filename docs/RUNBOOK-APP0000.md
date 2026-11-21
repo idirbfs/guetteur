@@ -684,8 +684,8 @@ tiré au sort puis réussit ou échoue. Tout le reste du moteur (déclencheurs, 
   (`scheduler.worker-threads`) pendant sa durée, comme un SHELL ; au-delà, les runs restent PENDING (« en attente d'un
   thread d'exécution SIMULE »). Sert à charger les places d'exécution et le lancement par lot.
 - **Reproductible** : même id de run et même tentative = même durée et même issue.
-- **Coût (mode poll)** : aucun thread ni processus ; un run RUNNING ne coûte qu'une ligne en base et un `poll` par passe
-  d'avancement. La fin est constatée à la passe suivante (tick rapide : 2 s).
+- **Coût (mode poll)** : aucun thread ni processus par run ; la fin arrive à l'échéance par un minuteur (un seul fil pour
+  tous les runs), comme celle d'un vrai job, et réveille le moteur. Le `poll` de chaque passe reste le filet (redémarrage).
 - **Réglage coupé** : création refusée (400) ; un run `SIMULE` déjà en base échoue (« Aucun exécuteur disponible »).
 - **Jeu de données** : `scripts/seed-100k/seed_simule.py generer|nettoyer` (README du dossier).
 
