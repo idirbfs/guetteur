@@ -41,9 +41,10 @@ class TickDeriveEtCreneauxTest {
         }
 
         @Override
-        public void tick() {
+        public boolean tick() {
             debuts.add(nano.get());
             nano.addAndGet(5_000_000_000L);
+            return true;
         }
 
         @Override
@@ -76,6 +77,59 @@ class TickDeriveEtCreneauxTest {
                 // avant correction : 30 s + 5 s de durée du tick (35+) ; maintenant 30 s au plus la granularité du passage (2 s + durée)
                 assertThat(ecartS).as("intervalle %d", i).isLessThanOrEqualTo(32);
             }
+        } finally {
+            properties.setEnabled(actif);
+            properties.setTickMs(tickMs);
+            properties.setTickFastMs(rapideMs);
+        }
+    }
+
+    /** Moteur dont le tick complet n'obtient pas le verrou les {@code refus} premières fois (#141). */
+    private static class MoteurOccupe extends Engine {
+        int refus;
+        int tentatives;
+        int rapides;
+
+        MoteurOccupe(int refus) {
+            super(null, null, null, null, null, null, null);
+            this.refus = refus;
+        }
+
+        @Override
+        public boolean tick() {
+            tentatives++;
+            return refus-- <= 0;
+        }
+
+        @Override
+        public boolean tickRapide() {
+            rapides++;
+            return false;
+        }
+    }
+
+    @Test
+    void unTickCompletSansVerrouEstRetenteAuPassageSuivant() {
+        boolean actif = properties.isEnabled();
+        long tickMs = properties.getTickMs();
+        long rapideMs = properties.getTickFastMs();
+        properties.setEnabled(true);
+        properties.setTickMs(30_000);
+        properties.setTickFastMs(2_000);
+        try {
+            AtomicLong nano = new AtomicLong(1_000_000_000L);
+            MoteurOccupe moteur = new MoteurOccupe(2);
+            SchedulerTickRunner runner = new SchedulerTickRunner(moteur, properties, metrics, nano::get);
+            for (int i = 0; i < 3; i++) {
+                runner.tickScheduled();
+                nano.addAndGet(2_000_000_000L);
+            }
+            // avant #141 : une seule tentative, puis 30 s de ticks rapides sans tick complet
+            assertThat(moteur.tentatives).as("retenté à chaque passage jusqu'à obtenir le verrou").isEqualTo(3);
+            assertThat(moteur.rapides).isZero();
+            runner.tickScheduled(); // le 3e a tourné : le suivant est un tick rapide
+            assertThat(moteur.tentatives).isEqualTo(3);
+            assertThat(moteur.rapides).isEqualTo(1);
         } finally {
             properties.setEnabled(actif);
             properties.setTickMs(tickMs);

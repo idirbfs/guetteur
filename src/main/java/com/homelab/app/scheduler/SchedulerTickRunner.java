@@ -55,10 +55,13 @@ public class SchedulerTickRunner {
             if (complet) {
                 // l'intervalle se mesure de DÉBUT de tick à DÉBUT de tick : poser l'instant après le tick ajouterait sa
                 // durée à chaque période (dérive de 30 s + durée du tick)
-                dernierComplet = maintenant;
-                engine.tick();
-                if (reveilCreneaux != null) {
-                    reveilCreneaux.planifier();
+                // posé au DÉBUT (pas de dérive) mais seulement si le tick a tourné : un tick complet qui n'a pas obtenu
+                // le verrou est retenté au passage suivant au lieu d'attendre tick-ms de plus (#141)
+                if (engine.tick()) {
+                    dernierComplet = maintenant;
+                    if (reveilCreneaux != null) {
+                        reveilCreneaux.planifier();
+                    }
                 }
             } else if (properties.getTickFastMs() < properties.getTickMs()) {
                 engine.tickRapide();
