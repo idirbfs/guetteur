@@ -684,4 +684,5 @@ tiré au sort puis réussit ou échoue. Tout le reste du moteur (déclencheurs, 
 - **Coût** : aucun thread ni processus ; un run RUNNING ne coûte qu'une ligne en base et un `poll` par passe
   d'avancement. La fin est constatée à la passe suivante (tick rapide : 2 s).
 - **Réglage coupé** : création refusée (400) ; un run `SIMULE` déjà en base échoue (« Aucun exécuteur disponible »).
+- **Jeu de données** : `scripts/seed-100k/seed_simule.py generer|nettoyer` (README du dossier).
 

@@ -21,6 +21,8 @@ PORT_PAR_DEFAUT = int(os.environ.get("APP0000_PORT", "443"))
 BASE_PAR_DEFAUT = os.environ.get("APP0000_BASE", "/api/v1")
 CA_PAR_DEFAUT = os.environ.get("APP0000_CA", "/tmp/opencode/ca.crt")
 OPERATEUR_PAR_DEFAUT = os.environ.get("APP0000_OPERATEUR", "seed-100k")
+# APP0000_HTTP=1 : HTTP en clair (instance locale, ex. http://127.0.0.1:8080), jamais pour le cluster
+HTTP_CLAIR = os.environ.get("APP0000_HTTP", "") == "1"
 
 
 class ErreurApi(Exception):
@@ -71,7 +73,9 @@ class Ordonnanceur:
 
     # ---- bas niveau ----
 
-    def _connexion(self) -> _ConnexionTLS:
+    def _connexion(self) -> http.client.HTTPConnection:
+        if HTTP_CLAIR:
+            return http.client.HTTPConnection(self.ip, self.port, timeout=self.delai)
         return _ConnexionTLS(self.ip, self.port, self._contexte, self.hote, self.delai)
 
     def requete(self, methode: str, chemin: str, corps: Any = None, params: dict | None = None) -> Any:
