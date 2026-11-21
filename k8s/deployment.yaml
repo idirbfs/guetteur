@@ -73,6 +73,18 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # --- Relais temps réel entre répliques par Redis Pub/Sub (#152) ; "base" = table realtime_event (V12).
+            # Sans Redis joignable, chaque lot repart par la table : passer à "base" n'est utile que pour couper Redis.
+            - name: SCHEDULER_REALTIME_RELAIS
+              value: "redis"
+            - name: SCHEDULER_REALTIME_REDISHOTE
+              value: "redis-master.redis.svc.cluster.local"
+            - name: SCHEDULER_REALTIME_REDISMOTDEPASSE
+              valueFrom:
+                secretKeyRef:
+                  name: app0000-redis
+                  key: password
+                  optional: true
             # --- Sécurité : OIDC Keycloak (realm infra), profils et droits en base ---
             - name: SCHEDULER_SECURITY_ENABLED
               value: "true"

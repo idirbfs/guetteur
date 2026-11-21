@@ -150,4 +150,34 @@ public class TempsReelProperties {
     public void setChainCacheTtlMs(long chainCacheTtlMs) {
         this.chainCacheTtlMs = chainCacheTtlMs;
     }
+
+    /** Fan-out entre répliques (#152) : {@code base} (outbox {@code realtime_event}) ou {@code redis} (Pub/Sub). */
+    private String relais = "base";
+
+    /** Redis du relais : hôte (obligatoire en mode {@code redis}), port, base logique, canal, délai d'une commande. */
+    private String redisHote = "";
+    private int redisPort = 6379;
+    private int redisBase = 0;
+    private String redisCanal = "app0000:temps-reel";
+    private long redisDelaiMs = 500;
+
+    /** Mot de passe Redis, fourni par variable d'environnement depuis un secret Kubernetes ; jamais dans un fichier. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String redisMotDePasse = "";
+
+    public String getRelais() { return relais; }
+    public void setRelais(String relais) { this.relais = relais; }
+    public String getRedisHote() { return redisHote; }
+    public void setRedisHote(String redisHote) { this.redisHote = redisHote; }
+    public int getRedisPort() { return redisPort; }
+    public void setRedisPort(int redisPort) { this.redisPort = redisPort; }
+    public int getRedisBase() { return redisBase; }
+    public void setRedisBase(int redisBase) { this.redisBase = redisBase; }
+    public String getRedisCanal() { return redisCanal; }
+    public void setRedisCanal(String redisCanal) { this.redisCanal = redisCanal; }
+    public long getRedisDelaiMs() { return redisDelaiMs; }
+    public void setRedisDelaiMs(long redisDelaiMs) { this.redisDelaiMs = Math.max(50, redisDelaiMs); }
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String getRedisMotDePasse() { return redisMotDePasse; }
+    public void setRedisMotDePasse(String redisMotDePasse) { this.redisMotDePasse = redisMotDePasse == null ? "" : redisMotDePasse; }
 }

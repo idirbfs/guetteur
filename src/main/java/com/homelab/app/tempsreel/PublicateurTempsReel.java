@@ -65,6 +65,14 @@ public class PublicateurTempsReel {
         this.abonnes = abonnes;
     }
 
+    /** Relais Redis des indices entre répliques (#152) : présent seulement si {@code scheduler.realtime.relais=redis}. */
+    private volatile RelaisRedis relaisRedis;
+
+    @Autowired(required = false)
+    void setRelaisRedis(RelaisRedis relaisRedis) {
+        this.relaisRedis = relaisRedis;
+    }
+
     /**
      * Un client local non navigateur (agent d'exécution) vient de se connecter : la lecture de l'outbox repart de sa
      * fin, comme pour le premier navigateur, pour ne pas manquer ce qui est écrit entre cette connexion et la prochaine
@@ -177,6 +185,10 @@ public class PublicateurTempsReel {
                 internes.notifier(complet); // abonnés : ne font que déposer un travail (voir AbonneEvenements)
             }
         }
-        outbox.ecrire(complets);
+        // autres répliques : par Redis si le relais est actif et joignable, sinon (ou en cas d'échec) par l'outbox
+        RelaisRedis redis = relaisRedis;
+        if (redis == null || !redis.publier(complets)) {
+            outbox.ecrire(complets);
+        }
     }
 }

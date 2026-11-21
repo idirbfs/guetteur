@@ -105,6 +105,20 @@ public class TempsReelMetrics {
         }
     }
 
+    private final Map<String, Counter> relais = new ConcurrentHashMap<>();
+
+    /**
+     * Indices envoyés aux autres répliques par le relais Redis (#152) : {@code voie="redis"} publiés sur le canal,
+     * {@code voie="repli"} partis par l'outbox faute de Redis.
+     */
+    public void relais(String voie, int nombre) {
+        if (nombre > 0) {
+            relais.computeIfAbsent(voie, v -> Counter.builder("scheduler_realtime_relais_total")
+                    .description("Indices temps réel envoyés aux autres répliques, par voie (redis ou repli sur l'outbox)")
+                    .tag("voie", v).register(registry)).increment(nombre);
+        }
+    }
+
     public int clients() {
         return clients.get();
     }
