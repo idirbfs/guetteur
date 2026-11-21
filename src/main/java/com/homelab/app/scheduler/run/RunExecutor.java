@@ -37,6 +37,14 @@ public interface RunExecutor {
         return Integer.MAX_VALUE;
     }
 
+    /**
+     * Faux si CE run ne tient pas de thread pendant son exécution (job SIMULE en mode poll, alors que le même type a des
+     * places pour son mode thread) : il n'est alors ni plafonné par {@link #placesLibres()} ni compté dans les places.
+     */
+    default boolean occupeUnePlace(Run run) {
+        return true;
+    }
+
     default boolean remiseExterne() {
         return false;
     }

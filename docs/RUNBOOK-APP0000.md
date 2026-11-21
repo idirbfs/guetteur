@@ -680,8 +680,11 @@ tiré au sort puis réussit ou échoue. Tout le reste du moteur (déclencheurs, 
   Ne jamais l'activer en production : des jobs factices y passeraient pour des traitements réussis.
 - **Payload** : `{"dureeMs":30000,"jitterMs":10000,"tauxEchec":0.05}` → durée uniforme dans `[20 s, 40 s]`, 5 % d'échecs
   (code 1). Le délai du job (`timeoutSeconds`) s'applique (code 124). Champs facultatifs, champs inconnus refusés.
+- **Mode** : `"mode":"poll"` (défaut, aucun thread) ou `"mode":"thread"` : le run occupe un thread d'exécution
+  (`scheduler.worker-threads`) pendant sa durée, comme un SHELL ; au-delà, les runs restent PENDING (« en attente d'un
+  thread d'exécution SIMULE »). Sert à charger les places d'exécution et le lancement par lot.
 - **Reproductible** : même id de run et même tentative = même durée et même issue.
-- **Coût** : aucun thread ni processus ; un run RUNNING ne coûte qu'une ligne en base et un `poll` par passe
+- **Coût (mode poll)** : aucun thread ni processus ; un run RUNNING ne coûte qu'une ligne en base et un `poll` par passe
   d'avancement. La fin est constatée à la passe suivante (tick rapide : 2 s).
 - **Réglage coupé** : création refusée (400) ; un run `SIMULE` déjà en base échoue (« Aucun exécuteur disponible »).
 

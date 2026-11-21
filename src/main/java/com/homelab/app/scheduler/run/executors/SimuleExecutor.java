@@ -9,22 +9,31 @@ import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.ExecutorSupport;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * Jobs SIMULE (tests de charge, #127) : aucun processus, aucun thread, aucune entrée-sortie. Le run passe RUNNING par le
- * chemin habituel ({@link #start}, regroupable par lot), puis chaque passe d'avancement l'interroge ({@link #poll}) : une
- * fois {@code started_at + durée tirée} atteint, il réussit ou échoue (code 1) selon le tirage de {@link Simulation}.
- * Délai du job ({@code timeoutSeconds}) dépassé avant : échec code 124, comme les autres exécuteurs.
- *
- * <p>Tout le moteur reste réel (CAS, retries, propagation d'échec, lots, lease, temps réel) : seule l'exécution est
- * remplacée. Rien n'est gardé en mémoire : le tirage se recalcule depuis le run, donc un redémarrage ou un changement
- * de réplique n'interrompt rien. La précision de la fin est celle des passes d'avancement (tick rapide, 2 s).
+ * Jobs SIMULE (tests de charge, #127, #128) : aucun processus, aucune entrée-sortie. Deux modes, choisis par le payload :
+ * <ul>
+ *   <li><b>poll</b> (défaut) : aucun thread. Le run passe RUNNING par le chemin habituel ({@link #start}, regroupable
+ *   par lot), puis chaque passe d'avancement l'interroge ({@link #poll}) : une fois {@code started_at + durée tirée}
+ *   atteint, il réussit ou échoue (code 1). La précision de la fin est celle des passes (tick rapide, 2 s). Ces runs
+ *   n'occupent pas de place d'exécution ({@link #occupeUnePlace}).</li>
+ *   <li><b>thread</b> : le run occupe une place et un thread du pool ({@code scheduler.worker-threads}) pendant toute sa
+ *   durée, comme SHELL : lancement par {@link #lancer} (relecture avant exécution, #93), runs en trop laissés PENDING
+ *   (#92), conclusion de la seule tentative lancée. {@link #abort} interrompt l'attente.</li>
+ * </ul>
+ * Délai du job ({@code timeoutSeconds}) atteint avant la fin : échec code 124. Le tirage se recalcule depuis le run
+ * (graine = id + tentative) : rien d'indispensable n'est gardé en mémoire.
  *
  * <p>Réservé aux environnements de test : actif seulement si {@code scheduler.simulation.enabled=true}. Sinon la
  * création d'un job SIMULE est refusée et un run existant échoue (« Aucun exécuteur disponible »).
@@ -37,12 +46,27 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
 
     private final SchedulerProperties properties;
     private final ClockService clock;
+    private final ExecutorService workers;
+    /** Threads en attente (mode thread), pour {@link #abort} : run id -> thread. */
+    private final Map<Long, Thread> enCours = new ConcurrentHashMap<>();
 
     public SimuleExecutor(RunStateService runState, VariableService variableService, SchedulerProperties properties,
                           ClockService clock) {
         super(runState, variableService);
         this.properties = properties;
         this.clock = clock;
+        int threads = Math.max(1, properties.getWorkerThreads());
+        limiterAuxThreads(threads);
+        this.workers = Executors.newFixedThreadPool(threads, r -> {
+            Thread t = new Thread(r, "simule-executor");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    @PreDestroy
+    void arreter() {
+        workers.shutdownNow();
     }
 
     @Override
@@ -52,18 +76,33 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
 
     @Override
     public boolean sondeParPoll() {
-        return true;
+        return true; // mode poll ; les runs en mode thread sont ignorés par poll()
+    }
+
+    /** Seuls les runs en mode thread tiennent une place ; payload illisible = poll (le poll fera échouer le run). */
+    @Override
+    public boolean occupeUnePlace(Run run) {
+        return mode(run) == Simulation.Mode.THREAD;
+    }
+
+    /** Vrai tant qu'un thread attend pour ce run (tests, diagnostic). */
+    public boolean estEnCours(Long runId) {
+        return runId != null && enCours.containsKey(runId);
     }
 
     @Override
     public void dispatch(Run run) {
         if (!start(run)) {
-            LOG.debug("Run {} : CAS PENDING -> RUNNING perdu, simulation non lancée", run.getId());
+            LOG.debug("Run {} : pas de démarrage (CAS perdu ou aucune place), simulation non lancée", run.getId());
+            return;
         }
-        // rien d'autre : la fin est constatée par poll()
+        if (mode(run) == Simulation.Mode.THREAD) {
+            lancer(workers, run, () -> attendre(run));
+        }
+        // mode poll : rien d'autre, la fin est constatée par poll()
     }
 
-    /** Sans entrée-sortie : conclut le run si sa durée tirée (ou le délai du job) est écoulée. */
+    /** Mode poll, sans entrée-sortie : conclut le run si sa durée tirée (ou le délai du job) est écoulée. */
     @Override
     public boolean poll(Run run) {
         if (run.getId() == null || run.getStartedAt() == null) {
@@ -75,6 +114,9 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
         } catch (RuntimeException e) {
             fail(run, 400, e.getMessage());
             return true;
+        }
+        if (parametres.mode() == Simulation.Mode.THREAD) {
+            return false; // conclu par son thread (perdu au redémarrage : la réconciliation des orphelins le conclut)
         }
         int tentative = run.getAttempt() == null ? 0 : run.getAttempt();
         Simulation.Tirage tirage = Simulation.tirer(parametres, run.getId(), tentative);
@@ -89,17 +131,63 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
         if (maintenant.isBefore(fin)) {
             return false;
         }
+        conclure(run, tirage, tentative);
+        return true;
+    }
+
+    /** Mode thread : attend la durée tirée (bornée par le délai du job) sur le thread du pool, puis conclut. */
+    private void attendre(Run run) {
+        Simulation.Parametres parametres = Simulation.lire(run.getJob().getTaskPayload());
+        Integer lancee = tentativeLancee(run); // relue en base par lancer() : même graine qu'en mode poll
+        int tentative = lancee == null ? 0 : lancee;
+        Simulation.Tirage tirage = Simulation.tirer(parametres, run.getId(), tentative);
+        long delaiMs = properties.timeoutDe(run.getJob().getTimeoutSeconds()) * 1000L;
+        enCours.put(run.getId(), Thread.currentThread());
+        try {
+            Thread.sleep(Math.min(tirage.dureeMs(), delaiMs));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOG.debug("Run {} : attente simulée interrompue (abort ou arrêt)", run.getId());
+            return; // abort : le statut est déjà fixé par l'opérateur, rien à conclure
+        } finally {
+            enCours.remove(run.getId());
+        }
+        if (tirage.dureeMs() > delaiMs) {
+            fail(run, 124, "Délai dépassé (" + delaiMs / 1000 + " s) : durée simulée " + tirage.dureeMs() + " ms");
+            return;
+        }
+        conclure(run, tirage, tentative);
+    }
+
+    private void conclure(Run run, Simulation.Tirage tirage, int tentative) {
         if (tirage.echec()) {
             fail(run, 1, "Échec simulé (durée " + tirage.dureeMs() + " ms, tentative " + tentative + ")");
         } else {
             succeed(run, 0, null, "Succès simulé (durée " + tirage.dureeMs() + " ms, tentative " + tentative + ")");
         }
-        return true;
     }
 
-    /** Rien à interrompre : le moteur passe le run ABORTED, plus aucun poll ne le concluera. */
+    /** Mode thread : interrompt l'attente. Mode poll : rien à interrompre, plus aucun poll ne conclura le run. */
     @Override
     public boolean abort(Run run) {
-        return false;
+        if (run.getId() == null) {
+            return false;
+        }
+        boolean[] interrompu = {false};
+        // atomique avec le remove() de fin d'attente : jamais d'interruption d'un thread passé à un autre run
+        enCours.computeIfPresent(run.getId(), (id, t) -> {
+            t.interrupt();
+            interrompu[0] = true;
+            return t;
+        });
+        return interrompu[0];
+    }
+
+    private static Simulation.Mode mode(Run run) {
+        try {
+            return Simulation.lire(run.getJob().getTaskPayload()).mode();
+        } catch (RuntimeException e) {
+            return Simulation.Mode.POLL;
+        }
     }
 }
