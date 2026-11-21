@@ -89,7 +89,7 @@ class SimuleExecutorTest {
     @Test
     void payloadInvalideEstRefuse() {
         for (String mauvais : new String[]{"pas du json", "[]", "{\"inconnu\":1}", "{\"dureeMs\":-1}",
-                "{\"dureeMs\":1.5}", "{\"tauxEchec\":2}", "{\"tauxEchec\":\"x\"}", "{\"mode\":\"thread\"}",
+                "{\"dureeMs\":1.5}", "{\"tauxEchec\":2}", "{\"tauxEchec\":\"x\"}", "{\"mode\":\"autre\"}",
                 "{\"dureeMs\":86400000,\"jitterMs\":1}"}) {
             assertThatThrownBy(() -> Simulation.lire(mauvais)).as(mauvais).isInstanceOf(RequeteInvalide.class);
         }

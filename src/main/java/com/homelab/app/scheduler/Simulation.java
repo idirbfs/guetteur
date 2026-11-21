@@ -8,7 +8,7 @@ import java.util.SplittableRandom;
 
 /**
  * Job de type SIMULE (tests de charge, #127) : le run n'exécute rien, il dure un temps tiré au sort puis réussit ou
- * échoue selon un taux. Payload {@code {"dureeMs":30000,"jitterMs":10000,"tauxEchec":0.05,"mode":"poll"}} (tous les
+ * échoue selon un taux. Payload {@code {"dureeMs":30000,"jitterMs":10000,"tauxEchec":0.05,"mode":"poll|thread"}} (tous les
  * champs facultatifs, champs inconnus refusés). Pur : ni base ni horloge.
  *
  * <p>Le tirage est <b>déterministe</b> : la graine est faite de l'id du run et du numéro de tentative. Rejouer la même
@@ -22,8 +22,11 @@ public final class Simulation {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    /** Mode d'attente ; seul {@code POLL} existe pour l'instant (aucun thread tenu pendant le run). */
-    public enum Mode { POLL }
+    /**
+     * Mode d'attente : {@code POLL} (défaut) ne tient aucun thread, la fin est constatée par le poll du moteur ;
+     * {@code THREAD} occupe un thread du pool pendant toute la durée, comme SHELL (places d'exécution, lancement par lot).
+     */
+    public enum Mode { POLL, THREAD }
 
     /** Paramètres lus du payload. */
     public record Parametres(long dureeMs, long jitterMs, double tauxEchec, Mode mode) {
@@ -75,11 +78,18 @@ public final class Simulation {
             }
             taux = t.asDouble();
         }
+        Mode mode = Mode.POLL;
         JsonNode m = racine.get("mode");
-        if (m != null && !m.isNull() && !(m.isTextual() && "poll".equalsIgnoreCase(m.asText()))) {
-            throw new RequeteInvalide("Payload de job simulé : mode non pris en charge (valeur admise : « poll »)");
+        if (m != null && !m.isNull()) {
+            if (m.isTextual() && "poll".equalsIgnoreCase(m.asText())) {
+                mode = Mode.POLL;
+            } else if (m.isTextual() && "thread".equalsIgnoreCase(m.asText())) {
+                mode = Mode.THREAD;
+            } else {
+                throw new RequeteInvalide("Payload de job simulé : mode inconnu (valeurs admises : « poll », « thread »)");
+            }
         }
-        return new Parametres(duree, jitter, taux, Mode.POLL);
+        return new Parametres(duree, jitter, taux, mode);
     }
 
     private static long entier(JsonNode racine, String champ) {

@@ -604,6 +604,10 @@ public class RunScheduler {
         List<Run> retenues = new java.util.ArrayList<>(partantes.size());
         for (Run run : partantes) {
             JobType type = run.getJob().getType();
+            if (!executors.get(type).occupeUnePlace(run)) {
+                retenues.add(run); // ce run ne tient pas de thread (SIMULE en mode poll) : hors places
+                continue;
+            }
             int libres = restantes.computeIfAbsent(type, t -> executors.get(t).placesLibres());
             if (libres <= 0) {
                 attendreUnePlace(run);
@@ -951,7 +955,7 @@ public class RunScheduler {
                     if (!prendrePlaceK8s()) {
                         return false; // limite atteinte : le run reste PENDING, il partira dès qu'une place se libère
                     }
-                } else if (executor.placesLibres() <= 0) {
+                } else if (executor.occupeUnePlace(run) && executor.placesLibres() <= 0) {
                     // aucun thread libre (#92) : le run reste PENDING, il partira à la fin d'un run de ce type
                     attendreUnePlace(run);
                     if (avecRessources) {

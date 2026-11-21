@@ -69,6 +69,11 @@ public abstract class ExecutorSupport {
         return p == null ? Integer.MAX_VALUE : p.availablePermits();
     }
 
+    /** Voir {@link RunExecutor#occupeUnePlace(Run)} : vrai par défaut (le run tient un thread du pool). */
+    public boolean occupeUnePlace(Run run) {
+        return true;
+    }
+
     private void rendrePlace() {
         java.util.concurrent.Semaphore p = places;
         if (p != null) {
@@ -122,6 +127,11 @@ public abstract class ExecutorSupport {
         }
     }
 
+    /** Tentative lancée par {@link #lancer} (relue en base juste avant l'exécution), sur le thread qui l'exécute ; sinon nul. */
+    protected Integer tentativeLancee(Run run) {
+        return run.getId() == null ? null : tentatives.get(run.getId());
+    }
+
     /** Le CAS PENDING -> RUNNING passe par {@link #start} : le moteur peut le regrouper par lot avant le lancement. */
     public boolean demarrageParLot() {
         return true;
@@ -134,7 +144,7 @@ public abstract class ExecutorSupport {
      */
     protected boolean start(Run run) {
         boolean preDemarre = RunStateService.consommerPreDemarre(run.getId());
-        java.util.concurrent.Semaphore p = places;
+        java.util.concurrent.Semaphore p = occupeUnePlace(run) ? places : null;
         if (p != null && !p.tryAcquire()) {
             // aucune place : le run ne doit pas être RUNNING sans thread (#92). Démarré par lot : tentative annulée.
             if (preDemarre) {
@@ -148,10 +158,12 @@ public abstract class ExecutorSupport {
             // CAS déjà commité par lot (RunStateService#markRunningLot) juste avant ce lancement, sinon CAS unitaire
             ok = preDemarre || runState.markRunning(run);
         } catch (RuntimeException e) {
-            rendrePlace();
+            if (p != null) {
+                rendrePlace();
+            }
             throw e;
         }
-        if (!ok) {
+        if (!ok && p != null) {
             rendrePlace();
         }
         return ok;
