@@ -144,6 +144,7 @@ public class JobController {
     private final PublicateurTempsReel temps;
     private final com.homelab.app.scheduler.LiensRessourcesJob liensRessources;
     private final com.homelab.app.repository.ChainRepository chainRepository;
+    private final com.homelab.app.scheduler.SchedulerProperties properties;
 
     public JobController(JobRepository jobRepository, AppAuth auth,
                          ExpectedDurationService expectedDuration, AuditService audit,
@@ -151,7 +152,9 @@ public class JobController {
                          AgentRepository agentRepository, ValidationJobAgent validationAgent,
                          PublicateurTempsReel temps,
                          com.homelab.app.scheduler.LiensRessourcesJob liensRessources,
-                         com.homelab.app.repository.ChainRepository chainRepository) {
+                         com.homelab.app.repository.ChainRepository chainRepository,
+                         com.homelab.app.scheduler.SchedulerProperties properties) {
+        this.properties = properties;
         this.liensRessources = liensRessources;
         this.chainRepository = chainRepository;
         this.temps = temps;
@@ -270,6 +273,7 @@ public class JobController {
         verifierAgent(req);
         verifierPorte(req);
         verifierErreurApplication(req);
+        verifierSimule(req);
         verifierRessources(req, proprietaire);
         verifierSorties(req);
         apply(job, req);
@@ -303,6 +307,7 @@ public class JobController {
         verifierAgent(req);
         verifierPorte(req);
         verifierErreurApplication(req);
+        verifierSimule(req);
         verifierRessources(req, proprietaire);
         verifierSorties(req);
         String ancienNom = job.getName();
@@ -386,6 +391,14 @@ public class JobController {
     private void verifierErreurApplication(JobRequest req) {
         if (req.type() == JobType.ERREUR_APPLICATION) {
             ErreurApplication.lireMessage(req.taskPayload());
+        }
+    }
+
+    /** Job SIMULE (tests de charge) : réglage {@code scheduler.simulation.enabled} actif et payload valide (400 sinon). */
+    private void verifierSimule(JobRequest req) {
+        if (req.type() == JobType.SIMULE) {
+            com.homelab.app.scheduler.Simulation.verifierActive(properties.getSimulation().isEnabled());
+            com.homelab.app.scheduler.Simulation.lire(req.taskPayload());
         }
     }
 

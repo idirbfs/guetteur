@@ -55,10 +55,12 @@ class ChainDesignValidator {
     private final SousChaineService sousChaines;
     private final ValidationJobAgent validationAgent;
     private final LiensRessourcesJob liensRessources;
+    private final SchedulerProperties properties;
 
     ChainDesignValidator(ChainStepRepository stepRepository, JobRepository jobRepository,
                          SousChaineService sousChaines, ValidationJobAgent validationAgent,
-                         LiensRessourcesJob liensRessources) {
+                         LiensRessourcesJob liensRessources, SchedulerProperties properties) {
+        this.properties = properties;
         this.liensRessources = liensRessources;
         this.validationAgent = validationAgent;
         this.stepRepository = stepRepository;
@@ -91,6 +93,7 @@ class ChainDesignValidator {
         validerSousChaines(chain, etapes, problemes);
         validerPortes(chain, etapes, liens, problemes);
         validerErreursApplication(chain, etapes, problemes);
+        validerSimules(chain, etapes, problemes);
         return new PlanDePublication(etapes, liens);
     }
 
@@ -129,6 +132,24 @@ class ChainDesignValidator {
             }
             try {
                 ErreurApplication.lireMessage(vue.payload());
+            } catch (IllegalArgumentException ex) {
+                problemes.add(new Problem(e.ref(), "job.taskPayload", ex.getMessage()));
+            }
+        }
+    }
+
+    // ---- Jobs simulés ----
+
+    /** Étapes dont le job est SIMULE (tests de charge) : réglage actif et payload valide. */
+    private void validerSimules(Chain chain, List<EtapeVoulue> etapes, List<Problem> problemes) {
+        for (EtapeVoulue e : etapes) {
+            VueJob vue = e.job() == null ? null : vueVoulue(chain, e.job());
+            if (vue == null || vue.type() != JobType.SIMULE) {
+                continue;
+            }
+            try {
+                Simulation.verifierActive(properties.getSimulation().isEnabled());
+                Simulation.lire(vue.payload());
             } catch (IllegalArgumentException ex) {
                 problemes.add(new Problem(e.ref(), "job.taskPayload", ex.getMessage()));
             }
