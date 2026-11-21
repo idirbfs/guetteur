@@ -85,6 +85,12 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
         return mode(run) == Simulation.Mode.THREAD;
     }
 
+    /** Un run en mode thread s'exécute dans cette JVM : perdu si elle s'arrête, réconcilié comme un run local (#143). */
+    @Override
+    public boolean executionLocale(Run run) {
+        return occupeUnePlace(run);
+    }
+
     /** Vrai tant qu'un thread attend pour ce run (tests, diagnostic). */
     public boolean estEnCours(Long runId) {
         return runId != null && enCours.containsKey(runId);

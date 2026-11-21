@@ -145,6 +145,28 @@ class VidangeInstanceTest {
     }
 
     @Test
+    void unSimuleEnModeThreadDUneInstanceArreteeEstEchoueAussitotMaisPasUnSimuleEnModePoll() {
+        // #143 : un SIMULE en mode thread s'exécute dans la JVM qui l'a lancé (perdu avec elle), un SIMULE en mode poll non
+        String morte = "morte-" + SEQ.incrementAndGet() + "-" + System.nanoTime();
+        Timestamp vieux = Timestamp.from(Instant.now().minus(1, ChronoUnit.MINUTES));
+        jdbc.update("insert into instance_serveur (id, pod, demarree_le, battement_le, etat) values (?, ?, ?, ?, ?)",
+                morte, "pod-mort", vieux, vieux, "ACTIVE");
+        Run thread = lance(JobType.SIMULE, "{\"dureeMs\":600000,\"mode\":\"thread\"}");
+        Run poll = lance(JobType.SIMULE, "{\"dureeMs\":600000}");
+        jdbc.update("update run set instance_id = ? where id in (?, ?)", morte, thread.getId(), poll.getId());
+
+        runScheduler.reconcileOrphans();
+
+        Run luThread = runs.findById(thread.getId()).orElseThrow();
+        assertThat(luThread.getStatus()).as("exécution perdue avec l'instance").isEqualTo(RunStatus.DONE_KO);
+        assertThat(luThread.getDetails()).contains(morte).contains("arrêtée");
+        assertThat(runs.findById(poll.getId()).orElseThrow().getStatus())
+                .as("état en base : le poll de la nouvelle détentrice du lease le conclura").isEqualTo(RunStatus.RUNNING);
+        jdbc.update("update run set status = 'DONE_OK' where id = ?", poll.getId());
+        jdbc.update("delete from instance_serveur where id = ?", morte);
+    }
+
+    @Test
     void lApiListeLInstanceEtNeVideQuUneInstanceActive() {
         String moi = lease.instanceId();
         // une autre instance vivante et active prend le relais : la vidange manuelle est permise
@@ -172,6 +194,11 @@ class VidangeInstanceTest {
 
     /** Run SHELL passé RUNNING par le CAS du moteur (sans exécution réelle). */
     private Run lance() {
+        return lance(JobType.SHELL, "true");
+    }
+
+    /** Run du type donné passé RUNNING par le CAS du moteur (sans exécution réelle). */
+    private Run lance(JobType type, String payload) {
         String code = "VIDI" + SEQ.incrementAndGet() + "_" + System.nanoTime();
         Environment app = new Environment();
         app.setCode(code);
@@ -183,8 +210,8 @@ class VidangeInstanceTest {
         Job job = new Job();
         job.setChainId(chain.getId());
         job.setName("job-" + code);
-        job.setType(JobType.SHELL);
-        job.setTaskPayload("true");
+        job.setType(type);
+        job.setTaskPayload(payload);
         job = jobs.save(job);
         ChainStep s = new ChainStep();
         s.setChain(chain);

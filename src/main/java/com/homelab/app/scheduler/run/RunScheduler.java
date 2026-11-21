@@ -1186,7 +1186,7 @@ public class RunScheduler {
             // run local lancé par une instance connue (V36) : orphelin si, et seulement si, cette instance est arrêtée ;
             // une instance vivante (même en vidange) exécute encore le run, quel que soit son âge
             if (run.getInstanceId() != null && instances != null && vidange != null
-                    && vidange.typesLocaux().contains(run.getJob().getType())) {
+                    && (vidange.typesLocaux().contains(run.getJob().getType()) || executionLocale(run))) {
                 if (vivantes == null) {
                     vivantes = instances.vivantes();
                 }
@@ -1249,6 +1249,12 @@ public class RunScheduler {
                 });
             }
         }
+    }
+
+    /** Run exécuté dans la JVM qui l'a lancé bien que son type soit sondé par poll (SIMULE en mode thread, #143). */
+    private boolean executionLocale(Run run) {
+        RunExecutor executor = executors.get(run.getJob().getType());
+        return executor != null && executor.executionLocale(run);
     }
 
     /** Registre des instances et vidange (absents dans les tests qui construisent le moteur à la main). */
