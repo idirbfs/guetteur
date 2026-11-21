@@ -64,6 +64,14 @@ public class RessourceService {
         this.metriques = metriques;
     }
 
+    /**
+     * Jobs qui consomment au moins une ressource (#147), d'après le dernier balayage et les acquisitions faites depuis
+     * par cette instance ; nul tant qu'aucun balayage n'a eu lieu (tout est alors libéré comme avant). Sert à ne pas
+     * faire un DELETE à chaque fin de run d'un job sans ressource. Un job lié depuis et dont les jetons auraient été pris
+     * ailleurs voit ses jetons rendus par le balayage suivant (run inactif).
+     */
+    private volatile Set<Long> consommateurs;
+
     /** Vrai si le job consomme au moins une ressource (une requête indexée : chemin chaud du moteur). */
     public boolean consomme(Long jobId) {
         return besoins.existsByJobId(jobId);
@@ -80,6 +88,7 @@ public class RessourceService {
         if (voulus.isEmpty()) {
             return Acquisition.OK;
         }
+        noterConsommateur(run.getJob().getId());
         if (jetons.existsByRunId(run.getId())) {
             runs.effacerMotifAttente(run.getId());
             return Acquisition.OK;
@@ -115,6 +124,26 @@ public class RessourceService {
         return Acquisition.OK;
     }
 
+    private void noterConsommateur(Long jobId) {
+        Set<Long> c = consommateurs;
+        if (c != null && jobId != null) {
+            c.add(jobId);
+        }
+    }
+
+    /**
+     * Comme {@link #liberer(Long)}, sans requête pour un job qui ne consomme aucune ressource d'après la liste du dernier
+     * balayage (#147) : c'était un DELETE inutile à chaque fin de run.
+     */
+    @Transactional
+    public int liberer(Long runId, Long jobId) {
+        Set<Long> c = consommateurs;
+        if (c != null && jobId != null && !c.contains(jobId)) {
+            return 0;
+        }
+        return liberer(runId);
+    }
+
     /** Rend les jetons d'un run (transaction de l'appelant : les transitions d'état sont déjà en REQUIRES_NEW). */
     @Transactional
     public int liberer(Long runId) {
@@ -134,6 +163,9 @@ public class RessourceService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int balayer() {
+        Set<Long> c = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        c.addAll(besoins.jobsConsommateurs());
+        consommateurs = c;
         int liberes = jetons.libererDesRunsInactifs(ACTIFS);
         Instant maintenant = clock.now();
         // TTL minimal : 1 s ; les candidats sont ensuite filtrés avec le TTL de leur ressource

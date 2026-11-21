@@ -336,6 +336,36 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     }
 
     /**
+     * CAS qui pose aussi le résultat (#147) : code de retour, sortie et détails dans la même requête que la transition
+     * (sortie ou détails nuls : valeur existante conservée). Remplace CAS + relecture + sauvegarde de l'entité complète,
+     * qui coûtait trois requêtes par fin de run. Même nom que {@link #cas(Long, RunStatus, RunStatus, Instant, Instant)} :
+     * l'émission temps réel ({@code EmissionParAspect}) s'y applique.
+     */
+    default int cas(Long id, RunStatus expected, RunStatus target, Instant startedAt, Instant endedAt,
+                    Integer exitCode, String outputRef, String details) {
+        return casAvecResultat(id, expected, target, startedAt, endedAt, finEnregistree(target), exitCode, outputRef, details);
+    }
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = :target," +
+           " r.startedAt = coalesce(r.startedAt, :startedAt)," +
+           " r.endedAt = coalesce(:endedAt, r.endedAt)," +
+           " r.finEnregistreeLe = :finEnregistree," +
+           " r.exitCode = :exitCode," +
+           " r.outputRef = coalesce(:outputRef, r.outputRef)," +
+           " r.details = coalesce(:details, r.details)" +
+           " where r.id = :id and r.status = :expected")
+    int casAvecResultat(@Param("id") Long id,
+                        @Param("expected") RunStatus expected,
+                        @Param("target") RunStatus target,
+                        @Param("startedAt") Instant startedAt,
+                        @Param("endedAt") Instant endedAt,
+                        @Param("finEnregistree") Instant finEnregistree,
+                        @Param("exitCode") Integer exitCode,
+                        @Param("outputRef") String outputRef,
+                        @Param("details") String details);
+
+    /**
      * Heure serveur d'une transition vers un statut terminal (filigrane des cumuls de la page Runs, V37) ; nulle pour une
      * transition vers un statut actif (le run n'est pas fini).
      */

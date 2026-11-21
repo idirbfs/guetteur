@@ -136,6 +136,40 @@ class RessourceMoteurTest {
     }
 
     @Test
+    void unJobSansRessourceNeLibereRienEtLeBalayageRattrapeUnLienRecent() {
+        // #147 : un job sans ressource ne fait plus de DELETE à chaque fin de run (liste des consommateurs mise à jour
+        // à chaque balayage et à chaque acquisition). Un jeton qu'aurait un tel job est rendu par le balayage suivant.
+        Scene s = scene();
+        Ressource m = ressource(s, RessourceType.MUTEX, 1);
+        Job sans = job(s, "sans", "true", 0);
+        ressourceService.balayer(); // liste à jour : « sans » n'y est pas
+        Run r = runPending(s, sans);
+        jdbc.update("insert into ressource_jeton (run_id, ressource_id, quantite, acquis_le) values (?, ?, 1, ?)",
+                r.getId(), m.getId(), java.sql.Timestamp.from(Instant.now()));
+        casDirect(r.getId(), RunStatus.PENDING, RunStatus.RUNNING, Instant.now(), null);
+
+        runState.markTerminal(r, RunStatus.DONE_OK, 0, null, "fin");
+        assertThat(jetonRepository.existsByRunId(r.getId())).as("job non consommateur : pas de libération à la fin").isTrue();
+
+        ressourceService.balayer();
+        assertThat(jetonRepository.existsByRunId(r.getId())).as("rendu par le balayage (run terminé)").isFalse();
+    }
+
+    @Test
+    void unJobLieApresLeBalayageRendSesJetonsDesSaFin() {
+        Scene s = scene();
+        ressourceService.balayer(); // liste figée avant la création du lien
+        Ressource q = ressource(s, RessourceType.QUOTA, 2);
+        Run r = runPending(s, job(s, "recent", "true", 0, lien(q, 1)));
+        assertThat(ressourceService.acquerir(r).ok()).isTrue(); // l'acquisition ajoute le job à la liste
+        casDirect(r.getId(), RunStatus.PENDING, RunStatus.RUNNING, Instant.now(), null);
+
+        runState.markTerminal(r, RunStatus.DONE_OK, 0, null, "fin");
+
+        assertThat(jetonRepository.existsByRunId(r.getId())).as("rendu à la fin, sans attendre le balayage").isFalse();
+    }
+
+    @Test
     void leBalayageLiberePourUnRunAbandonneParUnCheminSansHook() {
         Scene s = scene();
         Ressource m = ressource(s, RessourceType.MUTEX, 1);
