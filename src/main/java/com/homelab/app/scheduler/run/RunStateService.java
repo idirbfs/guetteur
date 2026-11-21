@@ -547,6 +547,55 @@ public class RunStateService {
         }
     }
 
+    /** Succès d'un run à écrire dans un lot ({@link #terminerLot}) : résultat déjà masqué de ses secrets. */
+    public record FinDeRun(Run run, Integer exitCode, String outputRef, String details) {
+    }
+
+    private final java.util.concurrent.atomic.AtomicLong lotsDeFins = new java.util.concurrent.atomic.AtomicLong();
+
+    /** Nombre de lots de fins écrits depuis le démarrage (diagnostic, tests). */
+    public long lotsDeFins() {
+        return lotsDeFins.get();
+    }
+
+    /**
+     * Fins de runs par lot (#147) : passe en {@code DONE_OK} chaque run encore {@code RUNNING}, avec son résultat, en UNE
+     * transaction (un seul commit, une seule attente du journal) au lieu d'une par run. Un run qui n'est plus RUNNING
+     * (arrêt opérateur, réconciliation) est laissé tel quel. Puis, pour chaque run conclu, comme {@link #markTerminal} :
+     * jetons rendus, avancement demandé, métriques. Fencing vérifié dans la transaction (écriture par lot du moteur).
+     *
+     * @return identifiants des runs effectivement conclus
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public java.util.Set<Long> terminerLot(List<FinDeRun> fins) {
+        verifierFencing();
+        Instant now = clock.now();
+        java.util.Set<Long> conclus = new java.util.LinkedHashSet<>();
+        List<FinDeRun> faites = new java.util.ArrayList<>(fins.size());
+        for (FinDeRun f : fins) {
+            Run r = f.run();
+            int rows = runRepository.cas(r.getId(), RunStatus.RUNNING, RunStatus.DONE_OK, r.getStartedAt(), now, f.exitCode(),
+                    f.outputRef() != null ? truncate(f.outputRef(), 32768) : null,
+                    f.details() != null ? truncate(f.details(), 32 * 1024) : null);
+            if (rows == 1) {
+                conclus.add(r.getId());
+                faites.add(f);
+            } else {
+                log.info("Run {} n'est plus RUNNING : fin du lot ignorée", r.getId());
+            }
+        }
+        for (FinDeRun f : faites) {
+            Run r = f.run();
+            libererJetons(r.getId(), r.getJob().getId());
+            log.info("Run {} (production {}) -> DONE_OK (lot)", r.getId(), r.getProduction().getId());
+            demanderAvancement(r.getId());
+            metrics.runTermine(r.getJob().getType().name(), RunStatus.DONE_OK.name());
+            mesurerFin(r.getId(), RunStatus.DONE_OK);
+        }
+        lotsDeFins.incrementAndGet();
+        return conclus;
+    }
+
     /**
      * Échec d'exécution (appelé depuis le thread de l'exécuteur).
      */

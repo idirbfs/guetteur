@@ -382,6 +382,8 @@ public class RunScheduler {
         preDemarresPasse = new java.util.concurrent.ConcurrentHashMap<>();
         productionsADemarrer = java.util.concurrent.ConcurrentHashMap.newKeySet();
         promusParLot = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        // succès conclus pendant la passe (poll) : écrits par lots au lieu d'un commit chacun (#147)
+        CollecteurFins fins = new CollecteurFins(runState, properties.getDemarrageLot());
         try {
             preparerLesLots(productions, runsParProduction, contextes, changees);
             // les productions à priorité (ordre de lancement et d'acquisition des ressources) restent en séquence, en tête ;
@@ -392,7 +394,7 @@ public class RunScheduler {
                 (aUnePriorite(runsParProduction.getOrDefault(production.getId(), List.of())) ? sequence : parallele).add(production);
             }
             for (Production production : sequence) {
-                avancerUneProduction(production, runsParProduction, contextes, now, changees);
+                fins.pourLeFil(() -> avancerUneProduction(production, runsParProduction, contextes, now, changees));
             }
             // les productions qui ont un run démarré par lot sont avancées d'abord : leur exécution part avant le reste de la passe
             Set<Long> avecPreDemarre = new java.util.HashSet<>();
@@ -400,18 +402,20 @@ public class RunScheduler {
             List<Runnable> taches = new java.util.ArrayList<>();
             for (Production production : parallele) {
                 if (avecPreDemarre.contains(production.getId())) {
-                    taches.add(() -> avancerUneProduction(production, runsParProduction, contextes, now, changees));
+                    taches.add(() -> fins.pourLeFil(() -> avancerUneProduction(production, runsParProduction, contextes, now, changees)));
                 }
             }
             for (Production production : parallele) {
                 if (!avecPreDemarre.contains(production.getId())) {
-                    taches.add(() -> avancerUneProduction(production, runsParProduction, contextes, now, changees));
+                    taches.add(() -> fins.pourLeFil(() -> avancerUneProduction(production, runsParProduction, contextes, now, changees)));
                 }
             }
             enParallele(taches);
+            fins.vider();
             abandonnerLesPreDemarresRestants();
             demarrerLesProductions();
         } finally {
+            fins.vider(); // après une erreur de la passe, les succès déjà conclus partent quand même
             productionsADemarrer = null;
             preDemarresPasse.clear();
             enCours.keySet().forEach(type -> {
