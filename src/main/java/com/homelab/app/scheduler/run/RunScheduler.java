@@ -331,10 +331,16 @@ public class RunScheduler {
 
     /** Places restantes pour lancer des runs K8S_JOB pendant la passe en cours (limite scheduler.k8s.max-concurrent). */
     private int placesK8s;
+    /**
+     * Faux au début de chaque passe : les places ne sont relues en base qu'au premier run K8S_JOB rencontré (#148). Avant, chaque
+     * passe relisait le compte (22 ms, parcours de la table job) même sans aucun run K8S : plusieurs fois par seconde en mode réveil.
+     */
+    private boolean placesK8sConnues;
     private final Object verrouK8s = new Object();
 
     private boolean placesK8sEpuisees() {
         synchronized (verrouK8s) {
+            lirePlacesK8sSiBesoin();
             return placesK8s <= 0;
         }
     }
@@ -342,12 +348,23 @@ public class RunScheduler {
     /** Prend une place K8S (vrai) ou signale que la limite est atteinte (faux) ; les fils de démarrage la partagent. */
     private boolean prendrePlaceK8s() {
         synchronized (verrouK8s) {
+            lirePlacesK8sSiBesoin();
             if (placesK8s <= 0) {
                 return false;
             }
             placesK8s--;
             return true;
         }
+    }
+
+    /** Appelé sous {@code verrouK8s}. */
+    private void lirePlacesK8sSiBesoin() {
+        if (placesK8sConnues) {
+            return;
+        }
+        long enCours = runRepository.compter(RunStatus.RUNNING, JobType.K8S_JOB);
+        placesK8s = (int) Math.max(0, properties.getK8s().getMaxConcurrent() - enCours);
+        placesK8sConnues = true;
     }
 
     /** Vrai pendant qu'un avancement tourne sur ce thread : ses propres transitions ne réveillent pas le moteur (il rejoue ses passes). */
@@ -554,17 +571,18 @@ public class RunScheduler {
         return retenues;
     }
 
-    /** Places libres = limite - runs K8S_JOB déjà RUNNING (relus en base : valable aussi après un redémarrage ou avec 2 instances). */
+    /**
+     * Début de passe : places libres = limite - runs K8S_JOB déjà RUNNING, relus en base au premier besoin (valable aussi après un
+     * redémarrage ou avec 2 instances).
+     */
     private void calculerPlacesK8s() {
-        if (!executors.containsKey(JobType.K8S_JOB)) {
-            synchronized (verrouK8s) {
-                placesK8s = Integer.MAX_VALUE;
-            }
-            return;
-        }
-        long enCours = runRepository.compter(RunStatus.RUNNING, JobType.K8S_JOB);
         synchronized (verrouK8s) {
-            placesK8s = (int) Math.max(0, properties.getK8s().getMaxConcurrent() - enCours);
+            if (!executors.containsKey(JobType.K8S_JOB)) {
+                placesK8s = Integer.MAX_VALUE;
+                placesK8sConnues = true;
+            } else {
+                placesK8sConnues = false; // relues au premier run K8S_JOB de la passe
+            }
         }
     }
 

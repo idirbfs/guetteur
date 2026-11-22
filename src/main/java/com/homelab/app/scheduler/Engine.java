@@ -63,11 +63,15 @@ public class Engine {
      * @return faux seulement si le verrou n'a pas été obtenu dans le délai (le runner réessaie au passage suivant)
      */
     public boolean tick() {
+        long debut = System.nanoTime();
+        boolean horsVerrou = productionRepository != null && runScheduler.modeReveil();
+        if (horsVerrou && !creerAvantLeTick()) {
+            return true; // passage fait : c'est une autre réplique qui porte le lease
+        }
         if (!exclusion.entrerComplet(properties.getTickMs())) {
             log.warn("Tick complet non lancé : un passage du moteur tient le verrou depuis plus de {} ms", properties.getTickMs());
             return false;
         }
-        long debut = System.nanoTime();
         boolean travaille = false;
         try {
             // jalon 2 : seule l'instance porteuse du lease tick (2 répliques possibles)
@@ -76,19 +80,73 @@ public class Engine {
             }
             leaseService.debutDuTick();
             travaille = true;
-            Instant now = clock.now();
-            creation.lock();
-            try {
-                triggerScheduler.computeProductions(now);
-            } finally {
-                creation.unlock();
-            }
-            if (runScheduler.modeReveil()) {
+            if (horsVerrou) {
                 // la passe complète ne tient plus le verrou : file du filet, avancée entre les événements (#148)
                 runScheduler.planifierLeFilet();
             } else {
+                creation.lock();
+                try {
+                    triggerScheduler.computeProductions(clock.now());
+                } finally {
+                    creation.unlock();
+                }
                 runScheduler.advanceEnChaine();
             }
+        } catch (LeasePerdu e) {
+            leasePerdu(e);
+            travaille = false;
+        } catch (Exception e) {
+            log.error("Echec du tick", e);
+        } finally {
+            leaseService.finDuTick();
+            exclusion.sortir();
+        }
+        if (travaille) {
+            controlerHorsDuVerrou();
+            if (metrics != null) {
+                metrics.tickDuree("complet", System.nanoTime() - debut);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Création des productions du tick complet en mode réveil (#148) : sous le seul verrou de création, comme
+     * {@link #creerHorsDuVerrou()}, avant d'entrer dans le verrou du moteur (1 à 2 s sous charge : les passages ciblés
+     * continuent pendant ce temps). Faux si une autre réplique porte le lease.
+     */
+    private boolean creerAvantLeTick() {
+        creation.lock();
+        try {
+            if (!leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
+                return false;
+            }
+            leaseService.debutDuTick();
+            triggerScheduler.computeProductions(clock.now());
+            runScheduler.cibler(productionRepository.idsPendingDues(clock.now()));
+            runScheduler.reveiller();
+        } catch (LeasePerdu e) {
+            leasePerdu(e);
+        } catch (Exception e) {
+            log.error("Echec de la création des productions du tick", e);
+        } finally {
+            leaseService.finDuTick();
+            creation.unlock();
+        }
+        return true;
+    }
+
+    /**
+     * Contrôles du tick complet qui ne touchent pas à l'avancement : dépassements de durée (alertes) et orphelins (CAS
+     * conditionnés au statut et à l'instance). Hors du verrou du moteur (#148) : chacun relit tous les runs RUNNING (environ
+     * 2 s sous charge) et retardait d'autant les démarrages. Même lease et même fencing que les autres passages.
+     */
+    private void controlerHorsDuVerrou() {
+        try {
+            if (!leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
+                return;
+            }
+            leaseService.debutDuTick();
             try {
                 // détection des dépassements de durée : rapide, envoi asynchrone, ne doit pas interrompre le tick
                 alertService.checkOverruns(clock.now());
@@ -103,15 +161,10 @@ public class Engine {
         } catch (LeasePerdu e) {
             leasePerdu(e);
         } catch (Exception e) {
-            log.error("Echec du tick", e);
+            log.error("Echec des contrôles du tick", e);
         } finally {
             leaseService.finDuTick();
-            exclusion.sortir();
-            if (travaille && metrics != null) {
-                metrics.tickDuree("complet", System.nanoTime() - debut);
-            }
         }
-        return true;
     }
 
     /**
