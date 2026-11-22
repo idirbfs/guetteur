@@ -106,6 +106,10 @@ spec:
               value: "400"
             - name: SCHEDULER_DEMARRAGETHREADS
               value: "400"
+            # commit asynchrone LOCAL (#160) : SET LOCAL synchronous_commit = off dans les seules transactions du moteur qui se
+            # rejouent d'elles-mêmes (WAITING -> PENDING, démarrage de productions, fins SIMULE par lot). Jamais pour un job réel.
+            - name: SCHEDULER_BASE_COMMITASYNCHRONE
+              value: "true"
             # création anticipée : les productions des créneaux des 4 prochaines secondes sont créées d'avance (2,3 s pour 800 chaînes
             # CYCLIC) ; les runs ne partent qu'à l'instant du créneau. 0 = création à l'heure (ancien comportement).
             # Doit rester < cycle - durée de la chaîne : une occurrence précédente encore active à T - anticipation reporte la
