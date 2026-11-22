@@ -192,6 +192,25 @@ public class Engine {
     }
 
     /**
+     * Instant d'un créneau anticipé (#148) : les productions échues sont signalées EN PRIORITÉ puis avancées. Verrou pris
+     * (autre passage) : elles restent en file prioritaire et le réveil du moteur les prend dès qu'il est rendu, sans nouvel
+     * essai du réveil des créneaux. Avant : {@link #essayerAvancement()}, qui en mode réveil ne fait qu'inscrire le filet
+     * (file basse priorité) : les têtes du créneau attendaient derrière les événements.
+     */
+    public ReveilMoteur.Resultat avancerEchues() {
+        if (productionRepository == null || !runScheduler.modeReveil()) {
+            return essayerAvancement();
+        }
+        runScheduler.cibler(productionRepository.idsPendingDues(clock.now()));
+        ReveilMoteur.Resultat r = avancerCiblees();
+        if (r == ReveilMoteur.Resultat.OCCUPE) {
+            runScheduler.reveiller();
+            return ReveilMoteur.Resultat.AVANCE;
+        }
+        return r;
+    }
+
+    /**
      * Avancement ciblé (#148) : seulement les productions signalées ({@link RunScheduler#cibler}), sous la même exclusion et
      * le même lease que les autres passages. {@code OCCUPE} si un passage tourne : une passe complète en cours les traite
      * entre deux tranches, et l'appelant rejoue son signal.
