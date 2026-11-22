@@ -1092,6 +1092,24 @@ public class SchedulerProperties {
         public void setMinEchantillons(int v) { this.minEchantillons = Math.max(1, v); }
     }
 
+    private final Base base = new Base();
+
+    public Base getBase() {
+        return base;
+    }
+
+    /** Écritures du moteur en base (#160). */
+    public static class Base {
+        /**
+         * {@code SET LOCAL synchronous_commit = off} dans les seules transactions du moteur dont la perte se rejoue d'elle-même
+         * (voir {@code CommitAsynchrone}). PostgreSQL seulement ; ignoré ailleurs.
+         */
+        private boolean commitAsynchrone = false;
+
+        public boolean isCommitAsynchrone() { return commitAsynchrone; }
+        public void setCommitAsynchrone(boolean v) { this.commitAsynchrone = v; }
+    }
+
     private final Retention retention = new Retention();
 
     public Retention getRetention() {

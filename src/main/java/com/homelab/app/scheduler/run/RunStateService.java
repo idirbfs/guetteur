@@ -60,6 +60,16 @@ public class RunStateService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
+    /** Commit asynchrone local (#160) ; absent dans les tests qui construisent le service à la main = commit synchrone. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CommitAsynchrone commitAsynchrone;
+
+    private void commitAsynchroneSi(boolean sansEffetExterne) {
+        if (sansEffetExterne && commitAsynchrone != null) {
+            commitAsynchrone.appliquer();
+        }
+    }
+
     /** Métriques de SLA (absentes dans les tests qui construisent le service à la main). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.homelab.app.scheduler.MetriquesSla sla;
@@ -271,6 +281,8 @@ public class RunStateService {
                 || target == RunStatus.DONE_KO) {
             throw new RequeteInvalide("cible terminale refusée pour un lot : " + target);
         }
+        // WAITING -> PENDING : aucun lancement ne suit, une transition perdue est refaite par la passe suivante
+        commitAsynchroneSi(expected == RunStatus.WAITING && target == RunStatus.PENDING);
         java.util.Set<Long> changes = new java.util.LinkedHashSet<>();
         for (Long id : enOrdreDeVerrou(runIds)) {
             if (runRepository.cas(id, expected, target, null, null) == 1) {
@@ -294,6 +306,7 @@ public class RunStateService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int demarrerProductionsLot(List<Long> productionIds, Instant startedAt) {
         verifierFencing();
+        commitAsynchroneSi(true); // production PENDING -> RUNNING : redémarrée par la passe suivante si perdue
         int n = 0;
         for (Long id : enOrdreDeVerrou(productionIds)) {
             n += productionRepository.cas(id, ProductionStatus.PENDING, ProductionStatus.RUNNING, startedAt, null);
@@ -576,6 +589,9 @@ public class RunStateService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public java.util.Set<Long> terminerLot(List<FinDeRun> fins) {
         verifierFencing();
+        // fins SIMULE seulement : rien d'externe, l'échéance est reconstatée si la fin est perdue
+        commitAsynchroneSi(!fins.isEmpty() && fins.stream()
+                .allMatch(f -> f.run().getJob() != null && f.run().getJob().getType() == com.homelab.app.domain.JobType.SIMULE));
         Instant now = clock.now();
         java.util.Set<Long> conclus = new java.util.LinkedHashSet<>();
         List<FinDeRun> faites = new java.util.ArrayList<>(fins.size());
