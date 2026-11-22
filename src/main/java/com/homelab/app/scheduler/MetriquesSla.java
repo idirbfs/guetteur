@@ -255,10 +255,12 @@ public class MetriquesSla {
                             (x, y) -> x.isAfter(y) ? x : y);
                 }
             }
+            Map<Long, Instant> liberees = liberationsParLiens(runs, prerequis);
             List<Object[]> retards = new java.util.ArrayList<>();
             for (Run run : runs) {
                 try {
-                    Long retard = mesurerUn(run, parRun.get(run.getId()), prerequis, fins);
+                    Long retard = mesurerUn(run, parRun.get(run.getId()), prerequis, fins,
+                            liberees.get(run.getProduction().getId()));
                     if (retard != null) {
                         retards.add(new Object[]{retard, run.getId()});
                     }
@@ -291,8 +293,72 @@ public class MetriquesSla {
     }
 
     /** @return le retard mesuré (ms), nul s'il n'est pas mesurable ou s'il s'agit d'une reprise */
+    /** Barrière des liens (#148) : absente (tests à la main) = pas de correction. */
+    @Autowired(required = false)
+    private com.homelab.app.repository.ChainLinkRepository linkRepository;
+    @Autowired(required = false)
+    private com.homelab.app.repository.ProductionRepository productionRepository;
+
+    /**
+     * Instant où la barrière des liens a libéré chaque production d'une application dépendante (#148) : la fin la plus
+     * tardive de ses productions sources de même date (même rang d'occurrence au plus). Sa production est créée en même
+     * temps que celle de sa source, mais ses runs de tête ne peuvent partir qu'à sa fin : cette attente n'est pas un retard
+     * d'ordonnancement. Seules les productions ayant un run de tête dans le paquet sont lues.
+     */
+    private Map<Long, Instant> liberationsParLiens(List<Run> runs, Map<Long, Map<Long, Set<Long>>> prerequis) {
+        Map<Long, Instant> liberees = new HashMap<>();
+        if (linkRepository == null || productionRepository == null) {
+            return liberees;
+        }
+        Map<Long, com.homelab.app.domain.Production> productions = new HashMap<>();
+        for (Run r : runs) {
+            Chain c = r.getProduction().getChain();
+            if (c == null || r.getChainStep() == null || r.getProduction().getParentRunId() != null) {
+                continue;
+            }
+            boolean tete = prerequis.getOrDefault(c.getId(), Map.of()).getOrDefault(r.getChainStep().getId(), Set.of()).isEmpty();
+            if (tete) {
+                productions.putIfAbsent(r.getProduction().getId(), r.getProduction());
+            }
+        }
+        if (productions.isEmpty()) {
+            return liberees;
+        }
+        Set<Long> chaines = new HashSet<>();
+        productions.values().forEach(p -> chaines.add(p.getChain().getId()));
+        Map<Long, List<Long>> sources = new HashMap<>();
+        for (com.homelab.app.domain.ChainLink l : linkRepository.findByToChainIdIn(chaines)) {
+            sources.computeIfAbsent(l.getToChainId(), k -> new java.util.ArrayList<>()).add(l.getFromChainId());
+        }
+        for (com.homelab.app.domain.Production p : productions.values()) {
+            List<Long> de = sources.get(p.getChain().getId());
+            if (de == null) {
+                continue;
+            }
+            Instant plusTard = null;
+            for (Long source : de) {
+                Instant fin = productionRepository
+                        .findFirstByChainIdAndDateProductionAndOccurrenceLessThanEqualOrderByOccurrenceDesc(source,
+                                p.getDateProduction(), p.getOccurrence())
+                        .map(com.homelab.app.domain.Production::getEndedAt).orElse(null);
+                if (fin != null && (plusTard == null || fin.isAfter(plusTard))) {
+                    plusTard = fin;
+                }
+            }
+            if (plusTard != null) {
+                liberees.put(p.getId(), plusTard);
+            }
+        }
+        return liberees;
+    }
+
     private Long mesurerUn(Run run, Demarrage d, Map<Long, Map<Long, Set<Long>>> prerequis,
                            Map<Long, Map<Long, Instant>> fins) {
+        return mesurerUn(run, d, prerequis, fins, null);
+    }
+
+    private Long mesurerUn(Run run, Demarrage d, Map<Long, Map<Long, Set<Long>>> prerequis,
+                           Map<Long, Map<Long, Instant>> fins, Instant libereeParLiens) {
         if (d == null || d.demarreLe() == null || run.getScheduledAt() == null || run.getProduction() == null) {
             return null;
         }
@@ -310,6 +376,10 @@ public class MetriquesSla {
                     eligible = fin;
                 }
             }
+        }
+        // l'attente de la barrière des liens n'est pas un retard d'ordonnancement (#148)
+        if (tete && libereeParLiens != null && libereeParLiens.isAfter(eligible)) {
+            eligible = libereeParLiens;
         }
         // l'attente de jetons de ressources n'est pas un retard d'ordonnancement
         if (d.acquisLe() != null && d.acquisLe().isAfter(eligible)) {

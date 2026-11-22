@@ -31,6 +31,9 @@ public class Engine {
     private MetriquesRessources metriquesRessources;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SchedulerMetrics metrics;
+    /** Productions échues à avancer au passage des créneaux (#148) ; absent (tests à la main) = passage complet. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.repository.ProductionRepository productionRepository;
     /** Un passage à la fois sur cette instance, priorité au tick complet (#141). */
     private final ExclusionMoteur exclusion = new ExclusionMoteur();
 
@@ -111,7 +114,13 @@ public class Engine {
             }
             leaseService.debutDuTick();
             triggerScheduler.computeProductions(clock.now());
-            runScheduler.advanceEnChaine();
+            // seules les productions échues (créneau atteint) sont avancées, pas toutes les productions actives (#148)
+            if (productionRepository == null) {
+                runScheduler.advanceEnChaine();
+            } else {
+                runScheduler.cibler(productionRepository.idsPendingDues(clock.now()));
+                runScheduler.avancerCiblees();
+            }
             return ReveilMoteur.Resultat.AVANCE;
         } catch (LeasePerdu e) {
             leasePerdu(e);
@@ -164,6 +173,42 @@ public class Engine {
             exclusion.sortir();
             if (debutRapide != 0 && metrics != null) {
                 metrics.tickDuree("rapide", System.nanoTime() - debutRapide);
+            }
+        }
+    }
+
+    /**
+     * Avancement ciblé (#148) : seulement les productions signalées ({@link RunScheduler#cibler}), sous la même exclusion et
+     * le même lease que les autres passages. {@code OCCUPE} si un passage tourne : une passe complète en cours les traite
+     * entre deux tranches, et l'appelant rejoue son signal.
+     */
+    public ReveilMoteur.Resultat avancerCiblees() {
+        if (!runScheduler.aDesCibles()) {
+            return ReveilMoteur.Resultat.RIEN;
+        }
+        if (!exclusion.entrerSansAttente()) {
+            return ReveilMoteur.Resultat.OCCUPE;
+        }
+        long debut = 0;
+        try {
+            if (!leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
+                return ReveilMoteur.Resultat.RIEN;
+            }
+            leaseService.debutDuTick();
+            debut = System.nanoTime();
+            runScheduler.avancerCiblees();
+            return ReveilMoteur.Resultat.AVANCE;
+        } catch (LeasePerdu e) {
+            leasePerdu(e);
+            return ReveilMoteur.Resultat.RIEN;
+        } catch (Exception e) {
+            log.error("Echec de l'avancement ciblé", e);
+            return ReveilMoteur.Resultat.RIEN;
+        } finally {
+            leaseService.finDuTick();
+            exclusion.sortir();
+            if (debut != 0 && metrics != null) {
+                metrics.tickDuree("cible", System.nanoTime() - debut);
             }
         }
     }

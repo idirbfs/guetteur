@@ -89,6 +89,136 @@ public class RunScheduler {
     /** [LIENS] Productions PENDING retenues par la barrière pendant la passe : rejouées à la passe suivante si le reste a bougé. */
     private Set<Long> bloqueesParLiens = new java.util.HashSet<>();
 
+    // ---- Avancement ciblé (#148, spec 2026-11-22-avancement-cible-design.md) ----
+
+    /** Productions signalées par un événement (fin de run, créneau, relance différée) : avancées avant le reste. */
+    private final Set<Long> cibleesEnAttente = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Productions PENDING retenues par la barrière des liens : réévaluées dès qu'une production se termine. */
+    private final Set<Long> retenuesParLiens = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Vrai si une production s'est terminée depuis le dernier réveil des dépendants. */
+    private final java.util.concurrent.atomic.AtomicBoolean uneProductionTerminee = new java.util.concurrent.atomic.AtomicBoolean();
+    /** Runs parents (étape SUB_CHAIN) de productions filles terminées : leur production est réveillée. */
+    private final Set<Long> parentsDeFillesTerminees = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Réveil du moteur (posé par ReveilMoteur) : appelé par les minuteurs des relances différées. */
+    private volatile Runnable reveilCible;
+    /** Relances différées programmées : production -> instant du réveil. */
+    private final Map<Long, Instant> reveilsProgrammes = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ScheduledThreadPoolExecutor minuteursDeRelance =
+            new java.util.concurrent.ScheduledThreadPoolExecutor(1, r -> {
+                Thread t = new Thread(r, "moteur-relances");
+                t.setDaemon(true);
+                return t;
+            });
+
+    {
+        minuteursDeRelance.setRemoveOnCancelPolicy(true);
+    }
+
+    /** Signale des productions à avancer en priorité (après commit des transitions qui les concernent). */
+    public void cibler(java.util.Collection<Long> productionIds) {
+        for (Long id : productionIds) {
+            if (id != null) {
+                cibleesEnAttente.add(id);
+            }
+        }
+    }
+
+    /** Vrai s'il reste des productions signalées à avancer. */
+    public boolean aDesCibles() {
+        return !cibleesEnAttente.isEmpty();
+    }
+
+    /** Réveil du moteur à appeler quand un minuteur de relance échoit (ReveilMoteur). */
+    public void surReveilCible(Runnable reveil) {
+        this.reveilCible = reveil;
+    }
+
+    @jakarta.annotation.PreDestroy
+    void arreterLesMinuteurs() {
+        minuteursDeRelance.shutdownNow();
+    }
+
+    /**
+     * Avance seulement les productions signalées (puis, de passe en passe, celles qui ont changé), au lieu de relire toutes les
+     * productions actives : une fin de run ne coûte plus la relecture de ~80 000 runs (#148).
+     *
+     * @return nombre de passes effectuées (0 si rien n'était signalé)
+     */
+    public synchronized int avancerCiblees() {
+        Set<Long> ids = drainerLesCibles();
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        return advance(Math.max(1, properties.getMaxPassesPerTick()), ids);
+    }
+
+    private Set<Long> drainerLesCibles() {
+        Set<Long> ids = new java.util.HashSet<>();
+        for (java.util.Iterator<Long> it = cibleesEnAttente.iterator(); it.hasNext(); ) {
+            ids.add(it.next());
+            it.remove();
+        }
+        return ids;
+    }
+
+    /** Productions dues parmi ces identifiants (IN découpé : la liste peut être longue). */
+    private List<Production> chargerDuesParIds(Set<Long> ids, Instant now) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        List<Long> liste = new java.util.ArrayList<>(ids);
+        List<Production> resultat = new java.util.ArrayList<>();
+        for (int i = 0; i < liste.size(); i += 5000) {
+            resultat.addAll(productionRepository.chargerDuesParIds(liste.subList(i, Math.min(liste.size(), i + 5000)), now));
+        }
+        return resultat;
+    }
+
+    /**
+     * Dépendants à réveiller après la fin de productions : productions retenues par la barrière des liens (l'une d'elles
+     * attendait peut-être celle-ci) et productions des runs parents de sous-chaînes filles terminées.
+     */
+    private Set<Long> dependantsAReveiller() {
+        Set<Long> reveils = new java.util.HashSet<>();
+        if (uneProductionTerminee.getAndSet(false)) {
+            reveils.addAll(retenuesParLiens);
+        }
+        List<Long> parents = new java.util.ArrayList<>();
+        for (java.util.Iterator<Long> it = parentsDeFillesTerminees.iterator(); it.hasNext(); ) {
+            parents.add(it.next());
+            it.remove();
+        }
+        if (!parents.isEmpty()) {
+            for (Object[] ligne : runRepository.productionsDesRuns(parents)) {
+                reveils.add((Long) ligne[1]);
+            }
+        }
+        return reveils;
+    }
+
+    /** Programme l'avancement de la production à l'échéance d'une relance différée (minuteur en mémoire, filet : la passe complète). */
+    private void programmerLaRelance(Long productionId, Instant quand) {
+        Runnable reveil = reveilCible;
+        if (reveil == null || quand == null) {
+            return;
+        }
+        Instant deja = reveilsProgrammes.get(productionId);
+        if (deja != null && !deja.isAfter(quand)) {
+            return; // un réveil au plus tard à cet instant est déjà programmé
+        }
+        reveilsProgrammes.put(productionId, quand);
+        long dansMs = Math.max(0, java.time.Duration.between(clock.now(), quand).toMillis()) + 5;
+        try {
+            minuteursDeRelance.schedule(() -> {
+                reveilsProgrammes.remove(productionId, quand);
+                cibler(List.of(productionId));
+                reveil.run();
+            }, dansMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            reveilsProgrammes.remove(productionId, quand); // arrêt en cours : la passe complète reprendra
+        }
+    }
+
     private final com.homelab.app.scheduler.run.RunStateService runState;
     private final com.homelab.app.scheduler.ClockService clock;
     private final com.homelab.app.scheduler.SchedulerProperties properties;
@@ -180,13 +310,18 @@ public class RunScheduler {
     private Chrono chrono = new Chrono();
 
     private int advance(int maxPasses) {
+        return advance(maxPasses, null);
+    }
+
+    /** {@code initiale} non nulle : avancement ciblé sur ces productions (puis celles qui changent). */
+    private int advance(int maxPasses, Set<Long> initiale) {
         boolean dejaEnAvancement = EN_AVANCEMENT.get();
         EN_AVANCEMENT.set(true);
         long debut = System.nanoTime();
         int passes = 0;
         chrono = new Chrono();
         try {
-            passes = avancer(maxPasses);
+            passes = avancer(maxPasses, initiale);
             return passes;
         } finally {
             EN_AVANCEMENT.set(dejaEnAvancement);
@@ -207,9 +342,9 @@ public class RunScheduler {
      * celles dont un run a changé à la passe précédente (les autres n'ont aucune raison d'avoir bougé : leurs fins arrivent
      * par événement et réveillent un nouvel avancement).
      */
-    private int avancer(int maxPasses) {
+    private int avancer(int maxPasses, Set<Long> initiale) {
         int passes = 0;
-        Set<Long> aSurveiller = null;
+        Set<Long> aSurveiller = initiale;
         while (passes < maxPasses) {
             passes++;
             if (leaseService != null) {
@@ -217,26 +352,61 @@ public class RunScheduler {
             }
             calculerPlacesK8s();
             long t = System.nanoTime();
+            Instant maintenant = clock.now();
             // garde de démarrage : une production anticipée (créée avant l'instant de son créneau) n'est pas lue, donc aucun de ses
             // runs (tête, aval, porte, sous-chaîne) ne peut quitter WAITING avant l'heure ; c'est l'unique chemin d'avancement
-            List<Production> actives = productionRepository.chargerDues(clock.now());
-            final Set<Long> cible = aSurveiller;
-            List<Production> aTraiter = cible == null ? avecTravail(actives) : actives.stream().filter(p -> cible.contains(p.getId())).toList();
+            List<Production> aTraiter;
+            if (aSurveiller == null) {
+                aTraiter = avecTravail(productionRepository.chargerDues(maintenant));
+            } else {
+                // passes suivantes et avancement ciblé (#148) : seules les productions à surveiller sont lues, plus les signalées
+                Set<Long> ids = new java.util.HashSet<>(aSurveiller);
+                ids.addAll(drainerLesCibles());
+                aTraiter = chargerDuesParIds(ids, maintenant);
+                if (!retenuesParLiens.isEmpty()) {
+                    Set<Long> lues = aTraiter.stream().map(Production::getId).collect(Collectors.toSet());
+                    ids.stream().filter(id -> !lues.contains(id)).forEach(retenuesParLiens::remove); // plus dues : oubliées
+                }
+            }
             chrono.selection += System.nanoTime() - t;
             if (aTraiter.isEmpty()) {
                 break;
             }
             bloqueesParLiens = new java.util.HashSet<>();
-            Set<Long> changees = avancerLesProductions(aTraiter);
-            if (changees.isEmpty()) {
+            Set<Long> changees = new java.util.HashSet<>(avancerParTranches(aTraiter, maintenant));
+            Set<Long> reveils = dependantsAReveiller();
+            if (changees.isEmpty() && reveils.isEmpty()) {
                 break;
             }
             aSurveiller = changees;
             // [LIENS] une production qui attend un prédécesseur est réévaluée à la passe suivante : le prédécesseur
             // vient peut-être de se terminer dans celle-ci (sinon la dépendante attendrait le tick suivant)
             aSurveiller.addAll(bloqueesParLiens);
+            aSurveiller.addAll(reveils);
         }
         return passes;
+    }
+
+    /**
+     * Passe découpée en tranches (#148) : entre deux tranches, les productions signalées par un événement passent d'abord.
+     * Un run prêt n'attend plus la fin d'une passe complète (~1 500 productions), au plus celle d'une tranche.
+     */
+    private Set<Long> avancerParTranches(List<Production> productions, Instant maintenant) {
+        int tranche = properties.getAvancementTranche();
+        if (tranche <= 0 || productions.size() <= tranche) {
+            return avancerLesProductions(productions);
+        }
+        Set<Long> changees = new java.util.HashSet<>();
+        for (int i = 0; i < productions.size(); i += tranche) {
+            changees.addAll(avancerLesProductions(productions.subList(i, Math.min(productions.size(), i + tranche))));
+            if (i + tranche < productions.size() && !cibleesEnAttente.isEmpty()) {
+                List<Production> signalees = chargerDuesParIds(drainerLesCibles(), clock.now());
+                if (!signalees.isEmpty()) {
+                    changees.addAll(avancerLesProductions(signalees));
+                }
+            }
+        }
+        return changees;
     }
 
     /** Types de job dont les runs RUNNING doivent être interrogés à chaque avancement (K8S_JOB, SUB_CHAIN, FILE_WATCH). */
@@ -341,6 +511,9 @@ public class RunScheduler {
         Map<Long, List<Run>> runsParProduction = new java.util.HashMap<>();
         for (Run r : runRepository.chargerDesProductions(productions.stream().map(Production::getId).toList())) {
             runsParProduction.computeIfAbsent(r.getProduction().getId(), k -> new java.util.ArrayList<>()).add(r);
+            if (r.getStatus() == RunStatus.PENDING && r.getNextAttemptAt() != null && r.getNextAttemptAt().isAfter(now)) {
+                programmerLaRelance(r.getProduction().getId(), r.getNextAttemptAt()); // relance différée : réveil à l'échéance (#148)
+            }
         }
         chrono.lecture += System.nanoTime() - t;
         productions = trierParPriorite(productions, runsParProduction);
@@ -814,9 +987,16 @@ public class RunScheduler {
                 continue;
             }
             switch (evaluerLesLiens(p, liens, aujourdhui)) {
-                case SATISFAITE -> retenues.add(p);
-                case ATTENTE -> bloqueesParLiens.add(p.getId());
+                case SATISFAITE -> {
+                    retenuesParLiens.remove(p.getId());
+                    retenues.add(p);
+                }
+                case ATTENTE -> {
+                    bloqueesParLiens.add(p.getId());
+                    retenuesParLiens.add(p.getId()); // réévaluée dès qu'une production se termine (#148)
+                }
                 case NON_SATISFAITE -> {
+                    retenuesParLiens.remove(p.getId());
                     if (sauterLaProduction(p)) {
                         changees.add(p.getId());
                     }
@@ -1143,6 +1323,12 @@ public class RunScheduler {
             }
             if (rows > 0) {
                 log.info("Production {} terminée : {}", production.getId(), target);
+                // ses dépendants (barrière des liens, parent de sous-chaîne) sont réveillés à la passe suivante (#148)
+                uneProductionTerminee.set(true);
+                retenuesParLiens.remove(production.getId());
+                if (production.getParentRunId() != null) {
+                    parentsDeFillesTerminees.add(production.getParentRunId());
+                }
                 if (target == ProductionStatus.DONE_KO) {
                     metrics.productionKo();
                     alerts.productionFailed(production, target);

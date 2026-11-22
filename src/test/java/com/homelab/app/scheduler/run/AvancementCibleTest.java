@@ -1,0 +1,149 @@
+package com.homelab.app.scheduler.run;
+
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.ChainLink;
+import com.homelab.app.domain.ChainStep;
+import com.homelab.app.domain.DependencyCondition;
+import com.homelab.app.domain.Environment;
+import com.homelab.app.domain.Job;
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.Production;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.Run;
+import com.homelab.app.domain.RunStatus;
+import com.homelab.app.repository.ChainLinkRepository;
+import com.homelab.app.repository.ChainRepository;
+import com.homelab.app.repository.ChainStepRepository;
+import com.homelab.app.repository.EnvironmentRepository;
+import com.homelab.app.repository.JobRepository;
+import com.homelab.app.repository.ProductionRepository;
+import com.homelab.app.repository.RunRepository;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Avancement ciblé (#148) : seules les productions signalées sont avancées, et la fin d'une production réveille dans le
+ * même avancement l'application dépendante retenue par la barrière des liens.
+ */
+@SpringBootTest
+class AvancementCibleTest {
+
+    private static final AtomicInteger SEQ = new AtomicInteger();
+
+    @Autowired RunScheduler runScheduler;
+    @Autowired EnvironmentRepository environmentRepository;
+    @Autowired ChainRepository chainRepository;
+    @Autowired ChainStepRepository stepRepository;
+    @Autowired JobRepository jobRepository;
+    @Autowired ProductionRepository productionRepository;
+    @Autowired RunRepository runRepository;
+    @Autowired ChainLinkRepository linkRepository;
+
+    private record Scene(Chain chain, Production prod, Run run) {
+    }
+
+    @Test
+    void seuleLaProductionSigneeAvance() {
+        Environment env = environnement();
+        Scene a = productionSimulee(env, "a", ProductionStatus.RUNNING);
+        Scene b = productionSimulee(env, "b", ProductionStatus.RUNNING);
+
+        runScheduler.cibler(List.of(a.prod().getId()));
+        assertThat(runScheduler.avancerCiblees()).isPositive();
+        // la fin SIMULE arrive par son minuteur (en production, ReveilMoteur re-signale la production)
+        avancerJusqua(a.prod(), () -> statut(a.run()) == RunStatus.DONE_OK);
+
+        assertThat(statut(a.run())).isEqualTo(RunStatus.DONE_OK);
+        assertThat(statut(b.run())).as("non signalée : pas avancée").isEqualTo(RunStatus.WAITING);
+        assertThat(runScheduler.avancerCiblees()).as("plus rien de signalé").isZero();
+    }
+
+    @Test
+    void laFinDeLaSourceReveilleLaDependanteDansLeMemeAvancement() {
+        Environment env = environnement();
+        Scene source = productionSimulee(env, "source", ProductionStatus.RUNNING);
+        Scene dependante = productionSimulee(env, "dependante", ProductionStatus.PENDING);
+        linkRepository.save(new ChainLink(source.chain().getId(), dependante.chain().getId(), DependencyCondition.ON_SUCCESS));
+
+        // la dépendante est d'abord retenue par la barrière (source en cours)
+        runScheduler.cibler(List.of(dependante.prod().getId()));
+        runScheduler.avancerCiblees();
+        assertThat(statut(dependante.run())).isEqualTo(RunStatus.WAITING);
+
+        // seule la source est signalée : sa fin réveille la dépendante, qui démarre sans être signalée elle-même
+        avancerJusqua(source.prod(), () -> statut(dependante.run()) == RunStatus.DONE_OK);
+
+        assertThat(productionRepository.findById(source.prod().getId()).orElseThrow().getStatus())
+                .isEqualTo(ProductionStatus.DONE_OK);
+        assertThat(statut(dependante.run())).isEqualTo(RunStatus.DONE_OK);
+    }
+
+    /** Signale la production et avance jusqu'à la condition (au plus 5 s) : seule {@code p} est signalée. */
+    private void avancerJusqua(Production p, java.util.function.BooleanSupplier condition) {
+        long fin = System.currentTimeMillis() + 5000;
+        while (!condition.getAsBoolean() && System.currentTimeMillis() < fin) {
+            runScheduler.cibler(List.of(p.getId()));
+            runScheduler.avancerCiblees();
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private Environment environnement() {
+        Environment env = new Environment();
+        env.setCode("CIBLE" + SEQ.incrementAndGet() + "-" + System.nanoTime());
+        return environmentRepository.save(env);
+    }
+
+    /** Production d'une étape SIMULE immédiate (durée 0), run WAITING. */
+    private Scene productionSimulee(Environment env, String nom, ProductionStatus statut) {
+        Chain chain = new Chain();
+        chain.setEnvironment(env);
+        chain.setName(nom + "-" + env.getCode());
+        chain = chainRepository.save(chain);
+        Job j = new Job();
+        j.setChainId(chain.getId());
+        j.setName("sim-" + SEQ.incrementAndGet());
+        j.setType(JobType.SIMULE);
+        j.setTaskPayload("{\"dureeMs\":0}");
+        j = jobRepository.save(j);
+        ChainStep s = new ChainStep();
+        s.setChain(chain);
+        s.setJob(j);
+        s.setName("E");
+        s = stepRepository.save(s);
+        Production p = new Production();
+        p.setChain(chain);
+        p.setDateProduction(LocalDate.now());
+        p.setStatus(statut);
+        if (statut == ProductionStatus.RUNNING) {
+            p.setStartedAt(Instant.now());
+        }
+        p = productionRepository.save(p);
+        Run r = new Run();
+        r.setProduction(p);
+        r.setJob(j);
+        r.setChainStep(s);
+        r.setStatus(RunStatus.WAITING);
+        r.setAttempt(0);
+        r.setScheduledAt(Instant.now());
+        r = runRepository.save(r);
+        return new Scene(chain, p, r);
+    }
+
+    private RunStatus statut(Run r) {
+        return runRepository.findById(r.getId()).orElseThrow().getStatus();
+    }
+}

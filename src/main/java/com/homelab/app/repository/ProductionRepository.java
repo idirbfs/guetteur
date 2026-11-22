@@ -43,6 +43,17 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
             + " or (p.status = com.homelab.app.domain.ProductionStatus.PENDING and (p.scheduledAt is null or p.scheduledAt <= :now))")
     List<Production> chargerDues(@Param("now") java.time.Instant now);
 
+    /** {@link #chargerDues} restreint à ces productions (avancement ciblé, #148). */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"chain"})
+    @Query("select p from Production p where p.id in :ids and (p.status = com.homelab.app.domain.ProductionStatus.RUNNING"
+            + " or (p.status = com.homelab.app.domain.ProductionStatus.PENDING and (p.scheduledAt is null or p.scheduledAt <= :now)))")
+    List<Production> chargerDuesParIds(@Param("ids") java.util.Collection<Long> ids, @Param("now") java.time.Instant now);
+
+    /** Productions PENDING échues (créneau atteint) : à démarrer tout de suite (avancement ciblé des créneaux, #148). */
+    @Query("select p.id from Production p where p.status = com.homelab.app.domain.ProductionStatus.PENDING"
+            + " and (p.scheduledAt is null or p.scheduledAt <= :now)")
+    List<Long> idsPendingDues(@Param("now") java.time.Instant now);
+
     /** Identifiants des productions à faire avancer (même critère que {@link #chargerDues}), au plus {@code page.getPageSize()}. */
     @Query("select p.id from Production p where p.status = com.homelab.app.domain.ProductionStatus.RUNNING"
             + " or (p.status = com.homelab.app.domain.ProductionStatus.PENDING and (p.scheduledAt is null or p.scheduledAt <= :now))")
