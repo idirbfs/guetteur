@@ -67,6 +67,8 @@ public class SchedulerProperties {
     private int demarrageThreads = 16;
     /** Nombre de transitions PENDING -> RUNNING (ou WAITING -> PENDING) regroupées dans une même transaction. 1 = un commit par run. */
     private int demarrageLot = 50;
+    /** Chaînes dont le graphe des dépendances est gardé en mémoire (clé : version de la chaîne, #158). 0 = pas de cache. */
+    private int grapheCacheMaxChaines = 20000;
     /** Attente maximale (ms) pour regrouper les fins de runs des fils d'exécution en une transaction (#159). 0 = une par fin. */
     private long finsRegroupementMs = 10;
 
@@ -819,6 +821,14 @@ public class SchedulerProperties {
 
     public void setDemarrageThreads(int demarrageThreads) {
         this.demarrageThreads = demarrageThreads;
+    }
+
+    public int getGrapheCacheMaxChaines() {
+        return grapheCacheMaxChaines;
+    }
+
+    public void setGrapheCacheMaxChaines(int grapheCacheMaxChaines) {
+        this.grapheCacheMaxChaines = grapheCacheMaxChaines;
     }
 
     public long getFinsRegroupementMs() {
