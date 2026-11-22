@@ -59,7 +59,8 @@ jobs:
             --image=gcr.io/kaniko-project/executor:latest \
             --overrides="{
               \"spec\": {
-                \"affinity\": {\"nodeAffinity\": {\"preferredDuringSchedulingIgnoredDuringExecution\": [{\"weight\": 100, \"preference\": {\"matchExpressions\": [{\"key\": \"kubernetes.io/hostname\", \"operator\": \"In\", \"values\": [\"worker-2\"]}]}}]}},
+                \"affinity\": {\"nodeAffinity\": {\"preferredDuringSchedulingIgnoredDuringExecution\": [{\"weight\": 100, \"preference\": {\"matchExpressions\": [{\"key\": \"kubernetes.io/hostname\", \"operator\": \"In\", \"values\": [\"master\"]}]}}, {\"weight\": 50, \"preference\": {\"matchExpressions\": [{\"key\": \"kubernetes.io/hostname\", \"operator\": \"In\", \"values\": [\"worker-2\"]}]}}]}},
+                \"tolerations\": [{\"key\": \"node-role.kubernetes.io/control-plane\", \"operator\": \"Exists\", \"effect\": \"PreferNoSchedule\"}],
                 \"containers\": [{
                   \"name\": \"kaniko\",
                   \"image\": \"gcr.io/kaniko-project/executor:latest\",
