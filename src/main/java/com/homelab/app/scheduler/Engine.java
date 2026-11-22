@@ -118,11 +118,16 @@ public class Engine {
                 return ReveilMoteur.Resultat.RIEN;
             }
             leaseService.debutDuTick();
-            triggerScheduler.computeProductions(clock.now());
-            // seules les productions échues (créneau atteint) sont avancées, pas toutes les productions actives (#148)
             if (productionRepository == null) {
+                triggerScheduler.computeProductions(clock.now());
                 runScheduler.advanceEnChaine();
             } else {
+                // les productions déjà créées (anticipées) dont le créneau est atteint partent AVANT la création des
+                // suivantes : la création des créneaux des prochaines secondes (productions et runs) les retardait de 1 à 5 s
+                runScheduler.cibler(productionRepository.idsPendingDues(clock.now()));
+                runScheduler.avancerCiblees();
+                triggerScheduler.computeProductions(clock.now());
+                // seules les productions échues (créneau atteint) sont avancées, pas toutes les productions actives (#148)
                 runScheduler.cibler(productionRepository.idsPendingDues(clock.now()));
                 runScheduler.avancerCiblees();
             }
