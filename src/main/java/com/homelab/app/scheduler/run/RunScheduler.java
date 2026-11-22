@@ -42,6 +42,10 @@ public class RunScheduler {
     private final ProductionRepository productionRepository;
     private final RunRepository runRepository;
     private final ChainDependencyRepository dependencyRepository;
+
+    /** Graphe des dépendances en cache (#158) ; absent (moteur construit à la main dans les tests) = lecture directe. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.scheduler.run.GrapheDesChaines graphe;
     private final Map<JobType, RunExecutor> executors;
 
     public RunScheduler(ProductionRepository productionRepository, RunRepository runRepository,
@@ -351,7 +355,7 @@ public class RunScheduler {
         }
         Map<Long, Map<Long, List<DependanceLegere>>> dependances = new java.util.HashMap<>();
         if (!chainesAvecAttente.isEmpty()) {
-            for (DependanceLegere d : dependencyRepository.dependancesLegeresDesChaines(chainesAvecAttente)) {
+            for (DependanceLegere d : (graphe != null ? graphe.dependancesDesChaines(chainesAvecAttente) : dependencyRepository.dependancesLegeresDesChaines(chainesAvecAttente))) {
                 dependances.computeIfAbsent(d.chaineId(), k -> new java.util.HashMap<>())
                         .computeIfAbsent(d.etapeId(), k -> new java.util.ArrayList<>()).add(d);
             }
