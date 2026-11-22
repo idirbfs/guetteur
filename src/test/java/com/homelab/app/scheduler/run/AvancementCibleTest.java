@@ -160,6 +160,51 @@ class AvancementCibleTest {
         }
     }
 
+    /**
+     * Mode réveil : un run conclu par le poll pendant la passe (fin SIMULE échue, sans minuteur) doit lancer son successeur dans
+     * le MÊME avancement : sa fin est écrite en fin de passe (lot), sans réveil (transition de l'avancement lui-même).
+     */
+    @Test
+    void enModeReveilUneFinConclueParLePollLanceLeSuccesseur() {
+        Environment env = environnement();
+        Chain chain = new Chain();
+        chain.setEnvironment(env);
+        chain.setName("poll-" + env.getCode());
+        chain = chainRepository.save(chain);
+        Production p = new Production();
+        p.setChain(chain);
+        p.setDateProduction(LocalDate.now());
+        p.setStatus(ProductionStatus.RUNNING);
+        p.setStartedAt(Instant.now());
+        p = productionRepository.save(p);
+        ChainStep a = etape(chain, "A");
+        ChainStep b = etape(chain, "B");
+        dependance(b, a, DependencyCondition.ON_SUCCESS);
+        Run ra = new Run();
+        ra.setProduction(p);
+        ra.setJob(a.getJob());
+        ra.setChainStep(a);
+        ra.setStatus(RunStatus.RUNNING);
+        ra.setAttempt(1);
+        ra.setScheduledAt(Instant.now().minusSeconds(2));
+        ra.setStartedAt(Instant.now().minusSeconds(1)); // durée 0 échue, aucun minuteur : seul le poll la conclut
+        ra = runRepository.save(ra);
+        Run rb = run(p, b, RunStatus.WAITING);
+
+        runScheduler.surReveilCible(() -> { });
+        try {
+            runScheduler.cibler(List.of(p.getId()));
+            runScheduler.avancerCiblees();
+            assertThat(statut(ra)).isEqualTo(RunStatus.DONE_OK);
+            assertThat(statut(rb)).as("lancé dans le même avancement que la fin de A").isNotEqualTo(RunStatus.WAITING);
+        } finally {
+            runScheduler.surReveilCible(null);
+            while (runScheduler.aDesCibles()) {
+                runScheduler.avancerCiblees();
+            }
+        }
+    }
+
     private ChainStep etape(Chain chain, String nom) {
         Job j = new Job();
         j.setChainId(chain.getId());
