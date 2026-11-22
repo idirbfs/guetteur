@@ -72,7 +72,12 @@ public class Engine {
             travaille = true;
             Instant now = clock.now();
             triggerScheduler.computeProductions(now);
-            runScheduler.advanceEnChaine();
+            if (runScheduler.modeReveil()) {
+                // la passe complète ne tient plus le verrou : file du filet, avancée entre les événements (#148)
+                runScheduler.planifierLeFilet();
+            } else {
+                runScheduler.advanceEnChaine();
+            }
             try {
                 // détection des dépassements de durée : rapide, envoi asynchrone, ne doit pas interrompre le tick
                 alertService.checkOverruns(clock.now());
@@ -160,7 +165,11 @@ public class Engine {
             }
             leaseService.debutDuTick();
             debutRapide = System.nanoTime();
-            runScheduler.advanceEnChaine();
+            if (runScheduler.modeReveil()) {
+                runScheduler.planifierLeFilet(); // filet en file basse priorité (#148)
+            } else {
+                runScheduler.advanceEnChaine();
+            }
             return ReveilMoteur.Resultat.AVANCE;
         } catch (LeasePerdu e) {
             leasePerdu(e);

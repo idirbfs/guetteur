@@ -125,7 +125,52 @@ public class RunScheduler {
 
     /** Vrai s'il reste des productions signalées à avancer. */
     public boolean aDesCibles() {
-        return !cibleesEnAttente.isEmpty();
+        return !cibleesEnAttente.isEmpty() || !filetEnAttente.isEmpty();
+    }
+
+    /** File basse priorité du filet (#148) : productions ayant du travail, avancées quand aucun événement n'attend. */
+    private final Set<Long> filetEnAttente = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Mode réveil (production : {@code ReveilMoteur} actif) : la passe complète ne tient plus le verrou du moteur, ses
+     * productions passent par la file du filet (#148). Faux dans les tests qui appellent {@code Engine.tick()} et attendent
+     * un avancement complet synchrone.
+     */
+    public boolean modeReveil() {
+        return reveilCible != null;
+    }
+
+    /**
+     * Filet (#148) : inscrit dans la file basse priorité les productions qui ont du travail (même sélection que la passe
+     * complète) et réveille le moteur, qui les avance par petites passes entre les événements, verrou rendu entre deux.
+     *
+     * @return nombre de productions inscrites
+     */
+    public int planifierLeFilet() {
+        balayerLesRessources(); // fait par advanceEnChaine en mode synchrone
+        List<Production> aFaire = avecTravail(productionRepository.chargerDues(clock.now()));
+        for (Production p : aFaire) {
+            filetEnAttente.add(p.getId());
+        }
+        Runnable reveil = reveilCible;
+        if (reveil != null && !aFaire.isEmpty()) {
+            reveil.run();
+        }
+        return aFaire.size();
+    }
+
+    /** Productions d'une passe : les signalées d'abord (une tranche au plus), sinon une petite part du filet. */
+    private Set<Long> prochainesProductions() {
+        Set<Long> ids = drainerLesCibles();
+        if (!ids.isEmpty() || filetEnAttente.isEmpty()) {
+            return ids;
+        }
+        int part = Math.max(1, properties.getAvancementFiletTranche());
+        for (java.util.Iterator<Long> it = filetEnAttente.iterator(); it.hasNext() && ids.size() < part; ) {
+            ids.add(it.next());
+            it.remove();
+        }
+        return ids;
     }
 
     /** Réveil du moteur à appeler quand un minuteur de relance échoit (ReveilMoteur). */
@@ -145,7 +190,7 @@ public class RunScheduler {
      * @return nombre de passes effectuées (0 si rien n'était signalé)
      */
     public synchronized int avancerCiblees() {
-        Set<Long> ids = drainerLesCibles();
+        Set<Long> ids = prochainesProductions();
         if (ids.isEmpty()) {
             return 0;
         }
