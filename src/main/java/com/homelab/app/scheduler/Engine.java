@@ -36,6 +36,12 @@ public class Engine {
     private com.homelab.app.repository.ProductionRepository productionRepository;
     /** Un passage à la fois sur cette instance, priorité au tick complet (#141). */
     private final ExclusionMoteur exclusion = new ExclusionMoteur();
+    /**
+     * Création des productions (#148) : une à la fois (tick complet, créneaux), mais hors du verrou du moteur en mode réveil.
+     * Une production et ses runs sont créés dans une même transaction : l'avancement les voit d'un bloc (comme pour
+     * {@link #fire}, qui crée déjà en parallèle de l'avancement).
+     */
+    private final java.util.concurrent.locks.ReentrantLock creation = new java.util.concurrent.locks.ReentrantLock();
 
     public Engine(TriggerScheduler triggerScheduler, RunScheduler runScheduler,
                   JobTriggerRepository triggerRepository, LeaseService leaseService,
@@ -71,7 +77,12 @@ public class Engine {
             leaseService.debutDuTick();
             travaille = true;
             Instant now = clock.now();
-            triggerScheduler.computeProductions(now);
+            creation.lock();
+            try {
+                triggerScheduler.computeProductions(now);
+            } finally {
+                creation.unlock();
+            }
             if (runScheduler.modeReveil()) {
                 // la passe complète ne tient plus le verrou : file du filet, avancée entre les événements (#148)
                 runScheduler.planifierLeFilet();
@@ -109,6 +120,9 @@ public class Engine {
      * locale ({@code OCCUPE} si un tick tourne, l'appelant réessaie) et lease (sans lui, {@code RIEN}).
      */
     public ReveilMoteur.Resultat tickCreneaux() {
+        if (productionRepository != null && runScheduler.modeReveil()) {
+            return creerHorsDuVerrou();
+        }
         if (!exclusion.entrerSansAttente()) {
             return ReveilMoteur.Resultat.OCCUPE; // un passage tourne, ou un tick complet attend : l'appelant rejoue
         }
@@ -187,6 +201,42 @@ public class Engine {
             exclusion.sortir();
             if (debutRapide != 0 && metrics != null) {
                 metrics.tickDuree("rapide", System.nanoTime() - debutRapide);
+            }
+        }
+    }
+
+    /**
+     * Passage des créneaux en mode réveil (#148) : les productions échues sont signalées en priorité (le réveil du moteur les
+     * avance sous son verrou), puis les productions des créneaux à venir sont créées SOUS LE SEUL VERROU DE CRÉATION, et les
+     * nouvelles échues signalées à leur tour. La création (0,3 s par seconde sous charge) ne bloque plus l'avancement.
+     */
+    private ReveilMoteur.Resultat creerHorsDuVerrou() {
+        if (!creation.tryLock()) {
+            return ReveilMoteur.Resultat.OCCUPE; // une création tourne (tick complet) : l'appelant rejoue
+        }
+        long debut = System.nanoTime();
+        try {
+            if (!leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
+                return ReveilMoteur.Resultat.RIEN;
+            }
+            runScheduler.cibler(productionRepository.idsPendingDues(clock.now()));
+            runScheduler.reveiller();
+            leaseService.debutDuTick();
+            triggerScheduler.computeProductions(clock.now());
+            runScheduler.cibler(productionRepository.idsPendingDues(clock.now()));
+            runScheduler.reveiller();
+            return ReveilMoteur.Resultat.AVANCE;
+        } catch (LeasePerdu e) {
+            leasePerdu(e);
+            return ReveilMoteur.Resultat.RIEN;
+        } catch (Exception e) {
+            log.error("Echec du passage des créneaux", e);
+            return ReveilMoteur.Resultat.RIEN;
+        } finally {
+            leaseService.finDuTick();
+            creation.unlock();
+            if (metrics != null) {
+                metrics.tickDuree("creneaux", System.nanoTime() - debut);
             }
         }
     }
