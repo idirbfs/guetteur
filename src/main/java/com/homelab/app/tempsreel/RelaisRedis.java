@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.homelab.app.scheduler.LeaseService;
-import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,7 +58,14 @@ public class RelaisRedis {
         this.metrics = metrics;
     }
 
-    @PostConstruct
+    /**
+     * Abonnement au canal une fois l'application prête (#172), jamais pendant la création du contexte : un indice reçu de
+     * l'autre réplique est traité sur le fil du client Redis, qui créait alors des beans (remise des agents, livraison des
+     * mises à jour du superviseur) en même temps que le fil principal, et le démarrage échouait
+     * ({@code BeanCurrentlyInCreationException}). Les indices publiés avant l'abonnement sont perdus : ce ne sont que des
+     * indices, le client relit en REST à sa connexion.
+     */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
     void demarrer() {
         canal.abonner(this::recevoir);
     }
