@@ -16,6 +16,10 @@ public interface RunRepository extends JpaRepository<Run, Long> {
 
     List<Run> findByProductionId(Long productionId);
 
+    /** Productions de ces runs (avancement ciblé, #148) : {@code [runId, productionId]}. */
+    @Query("select r.id, r.production.id from Run r where r.id in :ids")
+    List<Object[]> productionsDesRuns(@Param("ids") java.util.Collection<Long> ids);
+
     /** Job et nombre de tentatives de plusieurs runs en une requête (CAS par lot : plus de findById par run). */
     @Query("select new com.homelab.app.scheduler.run.AvantDemarrage(r.id, r.job.id, r.attempt) from Run r where r.id in :ids")
     List<com.homelab.app.scheduler.run.AvantDemarrage> avantDemarrage(@Param("ids") java.util.Collection<Long> ids);

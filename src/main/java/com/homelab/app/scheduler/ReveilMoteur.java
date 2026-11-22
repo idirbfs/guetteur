@@ -42,19 +42,34 @@ public class ReveilMoteur {
     }
 
     private final Supplier<Resultat> avancement;
+    /** Avancement ciblé (#148) : seulement les productions signalées ; nul (tests) = avancement complet. */
+    private final Supplier<Resultat> avancementCible;
     private final long regroupementMs;
+    /** Runs dont la transition a été signalée depuis le dernier réveil : leurs productions sont ciblées. */
+    private final java.util.Set<Long> runsSignales = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Vrai si un signal sans run (K8S, signal générique) attend : il demande un avancement complet. */
+    private final java.util.concurrent.atomic.AtomicBoolean complet = new java.util.concurrent.atomic.AtomicBoolean();
+    @Autowired(required = false)
+    private com.homelab.app.repository.RunRepository runRepository;
+    @Autowired(required = false)
+    private RunScheduler runScheduler;
     private final BlockingQueue<Object> signal = new ArrayBlockingQueue<>(1);
     private volatile Thread fil;
     private volatile boolean actif = true;
 
     @Autowired
     public ReveilMoteur(Engine engine, SchedulerProperties properties) {
-        this(engine::essayerAvancement, properties.getReveilRegroupementMs());
+        this(engine::essayerAvancement, engine::avancerCiblees, properties.getReveilRegroupementMs());
     }
 
-    /** Avancement fourni (tests). */
+    /** Avancement fourni (tests) : tout signal demande l'avancement complet. */
     public ReveilMoteur(Supplier<Resultat> avancement, long regroupementMs) {
+        this(avancement, null, regroupementMs);
+    }
+
+    ReveilMoteur(Supplier<Resultat> avancement, Supplier<Resultat> avancementCible, long regroupementMs) {
         this.avancement = avancement;
+        this.avancementCible = avancementCible;
         this.regroupementMs = Math.max(0, regroupementMs);
     }
 
@@ -64,16 +79,30 @@ public class ReveilMoteur {
         if (RunScheduler.enAvancement()) {
             return;
         }
+        if (avancementCible != null && evenement.runId() != null) {
+            runsSignales.add(evenement.runId()); // seule sa production sera avancée (#148)
+            signal.offer(Boolean.TRUE);
+            return;
+        }
         demander();
     }
 
-    /** Demande un avancement dès que possible ; sans effet si une demande est déjà en attente. */
+    /** Demande un avancement complet dès que possible ; sans effet si une demande est déjà en attente. */
     public void demander() {
+        complet.set(true);
+        signal.offer(Boolean.TRUE);
+    }
+
+    /** Demande l'avancement des productions déjà signalées au moteur ({@link RunScheduler#cibler}) : minuteurs de relance. */
+    public void demanderCible() {
         signal.offer(Boolean.TRUE);
     }
 
     @PostConstruct
     public void demarrer() {
+        if (runScheduler != null && avancementCible != null) {
+            runScheduler.surReveilCible(this::demanderCible);
+        }
         Thread t = new Thread(this::boucle, "moteur-reveil");
         t.setDaemon(true);
         fil = t;
@@ -89,6 +118,29 @@ public class ReveilMoteur {
         }
     }
 
+    /** Productions des runs signalés, transmises au moteur (une requête par réveil). Run introuvable : ignoré. */
+    private void ciblerLesRunsSignales() {
+        if (runsSignales.isEmpty() || runScheduler == null || runRepository == null) {
+            if (!runsSignales.isEmpty()) {
+                runsSignales.clear();
+                complet.set(true); // pas de quoi cibler : avancement complet
+            }
+            return;
+        }
+        java.util.List<Long> runs = new java.util.ArrayList<>();
+        for (java.util.Iterator<Long> it = runsSignales.iterator(); it.hasNext(); ) {
+            runs.add(it.next());
+            it.remove();
+        }
+        java.util.Set<Long> productions = new java.util.HashSet<>();
+        for (int i = 0; i < runs.size(); i += 5000) {
+            for (Object[] ligne : runRepository.productionsDesRuns(runs.subList(i, Math.min(runs.size(), i + 5000)))) {
+                productions.add((Long) ligne[1]);
+            }
+        }
+        runScheduler.cibler(productions);
+    }
+
     private void boucle() {
         while (actif) {
             try {
@@ -97,10 +149,21 @@ public class ReveilMoteur {
                     Thread.sleep(regroupementMs); // une rafale de fins ne déclenche qu'un avancement
                 }
                 signal.clear();
-                if (avancement.get() == Resultat.OCCUPE) {
-                    // un tick tourne : il ne verra peut-être pas cette transition, on rejoue à sa fin
+                boolean rejouer = false;
+                if (avancementCible != null) {
+                    ciblerLesRunsSignales();
+                    // un passage en cours (passe complète) traite les productions signalées entre deux tranches ; sinon on rejoue
+                    rejouer = avancementCible.get() == Resultat.OCCUPE;
+                }
+                if (avancementCible == null || complet.getAndSet(false)) {
+                    if (avancement.get() == Resultat.OCCUPE) {
+                        complet.set(true); // un tick tourne : il ne verra peut-être pas cette transition, on rejoue à sa fin
+                        rejouer = true;
+                    }
+                }
+                if (rejouer) {
                     Thread.sleep(50);
-                    demander();
+                    signal.offer(Boolean.TRUE);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

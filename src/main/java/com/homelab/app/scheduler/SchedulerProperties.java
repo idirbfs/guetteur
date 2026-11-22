@@ -18,6 +18,11 @@ public class SchedulerProperties {
     private long tickFastMs = 2000;
     /** Nombre maximal de passes d'avancement d'un même tick (une passe = une transition par run). */
     private int maxPassesPerTick = 50;
+    /**
+     * Productions traitées par tranche dans une passe complète (#148) : entre deux tranches, les productions ciblées par un
+     * événement (fin de run, créneau, relance) passent d'abord. 0 = pas de découpage.
+     */
+    private int avancementTranche = 200;
     /** Regroupement (ms) des réveils du moteur : une rafale de fins d'exécution ne déclenche qu'un avancement. */
     private long reveilRegroupementMs = 25;
 
@@ -754,6 +759,14 @@ public class SchedulerProperties {
 
     public void setReveilRegroupementMs(long reveilRegroupementMs) {
         this.reveilRegroupementMs = reveilRegroupementMs;
+    }
+
+    public int getAvancementTranche() {
+        return avancementTranche;
+    }
+
+    public void setAvancementTranche(int avancementTranche) {
+        this.avancementTranche = avancementTranche;
     }
 
     public int getMaxPassesPerTick() {
