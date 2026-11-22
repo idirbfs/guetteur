@@ -81,8 +81,9 @@ public class Engine {
             leaseService.debutDuTick();
             travaille = true;
             if (horsVerrou) {
-                // la passe complète ne tient plus le verrou : file du filet, avancée entre les événements (#148)
-                runScheduler.planifierLeFilet();
+                // la passe complète ne tient plus le verrou : file du filet (inscrite après l'avoir rendu), avancée entre
+                // les événements (#148)
+                runScheduler.balayerAvantLeFilet();
             } else {
                 creation.lock();
                 try {
@@ -102,6 +103,9 @@ public class Engine {
             exclusion.sortir();
         }
         if (travaille) {
+            if (horsVerrou) {
+                inscrireLeFiletHorsDuVerrou();
+            }
             controlerHorsDuVerrou();
             if (metrics != null) {
                 metrics.tickDuree("complet", System.nanoTime() - debut);
@@ -134,6 +138,15 @@ public class Engine {
             creation.unlock();
         }
         return true;
+    }
+
+    /** Sélection du filet en lecture seule, verrou du moteur rendu (#148) : une erreur n'interrompt pas le passage. */
+    private void inscrireLeFiletHorsDuVerrou() {
+        try {
+            runScheduler.inscrireLeFilet();
+        } catch (Exception e) {
+            log.warn("Inscription du filet en échec", e);
+        }
     }
 
     /**
@@ -231,6 +244,7 @@ public class Engine {
             return ReveilMoteur.Resultat.OCCUPE; // un passage tourne, ou un tick complet attend : l'appelant rejoue
         }
         long debutRapide = 0;
+        boolean filet = false;
         try {
             if (!runScheduler.hasActiveProductions() || !leaseService.acquireEngineTick(properties.getLeaseTtlMs())) {
                 return ReveilMoteur.Resultat.RIEN;
@@ -238,7 +252,8 @@ public class Engine {
             leaseService.debutDuTick();
             debutRapide = System.nanoTime();
             if (runScheduler.modeReveil()) {
-                runScheduler.planifierLeFilet(); // filet en file basse priorité (#148)
+                runScheduler.balayerAvantLeFilet(); // filet en file basse priorité (#148), inscrit après le verrou rendu
+                filet = true;
             } else {
                 runScheduler.advanceEnChaine();
             }
@@ -252,6 +267,9 @@ public class Engine {
         } finally {
             leaseService.finDuTick();
             exclusion.sortir();
+            if (filet) {
+                inscrireLeFiletHorsDuVerrou();
+            }
             if (debutRapide != 0 && metrics != null) {
                 metrics.tickDuree("rapide", System.nanoTime() - debutRapide);
             }
