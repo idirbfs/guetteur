@@ -164,6 +164,8 @@ public class ReveilMoteur {
                 if (rejouer) {
                     Thread.sleep(50);
                     signal.offer(Boolean.TRUE);
+                } else if (runScheduler != null && runScheduler.aDesCibles()) {
+                    signal.offer(Boolean.TRUE); // budget de l'avancement ciblé épuisé : on reprend tout de suite le reste
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

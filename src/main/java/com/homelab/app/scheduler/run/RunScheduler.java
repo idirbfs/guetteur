@@ -345,7 +345,17 @@ public class RunScheduler {
     private int avancer(int maxPasses, Set<Long> initiale) {
         int passes = 0;
         Set<Long> aSurveiller = initiale;
+        long limite = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(properties.getAvancementCibleBudgetMs());
         while (passes < maxPasses) {
+            if (initiale != null && passes > 0 && properties.getAvancementCibleBudgetMs() > 0 && System.nanoTime() > limite) {
+                // budget épuisé : le reste repart en file et le verrou est rendu (tick complet, créneaux), le réveil reprend aussitôt
+                cibler(aSurveiller);
+                Runnable reveil = reveilCible;
+                if (reveil != null) {
+                    reveil.run(); // créneaux ou tick : le réveil du moteur reprendra le reste dès le verrou rendu
+                }
+                break;
+            }
             passes++;
             if (leaseService != null) {
                 leaseService.verifierFencing(); // lease repris par l'autre réplique : LeasePerdu arrête l'avancement
