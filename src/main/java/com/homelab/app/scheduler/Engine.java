@@ -233,11 +233,11 @@ public class Engine {
                 // les productions déjà créées (anticipées) dont le créneau est atteint partent AVANT la création des
                 // suivantes : la création des créneaux des prochaines secondes (productions et runs) les retardait de 1 à 5 s
                 runScheduler.cibler(productionRepository.idsPendingDues(clock.now()));
-                runScheduler.avancerCiblees();
+                avancerLesVoies();
                 triggerScheduler.computeProductions(clock.now());
                 // seules les productions échues (créneau atteint) sont avancées, pas toutes les productions actives (#148)
                 runScheduler.cibler(productionRepository.idsPendingDues(clock.now()));
-                runScheduler.avancerCiblees();
+                avancerLesVoies();
             }
             return ReveilMoteur.Resultat.AVANCE;
         } catch (LeasePerdu e) {
@@ -379,7 +379,7 @@ public class Engine {
             }
             leaseService.debutDuTick();
             debut = System.nanoTime();
-            runScheduler.avancerCiblees();
+            avancerLesVoies();
             return ReveilMoteur.Resultat.AVANCE;
         } catch (LeasePerdu e) {
             leasePerdu(e);
@@ -394,6 +394,75 @@ public class Engine {
                 metrics.tickDuree("cible", System.nanoTime() - debut);
             }
         }
+    }
+
+    /** Fils des voies d'avancement (#148), créés au premier avancement en plusieurs voies. */
+    private volatile java.util.concurrent.ExecutorService executeurDesVoies;
+
+    /**
+     * Avancement ciblé de toutes les voies (#148, {@code scheduler.avancement-voies}) : une seule voie = comme avant ; sinon les
+     * voies qui ont des productions signalées avancent en parallèle (chacune ses productions, son état de passe), chacune dans
+     * un passage de lease ouvert sur son fil (fencing vérifié dans ses écritures), et l'appelant attend la dernière. Un lease
+     * perdu dans une voie est relevé après l'attente des autres.
+     */
+    private void avancerLesVoies() {
+        java.util.List<RunScheduler> voies = runScheduler.voies();
+        if (voies.size() == 1) {
+            runScheduler.avancerCiblees();
+            return;
+        }
+        java.util.concurrent.ExecutorService pool = executeurDesVoies(voies.size());
+        java.util.List<java.util.concurrent.Future<?>> enCours = new java.util.ArrayList<>();
+        for (RunScheduler voie : voies) {
+            if (!voie.aDesCiblesDansLaVoie()) {
+                continue;
+            }
+            enCours.add(pool.submit(() -> {
+                leaseService.debutDuTick();
+                try {
+                    voie.avancerCiblees();
+                } finally {
+                    leaseService.finDuTick();
+                }
+            }));
+        }
+        LeasePerdu perdu = null;
+        for (java.util.concurrent.Future<?> f : enCours) {
+            try {
+                f.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (java.util.concurrent.ExecutionException e) {
+                if (e.getCause() instanceof LeasePerdu lp) {
+                    perdu = lp;
+                } else {
+                    log.error("Echec d'une voie d'avancement", e.getCause());
+                }
+            }
+        }
+        if (perdu != null) {
+            throw perdu;
+        }
+    }
+
+    private java.util.concurrent.ExecutorService executeurDesVoies(int n) {
+        java.util.concurrent.ExecutorService pool = executeurDesVoies;
+        if (pool == null) {
+            synchronized (this) {
+                pool = executeurDesVoies;
+                if (pool == null) {
+                    java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+                    pool = java.util.concurrent.Executors.newFixedThreadPool(n, r -> {
+                        Thread t = new Thread(r, "moteur-voie-" + seq.incrementAndGet());
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    executeurDesVoies = pool;
+                }
+            }
+        }
+        return pool;
     }
 
     /** Lease repris par une autre réplique pendant le passage : il s'arrête là, sans erreur (la nouvelle porteuse prend la suite). */

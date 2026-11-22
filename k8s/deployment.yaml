@@ -110,6 +110,10 @@ spec:
             # rejouent d'elles-mêmes (WAITING -> PENDING, démarrage de productions, fins SIMULE par lot). Jamais pour un job réel.
             - name: SCHEDULER_BASE_COMMITASYNCHRONE
               value: "true"
+            # voies d'avancement parallèles (#148) : à ~13 000 fins de runs par minute, une seule passe à la fois tenait le verrou
+            # du moteur 100 % du temps ; 3 voies avancent chacune leurs productions (id mod 3) en parallèle sous ce verrou.
+            - name: SCHEDULER_AVANCEMENTVOIES
+              value: "3"
             # création anticipée : les productions des créneaux des 4 prochaines secondes sont créées d'avance (2,3 s pour 800 chaînes
             # CYCLIC) ; les runs ne partent qu'à l'instant du créneau. 0 = création à l'heure (ancien comportement).
             # Doit rester < cycle - durée de la chaîne : une occurrence précédente encore active à T - anticipation reporte la
