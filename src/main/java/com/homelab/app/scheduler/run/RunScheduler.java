@@ -347,8 +347,9 @@ public class RunScheduler {
         Set<Long> aSurveiller = initiale;
         long limite = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(properties.getAvancementCibleBudgetMs());
         while (passes < maxPasses) {
-            if (initiale != null && passes > 0 && properties.getAvancementCibleBudgetMs() > 0 && System.nanoTime() > limite) {
-                // budget épuisé : le reste repart en file et le verrou est rendu (tick complet, créneaux), le réveil reprend aussitôt
+            if (passes > 0 && properties.getAvancementCibleBudgetMs() > 0 && System.nanoTime() > limite) {
+                // budget épuisé (avancement ciblé ou passes suivantes d'une passe complète, qui absorbent les productions signalées
+                // en continu) : le reste repart en file et le verrou est rendu, le réveil du moteur reprend aussitôt
                 cibler(aSurveiller);
                 Runnable reveil = reveilCible;
                 if (reveil != null) {
