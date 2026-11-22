@@ -302,6 +302,12 @@ public class RunStateService {
         return ids.stream().distinct().sorted().toList();
     }
 
+    /** Fins triées par id de run croissant (même ordre de verrou que {@link #enOrdreDeVerrou}). */
+    static List<FinDeRun> finsEnOrdreDeVerrou(List<FinDeRun> fins) {
+        return fins.stream().sorted(java.util.Comparator.comparing(f -> f.run().getId(),
+                java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))).toList();
+    }
+
     /** PENDING -> RUNNING pour un lot de productions en une transaction (CAS par production, sans effet de bord). */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int demarrerProductionsLot(List<Long> productionIds, Instant startedAt) {
@@ -589,6 +595,8 @@ public class RunStateService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public java.util.Set<Long> terminerLot(List<FinDeRun> fins) {
         verifierFencing();
+        // ordre de verrou commun (ids croissants) : deux lots de fins concurrents (fil fins-par-lot et passe) s'interbloquaient (#165)
+        fins = finsEnOrdreDeVerrou(fins);
         // fins SIMULE seulement : rien d'externe, l'échéance est reconstatée si la fin est perdue
         commitAsynchroneSi(!fins.isEmpty() && fins.stream()
                 .allMatch(f -> f.run().getJob() != null && f.run().getJob().getType() == com.homelab.app.domain.JobType.SIMULE));
