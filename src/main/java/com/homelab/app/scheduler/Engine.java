@@ -34,6 +34,11 @@ public class Engine {
     /** Productions échues à avancer au passage des créneaux (#148) ; absent (tests à la main) = passage complet. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.homelab.app.repository.ProductionRepository productionRepository;
+    /** Fins conclues par une autre instance (#148) ; absent (tests à la main) = pas de relève. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.repository.RunRepository runRepository;
+    /** Instant de la dernière relève des fins conclues ailleurs ; nul = pas encore faite. */
+    private volatile Instant derniereReleve;
     /** Un passage à la fois sur cette instance, priorité au tick complet (#141). */
     private final ExclusionMoteur exclusion = new ExclusionMoteur();
     /**
@@ -138,6 +143,29 @@ public class Engine {
             creation.unlock();
         }
         return true;
+    }
+
+    /**
+     * Relève des fins conclues par une autre instance (#148) : leur réveil est émis sur l'instance qui exécutait le run et s'y
+     * perd quand elle ne porte pas le lease (déploiement, bascule) ; le filet ne les rattrapait qu'après des minutes. Lecture
+     * seule (index sur {@code fin_enregistree_le}), au rythme du tick rapide, recouvrement d'une seconde.
+     */
+    private void releverLesFinsDAilleurs() {
+        if (runRepository == null) {
+            return;
+        }
+        try {
+            Instant maintenant = clock.now();
+            Instant depuis = derniereReleve == null ? maintenant.minusSeconds(60) : derniereReleve.minusSeconds(1);
+            derniereReleve = maintenant;
+            java.util.List<Long> ids = runRepository.productionsFiniesAilleurs(depuis, leaseService.instanceId());
+            if (!ids.isEmpty()) {
+                runScheduler.cibler(ids);
+                runScheduler.reveiller();
+            }
+        } catch (Exception e) {
+            log.warn("Relève des fins conclues par une autre instance en échec", e);
+        }
     }
 
     /** Sélection du filet en lecture seule, verrou du moteur rendu (#148) : une erreur n'interrompt pas le passage. */
@@ -269,6 +297,7 @@ public class Engine {
             exclusion.sortir();
             if (filet) {
                 inscrireLeFiletHorsDuVerrou();
+                releverLesFinsDAilleurs();
             }
             if (debutRapide != 0 && metrics != null) {
                 metrics.tickDuree("rapide", System.nanoTime() - debutRapide);

@@ -212,12 +212,25 @@ public class RunScheduler {
         return aFaire.size();
     }
 
-    /** Productions d'une passe : les signalées d'abord (une tranche au plus), sinon une petite part du filet. */
+    /** Dernière part servie au filet (System.nanoTime) : part garantie, {@code avancement-filet-delai-max-ms}. */
+    private long dernierFiletNs = System.nanoTime();
+
+    /**
+     * Productions d'une passe : les signalées d'abord (une tranche au plus), sinon une petite part du filet ; le filet passe aussi
+     * avec les signalées s'il n'a pas été servi depuis {@code avancement-filet-delai-max-ms}.
+     */
     private Set<Long> prochainesProductions() {
         Set<Long> ids = drainerLesCibles();
-        if (!ids.isEmpty() || filetEnAttente.isEmpty()) {
+        if (filetEnAttente.isEmpty()) {
             return ids;
         }
+        long maintenant = System.nanoTime();
+        long delaiMax = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(properties.getAvancementFiletDelaiMaxMs());
+        // signalées en attente : le filet ne passe avec elles que s'il n'a pas été servi depuis le délai maximal (part garantie)
+        if (!ids.isEmpty() && (delaiMax <= 0 || maintenant - dernierFiletNs < delaiMax)) {
+            return ids;
+        }
+        dernierFiletNs = maintenant;
         int part = Math.max(1, properties.getAvancementFiletTranche());
         for (java.util.Iterator<Long> it = filetEnAttente.iterator(); it.hasNext() && ids.size() < part; ) {
             ids.add(it.next());

@@ -30,6 +30,11 @@ public class SchedulerProperties {
     private long avancementCibleBudgetMs = 500;
     /** Productions du filet (passe complète) avancées par passe quand aucun événement n'attend (#148). */
     private int avancementFiletTranche = 100;
+    /**
+     * Le filet reçoit une part au moins toutes les N ms, même quand des productions signalées attendent (#148) : sous charge il
+     * n'était jamais servi, et une production au réveil perdu attendait des minutes. 0 = seulement quand rien n'est signalé.
+     */
+    private long avancementFiletDelaiMaxMs = 1000;
     /** Regroupement (ms) des réveils du moteur : une rafale de fins d'exécution ne déclenche qu'un avancement. */
     private long reveilRegroupementMs = 25;
 
@@ -768,6 +773,14 @@ public class SchedulerProperties {
 
     public void setReveilRegroupementMs(long reveilRegroupementMs) {
         this.reveilRegroupementMs = reveilRegroupementMs;
+    }
+
+    public long getAvancementFiletDelaiMaxMs() {
+        return avancementFiletDelaiMaxMs;
+    }
+
+    public void setAvancementFiletDelaiMaxMs(long avancementFiletDelaiMaxMs) {
+        this.avancementFiletDelaiMaxMs = avancementFiletDelaiMaxMs;
     }
 
     public int getAvancementFiletTranche() {

@@ -251,6 +251,13 @@ public interface RunRepository extends JpaRepository<Run, Long> {
             + " and r.status = com.homelab.app.domain.RunStatus.PENDING")
     List<Long> productionsAvecRunPending(@Param("productionIds") java.util.Collection<Long> productionIds);
 
+    /**
+     * Productions dont un run a été conclu depuis {@code depuis} par une AUTRE instance (#148) : son réveil, émis sur cette
+     * instance, s'y perd quand elle ne porte pas le lease (déploiement, bascule). Index {@code idx_run_fin_enregistree}.
+     */
+    @Query("select distinct r.production.id from Run r where r.finEnregistreeLe > :depuis and r.instanceId <> :moi")
+    List<Long> productionsFiniesAilleurs(@Param("depuis") java.time.Instant depuis, @Param("moi") String moi);
+
     /** Runs de plusieurs productions avec job, environnement, étape et production, en une seule requête. */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "chainStep", "production", "production.chain"})
     @Query("select r from Run r where r.production.id in :productionIds order by r.id")

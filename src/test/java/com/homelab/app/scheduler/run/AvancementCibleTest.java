@@ -39,6 +39,7 @@ class AvancementCibleTest {
     private static final AtomicInteger SEQ = new AtomicInteger();
 
     @Autowired RunScheduler runScheduler;
+    @Autowired com.homelab.app.scheduler.SchedulerProperties properties;
     @Autowired EnvironmentRepository environmentRepository;
     @Autowired ChainRepository chainRepository;
     @Autowired ChainStepRepository stepRepository;
@@ -94,6 +95,8 @@ class AvancementCibleTest {
         Scene evenement = productionSimulee(env, "evenement", ProductionStatus.RUNNING);
         java.util.concurrent.atomic.AtomicInteger reveils = new java.util.concurrent.atomic.AtomicInteger();
         runScheduler.surReveilCible(reveils::incrementAndGet);
+        long delai = properties.getAvancementFiletDelaiMaxMs();
+        properties.setAvancementFiletDelaiMaxMs(0); // sans part garantie : le filet attend que plus rien ne soit signalé
         try {
             assertThat(runScheduler.modeReveil()).isTrue();
             assertThat(runScheduler.planifierLeFilet()).as("productions du filet inscrites").isGreaterThanOrEqualTo(2);
@@ -111,7 +114,33 @@ class AvancementCibleTest {
             }
             assertThat(statut(filet.run())).isNotEqualTo(RunStatus.WAITING);
         } finally {
+            properties.setAvancementFiletDelaiMaxMs(delai);
             runScheduler.surReveilCible(null); // les autres tests attendent le mode synchrone
+            while (runScheduler.aDesCibles()) {
+                runScheduler.avancerCiblees();
+            }
+        }
+    }
+
+    /** Part garantie (#148) : passé le délai maximal, le filet est servi même quand une production signalée attend. */
+    @Test
+    void enModeReveilLeFiletEstServiAuMoinsUneFoisParDelai() throws InterruptedException {
+        Environment env = environnement();
+        Scene filet = productionSimulee(env, "filet", ProductionStatus.RUNNING);
+        Scene evenement = productionSimulee(env, "evenement", ProductionStatus.RUNNING);
+        runScheduler.surReveilCible(() -> { });
+        long delai = properties.getAvancementFiletDelaiMaxMs();
+        properties.setAvancementFiletDelaiMaxMs(1);
+        try {
+            runScheduler.planifierLeFilet();
+            Thread.sleep(5); // délai maximal dépassé
+            runScheduler.cibler(List.of(evenement.prod().getId()));
+            runScheduler.avancerCiblees();
+            assertThat(statut(evenement.run())).isNotEqualTo(RunStatus.WAITING);
+            assertThat(statut(filet.run())).as("servi avec l'événement : délai dépassé").isNotEqualTo(RunStatus.WAITING);
+        } finally {
+            properties.setAvancementFiletDelaiMaxMs(delai);
+            runScheduler.surReveilCible(null);
             while (runScheduler.aDesCibles()) {
                 runScheduler.avancerCiblees();
             }
