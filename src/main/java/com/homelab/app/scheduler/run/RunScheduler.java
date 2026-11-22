@@ -148,6 +148,22 @@ public class RunScheduler {
      */
     public int planifierLeFilet() {
         balayerLesRessources(); // fait par advanceEnChaine en mode synchrone
+        return inscrireLeFilet();
+    }
+
+    /** Partie du filet qui écrit (libération des jetons de ressources) : sous le verrou du moteur. */
+    public void balayerAvantLeFilet() {
+        balayerLesRessources();
+    }
+
+    /**
+     * Partie du filet en lecture seule (sélection des productions qui ont du travail, file, réveil) : appelée HORS du verrou du
+     * moteur (#148). Elle tenait le verrou 0,1 à 0,3 s par seconde sous charge ; la file est concurrente et la passe relit
+     * chaque production sous le verrou avant d'agir.
+     *
+     * @return nombre de productions inscrites
+     */
+    public int inscrireLeFilet() {
         List<Production> aFaire = avecTravail(productionRepository.chargerDues(clock.now()));
         for (Production p : aFaire) {
             filetEnAttente.add(p.getId());
