@@ -20,11 +20,24 @@ spec:
     spec:
       # arrêt propre : vidange des runs locaux jusqu'à 900 s (scheduler.vidange.max-secondes) + marge
       terminationGracePeriodSeconds: 960
-      # anti-affinité douce : répartir les deux répliques sur des nœuds différents si possible
+      # master de préférence (#148) : sous charge, le porteur du lease consomme ~3 cœurs (bridé à 48 % sur worker, 3,25 cœurs) ;
+      # master en a 7,25. L'anti-affinité passe après (poids 10) : répartir les répliques si master n'a plus de place.
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: PreferNoSchedule
       affinity:
-        podAntiAffinity:
+        nodeAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: ["master"]
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 10
               podAffinityTerm:
                 topologyKey: kubernetes.io/hostname
                 labelSelector:
@@ -194,10 +207,11 @@ spec:
                 command: ["sh", "-c", "sleep 10"]
           resources:
             requests:
-              cpu: "1"
+              cpu: "2"
               memory: 1536Mi
             limits:
-              cpu: "3"
+              # 6 cœurs (#148) : 3 voies d'avancement en parallèle, le porteur du lease était bridé à 3 cœurs
+              cpu: "6"
               # 4 Gio (#125) : 1000 runs SHELL simultanés = ~3000 fils et 1000 processus en plus du tas (65 %)
               memory: 4Gi
       volumes:
