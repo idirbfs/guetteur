@@ -346,6 +346,36 @@ public interface RunRepository extends JpaRepository<Run, Long> {
         return casAvecResultat(id, expected, target, startedAt, endedAt, finEnregistree(target), exitCode, outputRef, details);
     }
 
+    /**
+     * {@link #cas(Long, RunStatus, RunStatus, Instant, Instant, Integer, String, String)} limité à une tentative (#159) :
+     * le résultat d'une tentative périmée (run relancé entre-temps) ne conclut jamais la suivante.
+     */
+    default int cas(Long id, RunStatus expected, RunStatus target, Instant startedAt, Instant endedAt,
+                    Integer exitCode, String outputRef, String details, int tentative) {
+        return casAvecResultatTentative(id, expected, target, startedAt, endedAt, finEnregistree(target), exitCode, outputRef,
+                details, tentative);
+    }
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Run r set r.status = :target," +
+           " r.startedAt = coalesce(r.startedAt, :startedAt)," +
+           " r.endedAt = coalesce(:endedAt, r.endedAt)," +
+           " r.finEnregistreeLe = :finEnregistree," +
+           " r.exitCode = :exitCode," +
+           " r.outputRef = coalesce(:outputRef, r.outputRef)," +
+           " r.details = coalesce(:details, r.details)" +
+           " where r.id = :id and r.status = :expected and coalesce(r.attempt, 0) = :tentative")
+    int casAvecResultatTentative(@Param("id") Long id,
+                                 @Param("expected") RunStatus expected,
+                                 @Param("target") RunStatus target,
+                                 @Param("startedAt") Instant startedAt,
+                                 @Param("endedAt") Instant endedAt,
+                                 @Param("finEnregistree") Instant finEnregistree,
+                                 @Param("exitCode") Integer exitCode,
+                                 @Param("outputRef") String outputRef,
+                                 @Param("details") String details,
+                                 @Param("tentative") int tentative);
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Run r set r.status = :target," +
            " r.startedAt = coalesce(r.startedAt, :startedAt)," +
