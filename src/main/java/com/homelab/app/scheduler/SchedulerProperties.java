@@ -479,9 +479,22 @@ public class SchedulerProperties {
     public static class SubChain {
         /** Profondeur d'imbrication maximale : plus long chemin chaîne -> chaîne cible, en arcs. */
         private int maxDepth = 5;
+        /**
+         * Durée (ms) pendant laquelle le dernier filet à l'exécution réutilise le graphe des sous-chaînes (#170) ; la conception
+         * le relit toujours en entier. 0 = relu à chaque lancement.
+         */
+        private long grapheCacheMs = 30_000;
 
         public int getMaxDepth() {
             return maxDepth;
+        }
+
+        public long getGrapheCacheMs() {
+            return grapheCacheMs;
+        }
+
+        public void setGrapheCacheMs(long grapheCacheMs) {
+            this.grapheCacheMs = grapheCacheMs;
         }
 
         public void setMaxDepth(int maxDepth) {
