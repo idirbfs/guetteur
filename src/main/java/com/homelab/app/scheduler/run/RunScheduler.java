@@ -893,10 +893,18 @@ public class RunScheduler {
      * productions, ~35 000 runs) prenait 1 s en série. Chaque sous-requête a son propre contexte de persistance (hors
      * transaction) ; ordre global par id de run conservé.
      */
+    /** Lecture allégée (#148) ; sans le lecteur (construction à la main dans les tests), la requête jointe d'origine. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LecteurDesRuns lecteurDesRuns;
+
+    private List<Run> lireUnMorceau(java.util.Collection<Long> productionIds) {
+        return lecteurDesRuns != null ? lecteurDesRuns.lire(productionIds) : runRepository.chargerDesProductions(productionIds);
+    }
+
     private List<Run> lireLesRuns(List<Long> productionIds) {
         java.util.concurrent.ExecutorService pool = pools != null ? pools.demarrage() : null;
         if (pool == null || productionIds.size() <= LECTURE_PAR_REQUETE) {
-            return runRepository.chargerDesProductions(productionIds);
+            return lireUnMorceau(productionIds);
         }
         // au plus LECTURES_CONCURRENTES sous-requêtes à la fois (mémoire partagée de PostgreSQL, connexions)
         java.util.concurrent.Semaphore places = new java.util.concurrent.Semaphore(LECTURES_CONCURRENTES);
@@ -906,7 +914,7 @@ public class RunScheduler {
             parts.add(pool.submit(() -> {
                 places.acquireUninterruptibly();
                 try {
-                    return runRepository.chargerDesProductions(morceau);
+                    return lireUnMorceau(morceau);
                 } finally {
                     places.release();
                 }
