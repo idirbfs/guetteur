@@ -384,7 +384,10 @@ public class RunScheduler {
                 break;
             }
             bloqueesParLiens = new java.util.HashSet<>();
-            Set<Long> changees = new java.util.HashSet<>(avancerParTranches(aTraiter, maintenant));
+            // seule la première passe d'une passe complète est découpée (laisser passer les événements) ; un avancement ciblé
+            // (créneau groupé : des centaines de productions à la fois) part en une fois, sans les coûts fixes de chaque tranche
+            Set<Long> changees = new java.util.HashSet<>(aSurveiller == null
+                    ? avancerParTranches(aTraiter, maintenant) : avancerLesProductions(aTraiter));
             Set<Long> reveils = dependantsAReveiller();
             if (changees.isEmpty() && reveils.isEmpty()) {
                 break;
@@ -520,7 +523,7 @@ public class RunScheduler {
 
         long t = System.nanoTime();
         Map<Long, List<Run>> runsParProduction = new java.util.HashMap<>();
-        for (Run r : runRepository.chargerDesProductions(productions.stream().map(Production::getId).toList())) {
+        for (Run r : lireLesRuns(productions.stream().map(Production::getId).toList())) {
             runsParProduction.computeIfAbsent(r.getProduction().getId(), k -> new java.util.ArrayList<>()).add(r);
             if (r.getStatus() == RunStatus.PENDING && r.getNextAttemptAt() != null && r.getNextAttemptAt().isAfter(now)) {
                 programmerLaRelance(r.getProduction().getId(), r.getNextAttemptAt()); // relance différée : réveil à l'échéance (#148)
@@ -635,6 +638,40 @@ public class RunScheduler {
     }
 
     /** Exécute les tâches sur le pool de démarrage et les attend toutes ; en séquence sans pool ou pour une seule tâche. */
+    /** Productions lues par sous-requête dans {@link #lireLesRuns}. */
+    private static final int LECTURE_PAR_REQUETE = 100;
+
+    /**
+     * Runs de ces productions (avec job, étape, production, chaîne), lus en sous-requêtes concurrentes au-delà de
+     * {@value #LECTURE_PAR_REQUETE} productions (#148) : la lecture et l'hydratation des entités d'un créneau groupé (~700
+     * productions, ~35 000 runs) prenait 1 s en série. Chaque sous-requête a son propre contexte de persistance (hors
+     * transaction) ; ordre global par id de run conservé.
+     */
+    private List<Run> lireLesRuns(List<Long> productionIds) {
+        java.util.concurrent.ExecutorService pool = pools != null ? pools.demarrage() : null;
+        if (pool == null || productionIds.size() <= LECTURE_PAR_REQUETE) {
+            return runRepository.chargerDesProductions(productionIds);
+        }
+        List<java.util.concurrent.Future<List<Run>>> parts = new java.util.ArrayList<>();
+        for (int i = 0; i < productionIds.size(); i += LECTURE_PAR_REQUETE) {
+            List<Long> morceau = productionIds.subList(i, Math.min(productionIds.size(), i + LECTURE_PAR_REQUETE));
+            parts.add(pool.submit(() -> runRepository.chargerDesProductions(morceau)));
+        }
+        List<Run> runs = new java.util.ArrayList<>();
+        for (java.util.concurrent.Future<List<Run>> f : parts) {
+            try {
+                runs.addAll(f.get());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Lecture des runs interrompue", e);
+            } catch (java.util.concurrent.ExecutionException e) {
+                throw new IllegalStateException("Lecture des runs en échec", e.getCause());
+            }
+        }
+        runs.sort(java.util.Comparator.comparing(Run::getId));
+        return runs;
+    }
+
     private void enParallele(List<Runnable> taches) {
         java.util.concurrent.ExecutorService pool = pools != null ? pools.demarrage() : null;
         if (pool == null || taches.size() < 2) {
