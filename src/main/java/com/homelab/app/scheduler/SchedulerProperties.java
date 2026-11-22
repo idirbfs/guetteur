@@ -23,6 +23,11 @@ public class SchedulerProperties {
      * événement (fin de run, créneau, relance) passent d'abord. 0 = pas de découpage.
      */
     private int avancementTranche = 200;
+    /**
+     * Durée maximale (ms) d'un avancement ciblé (#148) : au-delà, les productions restantes repartent en file et le verrou du
+     * moteur est rendu (le tick complet et les créneaux ne sont plus affamés). 0 = sans limite.
+     */
+    private long avancementCibleBudgetMs = 500;
     /** Regroupement (ms) des réveils du moteur : une rafale de fins d'exécution ne déclenche qu'un avancement. */
     private long reveilRegroupementMs = 25;
 
@@ -759,6 +764,14 @@ public class SchedulerProperties {
 
     public void setReveilRegroupementMs(long reveilRegroupementMs) {
         this.reveilRegroupementMs = reveilRegroupementMs;
+    }
+
+    public long getAvancementCibleBudgetMs() {
+        return avancementCibleBudgetMs;
+    }
+
+    public void setAvancementCibleBudgetMs(long avancementCibleBudgetMs) {
+        this.avancementCibleBudgetMs = avancementCibleBudgetMs;
     }
 
     public int getAvancementTranche() {
