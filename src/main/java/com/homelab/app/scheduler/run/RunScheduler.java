@@ -168,48 +168,11 @@ public class RunScheduler {
 
     /** Signale des productions de CETTE voie. */
     public void ciblerDansLaVoie(java.util.Collection<Long> productionIds) {
-        long maintenant = System.currentTimeMillis();
         for (Long id : productionIds) {
             if (id != null) {
                 cibleesEnAttente.add(id);
-                DIAG_SIGNAL.put(id, maintenant);
             }
         }
-        borner();
-    }
-
-    /**
-     * Diagnostic des démarrages en retard (#148, temporaire) : dernier signalement et dernière entrée en passe (voie et instant)
-     * de chaque production, lus par {@code MetriquesSla} quand un démarrage dépasse 2 s. Bornés (vidés au-delà de 50 000).
-     */
-    private static final Map<Long, Long> DIAG_SIGNAL = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final Map<Long, String> DIAG_ENTREE = new java.util.concurrent.ConcurrentHashMap<>();
-
-    private static void borner() {
-        if (DIAG_SIGNAL.size() > 50_000) {
-            DIAG_SIGNAL.clear();
-        }
-        if (DIAG_ENTREE.size() > 50_000) {
-            DIAG_ENTREE.clear();
-        }
-    }
-
-    private static void noterEntree(java.util.Collection<Long> ids, String voie) {
-        String valeur = voie + "@" + Instant.now();
-        for (Long id : ids) {
-            DIAG_ENTREE.put(id, valeur);
-        }
-        borner();
-    }
-
-    /** Diagnostic (#148) : « signalée@… entrée=voie@… » pour une production, ou vide. */
-    public static String diagnostic(Long productionId) {
-        if (productionId == null) {
-            return "";
-        }
-        Long signal = DIAG_SIGNAL.get(productionId);
-        return "signalée@" + (signal == null ? "jamais" : Instant.ofEpochMilli(signal)) + " entrée="
-                + DIAG_ENTREE.getOrDefault(productionId, "jamais");
     }
 
     /** Vrai s'il reste des productions signalées à avancer (dans une voie quelconque). */
@@ -306,7 +269,6 @@ public class RunScheduler {
             ids.add(it.next());
             it.remove();
         }
-        noterEntree(ids, "filet");
         return ids;
     }
 
@@ -369,7 +331,6 @@ public class RunScheduler {
             ids.add(it.next());
             it.remove();
         }
-        noterEntree(ids, "cible");
         return ids;
     }
 
@@ -648,7 +609,6 @@ public class RunScheduler {
             } else {
                 // passes suivantes et avancement ciblé (#148) : seules les productions à surveiller sont lues, plus les signalées
                 Set<Long> ids = new java.util.HashSet<>(aSurveiller);
-                noterEntree(aSurveiller, "surveillee");
                 ids.addAll(drainerLesCibles());
                 ids = auPlusUneTranche(ids);
                 aTraiter = chargerDuesParIds(ids, maintenant);
