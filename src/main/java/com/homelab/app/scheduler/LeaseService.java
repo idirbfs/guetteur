@@ -26,6 +26,23 @@ public class LeaseService {
     private final ClockService clock;
     private final String instanceId;
     private boolean lastAcquired = false;
+    /** Dernière acquisition réussie en base (nanoTime) et epoch lu à ce moment (#148). */
+    private volatile long derniereAcquisitionNs;
+    private volatile Long epochConnu;
+    /** Réglages (absents dans les tests qui construisent le service à la main : pas de cache). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SchedulerProperties properties;
+
+    /**
+     * Vrai si le lease a été acquis en base il y a moins de {@code scheduler.lease-cache-ms} : un avancement ciblé (plus de
+     * cent par minute sous charge) ne refait pas alors trois allers-retours et un commit. Sans danger : le TTL est bien plus
+     * long que cette fenêtre, et le fencing reste vérifié en base dans chaque transaction d'écriture du moteur.
+     */
+    private boolean acquisRecemment() {
+        long fenetreMs = properties == null ? 0 : properties.getLeaseCacheMs();
+        return fenetreMs > 0 && lastAcquired && epochConnu != null && !vidange
+                && System.nanoTime() - derniereAcquisitionNs < java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(fenetreMs);
+    }
 
     public LeaseService(EngineLeaseRepository repository, ClockService clock) {
         this.repository = repository;
@@ -54,6 +71,10 @@ public class LeaseService {
      */
     @Transactional(readOnly = true)
     public void debutDuTick() {
+        if (acquisRecemment()) {
+            epochDuTick = epochConnu;
+            return;
+        }
         epochDuTick = repository.findByLeaseName(ENGINE_TICK)
                 .filter(l -> instanceId.equals(l.getHolder()))
                 .map(com.homelab.app.domain.EngineLease::getEpoch)
@@ -103,6 +124,7 @@ public class LeaseService {
             log.warn("Libération du lease impossible ({}) : il expirera de lui-même", e.getMessage());
         }
         lastAcquired = false;
+        epochConnu = null;
     }
 
     /** Fin d'une vidange manuelle : l'instance peut de nouveau prendre le lease. */
@@ -124,6 +146,9 @@ public class LeaseService {
      */
     @Transactional
     public boolean acquireEngineTick(long ttlMs) {
+        if (acquisRecemment()) {
+            return true;
+        }
         boolean ok = !vidange && wasAcquired(ttlMs);
         if (ok != lastAcquired) {
             lastAcquired = ok;
@@ -168,9 +193,15 @@ public class LeaseService {
                     return false;
                 }
             }
-            return repository.findByLeaseName(ENGINE_TICK)
-                    .filter(l -> instanceId.equals(l.getHolder()) && l.getExpiresAt().isAfter(now))
-                    .isPresent();
+            java.util.Optional<com.homelab.app.domain.EngineLease> lease = repository.findByLeaseName(ENGINE_TICK)
+                    .filter(l -> instanceId.equals(l.getHolder()) && l.getExpiresAt().isAfter(now));
+            if (lease.isPresent()) {
+                epochConnu = lease.get().getEpoch();
+                derniereAcquisitionNs = System.nanoTime();
+            } else {
+                epochConnu = null;
+            }
+            return lease.isPresent();
         } catch (Exception e) {
             log.error("Lease indisponible : {}", e.getMessage());
             return false;

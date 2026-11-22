@@ -133,8 +133,20 @@ public class MetriquesSla {
         this(registry, runRepository, dependencyRepository, expectedDuration, null, null, seuilMs, retardMaxMs, FILE_PAR_DEFAUT);
     }
 
+    /**
+     * Fil des mesures de fin de run (durée, dépassement), séparé de celui des démarrages : il ne doit jamais faire perdre
+     * de mesure SLA de démarrage en remplissant leur file (#148).
+     */
+    private final ThreadPoolExecutor executeurFins = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(8192), r -> {
+                Thread t = new Thread(r, "sla-fins");
+                t.setDaemon(true);
+                return t;
+            }, new ThreadPoolExecutor.AbortPolicy());
+
     @PreDestroy
     void arreter() {
+        executeurFins.shutdownNow();
         executeur.shutdownNow();
     }
 
@@ -415,6 +427,15 @@ public class MetriquesSla {
     }
 
     /** À appeler après la terminaison d'un run (statut final posé, endedAt renseigné). Ne lève jamais. */
+    /** {@link #termine} sur le fil de mesure (file bornée, jamais d'attente ; file pleine = mesure ignorée), #148. */
+    public void terminePlusTard(Long runId, RunStatus statut) {
+        try {
+            executeurFins.execute(() -> termine(runId, statut));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // mesure perdue plutôt que de ralentir l'écriture des fins
+        }
+    }
+
     public void termine(Long runId, RunStatus statut) {
         try {
             Run run = runRepository.findById(runId).orElse(null);

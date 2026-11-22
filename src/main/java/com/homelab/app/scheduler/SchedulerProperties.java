@@ -47,6 +47,8 @@ public class SchedulerProperties {
 
     /** TTL du lease de leader du tick. */
     private long leaseTtlMs = 90000;
+    /** Fenêtre (ms) pendant laquelle une acquisition réussie du lease n'est pas refaite en base (#148). 0 = toujours. */
+    private long leaseCacheMs = 5000;
 
     /** Threads d'exécution locale (SHELL / HTTP). */
     private int workerThreads = 8;
@@ -838,6 +840,14 @@ public class SchedulerProperties {
 
     public void setMaxReconciliationMinutes(int maxReconciliationMinutes) {
         this.maxReconciliationMinutes = maxReconciliationMinutes;
+    }
+
+    public long getLeaseCacheMs() {
+        return leaseCacheMs;
+    }
+
+    public void setLeaseCacheMs(long leaseCacheMs) {
+        this.leaseCacheMs = leaseCacheMs;
     }
 
     public long getLeaseTtlMs() {

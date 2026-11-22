@@ -114,8 +114,21 @@ public class RunStateService {
     }
 
     private void mesurerFin(Long runId, RunStatus statut) {
-        if (sla != null) {
-            sla.termine(runId, statut);
+        if (sla == null) {
+            return;
+        }
+        // après le commit et hors du fil appelant (#148) : la mesure lit le run et sa durée prévue (deux requêtes), qui
+        // allongeaient la transaction d'un lot de fins et retardaient l'écriture des fins suivantes
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            sla.terminePlusTard(runId, statut);
+                        }
+                    });
+        } else {
+            sla.terminePlusTard(runId, statut);
         }
     }
 
