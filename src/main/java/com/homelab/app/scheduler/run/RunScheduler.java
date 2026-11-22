@@ -390,6 +390,24 @@ public class RunScheduler {
         return EN_AVANCEMENT.get();
     }
 
+    /** Runs passés à un état terminal PAR l'avancement en cours (mode réveil, #148) : leur production est relue. */
+    private final Set<Long> terminesEnAvancement = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Production de chaque run lu pendant l'avancement en cours (pour rattacher {@link #terminesEnAvancement}). */
+    private final Map<Long, Long> productionDuRun = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Un run vient d'être conclu par l'avancement lui-même (après commit de sa transition) : sa production sera relue à la passe
+     * suivante (une porte, un saut ou une erreur d'application peut débloquer la suite). Les transitions hors avancement sont
+     * pour {@code ReveilMoteur}. Sans effet hors mode réveil.
+     */
+    @org.springframework.transaction.event.TransactionalEventListener(
+            phase = org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void surTransitionTerminale(com.homelab.app.scheduler.AvancementDemande evenement) {
+        if (enAvancement() && evenement.runId() != null && modeReveil()) {
+            terminesEnAvancement.add(evenement.runId());
+        }
+    }
+
     /** Mesures d'un avancement (durées par phase en ns, compteurs) : détaillées dans l'avertissement « Avancement long ». */
     private static final class Chrono {
         long selection;
@@ -425,6 +443,10 @@ public class RunScheduler {
             return passes;
         } finally {
             EN_AVANCEMENT.set(dejaEnAvancement);
+            if (!dejaEnAvancement) {
+                productionDuRun.clear();
+                terminesEnAvancement.clear();
+            }
             long ms = (System.nanoTime() - debut) / 1_000_000;
             if (ms > 2000) {
                 // un avancement long retarde la détection des fins : à surveiller
@@ -490,6 +512,9 @@ public class RunScheduler {
             Set<Long> changees = new java.util.HashSet<>(aSurveiller == null
                     ? avancerParTranches(aTraiter, maintenant) : avancerLesProductions(aTraiter));
             Set<Long> reveils = dependantsAReveiller();
+            if (modeReveil()) {
+                changees = aRelire(changees, aTraiter);
+            }
             if (changees.isEmpty() && reveils.isEmpty()) {
                 break;
             }
@@ -502,6 +527,42 @@ public class RunScheduler {
             aSurveiller.addAll(reveils);
         }
         return passes;
+    }
+
+    /**
+     * Mode réveil (#148) : parmi les productions modifiées par la passe, ne relit à la suivante que celles qui peuvent encore
+     * avancer sans nouvel événement. Une production dont les runs viennent seulement d'être lancés (RUNNING) n'a rien à faire
+     * avant leur fin, qui la signalera ; la relire doublait le coût de chaque fin de run (~53 runs relus). Restent relues : un
+     * run conclu dans la passe (porte, saut, erreur d'application, propagation d'échec), une production qui démarrait
+     * (PENDING au début de la passe), un run resté PENDING (place, ressource, K8S : chemin unitaire à la passe suivante).
+     */
+    private Set<Long> aRelire(Set<Long> changees, List<Production> lues) {
+        Set<Long> terminees = new java.util.HashSet<>();
+        for (java.util.Iterator<Long> it = terminesEnAvancement.iterator(); it.hasNext(); ) {
+            Long production = productionDuRun.get(it.next());
+            it.remove();
+            if (production != null) {
+                terminees.add(production);
+            }
+        }
+        if (changees.isEmpty()) {
+            return changees;
+        }
+        Set<Long> retenues = new java.util.HashSet<>();
+        Set<Long> aVerifier = new java.util.HashSet<>();
+        Set<Long> demarrees = lues.stream().filter(p -> p.getStatus() == ProductionStatus.PENDING)
+                .map(Production::getId).collect(Collectors.toSet());
+        for (Long id : changees) {
+            if (terminees.contains(id) || demarrees.contains(id)) {
+                retenues.add(id);
+            } else {
+                aVerifier.add(id);
+            }
+        }
+        if (!aVerifier.isEmpty()) {
+            retenues.addAll(runRepository.productionsAvecRunPending(aVerifier));
+        }
+        return retenues;
     }
 
     /**
@@ -646,8 +707,12 @@ public class RunScheduler {
 
         long t = System.nanoTime();
         Map<Long, List<Run>> runsParProduction = new java.util.HashMap<>();
+        boolean suivre = modeReveil();
         for (Run r : lireLesRuns(productions.stream().map(Production::getId).toList())) {
             runsParProduction.computeIfAbsent(r.getProduction().getId(), k -> new java.util.ArrayList<>()).add(r);
+            if (suivre) {
+                productionDuRun.put(r.getId(), r.getProduction().getId());
+            }
             if (r.getStatus() == RunStatus.PENDING && r.getNextAttemptAt() != null && r.getNextAttemptAt().isAfter(now)) {
                 programmerLaRelance(r.getProduction().getId(), r.getNextAttemptAt()); // relance différée : réveil à l'échéance (#148)
             }

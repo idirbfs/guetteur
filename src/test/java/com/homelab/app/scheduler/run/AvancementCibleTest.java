@@ -46,6 +46,7 @@ class AvancementCibleTest {
     @Autowired ProductionRepository productionRepository;
     @Autowired RunRepository runRepository;
     @Autowired ChainLinkRepository linkRepository;
+    @Autowired com.homelab.app.repository.ChainDependencyRepository dependencyRepository;
 
     private record Scene(Chain chain, Production prod, Run run) {
     }
@@ -115,6 +116,85 @@ class AvancementCibleTest {
                 runScheduler.avancerCiblees();
             }
         }
+    }
+
+    /**
+     * Mode réveil : une production n'est relue à la passe suivante que si elle peut encore avancer (#148). Un saut propagé
+     * pendant la passe (B sauté car A a échoué) doit débloquer C (« toujours » après B) dans le MÊME avancement, sans nouvel
+     * événement.
+     */
+    @Test
+    void enModeReveilUnRunConcluDansLaPasseFaitRelireSaProduction() {
+        Environment env = environnement();
+        Chain chain = new Chain();
+        chain.setEnvironment(env);
+        chain.setName("saut-" + env.getCode());
+        chain = chainRepository.save(chain);
+        Production p = new Production();
+        p.setChain(chain);
+        p.setDateProduction(LocalDate.now());
+        p.setStatus(ProductionStatus.RUNNING);
+        p.setStartedAt(Instant.now());
+        p = productionRepository.save(p);
+        ChainStep a = etape(chain, "A");
+        ChainStep b = etape(chain, "B");
+        ChainStep c = etape(chain, "C");
+        dependance(b, a, DependencyCondition.ON_SUCCESS);
+        dependance(c, b, DependencyCondition.ALWAYS);
+        Run ra = run(p, a, RunStatus.DONE_KO);
+        Run rb = run(p, b, RunStatus.WAITING);
+        Run rc = run(p, c, RunStatus.WAITING);
+
+        runScheduler.surReveilCible(() -> { });
+        try {
+            runScheduler.cibler(List.of(p.getId()));
+            runScheduler.avancerCiblees();
+            assertThat(statut(ra)).isEqualTo(RunStatus.DONE_KO);
+            assertThat(statut(rb)).as("sauté : son prérequis a échoué").isEqualTo(RunStatus.SKIPPED);
+            assertThat(statut(rc)).as("débloqué dans le même avancement par le saut de B").isNotEqualTo(RunStatus.WAITING);
+        } finally {
+            runScheduler.surReveilCible(null);
+            while (runScheduler.aDesCibles()) {
+                runScheduler.avancerCiblees();
+            }
+        }
+    }
+
+    private ChainStep etape(Chain chain, String nom) {
+        Job j = new Job();
+        j.setChainId(chain.getId());
+        j.setName("sim-" + SEQ.incrementAndGet());
+        j.setType(JobType.SIMULE);
+        j.setTaskPayload("{\"dureeMs\":0}");
+        j = jobRepository.save(j);
+        ChainStep s = new ChainStep();
+        s.setChain(chain);
+        s.setJob(j);
+        s.setName(nom);
+        return stepRepository.save(s);
+    }
+
+    private void dependance(ChainStep step, ChainStep prerequis, DependencyCondition condition) {
+        com.homelab.app.domain.ChainDependency d = new com.homelab.app.domain.ChainDependency();
+        d.setStep(step);
+        d.setDependsOnStep(prerequis);
+        d.setCondition(condition);
+        dependencyRepository.save(d);
+    }
+
+    private Run run(Production p, ChainStep s, RunStatus statut) {
+        Run r = new Run();
+        r.setProduction(p);
+        r.setJob(s.getJob());
+        r.setChainStep(s);
+        r.setStatus(statut);
+        r.setAttempt(statut == RunStatus.WAITING ? 0 : 1);
+        r.setScheduledAt(Instant.now());
+        if (statut != RunStatus.WAITING) {
+            r.setStartedAt(Instant.now());
+            r.setEndedAt(Instant.now());
+        }
+        return runRepository.save(r);
     }
 
     /** Signale la production et avance jusqu'à la condition (au plus 5 s) : seule {@code p} est signalée. */
