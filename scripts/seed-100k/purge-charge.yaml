@@ -1,0 +1,76 @@
+# Purge horaire des exécutions de la charge simulée (ticket #157).
+#
+# Outil de CAMPAGNE : volontairement hors de k8s/ (ArgoCD ne doit pas le déployer en permanence).
+#   Appliquer : kubectl apply -n app0000 -f scripts/seed-100k/purge-charge.yaml
+#   Lancer tout de suite : kubectl create job -n app0000 --from=cronjob/purge-charge purge-charge-manuel
+#   Retirer : kubectl delete cronjob -n app0000 purge-charge
+#
+# Supprime, par lots de 5 000, les productions TERMINÉES depuis plus de 2 h des environnements de charge
+# (codes CHARGE…, CH2-…, CH3-…, c.-à-d. ^(CHARGE|CH[0-9]+-)) et leurs runs. Ne touche à aucune définition
+# (environnements, applications, jobs, déclencheurs) : seed_simule.py nettoyer s'en charge.
+# Clés étrangères vers run/production : production.parent_run_id et webhook_appel.production_id en SET NULL,
+# ressource_jeton et production_variable en CASCADE ; run.production_id sans action (runs supprimés d'abord,
+# dans la même instruction).
+#
+# Avant V44, le filtre passait par application.code (table supprimée) : le CronJob échouait depuis le 2026-11-20.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: purge-charge
+  labels:
+    app.kubernetes.io/part-of: campagne-charge
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 3000
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: purge
+              image: postgres:16-alpine
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -e
+                  total=0
+                  while :; do
+                    n=$(psql -v ON_ERROR_STOP=1 -tAq <<'SQL'
+                  with lot as (
+                    select p.id from production p
+                    join chain c on c.id = p.chain_id
+                    join environment e on e.id = c.environment_id
+                    where e.code ~ '^(CHARGE|CH[0-9]+-)'
+                      and p.status in ('DONE_OK','DONE_KO','ABORTED','SKIPPED')
+                      and coalesce(p.ended_at, p.started_at, p.scheduled_at) < now() - interval '2 hours'
+                    order by p.id limit 5000 for update of p skip locked),
+                  r as (delete from run where production_id in (select id from lot))
+                  delete from production where id in (select id from lot) returning 1;
+                  SQL
+                    )
+                    n=$(printf '%s\n' "$n" | grep -c . || true)
+                    total=$((total + n))
+                    [ "$n" -eq 0 ] && break
+                    echo "lot : $n productions (cumul $total)"
+                  done
+                  echo "productions de charge purgées : $total"
+              env:
+                - name: PGHOST
+                  value: postgres
+                - name: PGDATABASE
+                  value: scheduler
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      name: scheduler-db
+                      key: DB_USER
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: scheduler-db
+                      key: DB_PASSWORD
