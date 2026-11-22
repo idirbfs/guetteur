@@ -58,6 +58,10 @@ public abstract class ExecutorSupport {
     /** Tentative en cours de chaque run lancé par {@link #lancer} : seuls ses résultats concluent le run (#93). */
     private final Map<Long, Integer> tentatives = new ConcurrentHashMap<>();
 
+    /** Fins écrites par lot (#159) ; absente (exécuteur construit à la main dans les tests) = une transaction par fin. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FileDeFins fileDeFins;
+
     /** À appeler par le constructeur d'un exécuteur qui occupe un thread pendant tout le run : {@code n} places. */
     protected void limiterAuxThreads(int n) {
         this.places = new java.util.concurrent.Semaphore(Math.max(1, n));
@@ -239,8 +243,12 @@ public abstract class ExecutorSupport {
         Set<String> secrets = secretsDuRun(run);
         Integer tentative = run.getId() == null ? null : tentatives.get(run.getId());
         if (tentative != null) {
-            runState.markTerminalTentative(run, tentative, RunStatus.DONE_OK, exitCode,
-                    masquer(outputRef, secrets), proteger(details, secrets, maxDetails, fluxDeborde));
+            String sortie = masquer(outputRef, secrets);
+            String protege = proteger(details, secrets, maxDetails, fluxDeborde);
+            // fin venue d'un fil d'exécution : écrite par lot avec les autres (#159), sinon dans sa propre transaction
+            if (fileDeFins == null || !fileDeFins.deposer(new RunStateService.FinDeRun(run, exitCode, sortie, protege, tentative))) {
+                runState.markTerminalTentative(run, tentative, RunStatus.DONE_OK, exitCode, sortie, protege);
+            }
             return;
         }
         CollecteurFins fins = CollecteurFins.courant();
@@ -250,8 +258,12 @@ public abstract class ExecutorSupport {
                     proteger(details, secrets, maxDetails, fluxDeborde)));
             return;
         }
-        runState.markTerminal(run, RunStatus.DONE_OK, exitCode,
-                masquer(outputRef, secrets), proteger(details, secrets, maxDetails, fluxDeborde));
+        String sortie = masquer(outputRef, secrets);
+        String protege = proteger(details, secrets, maxDetails, fluxDeborde);
+        // hors passe et sans tentative connue (minuteur des jobs SIMULE) : par lot aussi, le run RUNNING est conclu
+        if (fileDeFins == null || !fileDeFins.deposer(new RunStateService.FinDeRun(run, exitCode, sortie, protege))) {
+            runState.markTerminal(run, RunStatus.DONE_OK, exitCode, sortie, protege);
+        }
     }
 
     /**
