@@ -46,6 +46,10 @@ public interface ChainRepository extends JpaRepository<Chain, Long>, ChainReposi
     @Query("update Chain c set c.version = c.version + 1 where c.id = :id and c.version = :expected")
     int compareAndBump(@Param("id") Long id, @Param("expected") Long expected);
 
+    /** Versions courantes de ces chaînes : {@code [id, version]} (clé primaire, cache du graphe des dépendances #158). */
+    @Query("select c.id, c.version from Chain c where c.id in :ids")
+    List<Object[]> versions(@Param("ids") java.util.Collection<Long> ids);
+
     /** Version courante lue en base (sans passer par une entité éventuellement périmée). */
     @Query("select c.version from Chain c where c.id = :id")
     Long currentVersion(@Param("id") Long id);

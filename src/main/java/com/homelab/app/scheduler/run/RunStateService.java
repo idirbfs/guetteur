@@ -560,8 +560,15 @@ public class RunStateService {
         }
     }
 
-    /** Succès d'un run à écrire dans un lot ({@link #terminerLot}) : résultat déjà masqué de ses secrets. */
-    public record FinDeRun(Run run, Integer exitCode, String outputRef, String details) {
+    /**
+     * Succès d'un run à écrire dans un lot ({@link #terminerLot}) : résultat déjà masqué de ses secrets. {@code tentative}
+     * non nulle : seule cette tentative est conclue (fin venue d'un fil d'exécution, #159) ; nulle : fin constatée par la
+     * passe (poll), le run RUNNING est conclu.
+     */
+    public record FinDeRun(Run run, Integer exitCode, String outputRef, String details, Integer tentative) {
+        public FinDeRun(Run run, Integer exitCode, String outputRef, String details) {
+            this(run, exitCode, outputRef, details, null);
+        }
     }
 
     private final java.util.concurrent.atomic.AtomicLong lotsDeFins = new java.util.concurrent.atomic.AtomicLong();
@@ -590,9 +597,13 @@ public class RunStateService {
         List<FinDeRun> faites = new java.util.ArrayList<>(fins.size());
         for (FinDeRun f : fins) {
             Run r = f.run();
-            int rows = runRepository.cas(r.getId(), RunStatus.RUNNING, RunStatus.DONE_OK, r.getStartedAt(), now, f.exitCode(),
-                    f.outputRef() != null ? truncate(f.outputRef(), 32768) : null,
-                    f.details() != null ? truncate(f.details(), 32 * 1024) : null);
+            String sortie = f.outputRef() != null ? truncate(f.outputRef(), 32768) : null;
+            String details = f.details() != null ? truncate(f.details(), 32 * 1024) : null;
+            int rows = f.tentative() == null
+                    ? runRepository.cas(r.getId(), RunStatus.RUNNING, RunStatus.DONE_OK, r.getStartedAt(), now, f.exitCode(),
+                            sortie, details)
+                    : runRepository.cas(r.getId(), RunStatus.RUNNING, RunStatus.DONE_OK, r.getStartedAt(), now, f.exitCode(),
+                            sortie, details, f.tentative());
             if (rows == 1) {
                 conclus.add(r.getId());
                 faites.add(f);

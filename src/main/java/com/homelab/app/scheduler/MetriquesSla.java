@@ -79,6 +79,10 @@ public class MetriquesSla {
     private final MeterRegistry registry;
     private final RunRepository runRepository;
     private final ChainDependencyRepository dependencyRepository;
+
+    /** Graphe des dépendances en cache (#158) ; absent (moteur construit à la main dans les tests) = lecture directe. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.scheduler.run.GrapheDesChaines graphe;
     private final ExpectedDurationService expectedDuration;
     private final RessourceJetonRepository jetons;
     private final long seuilMs;
@@ -236,7 +240,7 @@ public class MetriquesSla {
             // chaîne -> étape -> prérequis actifs
             Map<Long, Map<Long, Set<Long>>> prerequis = new HashMap<>();
             if (!chaines.isEmpty()) {
-                for (DependanceLegere d : dependencyRepository.dependancesLegeresDesChaines(chaines)) {
+                for (DependanceLegere d : (graphe != null ? graphe.dependancesDesChaines(chaines) : dependencyRepository.dependancesLegeresDesChaines(chaines))) {
                     if (!d.prerequisRetire()) {
                         prerequis.computeIfAbsent(d.chaineId(), k -> new HashMap<>())
                                 .computeIfAbsent(d.etapeId(), k -> new HashSet<>()).add(d.prerequisId());
