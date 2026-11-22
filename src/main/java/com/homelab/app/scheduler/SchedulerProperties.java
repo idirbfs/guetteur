@@ -35,6 +35,11 @@ public class SchedulerProperties {
      * n'était jamais servi, et une production au réveil perdu attendait des minutes. 0 = seulement quand rien n'est signalé.
      */
     private long avancementFiletDelaiMaxMs = 1000;
+    /**
+     * Voies d'avancement parallèles (#148) : les productions sont réparties en K voies ({@code id mod K}), avancées en parallèle
+     * sous le même verrou du moteur ; une production n'est jamais avancée par deux voies. 1 = une seule passe à la fois.
+     */
+    private int avancementVoies = 1;
     /** Regroupement (ms) des réveils du moteur : une rafale de fins d'exécution ne déclenche qu'un avancement. */
     private long reveilRegroupementMs = 25;
 
@@ -773,6 +778,14 @@ public class SchedulerProperties {
 
     public void setReveilRegroupementMs(long reveilRegroupementMs) {
         this.reveilRegroupementMs = reveilRegroupementMs;
+    }
+
+    public int getAvancementVoies() {
+        return avancementVoies;
+    }
+
+    public void setAvancementVoies(int avancementVoies) {
+        this.avancementVoies = avancementVoies;
     }
 
     public long getAvancementFiletDelaiMaxMs() {

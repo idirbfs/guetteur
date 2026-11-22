@@ -114,8 +114,60 @@ public class RunScheduler {
         minuteursDeRelance.setRemoveOnCancelPolicy(true);
     }
 
-    /** Signale des productions à avancer en priorité (après commit des transitions qui les concernent). */
+    /**
+     * Voies d'avancement (#148, {@code scheduler.avancement-voies}) : K instances, chacune avec son propre état de passe, avancées
+     * en parallèle par {@code Engine.avancerCiblees} sous le même verrou du moteur. Une production appartient à UNE voie
+     * ({@code id mod K}) : jamais avancée par deux passes à la fois. Par défaut une seule voie (cette instance).
+     */
+    private volatile List<RunScheduler> voies = List.of(this);
+    private volatile int numeroDeVoie;
+
+    /** Installe les voies (appelé sur la première, qui les diffuse) ; la première est cette instance (son proxy). */
+    public void definirVoies(List<RunScheduler> toutes) {
+        List<RunScheduler> v = List.copyOf(toutes);
+        Runnable reveil = reveilCible;
+        for (int i = 0; i < v.size(); i++) {
+            v.get(i).rejoindreLesVoies(v, i, reveil);
+        }
+    }
+
+    /** Une voie reçoit la liste commune, son numéro et le réveil du moteur. */
+    public void rejoindreLesVoies(List<RunScheduler> toutes, int numero, Runnable reveil) {
+        this.voies = toutes;
+        this.numeroDeVoie = numero;
+        if (reveil != null) {
+            this.reveilCible = reveil;
+        }
+    }
+
+    /** Les voies d'avancement (une seule par défaut). */
+    public List<RunScheduler> voies() {
+        return voies;
+    }
+
+    private int numeroDeVoie(Long productionId) {
+        int k = voies.size();
+        return k == 1 ? 0 : (int) Math.floorMod(productionId, (long) k);
+    }
+
+    /** Signale des productions à avancer en priorité (après commit des transitions qui les concernent), chacune dans sa voie. */
     public void cibler(java.util.Collection<Long> productionIds) {
+        List<RunScheduler> v = voies;
+        if (v.size() == 1) {
+            ciblerDansLaVoie(productionIds);
+            return;
+        }
+        Map<Integer, List<Long>> parVoie = new java.util.HashMap<>();
+        for (Long id : productionIds) {
+            if (id != null) {
+                parVoie.computeIfAbsent(numeroDeVoie(id), k -> new java.util.ArrayList<>()).add(id);
+            }
+        }
+        parVoie.forEach((i, ids) -> v.get(i).ciblerDansLaVoie(ids));
+    }
+
+    /** Signale des productions de CETTE voie. */
+    public void ciblerDansLaVoie(java.util.Collection<Long> productionIds) {
         long maintenant = System.currentTimeMillis();
         for (Long id : productionIds) {
             if (id != null) {
@@ -160,9 +212,24 @@ public class RunScheduler {
                 + DIAG_ENTREE.getOrDefault(productionId, "jamais");
     }
 
-    /** Vrai s'il reste des productions signalées à avancer. */
+    /** Vrai s'il reste des productions signalées à avancer (dans une voie quelconque). */
     public boolean aDesCibles() {
+        for (RunScheduler v : voies) {
+            if (v.aDesCiblesDansLaVoie()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Vrai s'il reste des productions signalées à avancer dans CETTE voie. */
+    public boolean aDesCiblesDansLaVoie() {
         return !cibleesEnAttente.isEmpty() || !filetEnAttente.isEmpty();
+    }
+
+    /** Inscrit des productions de CETTE voie dans son filet. */
+    public void ajouterAuFilet(java.util.Collection<Long> productionIds) {
+        filetEnAttente.addAll(productionIds);
     }
 
     /** File basse priorité du filet (#148) : productions ayant du travail, avancées quand aucun événement n'attend. */
@@ -202,9 +269,12 @@ public class RunScheduler {
      */
     public int inscrireLeFilet() {
         List<Production> aFaire = avecTravail(productionRepository.chargerDues(clock.now()));
+        List<RunScheduler> v = voies;
+        Map<Integer, List<Long>> parVoie = new java.util.HashMap<>();
         for (Production p : aFaire) {
-            filetEnAttente.add(p.getId());
+            parVoie.computeIfAbsent(numeroDeVoie(p.getId()), k -> new java.util.ArrayList<>()).add(p.getId());
         }
+        parVoie.forEach((i, ids) -> v.get(i).ajouterAuFilet(ids));
         Runnable reveil = reveilCible;
         if (reveil != null && !aFaire.isEmpty()) {
             reveil.run();
@@ -251,6 +321,27 @@ public class RunScheduler {
     /** Réveil du moteur à appeler quand un minuteur de relance échoit (ReveilMoteur). */
     public void surReveilCible(Runnable reveil) {
         this.reveilCible = reveil;
+        List<RunScheduler> v = voies;
+        for (int i = 1; i < v.size(); i++) {
+            v.get(i).poserLeReveil(reveil);
+        }
+    }
+
+    /** Réveil du moteur d'une voie (diffusé par la première). */
+    public void poserLeReveil(Runnable reveil) {
+        this.reveilCible = reveil;
+    }
+
+    /** Une production d'une chaîne s'est terminée : toutes les voies réévaluent leurs retenues par les liens. */
+    private void signalerChaineTerminee(Long chainId) {
+        for (RunScheduler v : voies) {
+            v.noterChaineTerminee(chainId);
+        }
+    }
+
+    /** Chaîne terminée, pour les retenues par les liens de CETTE voie. */
+    public void noterChaineTerminee(Long chainId) {
+        chainesTerminees.add(chainId);
     }
 
     @jakarta.annotation.PreDestroy
@@ -407,6 +498,15 @@ public class RunScheduler {
     private final Object verrouK8s = new Object();
 
     private boolean placesK8sEpuisees() {
+        return voies.size() == 1 ? k8sEpuisees() : voies.get(0).k8sEpuisees();
+    }
+
+    private boolean prendrePlaceK8s() {
+        return voies.size() == 1 ? k8sPrendre() : voies.get(0).k8sPrendre();
+    }
+
+    /** Places K8S (compteur de la première voie, partagé par toutes) : limite atteinte ? */
+    public boolean k8sEpuisees() {
         synchronized (verrouK8s) {
             lirePlacesK8sSiBesoin();
             return placesK8s <= 0;
@@ -414,7 +514,7 @@ public class RunScheduler {
     }
 
     /** Prend une place K8S (vrai) ou signale que la limite est atteinte (faux) ; les fils de démarrage la partagent. */
-    private boolean prendrePlaceK8s() {
+    public boolean k8sPrendre() {
         synchronized (verrouK8s) {
             lirePlacesK8sSiBesoin();
             if (placesK8s <= 0) {
@@ -442,9 +542,12 @@ public class RunScheduler {
         return EN_AVANCEMENT.get();
     }
 
-    /** Runs passés à un état terminal PAR l'avancement en cours (mode réveil, #148) : leur production est relue. */
-    private final Set<Long> terminesEnAvancement = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    /** Production de chaque run lu pendant l'avancement en cours (pour rattacher {@link #terminesEnAvancement}). */
+    /**
+     * Runs passés à un état terminal PAR un avancement (mode réveil, #148) : leur production est relue. Partagé entre les voies
+     * (l'écouteur est celui du bean) : chaque voie reprend les runs qu'elle a lus ; les autres sont oubliés après 60 s.
+     */
+    private static final Map<Long, Long> TERMINES_EN_AVANCEMENT = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Production de chaque run lu pendant l'avancement en cours (pour rattacher {@link #TERMINES_EN_AVANCEMENT}). */
     private final Map<Long, Long> productionDuRun = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
@@ -456,7 +559,7 @@ public class RunScheduler {
             phase = org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void surTransitionTerminale(com.homelab.app.scheduler.AvancementDemande evenement) {
         if (enAvancement() && evenement.runId() != null && modeReveil()) {
-            terminesEnAvancement.add(evenement.runId());
+            TERMINES_EN_AVANCEMENT.put(evenement.runId(), System.nanoTime()); // partagé : la voie du run le reprend
         }
     }
 
@@ -497,7 +600,6 @@ public class RunScheduler {
             EN_AVANCEMENT.set(dejaEnAvancement);
             if (!dejaEnAvancement) {
                 productionDuRun.clear();
-                terminesEnAvancement.clear();
             }
             long ms = (System.nanoTime() - debut) / 1_000_000;
             if (ms > 2000) {
@@ -577,7 +679,14 @@ public class RunScheduler {
             if (!modeReveil()) {
                 aSurveiller.addAll(bloqueesParLiens); // mode réveil : réveillées seulement par la fin d'une de leurs sources
             }
-            aSurveiller.addAll(reveils);
+            for (Long id : reveils) {
+                if (numeroDeVoie(id) == numeroDeVoie) {
+                    aSurveiller.add(id);
+                } else {
+                    cibler(List.of(id)); // dépendant d'une autre voie : signalé dans la sienne
+                    reveiller();
+                }
+            }
         }
         return passes;
     }
@@ -591,11 +700,15 @@ public class RunScheduler {
      */
     private Set<Long> aRelire(Set<Long> changees, List<Production> lues) {
         Set<Long> terminees = new java.util.HashSet<>();
-        for (java.util.Iterator<Long> it = terminesEnAvancement.iterator(); it.hasNext(); ) {
-            Long production = productionDuRun.get(it.next());
-            it.remove();
+        long perime = System.nanoTime() - java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+        for (java.util.Iterator<Map.Entry<Long, Long>> it = TERMINES_EN_AVANCEMENT.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<Long, Long> e = it.next();
+            Long production = productionDuRun.get(e.getKey());
             if (production != null) {
-                terminees.add(production);
+                terminees.add(production); // run lu par CETTE voie
+                it.remove();
+            } else if (e.getValue() < perime) {
+                it.remove(); // run d'aucune voie en cours (avancement terminé) : oublié
             }
         }
         // un run conclu par le poll pendant la passe est écrit en lot en fin de passe, sans marquer sa production « changée » ni
@@ -709,6 +822,15 @@ public class RunScheduler {
      * redémarrage ou avec 2 instances).
      */
     private void calculerPlacesK8s() {
+        if (voies.size() == 1) {
+            k8sNouvellePasse();
+        } else {
+            voies.get(0).k8sNouvellePasse(); // compteur partagé par les voies (une relecture en base au premier besoin)
+        }
+    }
+
+    /** Début d'une passe : places K8S à relire au premier besoin (compteur de la première voie). */
+    public void k8sNouvellePasse() {
         synchronized (verrouK8s) {
             if (!executors.containsKey(JobType.K8S_JOB)) {
                 placesK8s = Integer.MAX_VALUE;
@@ -1421,7 +1543,7 @@ public class RunScheduler {
         Instant maintenant = clock.now();
         int lignes = runState.casProduction(p.getId(), ProductionStatus.PENDING, ProductionStatus.SKIPPED, maintenant, maintenant);
         if (lignes > 0) {
-            chainesTerminees.add(p.getChain().getId()); // SKIPPED satisfait les liens ALWAYS de ses propres dépendantes (#148)
+            signalerChaineTerminee(p.getChain().getId()); // SKIPPED satisfait les liens ALWAYS de ses propres dépendantes (#148)
             log.info("Production {} sautée : un lien vers une autre application n'est pas satisfait", p.getId());
         }
         return lignes > 0;
@@ -1694,7 +1816,7 @@ public class RunScheduler {
             if (rows > 0) {
                 log.info("Production {} terminée : {}", production.getId(), target);
                 // ses dépendants (barrière des liens, parent de sous-chaîne) sont réveillés à la passe suivante (#148)
-                chainesTerminees.add(production.getChain().getId());
+                signalerChaineTerminee(production.getChain().getId());
                 retenuesParLiens.remove(production.getId());
                 if (production.getParentRunId() != null) {
                     parentsDeFillesTerminees.add(production.getParentRunId());
