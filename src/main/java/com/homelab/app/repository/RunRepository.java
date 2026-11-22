@@ -246,6 +246,11 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("select r.job.type, r.status, count(r) from Run r where r.status in :statuts group by r.job.type, r.status")
     List<Object[]> compterActifsParTypeEtStatut(@Param("statuts") List<RunStatus> statuts);
 
+    /** Productions, parmi celles-ci, qui ont au moins un run PENDING (avancement ciblé, #148 : relecture utile seulement). */
+    @Query("select distinct r.production.id from Run r where r.production.id in :productionIds"
+            + " and r.status = com.homelab.app.domain.RunStatus.PENDING")
+    List<Long> productionsAvecRunPending(@Param("productionIds") java.util.Collection<Long> productionIds);
+
     /** Runs de plusieurs productions avec job, environnement, étape et production, en une seule requête. */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "chainStep", "production", "production.chain"})
     @Query("select r from Run r where r.production.id in :productionIds order by r.id")
