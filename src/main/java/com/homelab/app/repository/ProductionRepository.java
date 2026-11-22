@@ -49,6 +49,15 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
             + " or (p.status = com.homelab.app.domain.ProductionStatus.PENDING and (p.scheduledAt is null or p.scheduledAt <= :now)))")
     List<Production> chargerDuesParIds(@Param("ids") java.util.Collection<Long> ids, @Param("now") java.time.Instant now);
 
+    /**
+     * État des productions de ces chaînes à ces dates (barrière des liens évaluée par lot, #148) :
+     * {@code [chainId, dateProduction, occurrence, status]}.
+     */
+    @Query("select p.chain.id, p.dateProduction, p.occurrence, p.status from Production p"
+            + " where p.chain.id in :chaines and p.dateProduction in :dates")
+    List<Object[]> etatsDesSources(@Param("chaines") java.util.Collection<Long> chaines,
+                                   @Param("dates") java.util.Collection<java.time.LocalDate> dates);
+
     /** Productions PENDING échues (créneau atteint) : à démarrer tout de suite (avancement ciblé des créneaux, #148). */
     @Query("select p.id from Production p where p.status = com.homelab.app.domain.ProductionStatus.PENDING"
             + " and (p.scheduledAt is null or p.scheduledAt <= :now)")

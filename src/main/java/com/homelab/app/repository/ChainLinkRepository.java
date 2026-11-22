@@ -15,4 +15,7 @@ public interface ChainLinkRepository extends JpaRepository<ChainLink, Long> {
 
     /** Liens sortants d'une chaîne (successeurs). */
     List<ChainLink> findByFromChainId(Long fromChainId);
+
+    /** Liens sortants de ces chaînes (réveil des dépendantes à la fin d'une production, #148). */
+    List<ChainLink> findByFromChainIdIn(Collection<Long> fromChainIds);
 }

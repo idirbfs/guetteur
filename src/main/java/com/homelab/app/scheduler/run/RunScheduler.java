@@ -93,10 +93,10 @@ public class RunScheduler {
 
     /** Productions signalées par un événement (fin de run, créneau, relance différée) : avancées avant le reste. */
     private final Set<Long> cibleesEnAttente = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    /** Productions PENDING retenues par la barrière des liens : réévaluées dès qu'une production se termine. */
-    private final Set<Long> retenuesParLiens = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    /** Vrai si une production s'est terminée depuis le dernier réveil des dépendants. */
-    private final java.util.concurrent.atomic.AtomicBoolean uneProductionTerminee = new java.util.concurrent.atomic.AtomicBoolean();
+    /** Productions PENDING retenues par la barrière des liens (production -> sa chaîne) : réveillées par la fin d'une source. */
+    private final Map<Long, Long> retenuesParLiens = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Chaînes dont une production s'est terminée depuis le dernier réveil des dépendants. */
+    private final Set<Long> chainesTerminees = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Runs parents (étape SUB_CHAIN) de productions filles terminées : leur production est réveillée. */
     private final Set<Long> parentsDeFillesTerminees = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Réveil du moteur (posé par ReveilMoteur) : appelé par les minuteurs des relances différées. */
@@ -225,8 +225,22 @@ public class RunScheduler {
      */
     private Set<Long> dependantsAReveiller() {
         Set<Long> reveils = new java.util.HashSet<>();
-        if (uneProductionTerminee.getAndSet(false)) {
-            reveils.addAll(retenuesParLiens);
+        List<Long> terminees = new java.util.ArrayList<>();
+        for (java.util.Iterator<Long> it = chainesTerminees.iterator(); it.hasNext(); ) {
+            terminees.add(it.next());
+            it.remove();
+        }
+        if (!terminees.isEmpty() && !retenuesParLiens.isEmpty() && linkRepository != null) {
+            // seules les retenues dont la chaîne a un lien entrant depuis une chaîne terminée (avant : toutes, à chaque fin)
+            Set<Long> aval = new java.util.HashSet<>();
+            for (ChainLink l : linkRepository.findByFromChainIdIn(terminees)) {
+                aval.add(l.getToChainId());
+            }
+            retenuesParLiens.forEach((production, chaine) -> {
+                if (aval.contains(chaine)) {
+                    reveils.add(production);
+                }
+            });
         }
         List<Long> parents = new java.util.ArrayList<>();
         for (java.util.Iterator<Long> it = parentsDeFillesTerminees.iterator(); it.hasNext(); ) {
@@ -441,7 +455,9 @@ public class RunScheduler {
             aSurveiller = changees;
             // [LIENS] une production qui attend un prédécesseur est réévaluée à la passe suivante : le prédécesseur
             // vient peut-être de se terminer dans celle-ci (sinon la dépendante attendrait le tick suivant)
-            aSurveiller.addAll(bloqueesParLiens);
+            if (!modeReveil()) {
+                aSurveiller.addAll(bloqueesParLiens); // mode réveil : réveillées seulement par la fin d'une de leurs sources
+            }
             aSurveiller.addAll(reveils);
         }
         return passes;
@@ -1102,6 +1118,7 @@ public class RunScheduler {
             return productions;
         }
         java.time.LocalDate aujourdhui = clock.today();
+        Map<String, java.util.TreeMap<Integer, ProductionStatus>> sources = etatsDesSources(productions, entrants);
         List<Production> retenues = new java.util.ArrayList<>();
         for (Production p : productions) {
             List<ChainLink> liens = p.getStatus() == ProductionStatus.PENDING && p.getParentRunId() == null
@@ -1110,14 +1127,14 @@ public class RunScheduler {
                 retenues.add(p);
                 continue;
             }
-            switch (evaluerLesLiens(p, liens, aujourdhui)) {
+            switch (evaluerLesLiens(p, liens, aujourdhui, sources)) {
                 case SATISFAITE -> {
                     retenuesParLiens.remove(p.getId());
                     retenues.add(p);
                 }
                 case ATTENTE -> {
                     bloqueesParLiens.add(p.getId());
-                    retenuesParLiens.add(p.getId()); // réévaluée dès qu'une production se termine (#148)
+                    retenuesParLiens.put(p.getId(), p.getChain().getId()); // réveillée par la fin d'une source (#148)
                 }
                 case NON_SATISFAITE -> {
                     retenuesParLiens.remove(p.getId());
@@ -1132,15 +1149,43 @@ public class RunScheduler {
 
     private enum IssueDesLiens { SATISFAITE, ATTENTE, NON_SATISFAITE }
 
-    private IssueDesLiens evaluerLesLiens(Production p, List<ChainLink> liens, java.time.LocalDate aujourdhui) {
+    /**
+     * États des productions sources de toutes les dépendantes de la passe, en une requête (#148 : une requête par lien et par
+     * production, en série, était le goulet de l'avancement). Clé {@code chaîne|date} -> occurrence -> statut.
+     */
+    private Map<String, java.util.TreeMap<Integer, ProductionStatus>> etatsDesSources(List<Production> productions,
+                                                                                   Map<Long, List<ChainLink>> entrants) {
+        Set<Long> chaines = new java.util.HashSet<>();
+        Set<java.time.LocalDate> dates = new java.util.HashSet<>();
+        for (Production p : productions) {
+            List<ChainLink> liens = entrants.get(p.getChain().getId());
+            if (liens != null && p.getStatus() == ProductionStatus.PENDING && p.getParentRunId() == null) {
+                liens.forEach(l -> chaines.add(l.getFromChainId()));
+                dates.add(p.getDateProduction());
+            }
+        }
+        Map<String, java.util.TreeMap<Integer, ProductionStatus>> etats = new java.util.HashMap<>();
+        if (chaines.isEmpty()) {
+            return etats;
+        }
+        for (Object[] l : productionRepository.etatsDesSources(chaines, dates)) {
+            etats.computeIfAbsent(l[0] + "|" + l[1], k -> new java.util.TreeMap<>())
+                    .put(((Number) l[2]).intValue(), (ProductionStatus) l[3]);
+        }
+        return etats;
+    }
+
+    private IssueDesLiens evaluerLesLiens(Production p, List<ChainLink> liens, java.time.LocalDate aujourdhui,
+                                          Map<String, java.util.TreeMap<Integer, ProductionStatus>> sources) {
         boolean attente = false;
         boolean nonSatisfaite = false;
         for (ChainLink lien : liens) {
             // prédécesseur de MÊME occurrence (cyclique : la fille d'un lien reprend le rang de sa source) ; à défaut,
             // sa dernière occurrence de rang inférieur (déclencheur propre : cron en occurrence 0, source cyclique)
-            Optional<Production> pred = productionRepository
-                    .findFirstByChainIdAndDateProductionAndOccurrenceLessThanEqualOrderByOccurrenceDesc(
-                            lien.getFromChainId(), p.getDateProduction(), p.getOccurrence());
+            java.util.TreeMap<Integer, ProductionStatus> occurrences = sources.get(lien.getFromChainId() + "|" + p.getDateProduction());
+            Map.Entry<Integer, ProductionStatus> trouve = occurrences == null ? null
+                    : occurrences.floorEntry(p.getOccurrence());
+            Optional<ProductionStatus> pred = Optional.ofNullable(trouve).map(Map.Entry::getValue);
             if (pred.isEmpty()) {
                 if (aujourdhui.isAfter(p.getDateProduction())) {
                     nonSatisfaite = true; // la date est passée : le prédécesseur n'aura pas de production
@@ -1149,7 +1194,7 @@ public class RunScheduler {
                 }
                 continue;
             }
-            ProductionStatus st = pred.get().getStatus();
+            ProductionStatus st = pred.get();
             if (st == ProductionStatus.PENDING || st == ProductionStatus.RUNNING) {
                 attente = true;
                 continue;
@@ -1176,6 +1221,7 @@ public class RunScheduler {
         Instant maintenant = clock.now();
         int lignes = runState.casProduction(p.getId(), ProductionStatus.PENDING, ProductionStatus.SKIPPED, maintenant, maintenant);
         if (lignes > 0) {
+            chainesTerminees.add(p.getChain().getId()); // SKIPPED satisfait les liens ALWAYS de ses propres dépendantes (#148)
             log.info("Production {} sautée : un lien vers une autre application n'est pas satisfait", p.getId());
         }
         return lignes > 0;
@@ -1448,7 +1494,7 @@ public class RunScheduler {
             if (rows > 0) {
                 log.info("Production {} terminée : {}", production.getId(), target);
                 // ses dépendants (barrière des liens, parent de sous-chaîne) sont réveillés à la passe suivante (#148)
-                uneProductionTerminee.set(true);
+                chainesTerminees.add(production.getChain().getId());
                 retenuesParLiens.remove(production.getId());
                 if (production.getParentRunId() != null) {
                     parentsDeFillesTerminees.add(production.getParentRunId());
