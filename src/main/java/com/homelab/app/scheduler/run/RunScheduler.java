@@ -585,10 +585,13 @@ public class RunScheduler {
                 terminees.add(production);
             }
         }
+        // un run conclu par le poll pendant la passe est écrit en lot en fin de passe, sans marquer sa production « changée » ni
+        // réveiller le moteur (transition de l'avancement lui-même) : sa production est relue quoi qu'il arrive, sinon son
+        // successeur attendait la fin suivante de la production ou le filet (2 à 45 s sous charge)
+        Set<Long> retenues = new java.util.HashSet<>(terminees);
         if (changees.isEmpty()) {
-            return changees;
+            return retenues;
         }
-        Set<Long> retenues = new java.util.HashSet<>();
         Set<Long> aVerifier = new java.util.HashSet<>();
         Set<Long> demarrees = lues.stream().filter(p -> p.getStatus() == ProductionStatus.PENDING)
                 .map(Production::getId).collect(Collectors.toSet());
