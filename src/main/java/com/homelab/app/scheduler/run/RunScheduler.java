@@ -373,6 +373,7 @@ public class RunScheduler {
                 // passes suivantes et avancement ciblé (#148) : seules les productions à surveiller sont lues, plus les signalées
                 Set<Long> ids = new java.util.HashSet<>(aSurveiller);
                 ids.addAll(drainerLesCibles());
+                ids = auPlusUneTranche(ids);
                 aTraiter = chargerDuesParIds(ids, maintenant);
                 if (!retenuesParLiens.isEmpty()) {
                     Set<Long> lues = aTraiter.stream().map(Production::getId).collect(Collectors.toSet());
@@ -399,6 +400,25 @@ public class RunScheduler {
             aSurveiller.addAll(reveils);
         }
         return passes;
+    }
+
+    /**
+     * Une passe ciblée traite au plus une tranche de productions (#148) : le reste repart en file et le réveil du moteur
+     * le reprend après avoir rendu le verrou (une passe de 2 403 productions signalées l'a tenu 18,8 s). Les plus anciennes
+     * (plus petits identifiants) d'abord.
+     */
+    private Set<Long> auPlusUneTranche(Set<Long> ids) {
+        int tranche = properties.getAvancementTranche();
+        if (tranche <= 0 || ids.size() <= tranche) {
+            return ids;
+        }
+        List<Long> tries = ids.stream().sorted().toList();
+        cibler(tries.subList(tranche, tries.size()));
+        Runnable reveil = reveilCible;
+        if (reveil != null) {
+            reveil.run();
+        }
+        return new java.util.HashSet<>(tries.subList(0, tranche));
     }
 
     /**
@@ -640,6 +660,8 @@ public class RunScheduler {
     /** Exécute les tâches sur le pool de démarrage et les attend toutes ; en séquence sans pool ou pour une seule tâche. */
     /** Productions lues par sous-requête dans {@link #lireLesRuns}. */
     private static final int LECTURE_PAR_REQUETE = 100;
+    /** Sous-requêtes de lecture simultanées au plus. */
+    private static final int LECTURES_CONCURRENTES = 4;
 
     /**
      * Runs de ces productions (avec job, étape, production, chaîne), lus en sous-requêtes concurrentes au-delà de
@@ -652,10 +674,19 @@ public class RunScheduler {
         if (pool == null || productionIds.size() <= LECTURE_PAR_REQUETE) {
             return runRepository.chargerDesProductions(productionIds);
         }
+        // au plus LECTURES_CONCURRENTES sous-requêtes à la fois (mémoire partagée de PostgreSQL, connexions)
+        java.util.concurrent.Semaphore places = new java.util.concurrent.Semaphore(LECTURES_CONCURRENTES);
         List<java.util.concurrent.Future<List<Run>>> parts = new java.util.ArrayList<>();
         for (int i = 0; i < productionIds.size(); i += LECTURE_PAR_REQUETE) {
             List<Long> morceau = productionIds.subList(i, Math.min(productionIds.size(), i + LECTURE_PAR_REQUETE));
-            parts.add(pool.submit(() -> runRepository.chargerDesProductions(morceau)));
+            parts.add(pool.submit(() -> {
+                places.acquireUninterruptibly();
+                try {
+                    return runRepository.chargerDesProductions(morceau);
+                } finally {
+                    places.release();
+                }
+            }));
         }
         List<Run> runs = new java.util.ArrayList<>();
         for (java.util.concurrent.Future<List<Run>> f : parts) {
