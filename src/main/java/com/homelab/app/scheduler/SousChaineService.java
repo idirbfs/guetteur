@@ -316,8 +316,39 @@ public class SousChaineService {
      * @throws SousChaineInvalide dans ces deux cas
      */
     public void verifierALExecution(Chain parent, Chain cible) {
-        Map<Long, Set<Long>> arcs = arcs(Map.of(), null, null);
+        Map<Long, Set<Long>> arcs = copie(arcsALExecution());
         arcs.computeIfAbsent(parent.getId(), k -> new HashSet<>()).add(cible.getId());
         refuser(problemes(arcs, List.of(parent.getId())));
+    }
+
+    /** Graphe lu, et instant de lecture (nanoTime), réutilisé par le dernier filet à l'exécution (#170). */
+    private record GrapheMemorise(Map<Long, Set<Long>> arcs, long luLe) {
+    }
+
+    private volatile GrapheMemorise grapheALExecution;
+
+    /**
+     * Arcs pour le dernier filet à l'exécution : relus au plus toutes les {@code scheduler.subchain.graphe-cache-ms}. Sans
+     * cache, chaque lancement de sous-chaîne chargeait toutes les étapes SUB_CHAIN de la base avec leur chaîne (parcours
+     * complet de {@code chain_step}, ~180 000 lignes/s à 100 000 jobs). Sûr : toute écriture du graphe est contrôlée
+     * exactement à la conception, sous {@code subchain_lock} ; le filet ne rattrape que l'imprévu.
+     */
+    private Map<Long, Set<Long>> arcsALExecution() {
+        long ttlNs = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(properties.getSubchain().getGrapheCacheMs());
+        GrapheMemorise g = grapheALExecution;
+        if (ttlNs > 0 && g != null && System.nanoTime() - g.luLe() < ttlNs) {
+            return g.arcs();
+        }
+        Map<Long, Set<Long>> lus = arcs(Map.of(), null, null);
+        if (ttlNs > 0) {
+            grapheALExecution = new GrapheMemorise(lus, System.nanoTime());
+        }
+        return lus;
+    }
+
+    private static Map<Long, Set<Long>> copie(Map<Long, Set<Long>> arcs) {
+        Map<Long, Set<Long>> c = new HashMap<>();
+        arcs.forEach((k, v) -> c.put(k, new HashSet<>(v)));
+        return c;
     }
 }
