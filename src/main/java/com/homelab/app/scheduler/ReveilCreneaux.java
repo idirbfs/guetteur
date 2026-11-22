@@ -100,7 +100,7 @@ public class ReveilCreneaux {
         try {
             // à l'heure du créneau, un créneau resté bloqué (cycle précédent actif) se réévalue : passage complet
             boolean complet = action == Action.CREATION || triggerScheduler.creneauxBloques();
-            ReveilMoteur.Resultat resultat = complet ? engine.tickCreneaux() : engine.essayerAvancement();
+            ReveilMoteur.Resultat resultat = complet ? engine.tickCreneaux() : engine.avancerEchues();
             if (resultat == ReveilMoteur.Resultat.OCCUPE) {
                 synchronized (this) {
                     if (!planificateur.isShutdown()) {

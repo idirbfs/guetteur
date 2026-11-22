@@ -173,6 +173,14 @@ public class RunScheduler {
         return ids;
     }
 
+    /** Demande au réveil du moteur de traiter les productions signalées (sans effet hors mode réveil). */
+    public void reveiller() {
+        Runnable reveil = reveilCible;
+        if (reveil != null) {
+            reveil.run();
+        }
+    }
+
     /** Réveil du moteur à appeler quand un minuteur de relance échoit (ReveilMoteur). */
     public void surReveilCible(Runnable reveil) {
         this.reveilCible = reveil;
