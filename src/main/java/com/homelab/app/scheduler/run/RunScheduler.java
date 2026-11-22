@@ -982,6 +982,34 @@ public class RunScheduler {
         return lots;
     }
 
+    /**
+     * Pour chaque job des runs candidats au démarrage par lot (PENDING ou promus dans la passe) : vrai s'il consomme une
+     * ressource. Une requête groupée par passe (#148) ; le profil sous charge montrait une requête {@code existsByJobId} par
+     * job lancé (12 % du fil du moteur). Sans service de ressources : vide.
+     */
+    private Map<Long, Boolean> consommateursDeRessources(List<Production> productions, Map<Long, List<Run>> runsParProduction) {
+        Map<Long, Boolean> avecRessources = new java.util.HashMap<>();
+        if (ressourceService == null) {
+            return avecRessources;
+        }
+        Set<Long> jobs = new java.util.HashSet<>();
+        for (Production p : productions) {
+            for (Run run : runsParProduction.getOrDefault(p.getId(), List.of())) {
+                if (run.getStatus() == RunStatus.PENDING || promusParLot.contains(run.getId())) {
+                    jobs.add(run.getJob().getId());
+                }
+            }
+        }
+        if (jobs.isEmpty()) {
+            return avecRessources;
+        }
+        Set<Long> consommateurs = ressourceService.consommateurs(jobs);
+        for (Long job : jobs) {
+            avecRessources.put(job, consommateurs.contains(job));
+        }
+        return avecRessources;
+    }
+
     /** Types dont le run suit le chemin ordinaire (hors porte, erreur applicative, K8S, remise externe) : éligibles aux lots. */
     private boolean demarrableParLot(Run run, Instant now, Map<Long, Boolean> avecRessources) {
         JobType type = run.getJob().getType();
@@ -1048,7 +1076,8 @@ public class RunScheduler {
         enParallele(taches);
 
         // B : PENDING -> RUNNING
-        Map<Long, Boolean> avecRessources = new java.util.HashMap<>();
+        // jobs consommateurs de ressources : UNE requête pour tous les candidats de la passe (#148), au lieu d'une par job
+        Map<Long, Boolean> avecRessources = consommateursDeRessources(productions, runsParProduction);
         List<Run> partantes = new java.util.ArrayList<>();
         for (Production p : productions) {
             for (Run run : runsParProduction.getOrDefault(p.getId(), List.of())) {

@@ -77,6 +77,18 @@ public class RessourceService {
         return besoins.existsByJobId(jobId);
     }
 
+    /** Parmi ces jobs, ceux qui consomment au moins une ressource : une requête (découpée par 1 000 identifiants). */
+    public java.util.Set<Long> consommateurs(java.util.Collection<Long> jobIds) {
+        java.util.Set<Long> r = new java.util.HashSet<>();
+        List<Long> ids = new java.util.ArrayList<>(jobIds);
+        for (int i = 0; i < ids.size(); i += 1000) {
+            for (JobRessource jr : besoins.findByJobIdInOrderByJobIdAscRessourceIdAsc(ids.subList(i, Math.min(ids.size(), i + 1000)))) {
+                r.add(jr.getJobId());
+            }
+        }
+        return r;
+    }
+
     /**
      * Acquiert tous les jetons du job du run, ou aucun. Idempotent : un run qui détient déjà ses jetons (rejeu après un
      * crash, passe suivante d'un run réservé) réussit sans rien reprendre. Transaction propre (commit immédiat, comme
