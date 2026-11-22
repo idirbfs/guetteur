@@ -304,6 +304,9 @@ public class MetriquesSla {
         }
     }
 
+    /** Diagnostics journalisés (#148, temporaire) : au plus 2 000 par démarrage de l'application. */
+    private final java.util.concurrent.atomic.AtomicInteger diagnostics = new java.util.concurrent.atomic.AtomicInteger();
+
     /** @return le retard mesuré (ms), nul s'il n'est pas mesurable ou s'il s'agit d'une reprise */
     /** Barrière des liens (#148) : absente (tests à la main) = pas de correction. */
     @Autowired(required = false)
@@ -400,6 +403,12 @@ public class MetriquesSla {
         long retardMs = Math.max(0, Duration.between(eligible, d.demarreLe()).toMillis());
         String origine = run.getProduction().getParentRunId() != null ? "sous_chaine"
                 : retardMs > retardMaxMs ? "reprise" : "planifie";
+        if ("planifie".equals(origine) && retardMs > 2000 && diagnostics.incrementAndGet() <= 2000) {
+            // diagnostic temporaire (#148) : par quelle voie la production est-elle entrée en passe, et quand ?
+            log.warn("Démarrage en retard (diagnostic #148) : run {} production {} retard {} ms, éligible {}, démarré {}, {} ; {}",
+                    run.getId(), run.getProduction().getId(), retardMs, eligible, d.demarreLe(), tete ? "tête" : "aval",
+                    com.homelab.app.scheduler.run.RunScheduler.diagnostic(run.getProduction().getId()));
+        }
         enregistrerDemarrage(environnement(chain), nomChaine(chain), run.getJob().getType().name(), origine,
                 tete ? "tete" : "aval", retardMs);
         return "reprise".equals(origine) ? null : retardMs;

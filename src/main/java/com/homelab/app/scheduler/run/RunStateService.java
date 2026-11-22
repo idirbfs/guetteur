@@ -759,6 +759,9 @@ public class RunStateService {
                 libererJetons(run.getId()); // retour en PENDING (délai de relance) : les jetons sont rendus, réacquis à la relance
                 log.warn("Run {} en échec, tentative suivante dans {} s ({})",
                         run.getId(), delayMs / 1000, tentatives(fresh));
+                // réveil : l'avancement relit la production et programme la relance à l'échéance (#148) ; sans lui, la
+                // relance attendait le filet (secondes à minutes sous charge)
+                demanderAvancement(run.getId());
                 return;
             }
         }
