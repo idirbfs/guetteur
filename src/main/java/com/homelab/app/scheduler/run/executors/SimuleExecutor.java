@@ -58,6 +58,13 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
     private final RunStateService etats;
     private final java.util.concurrent.ScheduledThreadPoolExecutor minuteur;
     private final Map<Long, java.util.concurrent.ScheduledFuture<?>> minuteurs = new ConcurrentHashMap<>();
+    /**
+     * Runs conclus par leur minuteur dont la fin attend encore dans la file des fins par lot (#159) : instant du dépôt. Le
+     * poll ne les conclut pas une seconde fois pendant {@link #DEPOT_EN_COURS_MS} (deux CAS de fin sur la même ligne
+     * s'attendaient l'un l'autre, 11 % de l'attente de PostgreSQL en charge, #165) ; au-delà, le poll redevient le filet.
+     */
+    private final Map<Long, Long> conclusParMinuteur = new ConcurrentHashMap<>();
+    private static final long DEPOT_EN_COURS_MS = 5_000;
 
     public SimuleExecutor(RunStateService runState, VariableService variableService, SchedulerProperties properties,
                           ClockService clock) {
@@ -152,6 +159,14 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
                 java.util.concurrent.TimeUnit.MILLISECONDS));
     }
 
+    private void noterConcluParMinuteur(Long runId) {
+        long maintenant = System.currentTimeMillis();
+        if (conclusParMinuteur.size() > 10_000) { // runs jamais revus par le poll : purge des dépôts écrits depuis longtemps
+            conclusParMinuteur.values().removeIf(t -> maintenant - t >= DEPOT_EN_COURS_MS);
+        }
+        conclusParMinuteur.put(runId, maintenant);
+    }
+
     private void annulerMinuteur(Long runId) {
         java.util.concurrent.ScheduledFuture<?> f = runId == null ? null : minuteurs.remove(runId);
         if (f != null) {
@@ -186,6 +201,9 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
                 fail(run, 124, "Délai dépassé (" + delaiMs(run) / 1000 + " s) : durée simulée " + tirage.dureeMs() + " ms");
                 return;
             }
+            if (!tirage.echec()) {
+                noterConcluParMinuteur(run.getId());
+            }
             conclure(run, tirage, tentative);
         } catch (RuntimeException e) {
             LOG.warn("Run {} : échéance simulée en échec ({}), le poll conclura", run.getId(), e.getClass().getSimpleName());
@@ -207,6 +225,13 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
         }
         if (parametres.mode() == Simulation.Mode.THREAD) {
             return false; // conclu par son thread (perdu au redémarrage : la réconciliation des orphelins le conclut)
+        }
+        Long depose = conclusParMinuteur.get(run.getId());
+        if (depose != null) {
+            if (System.currentTimeMillis() - depose < DEPOT_EN_COURS_MS) {
+                return false; // déjà conclu par le minuteur, fin en cours d'écriture
+            }
+            conclusParMinuteur.remove(run.getId());
         }
         int tentative = run.getAttempt() == null ? 0 : run.getAttempt();
         Simulation.Tirage tirage = Simulation.tirer(parametres, run.getId(), tentative);
