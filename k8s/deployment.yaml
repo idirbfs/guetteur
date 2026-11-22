@@ -207,7 +207,8 @@ spec:
                 command: ["sh", "-c", "sleep 10"]
           resources:
             requests:
-              cpu: "2"
+              # 1 cœur réservé : à 2, le pod supplémentaire du déploiement progressif (maxSurge 1) ne tenait sur aucun nœud
+              cpu: "1"
               memory: 1536Mi
             limits:
               # 6 cœurs (#148) : 3 voies d'avancement en parallèle, le porteur du lease était bridé à 3 cœurs
