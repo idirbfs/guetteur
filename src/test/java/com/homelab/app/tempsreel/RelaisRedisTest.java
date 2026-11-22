@@ -89,7 +89,7 @@ class RelaisRedisTest {
     }
 
     /** Canal Pub/Sub en mémoire : chaque message publié est remis à tous les abonnés, l'émetteur compris (comme Redis). */
-    static final class CanalMemoire implements CanalRepliques {
+    static class CanalMemoire implements CanalRepliques {
         final List<java.util.function.Consumer<String>> abonnes = new CopyOnWriteArrayList<>();
         final List<String> publies = new CopyOnWriteArrayList<>();
         volatile boolean connecte = true;
