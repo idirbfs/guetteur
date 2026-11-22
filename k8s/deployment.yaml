@@ -127,6 +127,11 @@ spec:
             # charge : les inactives sont rendues après 60 s.
             - name: SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE
               value: "150"
+            # requête parallèle de PostgreSQL désactivée pour l'ordonnanceur (#148) : ses requêtes sont courtes, et les workers
+            # parallèles de lectures concurrentes saturaient /dev/shm du conteneur postgres (« could not resize shared memory
+            # segment … No space left on device », 22/11). Posé ici et non dans application.properties : H2 ne connaît pas ce SET.
+            - name: SPRING_DATASOURCE_HIKARI_CONNECTIONINITSQL
+              value: "SET max_parallel_workers_per_gather = 0"
             - name: SPRING_DATASOURCE_HIKARI_MINIMUMIDLE
               value: "10"
             - name: SPRING_DATASOURCE_HIKARI_IDLETIMEOUT
