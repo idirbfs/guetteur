@@ -86,6 +86,37 @@ class AvancementCibleTest {
         assertThat(statut(dependante.run())).isEqualTo(RunStatus.DONE_OK);
     }
 
+    @Test
+    void enModeReveilLeFiletPasseApresLesEvenements() {
+        Environment env = environnement();
+        Scene filet = productionSimulee(env, "filet", ProductionStatus.RUNNING);
+        Scene evenement = productionSimulee(env, "evenement", ProductionStatus.RUNNING);
+        java.util.concurrent.atomic.AtomicInteger reveils = new java.util.concurrent.atomic.AtomicInteger();
+        runScheduler.surReveilCible(reveils::incrementAndGet);
+        try {
+            assertThat(runScheduler.modeReveil()).isTrue();
+            assertThat(runScheduler.planifierLeFilet()).as("productions du filet inscrites").isGreaterThanOrEqualTo(2);
+            assertThat(reveils.get()).as("le filet réveille le moteur").isPositive();
+
+            // un événement attend : la passe ne prend que lui, le filet attend son tour
+            runScheduler.cibler(List.of(evenement.prod().getId()));
+            runScheduler.avancerCiblees();
+            assertThat(statut(evenement.run())).isNotEqualTo(RunStatus.WAITING);
+            assertThat(statut(filet.run())).isEqualTo(RunStatus.WAITING);
+
+            // plus d'événement : le filet avance (par parts, jusqu'à épuisement de la file)
+            for (int i = 0; i < 200 && runScheduler.aDesCibles() && statut(filet.run()) == RunStatus.WAITING; i++) {
+                runScheduler.avancerCiblees();
+            }
+            assertThat(statut(filet.run())).isNotEqualTo(RunStatus.WAITING);
+        } finally {
+            runScheduler.surReveilCible(null); // les autres tests attendent le mode synchrone
+            while (runScheduler.aDesCibles()) {
+                runScheduler.avancerCiblees();
+            }
+        }
+    }
+
     /** Signale la production et avance jusqu'à la condition (au plus 5 s) : seule {@code p} est signalée. */
     private void avancerJusqua(Production p, java.util.function.BooleanSupplier condition) {
         long fin = System.currentTimeMillis() + 5000;

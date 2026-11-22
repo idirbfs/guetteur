@@ -28,6 +28,8 @@ public class SchedulerProperties {
      * moteur est rendu (le tick complet et les créneaux ne sont plus affamés). 0 = sans limite.
      */
     private long avancementCibleBudgetMs = 500;
+    /** Productions du filet (passe complète) avancées par passe quand aucun événement n'attend (#148). */
+    private int avancementFiletTranche = 100;
     /** Regroupement (ms) des réveils du moteur : une rafale de fins d'exécution ne déclenche qu'un avancement. */
     private long reveilRegroupementMs = 25;
 
@@ -764,6 +766,14 @@ public class SchedulerProperties {
 
     public void setReveilRegroupementMs(long reveilRegroupementMs) {
         this.reveilRegroupementMs = reveilRegroupementMs;
+    }
+
+    public int getAvancementFiletTranche() {
+        return avancementFiletTranche;
+    }
+
+    public void setAvancementFiletTranche(int avancementFiletTranche) {
+        this.avancementFiletTranche = avancementFiletTranche;
     }
 
     public long getAvancementCibleBudgetMs() {
