@@ -64,6 +64,13 @@ public class LeaseService {
      * ({@code Engine.tickLock}) ; un renouvellement concurrent (surveillance des agents, purge) ne change pas l'epoch.
      */
     private volatile Long epochDuTick;
+    /**
+     * Passages moteur ouverts (#148) : la création des productions (verrou de création) et l'avancement (verrou du moteur)
+     * peuvent tourner en même temps ; le jeton n'est effacé qu'à la fin du dernier. Chaque passage est ouvert et fermé sur
+     * le même fil.
+     */
+    private final java.util.concurrent.atomic.AtomicInteger passagesOuverts = new java.util.concurrent.atomic.AtomicInteger();
+    private final ThreadLocal<Boolean> passageDuFil = ThreadLocal.withInitial(() -> false);
 
     /**
      * Début d'un passage moteur, juste après {@link #acquireEngineTick} réussi : mémorise l'epoch du lease détenu (jeton
@@ -71,6 +78,10 @@ public class LeaseService {
      */
     @Transactional(readOnly = true)
     public void debutDuTick() {
+        if (!passageDuFil.get()) {
+            passageDuFil.set(true);
+            passagesOuverts.incrementAndGet();
+        }
         if (acquisRecemment()) {
             epochDuTick = epochConnu;
             return;
@@ -81,9 +92,16 @@ public class LeaseService {
                 .orElse(null);
     }
 
-    /** Fin d'un passage moteur : plus de jeton, plus de vérification. */
+    /** Fin d'un passage moteur : plus de jeton ni de vérification quand le dernier passage ouvert se ferme. */
     public void finDuTick() {
-        epochDuTick = null;
+        if (!passageDuFil.get()) {
+            return; // ce fil n'avait pas ouvert de passage (lease non acquis)
+        }
+        passageDuFil.remove();
+        if (passagesOuverts.decrementAndGet() <= 0) {
+            passagesOuverts.set(0);
+            epochDuTick = null;
+        }
     }
 
     /**
