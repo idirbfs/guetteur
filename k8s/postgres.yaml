@@ -20,14 +20,16 @@ spec:
       containers:
         - name: postgres
           image: postgres:16-alpine
-          # Réglages pour la charge (400 fils d'ordonnancement, 2 répliques x 230 connexions) : voir le RUNBOOK
+          # Réglages pour la charge (400 fils d'ordonnancement, 2 répliques x 230 connexions) : voir le RUNBOOK.
+          # shared_buffers 2 Go (#148) : à 13 000 fins de runs/min, la table run (3,6 Go) ne tenait plus dans 1 Go (lectures disque
+          # dans les passes du moteur) ; mémoire du conteneur relevée en conséquence.
           args:
             - -c
             - max_connections=500
             - -c
-            - shared_buffers=1GB
+            - shared_buffers=2GB
             - -c
-            - effective_cache_size=3GB
+            - effective_cache_size=5GB
             - -c
             - work_mem=4MB
             - -c
@@ -69,10 +71,10 @@ spec:
           resources:
             requests:
               cpu: "1"
-              memory: 2Gi
+              memory: 3Gi
             limits:
               cpu: "4"
-              memory: 6Gi
+              memory: 8Gi
   volumeClaimTemplates:
     - metadata:
         name: data
