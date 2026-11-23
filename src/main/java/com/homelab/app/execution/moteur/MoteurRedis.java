@@ -69,6 +69,7 @@ public class MoteurRedis {
     private final SchedulerProperties proprietes;
     private final ClockService clock;
     private final String instance;
+    private final BarriereLiens barriere;
 
     @Autowired
     public MoteurRedis(MagasinExecutions magasin, SourceConfiguration source, Collection<RunExecutor> executeurs,
@@ -88,6 +89,7 @@ public class MoteurRedis {
         this.proprietes = proprietes;
         this.clock = clock;
         this.instance = instance;
+        this.barriere = new BarriereLiens(magasin, source, clock);
     }
 
     /**
@@ -163,6 +165,16 @@ public class MoteurRedis {
             return 0;
         }
         EtatProduction production = lue.get();
+        switch (barriere.evaluer(production)) {
+            case ATTENTE -> {
+                return 0; // réveillée par la clôture d'une source (index des dépendantes) ou à la fin de la date
+            }
+            case NON_SATISFAITE -> {
+                sauter(production, maintenant);
+                return 0;
+            }
+            case SATISFAITE -> { }
+        }
         List<EtatRun> runs = magasin.runs(id);
         Map<Long, EtatRun> parEtape = new HashMap<>();
         runs.forEach(r -> parEtape.put(r.etapeId(), r));
@@ -194,6 +206,18 @@ public class MoteurRedis {
         }
         cloturer(production, parEtape.values(), maintenant);
         return prepares;
+    }
+
+    /** Un lien entre applications n'est pas satisfait : runs WAITING -> SKIPPED puis production SKIPPED (pas un échec). */
+    private void sauter(EtatProduction production, Instant maintenant) {
+        for (EtatRun r : magasin.runs(production.id())) {
+            if (r.statut() == RunStatus.WAITING) {
+                transition(production, r, RunStatus.SKIPPED, null, maintenant);
+            }
+        }
+        if (magasin.cloturer(production.id(), ProductionStatus.SKIPPED, maintenant)) {
+            log.info("Production {} sautée : un lien vers une autre application n'est pas satisfait", production.id());
+        }
     }
 
     /**
