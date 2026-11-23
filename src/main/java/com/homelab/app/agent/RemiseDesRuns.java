@@ -100,6 +100,7 @@ public class RemiseDesRuns {
     private final Map<Long, Set<Instant>> creneauxDus = new ConcurrentHashMap<>();
     /** Runs dont le réveil par événement est demandé et pas encore traité (coalescés). */
     private final Set<Long> runsSignales = ConcurrentHashMap.newKeySet();
+    private final java.util.concurrent.atomic.AtomicBoolean lecturePlanifiee = new java.util.concurrent.atomic.AtomicBoolean();
     private volatile ScheduledExecutorService fil;
     /** Pool de remise des signaux (agents en parallèle). */
     private volatile java.util.concurrent.ExecutorService pool;
@@ -178,8 +179,8 @@ public class RemiseDesRuns {
      * Un run vient de passer {@code PENDING} (événement temps réel, local ou lu dans l'outbox d'une autre réplique).
      * Ne fait rien sur le thread appelant (thread de diffusion ou lecteur d'outbox) : la recherche de l'agent du job
      * est faite sur le pool {@code agents-remise-N}, puis, si cet agent est connecté ici, la remise le concerne. Les
-     * demandes répétées pour un même run sont coalescées ; un job qui n'est pas de type {@code AGENT} ne coûte
-     * qu'une requête, sur le fil de remise.
+     * demandes répétées pour un même run sont coalescées ; les runs signalés sont lus par paquets (une requête pour
+     * 500 runs, #147), sur le fil de remise.
      */
     public void signalerRun(Long runId) {
         if (runId == null || pool == null) {
@@ -193,26 +194,64 @@ public class RemiseDesRuns {
             metriques.signalRunIgnore(MetriquesRemise.COALESCE);
             return;
         }
+        planifierLecture();
+    }
+
+    /** Une seule tâche de lecture à la fois : elle draine tous les runs signalés, par paquets (#147). */
+    private void planifierLecture() {
+        if (!lecturePlanifiee.compareAndSet(false, true)) {
+            return; // la tâche en cours (ou planifiée) prendra ce run
+        }
         try {
-            pool.execute(() -> {
-                runsSignales.remove(runId);
+            pool.execute(this::lireLesRunsSignales);
+        } catch (RejectedExecutionException e) {
+            lecturePlanifiee.set(false);
+            runsSignales.clear(); // arrêt en cours
+            metriques.signalRunIgnore(MetriquesRemise.ARRET);
+        }
+    }
+
+    /**
+     * Agent du job de chaque run signalé, en une requête par paquet de 500 au lieu d'une par run (#147 : 2 requêtes par run
+     * à 200 000 jobs dès qu'un agent est connecté). Même décision qu'avant pour chaque run.
+     */
+    private void lireLesRunsSignales() {
+        try {
+            while (true) {
+                List<Long> paquet = new java.util.ArrayList<>();
+                java.util.Iterator<Long> it = runsSignales.iterator();
+                while (it.hasNext() && paquet.size() < 500) {
+                    paquet.add(it.next());
+                    it.remove();
+                }
+                if (paquet.isEmpty()) {
+                    return;
+                }
                 try {
-                    Long agentId = runs.agentDuJobDuRun(runId);
-                    if (agentId == null) {
-                        metriques.signalRunIgnore(MetriquesRemise.PAS_AGENT);
-                    } else if (!registre.estConnecteIci(agentId)) {
-                        metriques.signalRunIgnore(MetriquesRemise.AGENT_AILLEURS);
-                    } else {
-                        planifier(agentId, MetriquesRemise.SIGNAL_RUN);
+                    Map<Long, Long> agents = new java.util.HashMap<>();
+                    for (Object[] l : runs.agentsDesJobsDesRuns(paquet)) {
+                        agents.put((Long) l[0], (Long) l[1]);
+                    }
+                    for (Long runId : paquet) {
+                        Long agentId = agents.get(runId);
+                        if (agentId == null) {
+                            metriques.signalRunIgnore(MetriquesRemise.PAS_AGENT);
+                        } else if (!registre.estConnecteIci(agentId)) {
+                            metriques.signalRunIgnore(MetriquesRemise.AGENT_AILLEURS);
+                        } else {
+                            planifier(agentId, MetriquesRemise.SIGNAL_RUN);
+                        }
                     }
                 } catch (RuntimeException e) {
-                    log.warn("Réveil de la remise pour le run {} en échec ({}) : la relecture reprendra", runId,
+                    log.warn("Réveil de la remise pour {} runs en échec ({}) : la relecture reprendra", paquet.size(),
                             e.getClass().getSimpleName());
                 }
-            });
-        } catch (RejectedExecutionException e) {
-            runsSignales.remove(runId); // arrêt en cours
-            metriques.signalRunIgnore(MetriquesRemise.ARRET);
+            }
+        } finally {
+            lecturePlanifiee.set(false);
+            if (!runsSignales.isEmpty()) {
+                planifierLecture(); // signalé entre la fin du drainage et la remise à faux
+            }
         }
     }
 

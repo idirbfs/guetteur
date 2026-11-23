@@ -158,9 +158,15 @@ public class PublicateurTempsReel {
 
     private void traiter(List<EvenementTempsReel> lot) {
         List<EvenementTempsReel> complets = new ArrayList<>(lot.size());
+        java.util.Map<Long, long[]> contextes;
+        try {
+            contextes = contexte.contextesDesRuns(lot); // une requête pour tous les RUN_UPDATED du lot (#147)
+        } catch (RuntimeException e) {
+            contextes = null; // repli : lecture unitaire, comme avant
+        }
         for (EvenementTempsReel brut : lot) {
             try {
-                EvenementTempsReel complet = contexte.completer(brut);
+                EvenementTempsReel complet = contexte.completer(brut, contextes);
                 if (complet == null) {
                     metrics.perte(TempsReelMetrics.RESOLUTION); // chaîne, production ou run supprimé entre-temps
                 } else {

@@ -298,7 +298,24 @@ public class MetriquesSla {
             return;
         }
         try {
-            jdbc.batchUpdate("update run set retard_ms = ? where id = ?", retards);
+            // UNE instruction (donc un commit) par paquet de 500 : batchUpdate en autocommit validait chaque ligne à part,
+            // soit une écriture synchrone du journal par run (0,9 ms par UPDATE à 200 000 jobs, #147)
+            for (int i = 0; i < retards.size(); i += 500) {
+                List<Object[]> paquet = retards.subList(i, Math.min(retards.size(), i + 500));
+                StringBuilder sql = new StringBuilder("update run set retard_ms = case id");
+                List<Object> valeurs = new java.util.ArrayList<>(paquet.size() * 3);
+                for (Object[] r : paquet) {
+                    sql.append(" when ? then ?");
+                    valeurs.add(r[1]);
+                    valeurs.add(r[0]);
+                }
+                sql.append(" end where id in (").append(String.join(",", java.util.Collections.nCopies(paquet.size(), "?")))
+                        .append(')');
+                for (Object[] r : paquet) {
+                    valeurs.add(r[1]);
+                }
+                jdbc.update(sql.toString(), valeurs.toArray());
+            }
         } catch (RuntimeException e) {
             log.warn("Retards de démarrage non écrits sur {} run(s) ({})", retards.size(), e.getClass().getSimpleName());
         }
@@ -426,30 +443,103 @@ public class MetriquesSla {
         }
     }
 
-    /** À appeler après la terminaison d'un run (statut final posé, endedAt renseigné). Ne lève jamais. */
-    /** {@link #termine} sur le fil de mesure (file bornée, jamais d'attente ; file pleine = mesure ignorée), #148. */
+    /** Fins en attente de mesure ({@code runId, statut}) : drainées par paquets sur le fil {@code sla-fins} (#147). */
+    private final java.util.concurrent.ConcurrentLinkedQueue<Object[]> finsAMesurer = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final java.util.concurrent.atomic.AtomicInteger nbFinsAMesurer = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicBoolean mesureFinsPlanifiee = new java.util.concurrent.atomic.AtomicBoolean();
+    /** Durée prévue par job (moyenne des derniers succès), gardée 60 s : une requête par job et par minute, pas par fin. */
+    private final Map<Long, Object[]> dureesPrevues = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * {@link #termine} sur le fil de mesure (file bornée à 8 192, jamais d'attente ; file pleine = mesure ignorée), #148.
+     * Les fins sont mesurées par paquets de 500 : une requête de projection par paquet au lieu d'une relecture complète
+     * du run (6 jointures) et d'une requête de durée prévue par fin (#147).
+     */
     public void terminePlusTard(Long runId, RunStatus statut) {
+        if (nbFinsAMesurer.incrementAndGet() > 8192) {
+            nbFinsAMesurer.decrementAndGet();
+            return; // mesure perdue plutôt que de ralentir l'écriture des fins
+        }
+        finsAMesurer.add(new Object[]{runId, statut});
+        planifierMesureDesFins();
+    }
+
+    private void planifierMesureDesFins() {
+        if (!mesureFinsPlanifiee.compareAndSet(false, true)) {
+            return;
+        }
         try {
-            executeurFins.execute(() -> termine(runId, statut));
+            executeurFins.execute(this::mesurerLesFins);
         } catch (java.util.concurrent.RejectedExecutionException e) {
-            // mesure perdue plutôt que de ralentir l'écriture des fins
+            mesureFinsPlanifiee.set(false); // arrêt en cours
         }
     }
 
-    public void termine(Long runId, RunStatus statut) {
+    private void mesurerLesFins() {
         try {
-            Run run = runRepository.findById(runId).orElse(null);
-            if (run == null || run.getStartedAt() == null || run.getEndedAt() == null) {
-                return;
+            while (true) {
+                Map<Long, RunStatus> paquet = new java.util.LinkedHashMap<>();
+                Object[] f;
+                while (paquet.size() < 500 && (f = finsAMesurer.poll()) != null) {
+                    nbFinsAMesurer.decrementAndGet();
+                    paquet.put((Long) f[0], (RunStatus) f[1]);
+                }
+                if (paquet.isEmpty()) {
+                    return;
+                }
+                termineLot(paquet);
             }
-            long dureeMs = Math.max(0, Duration.between(run.getStartedAt(), run.getEndedAt()).toMillis());
-            Chain chain = run.getProduction() == null ? null : run.getProduction().getChain();
-            Long prevue = run.isForced() ? null : expectedDuration.expectedSeconds(run.getJob().getId()).orElse(null);
-            enregistrerFin(environnement(chain), nomChaine(chain), run.getJob().getType().name(), statut.name(),
-                    dureeMs, prevue == null ? null : prevue * 1000);
-        } catch (RuntimeException e) {
-            log.warn("Mesure de la durée du run {} impossible", runId, e);
+        } finally {
+            mesureFinsPlanifiee.set(false);
+            if (!finsAMesurer.isEmpty()) {
+                planifierMesureDesFins();
+            }
         }
+    }
+
+    /** À appeler après la terminaison d'un run (statut final posé, endedAt renseigné). Ne lève jamais. */
+    public void termine(Long runId, RunStatus statut) {
+        termineLot(Map.of(runId, statut));
+    }
+
+    /** Durée et dépassement de chaque run terminé du paquet, lus en une requête. Ne lève jamais. */
+    void termineLot(Map<Long, RunStatus> paquet) {
+        try {
+            String marques = String.join(",", java.util.Collections.nCopies(paquet.size(), "?"));
+            jdbc.query("select r.id, r.started_at, r.ended_at, r.forced, r.job_id, j.type, c.name, e.code from run r"
+                            + " join job j on j.id = r.job_id left join production p on p.id = r.production_id"
+                            + " left join chain c on c.id = p.chain_id left join environment e on e.id = c.environment_id"
+                            + " where r.id in (" + marques + ")",
+                    rs -> {
+                        java.sql.Timestamp debut = rs.getTimestamp(2);
+                        java.sql.Timestamp fin = rs.getTimestamp(3);
+                        if (debut == null || fin == null) {
+                            return;
+                        }
+                        long dureeMs = Math.max(0, fin.getTime() - debut.getTime());
+                        Long prevue = rs.getBoolean(4) ? null : dureePrevue(rs.getLong(5));
+                        String chaine = rs.getString(7);
+                        String environnement = chaine == null || rs.getString(8) == null ? "inconnue" : rs.getString(8);
+                        enregistrerFin(environnement, chaine == null ? "inconnue" : chaine, rs.getString(6),
+                                paquet.get(rs.getLong(1)).name(), dureeMs, prevue == null ? null : prevue * 1000);
+                    }, paquet.keySet().toArray());
+        } catch (RuntimeException e) {
+            log.warn("Mesure de la durée de {} runs impossible", paquet.size(), e);
+        }
+    }
+
+    private Long dureePrevue(long jobId) {
+        long maintenant = System.nanoTime();
+        Object[] entree = dureesPrevues.get(jobId);
+        if (entree != null && maintenant < (Long) entree[1]) {
+            return (Long) entree[0];
+        }
+        if (dureesPrevues.size() > 100_000) {
+            dureesPrevues.clear();
+        }
+        Long prevue = expectedDuration.expectedSeconds(jobId).orElse(null);
+        dureesPrevues.put(jobId, new Object[]{prevue, maintenant + TimeUnit.SECONDS.toNanos(60)});
+        return prevue;
     }
 
     /** Enregistrement pur : durée (tous statuts) et dépassement de la durée prévue (si connue). */
