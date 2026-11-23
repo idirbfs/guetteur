@@ -1108,6 +1108,59 @@ public class SchedulerProperties {
         this.metriquesMs = Math.max(100, metriquesMs);
     }
 
+    private final Moteur moteur = new Moteur();
+
+    public Moteur getMoteur() {
+        return moteur;
+    }
+
+    /** Moteur d'exécution : mode (postgres, ancien moteur, ou redis) et connexion au magasin Redis ({@code MagasinRedis}). */
+    public static class Moteur {
+        /** {@code postgres} (ancien moteur) ou {@code redis} (état des productions et runs actifs dans Redis). */
+        private String mode = "postgres";
+        /** Hôte Redis (mode redis) ; vide si on passe par des sentinelles. */
+        private String redisHote = "";
+        private int redisPort = 6379;
+        /** Sentinelles {@code hote:port,hote:port} ; prioritaires sur {@code redis-hote}. */
+        private String redisSentinelles = "";
+        /** Nom du maître suivi par les sentinelles. */
+        private String redisMaitre = "";
+        private int redisBase = 1;
+        /** Mot de passe : uniquement par SCHEDULER_MOTEUR_REDISMOTDEPASSE (secret), jamais dans le fichier. */
+        private String redisMotDePasse = "";
+        /** Répliques qui doivent acquitter (WAIT) une transition de démarrage avant tout lancement. */
+        private int waitReplicas = 1;
+        /** Délai (ms) de ce WAIT. */
+        private int waitMs = 500;
+        /** Durée de vie (s) du battement d'une réplique. */
+        private int instanceTtlS = 10;
+        /** Productions terminées archivées en base par lot. */
+        private int archiveLot = 500;
+
+        public String getMode() { return mode; }
+        public void setMode(String v) { this.mode = v == null ? "postgres" : v; }
+        public String getRedisHote() { return redisHote; }
+        public void setRedisHote(String v) { this.redisHote = v == null ? "" : v; }
+        public int getRedisPort() { return redisPort; }
+        public void setRedisPort(int v) { this.redisPort = v; }
+        public String getRedisSentinelles() { return redisSentinelles; }
+        public void setRedisSentinelles(String v) { this.redisSentinelles = v == null ? "" : v; }
+        public String getRedisMaitre() { return redisMaitre; }
+        public void setRedisMaitre(String v) { this.redisMaitre = v == null ? "" : v; }
+        public int getRedisBase() { return redisBase; }
+        public void setRedisBase(int v) { this.redisBase = Math.max(0, v); }
+        public String getRedisMotDePasse() { return redisMotDePasse; }
+        public void setRedisMotDePasse(String v) { this.redisMotDePasse = v == null ? "" : v; }
+        public int getWaitReplicas() { return waitReplicas; }
+        public void setWaitReplicas(int v) { this.waitReplicas = Math.max(0, v); }
+        public int getWaitMs() { return waitMs; }
+        public void setWaitMs(int v) { this.waitMs = Math.max(0, v); }
+        public int getInstanceTtlS() { return instanceTtlS; }
+        public void setInstanceTtlS(int v) { this.instanceTtlS = Math.max(1, v); }
+        public int getArchiveLot() { return archiveLot; }
+        public void setArchiveLot(int v) { this.archiveLot = Math.max(1, v); }
+    }
+
     private final Metriques metriques = new Metriques();
 
     public Metriques getMetriques() {

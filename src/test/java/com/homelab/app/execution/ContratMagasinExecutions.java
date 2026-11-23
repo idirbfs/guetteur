@@ -1,0 +1,168 @@
+package com.homelab.app.execution;
+
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.RunStatus;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** Contrat commun des magasins d'exécution : rejoué pour chaque implémentation. */
+public abstract class ContratMagasinExecutions {
+
+    private static final AtomicLong IDS = new AtomicLong(System.currentTimeMillis() % 1_000_000 * 100);
+
+    protected abstract MagasinExecutions magasin();
+
+    private static EtatProduction production(long id, long chaine, int occurrence) {
+        return new EtatProduction(id, chaine, LocalDate.of(2026, 11, 23), occurrence, ProductionStatus.PENDING, 3,
+                Instant.parse("2026-11-23T10:00:00Z"));
+    }
+
+    private static List<EtatRun> runs(long productionId, long premierId, int n) {
+        List<EtatRun> liste = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            liste.add(new EtatRun(premierId + i, productionId, 10 + i, 20 + i, JobType.SHELL, RunStatus.WAITING, 0,
+                    null, null, null, null, null));
+        }
+        return liste;
+    }
+
+    @Test
+    void creerProductionPuisLire() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long r = IDS.addAndGet(10);
+        assertThat(m.creerProduction(production(p, p, 0), runs(p, r, 2))).isTrue();
+        assertThat(m.production(p)).contains(production(p, p, 0));
+        List<EtatRun> lus = m.runs(p);
+        assertThat(lus).hasSize(2);
+        assertThat(lus).allSatisfy(x -> {
+            assertThat(x.statut()).isEqualTo(RunStatus.WAITING);
+            assertThat(x.tentative()).isZero();
+        });
+        assertThat(m.run(p, r)).contains(runs(p, r, 1).get(0));
+    }
+
+    @Test
+    void secondeCreationMemeCleRefusee() {
+        MagasinExecutions m = magasin();
+        long chaine = IDS.incrementAndGet();
+        long p1 = IDS.incrementAndGet();
+        long p2 = IDS.incrementAndGet();
+        assertThat(m.creerProduction(production(p1, chaine, 0), runs(p1, IDS.addAndGet(10), 1))).isTrue();
+        assertThat(m.creerProduction(production(p2, chaine, 0), runs(p2, IDS.addAndGet(10), 1))).isFalse();
+        assertThat(m.production(p2)).isEmpty();
+        assertThat(m.runs(p2)).isEmpty();
+    }
+
+    @Test
+    void transitionCasGagneUneSeuleFois() throws Exception {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long r = IDS.addAndGet(10);
+        m.creerProduction(production(p, p, 0), runs(p, r, 1));
+        int fils = 16;
+        ExecutorService pool = Executors.newFixedThreadPool(fils);
+        CountDownLatch depart = new CountDownLatch(1);
+        List<Future<ResultatTransition>> res = new ArrayList<>();
+        for (int i = 0; i < fils; i++) {
+            res.add(pool.submit(() -> {
+                depart.await();
+                return m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of());
+            }));
+        }
+        depart.countDown();
+        int faites = 0;
+        int perdues = 0;
+        for (Future<ResultatTransition> f : res) {
+            ResultatTransition t = f.get();
+            if (t == ResultatTransition.FAITE) {
+                faites++;
+            } else if (t == ResultatTransition.PERDUE) {
+                perdues++;
+            }
+        }
+        pool.shutdown();
+        assertThat(faites).isEqualTo(1);
+        assertThat(perdues).isEqualTo(15);
+        assertThat(m.run(p, r).orElseThrow().statut()).isEqualTo(RunStatus.PENDING);
+    }
+
+    @Test
+    void transitionAppliqueLesChamps() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long r = IDS.addAndGet(10);
+        m.creerProduction(production(p, p, 0), runs(p, r, 1));
+        assertThat(m.transition(p, r, RunStatus.WAITING, RunStatus.RUNNING,
+                Map.of("tentative", "1", "debut", "2026-11-23T10:01:00Z", "instance", "pod-a", "code", "7", "motif", "ok")))
+                .isEqualTo(ResultatTransition.FAITE);
+        EtatRun lu = m.run(p, r).orElseThrow();
+        assertThat(lu.tentative()).isEqualTo(1);
+        assertThat(lu.debut()).isEqualTo(Instant.parse("2026-11-23T10:01:00Z"));
+        assertThat(lu.instance()).isEqualTo("pod-a");
+        assertThat(lu.code()).isEqualTo(7);
+        assertThat(lu.motif()).isEqualTo("ok");
+    }
+
+    @Test
+    void transitionRunInconnuAbsente() {
+        MagasinExecutions m = magasin();
+        assertThat(m.transition(IDS.incrementAndGet(), IDS.incrementAndGet(), RunStatus.WAITING, RunStatus.PENDING, Map.of()))
+                .isEqualTo(ResultatTransition.ABSENTE);
+    }
+
+    @Test
+    void transitionFaitePublieUnEvenement() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long r = IDS.addAndGet(10);
+        m.creerProduction(production(p, p, 0), runs(p, r, 1));
+        m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of());
+        m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of()); // perdue : aucun événement
+        List<Evenement> tous = m.evenements("0", 1000);
+        assertThat(tous.stream().filter(e -> e.productionId() == p && e.runId() == r).toList())
+                .extracting(Evenement::statut).containsExactly(RunStatus.PENDING);
+        String dernier = tous.get(tous.size() - 1).id();
+        assertThat(m.evenements(dernier, 10)).isEmpty();
+    }
+
+    @Test
+    void aucunSecretNiPayloadDansLesChamps() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long r = IDS.addAndGet(10);
+        m.creerProduction(production(p, p, 0), runs(p, r, 1));
+        assertThatThrownBy(() -> m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of("taskPayload", "x")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of("secret", "x")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(m.run(p, r).orElseThrow().statut()).isEqualTo(RunStatus.WAITING);
+    }
+
+    @Test
+    void motifVideEstNul() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long r = IDS.addAndGet(10);
+        m.creerProduction(production(p, p, 0), runs(p, r, 1));
+        m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of("motif", "attente", "instance", "pod-a"));
+        m.transition(p, r, RunStatus.PENDING, RunStatus.RUNNING, Map.of("motif", "", "instance", ""));
+        EtatRun lu = m.run(p, r).orElseThrow();
+        assertThat(lu.motif()).isNull();
+        assertThat(lu.instance()).isNull();
+    }
+}

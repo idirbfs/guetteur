@@ -1,0 +1,257 @@
+package com.homelab.app.execution.redis;
+
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.RunStatus;
+import com.homelab.app.execution.EtatProduction;
+import com.homelab.app.execution.EtatRun;
+import com.homelab.app.execution.Evenement;
+import com.homelab.app.execution.MagasinExecutions;
+import com.homelab.app.execution.ResultatTransition;
+import com.homelab.app.scheduler.SchedulerProperties;
+import io.lettuce.core.ClientOptions;
+import io.lettuce.core.Limit;
+import io.lettuce.core.SocketOptions;
+import io.lettuce.core.TimeoutOptions;
+import jakarta.annotation.PreDestroy;
+import java.time.Duration;
+import io.lettuce.core.Range;
+import io.lettuce.core.RedisClient;
+import io.lettuce.core.RedisURI;
+import io.lettuce.core.api.StatefulRedisConnection;
+import io.lettuce.core.api.sync.RedisCommands;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Magasin d'exécution sur Redis (Lettuce + scripts Lua). Toutes les clés d'une production portent le hash tag
+ * {@code {p<id>}} ; seules l'unicité (SET NX) et le flux d'événements sont hors production. Aucun secret ni payload
+ * n'est écrit. Le mot de passe (variable {@code SCHEDULER_MOTEUR_REDISMOTDEPASSE}) n'est jamais journalisé.
+ */
+@Component
+@ConditionalOnProperty(name = "scheduler.moteur.mode", havingValue = "redis")
+public class MagasinRedis implements MagasinExecutions {
+
+    static final String PREFIXE = "app0000:";
+    static final String FLUX = PREFIXE + "evenements";
+    static final String ACTIVES = PREFIXE + "actives";
+
+    /** Délai de connexion TCP (ms) ; le délai de commande se déduit de {@code wait-ms} (voir {@link #MARGE_COMMANDE_MS}). */
+    static final int DELAI_CONNEXION_MS = 5000;
+    /** Marge (ms) ajoutée à {@code wait-ms} pour borner une commande : un WAIT complet doit pouvoir aboutir. */
+    static final int MARGE_COMMANDE_MS = 2000;
+
+    private final RedisClient client;
+    /** Vrai si le magasin a créé le client (il le ferme alors à l'arrêt) ; faux pour un client prêté. */
+    private final boolean possede;
+    private final ScriptsLua scripts = new ScriptsLua();
+    private volatile StatefulRedisConnection<String, String> connexion;
+
+    @Autowired
+    public MagasinRedis(SchedulerProperties proprietes) {
+        this(creerClient(proprietes.getMoteur()), true);
+    }
+
+    private static RedisClient creerClient(SchedulerProperties.Moteur m) {
+        RedisClient c = RedisClient.create(uri(m));
+        c.setOptions(ClientOptions.builder().autoReconnect(true)
+                .socketOptions(SocketOptions.builder().connectTimeout(Duration.ofMillis(DELAI_CONNEXION_MS)).build())
+                .timeoutOptions(TimeoutOptions.enabled(Duration.ofMillis((long) m.getWaitMs() + MARGE_COMMANDE_MS))).build());
+        return c;
+    }
+
+    /** Client déjà configuré (tests). */
+    public MagasinRedis(RedisClient client) {
+        this(client, false);
+    }
+
+    private MagasinRedis(RedisClient client, boolean possede) {
+        this.client = client;
+        this.possede = possede;
+    }
+
+    /** Ferme la connexion et, si le magasin possède le client, l'éteint. */
+    @PreDestroy
+    public void fermer() {
+        StatefulRedisConnection<String, String> c = connexion;
+        connexion = null;
+        if (c != null) {
+            c.close();
+        }
+        if (possede) {
+            client.shutdown();
+        }
+    }
+
+    private static RedisURI uri(SchedulerProperties.Moteur m) {
+        RedisURI.Builder b;
+        if (!m.getRedisSentinelles().isBlank()) {
+            if (m.getRedisMaitre().isBlank()) {
+                throw new IllegalStateException("scheduler.moteur.redis-sentinelles exige scheduler.moteur.redis-maitre");
+            }
+            b = RedisURI.builder();
+            for (String s : m.getRedisSentinelles().split(",")) {
+                String[] hp = s.trim().split(":");
+                b.withSentinel(hp[0], hp.length > 1 ? Integer.parseInt(hp[1]) : 26379);
+            }
+            b.withSentinelMasterId(m.getRedisMaitre());
+        } else if (!m.getRedisHote().isBlank()) {
+            b = RedisURI.builder().withHost(m.getRedisHote()).withPort(m.getRedisPort());
+        } else {
+            throw new IllegalStateException("scheduler.moteur.mode=redis exige scheduler.moteur.redis-hote ou redis-sentinelles");
+        }
+        b.withDatabase(m.getRedisBase()).withTimeout(Duration.ofMillis((long) m.getWaitMs() + MARGE_COMMANDE_MS));
+        if (!m.getRedisMotDePasse().isEmpty()) {
+            b.withPassword(m.getRedisMotDePasse().toCharArray());
+        }
+        return b.build();
+    }
+
+    private RedisCommands<String, String> redis() {
+        StatefulRedisConnection<String, String> c = connexion;
+        if (c == null || !c.isOpen()) {
+            synchronized (this) {
+                c = connexion;
+                if (c == null || !c.isOpen()) {
+                    c = client.connect();
+                    connexion = c;
+                }
+            }
+        }
+        return c.sync();
+    }
+
+    static String clePro(long p) {
+        return PREFIXE + "{p" + p + "}:prod";
+    }
+
+    static String cleRuns(long p) {
+        return PREFIXE + "{p" + p + "}:runs";
+    }
+
+    static String cleRun(long p, long r) {
+        return PREFIXE + "{p" + p + "}:run:" + r;
+    }
+
+    private static String texte(Object o) {
+        return o == null ? "" : o.toString();
+    }
+
+    @Override
+    public boolean creerProduction(EtatProduction p, List<EtatRun> runs) {
+        RedisCommands<String, String> r = redis();
+        String unique = PREFIXE + "unique:" + p.chaineId() + ":" + p.date() + ":" + p.occurrence();
+        {
+            List<String> cles = new ArrayList<>(List.of(unique, clePro(p.id()), cleRuns(p.id()), ACTIVES));
+            List<String> args = new ArrayList<>();
+            args.add(String.valueOf(p.prevueLe().toEpochMilli()));
+            args.add(String.valueOf(p.id()));
+            Map<String, String> champs = new LinkedHashMap<>();
+            champs.put("chaine", String.valueOf(p.chaineId()));
+            champs.put("date", p.date().toString());
+            champs.put("occurrence", String.valueOf(p.occurrence()));
+            champs.put("statut", p.statut().name());
+            champs.put("prevueLe", p.prevueLe().toString());
+            champs.put("versionChaine", String.valueOf(p.versionChaine()));
+            args.add(String.valueOf(champs.size()));
+            champs.forEach((k, v) -> {
+                args.add(k);
+                args.add(v);
+            });
+            for (EtatRun e : runs) {
+                cles.add(cleRun(p.id(), e.id()));
+                Map<String, String> c = new LinkedHashMap<>();
+                c.put("etape", String.valueOf(e.etapeId()));
+                c.put("job", String.valueOf(e.jobId()));
+                c.put("type", e.type().name());
+                c.put("statut", e.statut().name());
+                c.put("tentative", String.valueOf(e.tentative()));
+                c.put("debut", texte(e.debut()));
+                c.put("fin", texte(e.fin()));
+                c.put("instance", texte(e.instance()));
+                c.put("code", texte(e.code()));
+                c.put("motif", texte(e.motif()));
+                args.add(String.valueOf(e.id()));
+                args.add(String.valueOf(c.size()));
+                c.forEach((k, v) -> {
+                    args.add(k);
+                    args.add(v);
+                });
+            }
+            // l'unicité (SET NX) est posée par le script lui-même, atomiquement avec la création : 0 = clé déjà prise
+            return scripts.executer(r, "creer-production", cles.toArray(String[]::new), args.toArray(String[]::new)) == 1;
+        }
+    }
+
+    @Override
+    public Optional<EtatProduction> production(long productionId) {
+        Map<String, String> h = redis().hgetall(clePro(productionId));
+        if (h.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(new EtatProduction(productionId, Long.parseLong(h.get("chaine")), LocalDate.parse(h.get("date")),
+                Integer.parseInt(h.get("occurrence")), ProductionStatus.valueOf(h.get("statut")),
+                Integer.parseInt(h.get("versionChaine")), Instant.parse(h.get("prevueLe"))));
+    }
+
+    @Override
+    public Optional<EtatRun> run(long productionId, long runId) {
+        Map<String, String> h = redis().hgetall(cleRun(productionId, runId));
+        return h.isEmpty() ? Optional.empty() : Optional.of(lire(productionId, runId, h));
+    }
+
+    @Override
+    public List<EtatRun> runs(long productionId) {
+        RedisCommands<String, String> r = redis();
+        Set<String> ids = r.smembers(cleRuns(productionId));
+        return ids.stream().map(Long::parseLong).sorted()
+                .map(id -> run(productionId, id)).flatMap(Optional::stream).toList();
+    }
+
+    private static EtatRun lire(long productionId, long runId, Map<String, String> h) {
+        return new EtatRun(runId, productionId, Long.parseLong(h.get("etape")), Long.parseLong(h.get("job")),
+                JobType.valueOf(h.get("type")), RunStatus.valueOf(h.get("statut")), Integer.parseInt(h.get("tentative")),
+                instant(h.get("debut")), instant(h.get("fin")), vide(h.get("instance")),
+                vide(h.get("code")) == null ? null : Integer.valueOf(h.get("code")), vide(h.get("motif")));
+    }
+
+    private static Instant instant(String s) {
+        return s == null || s.isEmpty() ? null : Instant.parse(s);
+    }
+
+    private static String vide(String s) {
+        return s == null || s.isEmpty() ? null : s;
+    }
+
+    @Override
+    public ResultatTransition transition(long productionId, long runId, RunStatus attendu, RunStatus cible,
+                                         Map<String, String> champs) {
+        MagasinExecutions.verifierChamps(champs);
+        List<String> args = new ArrayList<>(List.of(attendu.name(), cible.name(), String.valueOf(productionId),
+                String.valueOf(runId)));
+        champs.forEach((k, v) -> {
+            args.add(k);
+            args.add(v);
+        });
+        long res = scripts.executer(redis(), "transition-run",
+                new String[]{cleRun(productionId, runId), FLUX}, args.toArray(String[]::new));
+        return res < 0 ? ResultatTransition.ABSENTE : res == 0 ? ResultatTransition.PERDUE : ResultatTransition.FAITE;
+    }
+
+    @Override
+    public List<Evenement> evenements(String apres, int n) {
+        return redis().xrange(FLUX, Range.from(Range.Boundary.excluding(apres), Range.Boundary.unbounded()), Limit.from(n))
+                .stream().map(m -> new Evenement(m.getId(), Long.parseLong(m.getBody().get("production")),
+                        Long.parseLong(m.getBody().get("run")), RunStatus.valueOf(m.getBody().get("statut")))).toList();
+    }
+}
