@@ -61,4 +61,9 @@ public interface SourceConfiguration {
      * @throws com.homelab.app.scheduler.run.UnknownVariableException variable inconnue
      */
     String messageErreur(EtatProduction production, EtatRun run);
+
+    /** Agent visé par le job (jobs AGENT), {@code null} si inconnu ou non AGENT : sa file reçoit le run prêt (lot 13). */
+    default Long agentDuJob(long jobId) {
+        return null;
+    }
 }

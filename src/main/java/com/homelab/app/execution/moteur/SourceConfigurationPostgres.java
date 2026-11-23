@@ -184,4 +184,9 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
         run.setSkippedByOperator(etat.sauteParOperateur());
         return run;
     }
+
+    @Override
+    public Long agentDuJob(long jobId) {
+        return jobs.findById(jobId).map(Job::getAgentId).orElse(null);
+    }
 }

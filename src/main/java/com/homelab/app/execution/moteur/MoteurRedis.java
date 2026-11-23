@@ -7,6 +7,7 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
+import com.homelab.app.execution.MagasinAgents;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
 import com.homelab.app.execution.ResultatDemarrage;
@@ -69,6 +70,9 @@ public class MoteurRedis {
     private final SchedulerProperties proprietes;
     private final ClockService clock;
     private final String instance;
+    /** Remise aux agents (absente si {@code scheduler.agents.enabled=false} ou dans les tests qui construisent le moteur à la main). */
+    @Autowired(required = false)
+    private com.homelab.app.agent.RemiseDesRuns remise;
 
     @Autowired
     public MoteurRedis(MagasinExecutions magasin, SourceConfiguration source, Collection<RunExecutor> executeurs,
@@ -106,7 +110,7 @@ public class MoteurRedis {
         for (Map.Entry<JobType, RunExecutor> e : executeurs.entrySet()) {
             JobType type = e.getKey();
             if (type == JobType.AGENT) {
-                continue; // la remise aux agents est le lot 13
+                continue; // remis par RemiseDesRuns (file de l'agent), pas pris par le moteur
             }
             int places = e.getValue().placesLibres();
             if (places <= 0) {
@@ -321,7 +325,7 @@ public class MoteurRedis {
 
     private boolean preparer(EtatProduction production, EtatRun run, Instant maintenant) {
         if (run.type() == JobType.AGENT) {
-            return pendingSansFile(production, run, "agent : lot 13");
+            return preparerAgent(production, run, maintenant);
         }
         if (source.aDesRessources(run.jobId())) {
             return pendingSansFile(production, run, "ressources : lot 8");
@@ -329,6 +333,29 @@ public class MoteurRedis {
         int priorite = Math.max(-PRIORITE_BORNE, Math.min(PRIORITE_BORNE, source.priorite(run.jobId())));
         long score = (PRIORITE_BORNE - priorite) * 1_000_000_000_000L + (maintenant.toEpochMilli() - ORIGINE_SCORE_MS);
         return magasin.preparer(production.id(), run.id(), score, maintenant);
+    }
+
+    /**
+     * Run AGENT prêt : mis dans la file de SON agent (le run repasse dans la file de son agent à chaque retry échu), puis la
+     * remise est réveillée. Sans agent connu, ou avec des ressources (lot 8), le run reste PENDING sans file.
+     */
+    private boolean preparerAgent(EtatProduction production, EtatRun run, Instant maintenant) {
+        Long agent = source.agentDuJob(run.jobId());
+        if (agent == null || !(magasin instanceof MagasinAgents agents)) {
+            return pendingSansFile(production, run, "agent : lot 13");
+        }
+        if (source.aDesRessources(run.jobId())) {
+            return pendingSansFile(production, run, "ressources : lot 8");
+        }
+        int priorite = Math.max(-PRIORITE_BORNE, Math.min(PRIORITE_BORNE, source.priorite(run.jobId())));
+        long score = (PRIORITE_BORNE - priorite) * 1_000_000_000_000L + (maintenant.toEpochMilli() - ORIGINE_SCORE_MS);
+        if (!agents.preparerPourAgent(production.id(), run.id(), score, agent, maintenant)) {
+            return false;
+        }
+        if (remise != null) {
+            remise.signaler(agent);
+        }
+        return true;
     }
 
     /** PENDING avec un motif, sans entrer dans une file : jamais pris, ne bloque pas la tête de file. */
