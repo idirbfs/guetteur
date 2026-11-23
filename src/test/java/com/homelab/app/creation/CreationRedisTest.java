@@ -330,6 +330,24 @@ class CreationRedisTest {
     }
 
     @Test
+    void webhookRejouAvecLaMemeCleRenvoieLaMemeProduction() throws Exception {
+        Chain c = chaine();
+        String[] h = webhook(c);
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var statut = org.springframework.test.web.servlet.result.MockMvcResultMatchers.status();
+        String premier = mockMvc.perform(appel(h).header("Idempotency-Key", "cle-rejeu"))
+                .andExpect(statut.isCreated()).andReturn().getResponse().getContentAsString();
+        String second = mockMvc.perform(appel(h).header("Idempotency-Key", "cle-rejeu"))
+                .andExpect(statut.isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(mapper.readTree(second).get("rejoue").asBoolean()).isTrue();
+        assertThat(mapper.readTree(second).get("productionId").asLong())
+                .isEqualTo(mapper.readTree(premier).get("productionId").asLong());
+        assertThat(magasin.derniereOccurrence(c.getId(), LocalDate.now(PARIS))).isNotNull();
+        assertThat(productionRepository.findByChainIdOrderByDateProductionDesc(c.getId())).isEmpty();
+    }
+
+    @Test
     void webhookRefuseUneProductionExistanteDansLeMagasin() throws Exception {
         Chain c = chaine();
         String[] h = webhook(c);

@@ -85,6 +85,15 @@ public class RegistreProductionsRedis implements RegistreProductions {
     }
 
     @Override
+    public Optional<Production> parId(long productionId) {
+        Optional<EtatProduction> etat = magasin.production(productionId);
+        if (etat.isPresent()) {
+            return Optional.of(depuisEtat(chainRepository.findById(etat.get().chaineId()).orElse(null), etat.get()));
+        }
+        return productionRepository.findById(productionId); // productions d'avant la bascule, ou archivées
+    }
+
+    @Override
     public boolean chaineActive(long chaineId) {
         return magasin.chaineActive(chaineId) || productionRepository.existsByChainIdAndStatusIn(chaineId,
                 List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));

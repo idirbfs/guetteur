@@ -167,7 +167,7 @@ public class WebhookService {
             List<Long> deja = jdbc.query("select production_id from webhook_appel where trigger_id = ? and cle = ?",
                     (rs, i) -> rs.getLong(1), id, cle);
             if (!deja.isEmpty()) {
-                Production existante = productions.findById(deja.get(0)).orElse(null);
+                Production existante = registre.parId(deja.get(0)).orElse(null);
                 if (existante != null) {
                     compter("rejoue");
                     return new Appel(existante, false);

@@ -24,6 +24,9 @@ public interface RegistreProductions {
      */
     Optional<Production> derniere(long chaineId, LocalDate date);
 
+    /** Production par identifiant (rejeu idempotent d'un webhook) ; vide si elle n'existe nulle part. */
+    Optional<Production> parId(long productionId);
+
     /** Vrai si la chaîne a une production PENDING ou RUNNING. */
     boolean chaineActive(long chaineId);
 

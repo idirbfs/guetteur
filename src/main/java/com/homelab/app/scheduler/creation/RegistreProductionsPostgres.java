@@ -56,6 +56,11 @@ public class RegistreProductionsPostgres implements RegistreProductions {
     }
 
     @Override
+    public Optional<Production> parId(long productionId) {
+        return productionRepository.findById(productionId);
+    }
+
+    @Override
     public boolean chaineActive(long chaineId) {
         return productionRepository.existsByChainIdAndStatusIn(chaineId,
                 List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
