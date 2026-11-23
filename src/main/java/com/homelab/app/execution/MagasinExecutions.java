@@ -161,6 +161,23 @@ public interface MagasinExecutions {
      */
     boolean referencerSiRunning(long productionId, long runId, String sortie);
 
+    // ---- Ressources MUTEX et QUOTA (lot 8) ----
+
+    /**
+     * Script 1 de la réservation : prend TOUS les jetons du job pour ce run, ou aucun (tout ou rien, atomique, sans verrou
+     * d'ordre). Idempotent : un run qui détient déjà ses jetons réussit sans rien reprendre. Refuse ({@code NON_ELIGIBLE}) un
+     * run qui n'est ni {@code WAITING} ni en attente de ressource. {@code REFUSEE} décrit la première ressource (id croissant)
+     * qui manque. La transition du run est le script 2 ({@link #preparerReserve}) ; si elle est perdue,
+     * {@link #libererRessources} compense.
+     */
+    ResultatReservation reserverRessources(long productionId, long runId, List<BesoinRessource> besoins, Instant maintenant);
+
+    /** Rend tous les jetons du run (compensation, fin, retry, TTL) ; renvoie le nombre de ressources rendues. Idempotent. */
+    int libererRessources(long productionId, long runId);
+
+    /** Quantité utilisée d'une ressource (lecture : tests et diagnostic). */
+    int ressourceUtilisee(long ressourceId);
+
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
 

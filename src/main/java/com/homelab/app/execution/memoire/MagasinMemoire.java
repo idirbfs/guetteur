@@ -4,7 +4,9 @@ import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.EtatProduction;
+import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatRun;
+import com.homelab.app.execution.ResultatReservation;
 import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
@@ -67,6 +69,14 @@ public class MagasinMemoire implements MagasinExecutions {
     /** Références de sortie par "production:run". */
     private final Map<String, String> sorties = new ConcurrentHashMap<>();
     private volatile boolean nonAcquitte;
+    /** Ressources (lot 8) : verrou pris APRÈS le verrou de production ; jetons "production:run" -> ressource -> {quantité, acquis ms, ttl ms}. */
+    private final Object ressources = new Object();
+    private final Map<Long, Integer> utilisees = new java.util.HashMap<>();
+    private final Map<String, Map<Long, long[]>> jetonsRessources = new java.util.HashMap<>();
+    /** Runs qui ont (eu) des ressources : un retry repasse par la réservation. */
+    private final Set<String> avecRessources = new java.util.HashSet<>();
+    /** Runs PENDING en attente d'une ressource : "production:run" -> id de la ressource bloquante (0 = à réserver). */
+    private final Map<String, Long> attentesRessource = new java.util.HashMap<>();
 
     /** Tests : le démarrage n'est jamais acquitté (comme un WAIT sans réplica). */
     public void simulerNonAcquittement(boolean v) {
@@ -586,6 +596,68 @@ public class MagasinMemoire implements MagasinExecutions {
         long depuis = Long.parseLong(apres.split("-")[0]);
         synchronized (flux) {
             return flux.stream().filter(e -> Long.parseLong(e.id().split("-")[0]) > depuis).limit(n).toList();
+        }
+    }
+
+    @Override
+    public ResultatReservation reserverRessources(long productionId, long runId, List<BesoinRessource> besoins, Instant maintenant) {
+        String cle = productionId + ":" + runId;
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            Map<Long, EtatRun> parId = runs.get(productionId);
+            EtatRun r = parId == null ? null : parId.get(runId);
+            if (r == null) {
+                return ResultatReservation.NON_ELIGIBLE;
+            }
+            synchronized (ressources) {
+                if (jetonsRessources.containsKey(cle)) {
+                    return ResultatReservation.RESERVEE;
+                }
+                if (r.statut() != RunStatus.WAITING && !(r.statut() == RunStatus.PENDING && attentesRessource.containsKey(cle))) {
+                    return ResultatReservation.NON_ELIGIBLE;
+                }
+                for (BesoinRessource b : besoins) {
+                    int utilise = utilisees.getOrDefault(b.ressourceId(), 0);
+                    if (utilise + b.quantite() > b.capacite()) {
+                        return new ResultatReservation(ResultatReservation.Etat.REFUSEE, b.ressourceId(), utilise, b.capacite());
+                    }
+                }
+                Map<Long, long[]> pris = new java.util.LinkedHashMap<>();
+                for (BesoinRessource b : besoins) {
+                    utilisees.merge(b.ressourceId(), b.quantite(), Integer::sum);
+                    pris.put(b.ressourceId(), new long[]{b.quantite(), maintenant.toEpochMilli(), b.ttlSecondes() * 1000});
+                }
+                jetonsRessources.put(cle, pris);
+                avecRessources.add(cle);
+                return ResultatReservation.RESERVEE;
+            }
+        } finally {
+            v.unlock();
+        }
+    }
+
+    @Override
+    public int libererRessources(long productionId, long runId) {
+        synchronized (ressources) {
+            return rendre(productionId + ":" + runId);
+        }
+    }
+
+    /** Rend les jetons du run ; l'appelant tient le verrou {@link #ressources}. */
+    private int rendre(String cle) {
+        Map<Long, long[]> pris = jetonsRessources.remove(cle);
+        if (pris == null) {
+            return 0;
+        }
+        pris.forEach((id, jeton) -> utilisees.merge(id, -(int) jeton[0], Integer::sum));
+        return pris.size();
+    }
+
+    @Override
+    public int ressourceUtilisee(long ressourceId) {
+        synchronized (ressources) {
+            return utilisees.getOrDefault(ressourceId, 0);
         }
     }
 }

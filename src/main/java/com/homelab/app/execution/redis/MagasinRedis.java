@@ -4,7 +4,9 @@ import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.EtatProduction;
+import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatRun;
+import com.homelab.app.execution.ResultatReservation;
 import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
@@ -571,5 +573,41 @@ public class MagasinRedis implements MagasinExecutions {
         return redis().xrange(FLUX, Range.from(Range.Boundary.excluding(apres), Range.Boundary.unbounded()), Limit.from(n))
                 .stream().map(m -> new Evenement(m.getId(), Long.parseLong(m.getBody().get("production")),
                         Long.parseLong(m.getBody().get("run")), RunStatus.valueOf(m.getBody().get("statut")))).toList();
+    }
+
+    @Override
+    public ResultatReservation reserverRessources(long productionId, long runId, List<BesoinRessource> besoins, Instant maintenant) {
+        List<String> args = new ArrayList<>(List.of(String.valueOf(productionId), String.valueOf(runId),
+                String.valueOf(maintenant.toEpochMilli())));
+        for (BesoinRessource b : besoins) {
+            args.add(String.valueOf(b.ressourceId()));
+            args.add(String.valueOf(b.quantite()));
+            args.add(String.valueOf(b.capacite()));
+            args.add(String.valueOf(b.ttlSecondes() * 1000));
+        }
+        List<String> res = scripts.executerListe(redis(), "reserver-ressources", new String[]{cleRun(productionId, runId)},
+                args.toArray(String[]::new));
+        return switch (Integer.parseInt(res.get(0))) {
+            case 1 -> ResultatReservation.RESERVEE;
+            case 0 -> new ResultatReservation(ResultatReservation.Etat.REFUSEE, Long.parseLong(res.get(1)),
+                    Integer.parseInt(res.get(2)), Integer.parseInt(res.get(3)));
+            default -> ResultatReservation.NON_ELIGIBLE;
+        };
+    }
+
+    @Override
+    public int libererRessources(long productionId, long runId) {
+        return (int) scripts.executer(redis(), "liberer-ressources", new String[]{cleRun(productionId, runId)},
+                new String[]{String.valueOf(productionId), String.valueOf(runId)});
+    }
+
+    @Override
+    public int ressourceUtilisee(long ressourceId) {
+        String v = redis().hget(cleRessource(ressourceId), "u");
+        return v == null ? 0 : Integer.parseInt(v);
+    }
+
+    static String cleRessource(long id) {
+        return PREFIXE + "ressource:" + id;
     }
 }
