@@ -17,7 +17,7 @@
 
 - Mode par défaut : `scheduler.moteur.mode=postgres`, en production comme en test, jusqu'au lot 15. Tous les tests existants restent en mode `postgres`.
 - Aucune clé Redis ne contient de secret : valeur de variable secrète, mot de passe, `taskPayload` rendu.
-- Une opération atomique ne touche que des clés d'un même hash tag `{p<id>}` (compatibilité Redis Cluster).
+- Topologie cible : Redis répliqué (1 maître + 2 réplicas sur 3 sites, Sentinel), **pas Redis Cluster** : un script peut toucher les clés d'une production et les clés globales (`app0000:actives`, `app0000:evenements`, `app0000:unique:*`). Ruling du 2026-11-23 (lot 1) : la compatibilité Cluster est abandonnée.
 - Préfixe des clés : `app0000:`.
 - Démarrage d'un run : script `PENDING → RUNNING`, puis `WAIT <wait-replicas> <wait-ms>` (défauts `1` et `500`), et seulement ensuite le lancement. Sans acquittement, aucun lancement.
 - Toute nouvelle propriété a un champ dans `SchedulerProperties.Moteur` et une ligne commentée dans `application.properties`, avec la même valeur par défaut (`ConfigurationParDefautTest`).

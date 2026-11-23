@@ -50,7 +50,7 @@ L'utilisateur veut **plus de débit**, avec plusieurs répliques actives en mêm
   - mémoire (tests, mêmes sémantiques atomiques : un verrou par clé de hachage, voir §5.1).
 
   La conformité des deux implémentations est vérifiée par une même suite de tests de contrat. La suite tourne sur la mémoire en CI, et contre un Redis réel sur demande (propriété de test).
-- Compatibilité Redis Cluster : toute opération atomique ne touche que des clés d'un même **hash tag**. Dans un premier temps, le déploiement est en mode Sentinel (1 maître et 2 réplicas sur 3 sites). Le code ne suppose ni l'un ni l'autre.
+- Topologie : Redis répliqué, 1 maître et 2 réplicas sur 3 sites, avec Sentinel. Ce n'est **pas** Redis Cluster : un script peut toucher à la fois les clés d'une production et les clés globales (flux d'événements, index, unicité). Décision prise au lot 1 : la réplication demandée sert la disponibilité, pas le partitionnement. Le hash tag `{p<id>}` est gardé sur les clés de production pour faciliter un éventuel passage à Cluster, sans le garantir.
 - Le client Lettuce est déjà présent (relais temps réel, `CanalLettuce`). On le réutilise.
 
 ## 4. Approches considérées
