@@ -17,6 +17,18 @@ spec:
       labels:
         app: postgres
     spec:
+      # Postgres de préférence seul sur worker-2 : sur master il partage le CPU avec la réplique leader de l'app
+      # et les builds Kaniko (nœud à 85-97 % à 200 000 jobs, #148). Préférence seulement : volume Longhorn, le pod
+      # peut démarrer ailleurs si worker-2 est indisponible.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: ["worker-2"]
       containers:
         - name: postgres
           image: postgres:16-alpine
