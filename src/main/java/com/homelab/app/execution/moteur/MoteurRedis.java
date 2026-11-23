@@ -135,6 +135,8 @@ public class MoteurRedis {
                 if (etat == Etat.PRET) {
                     if (preparer(production.get(), run, maintenant)) {
                         prepares++;
+                    } else if (magasin.run(id, run.id()).map(r -> r.statut() == RunStatus.WAITING).orElse(false)) {
+                        attend = true; // non préparé (porte, pas d'exécuteur ici) : la production reste à évaluer
                     }
                 } else if (etat == Etat.ATTEND) {
                     attend = true;
@@ -221,8 +223,9 @@ public class MoteurRedis {
             return; // jeton ou statut différent : un autre a la main
         }
         garde.memoriser(prise.runId(), prise.productionId());
-        EtatRun etat = magasin.run(prise.productionId(), prise.runId()).orElseThrow();
+        EtatRun etat;
         try {
+            etat = magasin.run(prise.productionId(), prise.runId()).orElseThrow();
             Run run = source.construireRun(production.get(), etat);
             RunStateService.annoncerPreDemarre(prise.runId());
             executeur.dispatch(run);
