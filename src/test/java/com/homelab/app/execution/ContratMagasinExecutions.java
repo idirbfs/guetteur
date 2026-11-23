@@ -1387,8 +1387,6 @@ public abstract class ContratMagasinExecutions {
     protected abstract void poserChamps(MagasinExecutions m, long productionId, Map<String, String> production,
                                         Map<Long, Map<String, String>> runs);
 
-    private static final LocalDate JOUR = LocalDate.of(2026, 11, 23);
-
     /** Production terminée (DONE_OK) de {@code n} runs DONE_OK, chaîne et occurrence données. */
     private long terminee(MagasinExecutions m, long chaine, int occurrence, int n) {
         long p = IDS.incrementAndGet();

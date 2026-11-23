@@ -37,6 +37,10 @@ import java.util.Set;
 @Component
 @ConditionalOnProperty(name = "scheduler.agents.enabled", havingValue = "true", matchIfMissing = true)
 public class SurveillanceAgents {
+    /** Runs AGENT du magasin (mode redis seulement) : ajoutés aux comptes de la table run. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeAgentsRedis redis;
+
 
     private static final Logger log = LoggerFactory.getLogger(SurveillanceAgents.class);
 
@@ -97,8 +101,8 @@ public class SurveillanceAgents {
                     tempsReel.publier(EvenementTempsReel.agent(a.getId()));
                 }
                 Instant depuis = a.getDernierContact();
-                long running = enCours.getOrDefault(a.getId(), 0L);
-                long pending = enAttente.getOrDefault(a.getId(), 0L);
+                long running = enCours.getOrDefault(a.getId(), 0L) + (redis == null ? 0 : redis.enCours(a.getId()));
+                long pending = enAttente.getOrDefault(a.getId(), 0L) + (redis == null ? 0 : redis.enAttente(a.getId()));
                 if (!a.isActifSouhaite() || a.isDesinstalle()) {
                     continue; // arrêt voulu : pas d'alerte de coupure
                 }

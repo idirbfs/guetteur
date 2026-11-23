@@ -19,6 +19,9 @@ import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
 import com.homelab.app.execution.ResultatDemarrage;
+import com.homelab.app.execution.MagasinAgents.Lancement;
+import com.homelab.app.execution.MagasinAgents.Remise;
+import com.homelab.app.execution.RefRun;
 import com.homelab.app.execution.ResultatTransition;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -43,7 +46,7 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 @Component
 @ConditionalOnExpression("'${scheduler.moteur.mode:postgres}'=='redis' and '${scheduler.moteur.magasin:redis}'=='memoire'")
-public class MagasinMemoire implements MagasinExecutions {
+public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execution.MagasinAgents {
 
     private final Map<Long, EtatProduction> productions = new ConcurrentHashMap<>();
     private final Map<Long, Map<Long, EtatRun>> runs = new ConcurrentHashMap<>();
@@ -1463,7 +1466,7 @@ public class MagasinMemoire implements MagasinExecutions {
         if (!close(p.statut())) {
             aEvaluer.put(productionId, 0L);
         } else if (epochs.getOrDefault(productionId, 0) > 0) {
-            archive.add(productionId);
+            demanderArchivage(productionId);
         }
     }
 
@@ -1660,7 +1663,7 @@ public class MagasinMemoire implements MagasinExecutions {
                             actives.remove(productionId);
                         }
                         aEvaluer.remove(productionId);
-                        archive.add(productionId);
+                        demanderArchivage(productionId);
                         return ResultatAction.faite(null, ps, touches);
                     }
                 }
@@ -1740,5 +1743,292 @@ public class MagasinMemoire implements MagasinExecutions {
     @Override
     public int epoch(long productionId) {
         return epochs.getOrDefault(productionId, 0);
+    }
+
+    // ------------------------------------------------------------------ agents (lot 13)
+
+    /** Files de prêts par agent (même rang que les autres files). Verrou {@link #pret} avant tout verrou de production. */
+    private final Map<Long, java.util.TreeSet<Entree>> filesAgent = new ConcurrentHashMap<>();
+    /** Agent visé par le job d'un run prêt, par "production:run". */
+    private final Map<String, Long> agentsCibles = new ConcurrentHashMap<>();
+    /** Lancement figé sur un run, par "production:run" (conservé après la fin). */
+    private final Map<String, Lancement> lancements = new ConcurrentHashMap<>();
+    /** "production:run" par identifiant de lancement. */
+    private final Map<String, String> parLancement = new ConcurrentHashMap<>();
+    /** Runs remis à un agent ("production:run"), nettoyés des membres qui ne sont plus RUNNING pour lui à la lecture. */
+    private final Map<Long, Set<String>> enCoursAgents = new ConcurrentHashMap<>();
+
+    private static String cleRun(long productionId, long runId) {
+        return productionId + ":" + runId;
+    }
+
+    @Override
+    public boolean preparerPourAgent(long productionId, long runId, long score, long agentId, Instant maintenant) {
+        synchronized (pret) {
+            ReentrantLock v = verrou(productionId);
+            v.lock();
+            try {
+                Map<Long, EtatRun> parId = runs.get(productionId);
+                EtatRun r = parId == null ? null : parId.get(runId);
+                if (r == null || r.statut() != RunStatus.WAITING) {
+                    return false;
+                }
+                parId.put(runId, appliquer(r, RunStatus.PENDING, Map.of()));
+                filesAgent.computeIfAbsent(agentId, a -> new java.util.TreeSet<>()).add(new Entree(score, ordre++, productionId, runId));
+                agentsCibles.put(cleRun(productionId, runId), agentId);
+                rangs.put(cleRun(productionId, runId), new long[]{score, maintenant.toEpochMilli()});
+                publier(productionId, runId, RunStatus.PENDING);
+                return true;
+            } finally {
+                v.unlock();
+            }
+        }
+    }
+
+    /** Déplace les retries échus de la file commune des runs AGENT vers la file de leur agent. Sous {@link #pret}. */
+    private void ventiler() {
+        java.util.TreeSet<Entree> commune = files.get(JobType.AGENT);
+        if (commune == null) {
+            return;
+        }
+        for (Entree e : new ArrayList<>(commune)) {
+            commune.remove(e);
+            EtatRun r = run(e.productionId(), e.runId()).orElse(null);
+            Long agent = agentsCibles.get(cleRun(e.productionId(), e.runId()));
+            if (r != null && r.statut() == RunStatus.PENDING && agent != null) {
+                filesAgent.computeIfAbsent(agent, a -> new java.util.TreeSet<>()).add(e);
+            }
+        }
+    }
+
+    private boolean pretPourAgent(Entree e, long agentId) {
+        EtatRun r = run(e.productionId(), e.runId()).orElse(null);
+        return r != null && r.statut() == RunStatus.PENDING
+                && Long.valueOf(agentId).equals(agentsCibles.get(cleRun(e.productionId(), e.runId())));
+    }
+
+    @Override
+    public List<RefRun> pretsPourAgent(long agentId, int n) {
+        synchronized (pret) {
+            ventiler();
+            java.util.TreeSet<Entree> file = filesAgent.get(agentId);
+            List<RefRun> res = new ArrayList<>();
+            if (file == null) {
+                return res;
+            }
+            for (Entree e : new ArrayList<>(file)) {
+                if (!pretPourAgent(e, agentId)) {
+                    file.remove(e);
+                } else if (res.size() < n) {
+                    res.add(new RefRun(e.productionId(), e.runId()));
+                }
+            }
+            return res;
+        }
+    }
+
+    @Override
+    public List<RefRun> remettreAgentLot(long agentId, int runsMax, List<Remise> demandes, Instant maintenant) {
+        List<RefRun> pris = new ArrayList<>();
+        synchronized (pret) {
+            ventiler();
+            int places = runsMax - enCoursDeLAgent(agentId);
+            for (Remise d : demandes) {
+                if (places <= 0) {
+                    break;
+                }
+                ReentrantLock v = verrou(d.productionId());
+                v.lock();
+                try {
+                    Map<Long, EtatRun> parId = runs.get(d.productionId());
+                    EtatRun r = parId == null ? null : parId.get(d.runId());
+                    String cle = cleRun(d.productionId(), d.runId());
+                    if (r == null || r.statut() != RunStatus.PENDING || !Long.valueOf(agentId).equals(agentsCibles.get(cle))
+                            || retries.stream().anyMatch(x -> x.productionId() == d.productionId() && x.runId() == d.runId())) {
+                        continue;
+                    }
+                    parId.put(d.runId(), new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.RUNNING,
+                            r.tentative() + 1, maintenant, r.fin(), null, r.code(), r.motif(), r.sauteParOperateur(), r.details()));
+                    retirerDesFiles(agentId, d.productionId(), d.runId());
+                    lancements.put(cle, new Lancement(d.lancementId(), agentId, maintenant, null));
+                    parLancement.put(d.lancementId(), cle);
+                    enCoursAgents.computeIfAbsent(agentId, a -> ConcurrentHashMap.newKeySet()).add(cle);
+                    runProd.put(d.runId(), d.productionId());
+                    productions.computeIfPresent(d.productionId(), (id, p) -> p.statut() == ProductionStatus.PENDING
+                            ? new EtatProduction(p.id(), p.chaineId(), p.date(), p.occurrence(), ProductionStatus.RUNNING,
+                                    p.versionChaine(), p.prevueLe())
+                            : p);
+                    publier(d.productionId(), d.runId(), RunStatus.RUNNING);
+                    pris.add(new RefRun(d.productionId(), d.runId()));
+                    places--;
+                } finally {
+                    v.unlock();
+                }
+            }
+            if (nonAcquitte && !pris.isEmpty()) {
+                annulerRemises(agentId, demandes);
+                return List.of();
+            }
+        }
+        return pris;
+    }
+
+    private void retirerDesFiles(long agentId, long productionId, long runId) {
+        java.util.TreeSet<Entree> file = filesAgent.get(agentId);
+        if (file != null) {
+            file.removeIf(e -> e.productionId() == productionId && e.runId() == runId);
+        }
+        java.util.TreeSet<Entree> commune = files.get(JobType.AGENT);
+        if (commune != null) {
+            commune.removeIf(e -> e.productionId() == productionId && e.runId() == runId);
+        }
+    }
+
+    /** Remet PENDING (tentative - 1, lancement effacé, de nouveau dans la file) les runs de ces demandes remis sous leur lancement. */
+    private void annulerRemises(long agentId, List<Remise> demandes) {
+        for (Remise d : demandes) {
+            ReentrantLock v = verrou(d.productionId());
+            v.lock();
+            try {
+                Map<Long, EtatRun> parId = runs.get(d.productionId());
+                EtatRun r = parId == null ? null : parId.get(d.runId());
+                String cle = cleRun(d.productionId(), d.runId());
+                Lancement l = lancements.get(cle);
+                if (r == null || r.statut() != RunStatus.RUNNING || l == null || !l.lancementId().equals(d.lancementId())) {
+                    continue;
+                }
+                parId.put(d.runId(), new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.PENDING,
+                        Math.max(0, r.tentative() - 1), null, r.fin(), null, r.code(), r.motif(), r.sauteParOperateur(), r.details()));
+                lancements.remove(cle);
+                parLancement.remove(d.lancementId());
+                Set<String> en = enCoursAgents.get(agentId);
+                if (en != null) {
+                    en.remove(cle);
+                }
+                runProd.remove(d.runId());
+                long[] rang = rangs.get(cle);
+                filesAgent.computeIfAbsent(agentId, a -> new java.util.TreeSet<>())
+                        .add(new Entree(rang == null ? 0 : rang[0], ordre++, d.productionId(), d.runId()));
+                publier(d.productionId(), d.runId(), RunStatus.PENDING);
+            } finally {
+                v.unlock();
+            }
+        }
+    }
+
+    private boolean remisA(long agentId, String cle) {
+        String[] pr = cle.split(":");
+        EtatRun r = run(Long.parseLong(pr[0]), Long.parseLong(pr[1])).orElse(null);
+        Lancement l = lancements.get(cle);
+        return r != null && r.statut() == RunStatus.RUNNING && l != null && l.agentId() == agentId;
+    }
+
+    @Override
+    public int enCoursDeLAgent(long agentId) {
+        Set<String> en = enCoursAgents.get(agentId);
+        if (en == null) {
+            return 0;
+        }
+        en.removeIf(cle -> !remisA(agentId, cle));
+        return en.size();
+    }
+
+    @Override
+    public int enAttenteDeLAgent(long agentId) {
+        synchronized (pret) {
+            java.util.TreeSet<Entree> file = filesAgent.get(agentId);
+            return file == null ? 0 : file.size();
+        }
+    }
+
+    @Override
+    public Optional<Lancement> lancement(long productionId, long runId) {
+        return Optional.ofNullable(lancements.get(cleRun(productionId, runId)));
+    }
+
+    @Override
+    public Optional<RefRun> runDuLancement(String lancementId) {
+        String cle = lancementId == null ? null : parLancement.get(lancementId);
+        if (cle == null) {
+            return Optional.empty();
+        }
+        String[] pr = cle.split(":");
+        return Optional.of(new RefRun(Long.parseLong(pr[0]), Long.parseLong(pr[1])));
+    }
+
+    @Override
+    public List<RefRun> remisSansRecu(long agentId, Instant avant) {
+        List<RefRun> res = new ArrayList<>();
+        enCoursDeLAgent(agentId);
+        for (String cle : new ArrayList<>(enCoursAgents.getOrDefault(agentId, Set.of()))) {
+            Lancement l = lancements.get(cle);
+            if (l != null && l.recuLe() == null && l.remisLe().isBefore(avant)) {
+                String[] pr = cle.split(":");
+                res.add(new RefRun(Long.parseLong(pr[0]), Long.parseLong(pr[1])));
+            }
+        }
+        res.sort(java.util.Comparator.comparingLong(RefRun::runId));
+        return res;
+    }
+
+    /** Lancement courant RUNNING portant cet identifiant, avec la clé de son run ; sous le verrou de la production. */
+    private boolean surLancementCourant(String lancementId, java.util.function.Function<String, Boolean> action) {
+        String cle = lancementId == null ? null : parLancement.get(lancementId);
+        if (cle == null) {
+            return false;
+        }
+        long productionId = Long.parseLong(cle.substring(0, cle.indexOf(':')));
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            Lancement l = lancements.get(cle);
+            EtatRun r = run(productionId, Long.parseLong(cle.substring(cle.indexOf(':') + 1))).orElse(null);
+            if (l == null || !l.lancementId().equals(lancementId) || r == null || r.statut() != RunStatus.RUNNING) {
+                return false;
+            }
+            return action.apply(cle);
+        } finally {
+            v.unlock();
+        }
+    }
+
+    @Override
+    public boolean marquerRecu(long agentId, String lancementId, Instant maintenant) {
+        return surLancementCourant(lancementId, cle -> {
+            Lancement l = lancements.get(cle);
+            if (l.agentId() != agentId || l.recuLe() != null) {
+                return false;
+            }
+            lancements.put(cle, new Lancement(l.lancementId(), l.agentId(), l.remisLe(), maintenant));
+            return true;
+        });
+    }
+
+    @Override
+    public boolean marquerRenvoi(String lancementId, Instant avant, Instant maintenant) {
+        return surLancementCourant(lancementId, cle -> {
+            Lancement l = lancements.get(cle);
+            if (l.recuLe() != null || !l.remisLe().isBefore(avant)) {
+                return false;
+            }
+            lancements.put(cle, new Lancement(l.lancementId(), l.agentId(), maintenant, null));
+            return true;
+        });
+    }
+
+    @Override
+    public boolean demarrageAgent(String lancementId, Instant debut, String sortie) {
+        return surLancementCourant(lancementId, cle -> {
+            String[] pr = cle.split(":");
+            long productionId = Long.parseLong(pr[0]);
+            Map<Long, EtatRun> parId = runs.get(productionId);
+            EtatRun r = parId.get(Long.parseLong(pr[1]));
+            parId.put(r.id(), new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), r.statut(), r.tentative(),
+                    debut, r.fin(), r.instance(), r.code(), r.motif(), r.sauteParOperateur(), r.details()));
+            if (sortie != null) {
+                sorties.put(cle, sortie);
+            }
+            return true;
+        });
     }
 }

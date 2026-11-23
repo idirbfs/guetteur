@@ -91,4 +91,9 @@ public interface SourceConfiguration {
     default Optional<com.homelab.app.domain.ProductionStatus> statutArchive(long chaineId, LocalDate date, int occurrence) {
         return Optional.empty();
     }
+
+    /** Agent visé par le job (jobs AGENT), {@code null} si inconnu ou non AGENT : sa file reçoit le run prêt (lot 13). */
+    default Long agentDuJob(long jobId) {
+        return null;
+    }
 }

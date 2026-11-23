@@ -34,6 +34,10 @@ import java.util.Objects;
  */
 @Service
 public class AgentService {
+    /** Runs AGENT du magasin (mode redis seulement) : ajoutés aux comptes de la table run. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeAgentsRedis redis;
+
 
     static final int LONGUEUR_MAX_NOM = 64;
     static final int LONGUEUR_MAX_DESCRIPTION = 255;
@@ -196,7 +200,7 @@ public class AgentService {
                     + (noms.size() > JOBS_CITES_MAX ? ", … (" + noms.size() + " au total)" : "")
                     + " (il ne peut pas être supprimé)");
         }
-        if (runs.compterRunsDeLAgent(id) > 0) {
+        if (runs.compterRunsDeLAgent(id) > 0 || (redis != null && redis.enCours(id) + redis.enAttente(id) > 0)) {
             throw new ConflictException("Des runs ont été exécutés par l'agent « " + a.getNom()
                     + " » : il ne peut pas être supprimé (suspendez-le)");
         }

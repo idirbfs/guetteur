@@ -62,7 +62,9 @@ class MoteurRedisTest {
         final Map<Long, List<Prerequis>> prerequis = new HashMap<>();
         final Map<Long, Integer> priorites = new HashMap<>();
         final Map<Long, List<com.homelab.app.execution.BesoinRessource>> ressources = new HashMap<>();
+        final Map<Long, Long> agents = new HashMap<>();
 
+        @Override public Long agentDuJob(long jobId) { return agents.get(jobId); }
         @Override public List<Prerequis> prerequis(long chaineId, int version, long etapeId) {
             return prerequis.getOrDefault(etapeId, List.of());
         }
@@ -316,6 +318,19 @@ class MoteurRedisTest {
         assertThat(lu(p, r.id()).statut()).isEqualTo(RunStatus.PENDING);
         assertThat(lu(p, r.id()).motif()).isEqualTo("agent : lot 13");
         assertThat(magasin.enFile(JobType.AGENT)).isEmpty();
+    }
+
+    @Test
+    void moteurMetUnRunAgentDansLaFileDeSonAgent() {
+        Executeur exec = new Executeur(JobType.AGENT);
+        EtatRun r = run(0, JobType.AGENT, 0);
+        source.agents.put(r.jobId(), 77L);
+        long p = production(null, List.of(r));
+        moteur("pod-a", exec).cycle();
+        assertThat(exec.lances).isEmpty(); // jamais pris par le moteur : remis par RemiseDesRuns
+        assertThat(lu(p, r.id()).statut()).isEqualTo(RunStatus.PENDING);
+        assertThat(magasin.pretsPourAgent(77L, 10)).containsExactly(new com.homelab.app.execution.RefRun(p, r.id()));
+        assertThat(magasin.pretsPourAgent(78L, 10)).isEmpty();
     }
 
     @Test

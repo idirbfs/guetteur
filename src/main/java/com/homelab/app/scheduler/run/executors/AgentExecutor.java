@@ -37,6 +37,9 @@ public class AgentExecutor implements RunExecutor {
     private final ObjectProvider<AgentRegistry> registre;
     private final AgentOrdreEnAttenteRepository ordres;
     private final TransactionTemplate transactionPropre;
+    /** Runs AGENT du magasin (mode redis seulement) : un run construit par le moteur ne porte pas son lancement. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeAgentsRedis redis;
 
     public AgentExecutor(ObjectProvider<RemiseDesRuns> remise, ObjectProvider<AgentRegistry> registre,
                          AgentOrdreEnAttenteRepository ordres, PlatformTransactionManager transactions) {
@@ -90,10 +93,19 @@ public class AgentExecutor implements RunExecutor {
     public boolean abort(Run run) {
         Long agentId = run.getAgentId();
         String lancementId = run.getLancementId();
+        if (redis != null && (agentId == null || lancementId == null)) {
+            var l = redis.lancement(run.getProduction().getId(), run.getId());
+            if (l.isPresent()) {
+                agentId = l.get().agentId();
+                lancementId = l.get().lancementId();
+            }
+        }
         if (run.getStatus() != RunStatus.RUNNING || agentId == null || lancementId == null) {
             return false;
         }
-        Runnable envoi = () -> transmettreArret(agentId, lancementId, run.getId());
+        Long agent = agentId;
+        String lancement = lancementId;
+        Runnable envoi = () -> transmettreArret(agent, lancement, run.getId());
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override

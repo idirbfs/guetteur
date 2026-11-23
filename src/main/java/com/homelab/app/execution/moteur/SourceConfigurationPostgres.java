@@ -243,4 +243,9 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
         }
         return java.util.Optional.ofNullable(parOccurrence.floorEntry(occurrence)).map(java.util.Map.Entry::getValue);
     }
+
+    @Override
+    public Long agentDuJob(long jobId) {
+        return jobs.findById(jobId).map(Job::getAgentId).orElse(null);
+    }
 }

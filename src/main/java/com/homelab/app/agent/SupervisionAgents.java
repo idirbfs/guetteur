@@ -31,6 +31,10 @@ import java.util.Set;
  */
 @Service
 public class SupervisionAgents {
+    /** Runs AGENT du magasin (mode redis seulement) : ajoutés aux comptes de la table run. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeAgentsRedis redis;
+
 
     private static final Set<MajEtat> EN_COURS =
             EnumSet.of(MajEtat.DEMANDEE, MajEtat.TELECHARGEMENT, MajEtat.INSTALLATION, MajEtat.VERIFICATION);
@@ -205,7 +209,7 @@ public class SupervisionAgents {
         boolean etaitSuspendu = a.isSuspendu();
         // 1. plus aucune remise ; 2. runs encore actifs côté agent. Un 409 annule la transaction : suspension levée.
         agents.poserSuspension(agentId, true);
-        long actifs = runs.compterRemisNonTermines(agentId);
+        long actifs = runs.compterRemisNonTermines(agentId) + (redis == null ? 0 : redis.enCours(agentId));
         if (actifs > 0 && !forcer && !vidange) {
             throw new ConflictException(actifs + " run(s) en cours sur l'agent « " + a.getNom()
                     + " » (forcer pour continuer, ou vidange pour attendre leur fin)");

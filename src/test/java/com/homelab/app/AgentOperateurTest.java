@@ -219,7 +219,7 @@ class AgentOperateurTest {
     }
 
     @Test
-    void relancerLeRunRefusee409() throws Exception {
+    void relancerLeRefRunusee409() throws Exception {
         Declare a = declarer();
         FauxAgent fa = connecter(a, List.of());
         Job job = jobAgent(a.id());
