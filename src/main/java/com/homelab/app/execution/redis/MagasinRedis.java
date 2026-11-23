@@ -383,18 +383,29 @@ public class MagasinRedis implements MagasinExecutions {
             chaines.forEach(c -> args.add(String.valueOf(c)));
             args.addAll(ids.subList(i, Math.min(ids.size(), i + PAQUET_LECTURE)));
             for (Object brut : scripts.executerBrut(r, "lire-productions", new String[0], args.toArray(String[]::new))) {
-                List<?> p = (List<?>) brut;
-                List<ProductionLue.RunLu> runs = new ArrayList<>();
-                for (Object rb : (List<?>) p.get(2)) {
-                    List<?> run = (List<?>) rb;
-                    runs.add(new ProductionLue.RunLu(Long.parseLong(String.valueOf(run.get(0))), paires((List<?>) run.get(1))));
-                }
-                runs.sort(java.util.Comparator.comparingLong(ProductionLue.RunLu::id));
-                lues.add(new ProductionLue(Long.parseLong(String.valueOf(p.get(0))), paires((List<?>) p.get(1)), runs));
+                lues.add(production(brut));
             }
         }
         lues.sort(java.util.Comparator.comparingLong(ProductionLue::id));
         return lues;
+    }
+
+    @Override
+    public Optional<ProductionLue> lireProduction(long productionId) {
+        List<Object> res = scripts.executerBrut(redis(), "lire-productions", new String[0],
+                new String[]{"0", String.valueOf(productionId)});
+        return res.isEmpty() ? Optional.empty() : Optional.of(production(res.get(0)));
+    }
+
+    private static ProductionLue production(Object brut) {
+        List<?> p = (List<?>) brut;
+        List<ProductionLue.RunLu> runs = new ArrayList<>();
+        for (Object rb : (List<?>) p.get(2)) {
+            List<?> run = (List<?>) rb;
+            runs.add(new ProductionLue.RunLu(Long.parseLong(String.valueOf(run.get(0))), paires((List<?>) run.get(1))));
+        }
+        runs.sort(java.util.Comparator.comparingLong(ProductionLue.RunLu::id));
+        return new ProductionLue(Long.parseLong(String.valueOf(p.get(0))), paires((List<?>) p.get(1)), runs);
     }
 
     private static Map<String, String> paires(List<?> plat) {
