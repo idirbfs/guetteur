@@ -161,6 +161,23 @@ public interface MagasinExecutions {
      */
     boolean referencerSiRunning(long productionId, long runId, String sortie);
 
+    // ---- Échéances de suivi des runs (lot 6, #220)
+
+    /**
+     * Inscrit (ou déplace) des échéances de suivi des runs, membre {@link Echeance#membre()} -> instant. Le zset des retries
+     * est distinct : un retry n'est jamais affamé par ces échéances.
+     */
+    void programmerEcheances(Map<String, Instant> echeances);
+
+    /**
+     * Retire et rend au plus {@code n} échéances de suivi échues (plus ancienne d'abord). Le retrait est atomique : un membre
+     * n'est rendu qu'à UN appelant (retrait conditionnel), qui est seul à le traiter.
+     */
+    List<String> retirerEcheancesDues(Instant maintenant, int n);
+
+    /** Échéances de suivi inscrites, dans l'ordre (lecture : tests et diagnostic). */
+    List<String> echeancesProgrammees();
+
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
 

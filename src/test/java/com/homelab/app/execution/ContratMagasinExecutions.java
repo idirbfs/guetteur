@@ -944,4 +944,70 @@ public abstract class ContratMagasinExecutions {
         assertThat(r.debut()).isNull();
         assertThat(m.enFile(JobType.SHELL)).containsExactly(x.runId());
     }
+
+    // ---- Lot 6 : échéances de suivi des runs
+
+    @Test
+    void echeancesDuesNeRendQueLesEchues() {
+        MagasinExecutions m = magasin();
+        String a = Echeance.timeout(1, 2, 1);
+        m.programmerEcheances(Map.of(a, T0.plusSeconds(60)));
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(59), 100)).isEmpty();
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(60), 100)).containsExactly(a);
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(600), 100)).isEmpty();
+        assertThat(m.echeancesProgrammees()).isEmpty();
+    }
+
+    @Test
+    void echeancesDuesRespecteLaBorneEtLOrdre() {
+        MagasinExecutions m = magasin();
+        String tard = Echeance.timeout(1, 3, 1);
+        String tot = Echeance.timeout(1, 2, 1);
+        String milieu = Echeance.timeout(1, 4, 1);
+        m.programmerEcheances(Map.of(tard, T0.plusSeconds(30), tot, T0.plusSeconds(10), milieu, T0.plusSeconds(20)));
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(100), 2)).containsExactly(tot, milieu);
+        assertThat(m.echeancesProgrammees()).containsExactly(tard);
+    }
+
+    @Test
+    void programmerEcheanceDeplaceLeMembre() {
+        MagasinExecutions m = magasin();
+        String a = Echeance.timeout(1, 2, 1);
+        m.programmerEcheances(Map.of(a, T0.plusSeconds(10)));
+        m.programmerEcheances(Map.of(a, T0.plusSeconds(100)));
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(50), 10)).isEmpty();
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(100), 10)).containsExactly(a);
+    }
+
+    @Test
+    void echeanceRetireeUneSeuleFois() throws Exception {
+        MagasinExecutions m = magasin();
+        m.programmerEcheances(Map.of(Echeance.timeout(1, 2, 1), T0));
+        ExecutorService pool = Executors.newFixedThreadPool(16);
+        CountDownLatch depart = new CountDownLatch(1);
+        List<Future<List<String>>> res = new ArrayList<>();
+        for (int i = 0; i < 16; i++) {
+            res.add(pool.submit(() -> {
+                depart.await();
+                return m.retirerEcheancesDues(T0.plusSeconds(1), 10);
+            }));
+        }
+        depart.countDown();
+        int total = 0;
+        for (Future<List<String>> f : res) {
+            total += f.get().size();
+        }
+        pool.shutdown();
+        assertThat(total).isEqualTo(1);
+    }
+
+    @Test
+    void echeancesDeSuiviNeGenentPasLesRetries() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        m.planifierRetry(x.productionId(), x.runId(), 1, 3, null, T0, T0.plusSeconds(60));
+        m.programmerEcheances(Map.of(Echeance.timeout(9, 9, 1), T0)); // échue, en tête de son zset
+        assertThat(m.relancerRetries(T0.plusSeconds(60), 1)).isEqualTo(1);
+        assertThat(m.echeancesProgrammees()).containsExactly(Echeance.timeout(9, 9, 1)); // non touchée par les retries
+    }
 }

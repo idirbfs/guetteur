@@ -66,6 +66,8 @@ public class MagasinMemoire implements MagasinExecutions {
     private final List<Long> archive = java.util.Collections.synchronizedList(new ArrayList<>());
     /** Références de sortie par "production:run". */
     private final Map<String, String> sorties = new ConcurrentHashMap<>();
+    /** Échéances de suivi des runs (membre -> instant ms) ; distinctes des retries. */
+    private final Map<String, Long> echeancesSuivi = new java.util.LinkedHashMap<>();
     private volatile boolean nonAcquitte;
 
     /** Tests : le démarrage n'est jamais acquitté (comme un WAIT sans réplica). */
@@ -579,6 +581,34 @@ public class MagasinMemoire implements MagasinExecutions {
     @Override
     public int k8sEnCours() {
         return k8sEnCours.get();
+    }
+
+    @Override
+    public void programmerEcheances(Map<String, Instant> echeances) {
+        synchronized (echeancesSuivi) {
+            echeances.forEach((membre, a) -> echeancesSuivi.put(membre, a.toEpochMilli()));
+        }
+    }
+
+    @Override
+    public List<String> retirerEcheancesDues(Instant maintenant, int n) {
+        synchronized (echeancesSuivi) {
+            List<String> dues = echeancesSuivi.entrySet().stream()
+                    .filter(e -> e.getValue() <= maintenant.toEpochMilli())
+                    .sorted(Map.Entry.<String, Long>comparingByValue().thenComparing(Map.Entry.comparingByKey()))
+                    .limit(n).map(Map.Entry::getKey).toList();
+            dues.forEach(echeancesSuivi::remove);
+            return dues;
+        }
+    }
+
+    @Override
+    public List<String> echeancesProgrammees() {
+        synchronized (echeancesSuivi) {
+            return echeancesSuivi.entrySet().stream()
+                    .sorted(Map.Entry.<String, Long>comparingByValue().thenComparing(Map.Entry.comparingByKey()))
+                    .map(Map.Entry::getKey).toList();
+        }
     }
 
     @Override

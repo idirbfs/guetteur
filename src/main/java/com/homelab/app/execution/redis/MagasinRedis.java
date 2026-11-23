@@ -57,6 +57,8 @@ public class MagasinRedis implements MagasinExecutions {
     static final String RUN_PROD = PREFIXE + "runProd";
     /** Échéances datées (score = instant ms) : pour l'instant les retries, {@code retry:<production>:<run>}. */
     static final String ECHEANCES = PREFIXE + "echeances";
+    /** Échéances de suivi des runs (score = instant ms, membre {@code timeout:<production>:<run>:<tentative>}) : zset distinct des retries. */
+    static final String ECHEANCES_RUNS = PREFIXE + "echeances:runs";
     /** Prises en attente de démarrage (score = instant de prise ms, membre {@code <production>:<run>}). */
     static final String PRISES = PREFIXE + "prises";
     /** Productions clôturées à archiver (consommé par l'archiveur, lot 9). */
@@ -564,6 +566,28 @@ public class MagasinRedis implements MagasinExecutions {
 
     static String cleFile(JobType type) {
         return PREFIXE + "pret:" + type.name();
+    }
+
+    @Override
+    public void programmerEcheances(Map<String, Instant> echeances) {
+        if (echeances.isEmpty()) {
+            return;
+        }
+        io.lettuce.core.ScoredValue<String>[] valeurs = echeances.entrySet().stream()
+                .map(e -> io.lettuce.core.ScoredValue.just((double) e.getValue().toEpochMilli(), e.getKey()))
+                .toArray(io.lettuce.core.ScoredValue[]::new);
+        redis().zadd(ECHEANCES_RUNS, valeurs);
+    }
+
+    @Override
+    public List<String> retirerEcheancesDues(Instant maintenant, int n) {
+        return scripts.executerListe(redis(), "echeances-dues", new String[]{ECHEANCES_RUNS},
+                new String[]{String.valueOf(maintenant.toEpochMilli()), String.valueOf(n)});
+    }
+
+    @Override
+    public List<String> echeancesProgrammees() {
+        return redis().zrange(ECHEANCES_RUNS, 0, -1);
     }
 
     @Override
