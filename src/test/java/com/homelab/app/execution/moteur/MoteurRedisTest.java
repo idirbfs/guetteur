@@ -125,11 +125,13 @@ class MoteurRedisTest {
         metrics = new SchedulerMetrics(new SimpleMeterRegistry());
     }
 
+    GardeRedis garde;
+
     private MoteurRedis moteur(String instance, Executeur... executeurs) {
         LeaseService lease = mock(LeaseService.class);
         when(lease.instanceId()).thenReturn(instance);
-        GardeRedis garde = new GardeRedis(magasin, lease, clock, new SimpleMeterRegistry(), source, metrics);
-        return new MoteurRedis(magasin, source, List.of(executeurs), garde, sla, metrics, props, clock, instance);
+        garde = new GardeRedis(magasin, lease, clock, new SimpleMeterRegistry(), source, metrics);
+        return new MoteurRedis(magasin, source, List.of(executeurs), sla, metrics, props, clock, instance);
     }
 
     /** Run WAITING (job et étape propres) ; la priorité du job est enregistrée dans la configuration. */
@@ -327,5 +329,336 @@ class MoteurRedisTest {
         moteur.cycle();
         verify(sla).enregistrerDemarrage(eq("ENV"), eq("chaine"), eq("SHELL"), any(), eq("tete"), eq(250L));
         assertThat(exec.lances).containsExactly(r.id());
+    }
+
+    // ---- lot 5 : fins, propagation, portes, erreur d'application, clôture, retries ----
+
+    private static final SourceConfiguration.Fin SANS_RETRY = new SourceConfiguration.Fin(0, 60, true);
+
+    /** Run déjà terminé à la création (statut donné). */
+    private EtatRun termine(long production, JobType type, RunStatus statut) {
+        long id = IDS.incrementAndGet();
+        return new EtatRun(id, production, id, id, type, statut, 1, T, T, null, null, null, false, null);
+    }
+
+    private void prerequis(EtatRun run, EtatRun prerequis, DependencyCondition condition) {
+        source.prerequis.computeIfAbsent(run.etapeId(), k -> new ArrayList<>())
+                .add(new SourceConfiguration.Prerequis(prerequis.etapeId(), condition));
+    }
+
+    private void finir(long production, EtatRun run, RunStatus statut) {
+        magasin.transition(production, run.id(), RunStatus.WAITING, RunStatus.RUNNING, Map.of("tentative", "1", "instance", "pod-a"));
+        assertThat(magasin.terminer(production, run.id(), 1, statut, statut == RunStatus.DONE_OK ? 0 : 1, null, T))
+                .isEqualTo(com.homelab.app.execution.ResultatTransition.FAITE);
+    }
+
+    @Test
+    void finDUnPrerequisReveilleLesSuccesseurs() {
+        Executeur exec = new Executeur(JobType.SHELL);
+        EtatRun a = run(0, JobType.SHELL, 0);
+        EtatRun b = run(0, JobType.SHELL, 0);
+        prerequis(b, a, DependencyCondition.ON_SUCCESS);
+        long p = production(null, List.of(a, b));
+        MoteurRedis moteur = moteur("pod-a", exec);
+        moteur.cycle();
+        assertThat(exec.lances).containsExactly(a.id());
+        moteur.cycle(); // rien n'a changé : B attend toujours, la production n'est plus à évaluer
+        assertThat(exec.lances).containsExactly(a.id());
+        assertThat(magasin.aEvaluer(T, 100)).doesNotContain(p);
+
+        assertThat(magasin.terminer(p, a.id(), 1, RunStatus.DONE_OK, 0, null, T)).isEqualTo(com.homelab.app.execution.ResultatTransition.FAITE);
+        moteur.cycle();
+        assertThat(exec.lances).containsExactly(a.id(), b.id());
+    }
+
+    @Test
+    void aucuneFamineAuDelaDe500Productions() {
+        Executeur exec = new Executeur(JobType.SHELL);
+        for (int i = 0; i < 550; i++) { // 550 productions qui attendent un run en cours
+            EtatRun a = run(0, JobType.SHELL, 0);
+            EtatRun b = run(0, JobType.SHELL, 0);
+            prerequis(b, a, DependencyCondition.ON_SUCCESS);
+            long p = production(null, List.of(a, b));
+            magasin.transition(p, a.id(), RunStatus.WAITING, RunStatus.RUNNING, Map.of("tentative", "1", "instance", "pod-x"));
+        }
+        List<EtatRun> prets = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            EtatRun r = run(0, JobType.SHELL, 0);
+            production(null, List.of(r));
+            prets.add(r);
+        }
+        MoteurRedis moteur = moteur("pod-a", exec);
+        moteur.evaluer();
+        moteur.evaluer(); // 500 productions par évaluation : la seconde atteint les dernières
+        assertThat(magasin.enFile(JobType.SHELL)).containsExactlyInAnyOrderElementsOf(prets.stream().map(EtatRun::id).toList());
+        assertThat(magasin.aEvaluer(T, 10_000)).isEmpty(); // celles qui attendent ne restent pas inscrites
+    }
+
+    @Test
+    void echecDUnPrerequisSkippeLAvalSiSucces() {
+        Executeur exec = new Executeur(JobType.SHELL);
+        EtatRun a = run(0, JobType.SHELL, 0);
+        EtatRun b = run(0, JobType.SHELL, 0);
+        EtatRun c = run(0, JobType.SHELL, 0);
+        prerequis(b, a, DependencyCondition.ON_SUCCESS);
+        prerequis(c, b, DependencyCondition.ON_SUCCESS); // le saut se propage dans la même évaluation
+        long p = production(null, List.of(a, b, c));
+        MoteurRedis moteur = moteur("pod-a", exec);
+        moteur.cycle();
+        finir(p, a, RunStatus.DONE_KO);
+        moteur.cycle();
+        assertThat(exec.lances).containsExactly(a.id());
+        assertThat(lu(p, b.id()).statut()).isEqualTo(RunStatus.SKIPPED);
+        assertThat(lu(p, c.id()).statut()).isEqualTo(RunStatus.SKIPPED);
+        assertThat(lu(p, b.id()).fin()).isEqualTo(T);
+        assertThat(magasin.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.DONE_KO); // l'échec de A propage
+    }
+
+    @Test
+    void echecDeclencheLAvalSiEchecEtToujours() {
+        Executeur exec = new Executeur(JobType.SHELL);
+        EtatRun a = run(0, JobType.SHELL, 0);
+        EtatRun enEchec = run(0, JobType.SHELL, 0);
+        EtatRun toujours = run(0, JobType.SHELL, 0);
+        EtatRun enSucces = run(0, JobType.SHELL, 0);
+        prerequis(enEchec, a, DependencyCondition.ON_FAILURE);
+        prerequis(toujours, a, DependencyCondition.ALWAYS);
+        prerequis(enSucces, a, DependencyCondition.ON_SUCCESS);
+        long p = production(null, List.of(a, enEchec, toujours, enSucces));
+        MoteurRedis moteur = moteur("pod-a", exec);
+        moteur.cycle();
+        finir(p, a, RunStatus.DONE_KO);
+        moteur.cycle();
+        assertThat(exec.lances).containsExactlyInAnyOrder(a.id(), enEchec.id(), toujours.id());
+        assertThat(lu(p, enSucces.id()).statut()).isEqualTo(RunStatus.SKIPPED);
+    }
+
+    @Test
+    void sautDOperateurCompteCommeSuccesPourLAval() {
+        Executeur exec = new Executeur(JobType.SHELL);
+        EtatRun a = run(0, JobType.SHELL, 0);
+        EtatRun b = run(0, JobType.SHELL, 0);
+        prerequis(b, a, DependencyCondition.ON_SUCCESS);
+        EtatRun aSaute = new EtatRun(a.id(), 0, a.etapeId(), a.jobId(), JobType.SHELL, RunStatus.SKIPPED, 0, null, T, null,
+                null, null, true, "sauté");
+        production(null, List.of(aSaute, b));
+        moteur("pod-a", exec).cycle();
+        assertThat(exec.lances).containsExactly(b.id());
+    }
+
+    private EtatRun porte(String operateur, EtatRun... entrees) {
+        EtatRun g = run(0, JobType.GATE, 0);
+        source.payloads.put(g.jobId(), operateur == null ? "pas du json" : "{\"operateur\":\"" + operateur + "\"}");
+        for (EtatRun e : entrees) {
+            prerequis(g, e, DependencyCondition.ON_SUCCESS);
+        }
+        return g;
+    }
+
+    @Test
+    void porteEtVraieDoneOkPuisLAvalPart() {
+        Executeur exec = new Executeur(JobType.SHELL);
+        EtatRun a = termine(0, JobType.SHELL, RunStatus.DONE_OK);
+        EtatRun b = termine(0, JobType.SHELL, RunStatus.DONE_OK);
+        EtatRun g = porte("ET", a, b);
+        EtatRun apres = run(0, JobType.SHELL, 0);
+        prerequis(apres, g, DependencyCondition.ON_SUCCESS);
+        long p = production(null, List.of(a, b, g, apres));
+        moteur("pod-a", exec).cycle();
+        assertThat(lu(p, g.id()).statut()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(lu(p, g.id()).details()).contains("ET").contains("vraie");
+        assertThat(exec.lances).containsExactly(apres.id());
+    }
+
+    @Test
+    void porteFausseEstSkippeeSansEchecDeProduction() {
+        EtatRun a = termine(0, JobType.SHELL, RunStatus.DONE_OK);
+        EtatRun b = termine(0, JobType.SHELL, RunStatus.SKIPPED);
+        EtatRun g = porte("ET", a, b); // B n'est pas un saut d'opérateur : une entrée fausse
+        long p = production(null, List.of(a, b, g));
+        moteur("pod-a", new Executeur(JobType.SHELL)).cycle();
+        assertThat(lu(p, g.id()).statut()).isEqualTo(RunStatus.SKIPPED);
+        assertThat(magasin.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.DONE_OK);
+    }
+
+    @Test
+    void porteOuXorNonXand() {
+        EtatRun ok = termine(0, JobType.SHELL, RunStatus.DONE_OK);
+        EtatRun ko = termine(0, JobType.SHELL, RunStatus.DONE_KO);
+        EtatRun ou = porte("OU", ok, ko);
+        EtatRun xor = porte("XOR", ok, ko);
+        EtatRun xand = porte("XAND", ok, ko);
+        EtatRun non = porte("NON", ko);
+        EtatRun nonVrai = porte("NON", ok);
+        long p = production(null, List.of(ok, ko, ou, xor, xand, non, nonVrai));
+        moteur("pod-a", new Executeur(JobType.SHELL)).evaluer();
+        assertThat(lu(p, ou.id()).statut()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(lu(p, xor.id()).statut()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(lu(p, xand.id()).statut()).isEqualTo(RunStatus.SKIPPED);
+        assertThat(lu(p, non.id()).statut()).isEqualTo(RunStatus.DONE_OK); // l'entrée est fausse : NON(faux) = vrai
+        assertThat(lu(p, nonVrai.id()).statut()).isEqualTo(RunStatus.SKIPPED); // l'entrée est vraie : NON(vrai) = faux
+    }
+
+    @Test
+    void porteInvalideDoneKo() {
+        EtatRun a = termine(0, JobType.SHELL, RunStatus.DONE_OK);
+        EtatRun b = termine(0, JobType.SHELL, RunStatus.DONE_OK);
+        EtatRun illisible = porte(null, a);
+        EtatRun nonDeuxEntrees = porte("NON", a, b);
+        long p = production(null, List.of(a, b, illisible, nonDeuxEntrees));
+        moteur("pod-a", new Executeur(JobType.SHELL)).evaluer();
+        assertThat(lu(p, illisible.id()).statut()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(lu(p, nonDeuxEntrees.id()).statut()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(lu(p, nonDeuxEntrees.id()).details()).contains("exactement un lien entrant");
+    }
+
+    @Test
+    void erreurApplicationMarqueLaProductionPuisDoneOk() {
+        EtatRun e = run(0, JobType.ERREUR_APPLICATION, 0);
+        source.messages.put(e.jobId(), "boum chez ACME");
+        long p = production(null, List.of(e));
+        moteur("pod-a", new Executeur(JobType.SHELL)).evaluer();
+        assertThat(lu(p, e.id()).statut()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(lu(p, e.id()).details()).isEqualTo("Application mise en erreur : boum chez ACME");
+        assertThat(magasin.enErreur(p)).isTrue();
+        assertThat(magasin.messageErreur(p)).hasValue("boum chez ACME");
+        // tous les runs sont OK mais la production est en erreur
+        assertThat(magasin.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.DONE_KO);
+    }
+
+    @Test
+    void erreurApplicationNonSatisfaiteSkippeeSansMarquer() {
+        EtatRun a = termine(0, JobType.SHELL, RunStatus.DONE_KO);
+        EtatRun e = run(0, JobType.ERREUR_APPLICATION, 0);
+        source.messages.put(e.jobId(), "boum");
+        prerequis(e, a, DependencyCondition.ON_SUCCESS);
+        long p = production(null, List.of(a, e));
+        moteur("pod-a", new Executeur(JobType.SHELL)).evaluer();
+        assertThat(lu(p, e.id()).statut()).isEqualTo(RunStatus.SKIPPED);
+        assertThat(magasin.enErreur(p)).isFalse();
+    }
+
+    @Test
+    void erreurApplicationIllisibleDoneKo() {
+        EtatRun e = run(0, JobType.ERREUR_APPLICATION, 0); // aucun message configuré : la source refuse
+        long p = production(null, List.of(e));
+        moteur("pod-a", new Executeur(JobType.SHELL)).evaluer();
+        assertThat(lu(p, e.id()).statut()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(magasin.enErreur(p)).isFalse();
+    }
+
+    @Test
+    void clotureDoneOkQuandTousLesRunsSontTermines() {
+        EtatRun a = termine(0, JobType.SHELL, RunStatus.DONE_OK);
+        EtatRun b = termine(0, JobType.SHELL, RunStatus.SKIPPED);
+        long p = production(null, List.of(a, b));
+        moteur("pod-a", new Executeur(JobType.SHELL)).evaluer();
+        assertThat(magasin.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.DONE_OK);
+        assertThat(magasin.aArchiver()).contains(p);
+        assertThat(magasin.chaineActive(p)).isFalse();
+    }
+
+    @Test
+    void clotureDoneKoSiUnRunPropageSonEchecOuEstAborted() {
+        long ko = production(null, List.of(termine(0, JobType.SHELL, RunStatus.DONE_KO)));
+        long aborted = production(null, List.of(termine(0, JobType.SHELL, RunStatus.ABORTED)));
+        moteur("pod-a", new Executeur(JobType.SHELL)).evaluer();
+        assertThat(magasin.production(ko).orElseThrow().statut()).isEqualTo(ProductionStatus.DONE_KO);
+        assertThat(magasin.production(aborted).orElseThrow().statut()).isEqualTo(ProductionStatus.DONE_KO);
+    }
+
+    @Test
+    void clotureDoneOkSiLEchecNePropagePas() {
+        EtatRun a = termine(0, JobType.SHELL, RunStatus.DONE_KO);
+        source.fins.put(a.jobId(), new SourceConfiguration.Fin(0, 60, false));
+        long p = production(null, List.of(a));
+        moteur("pod-a", new Executeur(JobType.SHELL)).evaluer();
+        assertThat(magasin.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.DONE_OK);
+    }
+
+    @Test
+    void aucuneClotureAvecUnRunActif() {
+        EtatRun a = termine(0, JobType.SHELL, RunStatus.DONE_OK);
+        EtatRun enCours = new EtatRun(IDS.incrementAndGet(), 0, 1, 1, JobType.SHELL, RunStatus.RUNNING, 1, T, null, "pod-x", null,
+                null, false, null);
+        long p = production(null, List.of(a, enCours));
+        moteur("pod-a", new Executeur(JobType.SHELL)).evaluer();
+        assertThat(magasin.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.PENDING);
+        assertThat(magasin.chaineActive(p)).isTrue();
+    }
+
+    @Test
+    void retryRelanceApresLEcheance() {
+        Executeur exec = new Executeur(JobType.SHELL);
+        EtatRun r = run(0, JobType.SHELL, 0);
+        source.fins.put(r.jobId(), new SourceConfiguration.Fin(1, 30, true));
+        long p = production(null, List.of(r));
+        MoteurRedis moteur = moteur("pod-a", exec);
+        moteur.cycle();
+        assertThat(exec.lances).containsExactly(r.id());
+        assertThat(garde.echouer(r.id(), 1, 1, "ko")).isTrue();
+        assertThat(lu(p, r.id()).statut()).isEqualTo(RunStatus.PENDING);
+        horloge.maintenant = T.plusSeconds(29);
+        moteur.cycle();
+        assertThat(exec.lances).hasSize(1);
+        horloge.maintenant = T.plusSeconds(30);
+        moteur.cycle();
+        assertThat(exec.lances).containsExactly(r.id(), r.id());
+        assertThat(lu(p, r.id()).tentative()).isEqualTo(2);
+        assertThat(lu(p, r.id()).statut()).isEqualTo(RunStatus.RUNNING);
+        // dernier essai en échec : DONE_KO et production clôturée
+        assertThat(garde.echouer(r.id(), 2, 1, "ko")).isTrue();
+        moteur.cycle();
+        assertThat(lu(p, r.id()).statut()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(magasin.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.DONE_KO);
+    }
+
+    @Test
+    void runPrisNonDemarreEstRepris() {
+        Executeur exec = new Executeur(JobType.SHELL);
+        EtatRun r = run(0, JobType.SHELL, 0);
+        long p = production(null, List.of(r));
+        MoteurRedis moteur = moteur("pod-a", exec);
+        moteur.evaluer();
+        assertThat(magasin.prendre(JobType.SHELL, 1, 1, 0, "pod-mort", T)).hasSize(1); // pris, jamais démarré
+        moteur.cycle();
+        assertThat(exec.lances).isEmpty();
+        horloge.maintenant = T.plusSeconds(31); // prise-perimee-ms = 30 000
+        moteur.cycle();
+        assertThat(exec.lances).containsExactly(r.id());
+        assertThat(lu(p, r.id()).statut()).isEqualTo(RunStatus.RUNNING);
+    }
+
+    @Test
+    void demarrageParLotLanceToutOuRienDuTout() {
+        Executeur exec = new Executeur(JobType.SHELL);
+        List<EtatRun> runs = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            runs.add(run(0, JobType.SHELL, 0));
+        }
+        long p = production(null, runs);
+        MoteurRedis moteur = moteur("pod-a", exec);
+        magasin.simulerNonAcquittement(true);
+        moteur.cycle();
+        assertThat(exec.lances).isEmpty();
+        assertThat(magasin.runs(p)).allSatisfy(r -> assertThat(r.statut()).isEqualTo(RunStatus.PENDING));
+        magasin.simulerNonAcquittement(false);
+        moteur.cycle();
+        assertThat(exec.lances).hasSize(7).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void uneEvaluationEnEchecEstReinscriteAPlusTard() {
+        EtatRun a = run(0, JobType.SHELL, 0);
+        long p = production(null, List.of(a));
+        Source casse = new Source() {
+            @Override public List<Prerequis> prerequis(long chaineId, int version, long etapeId) {
+                throw new IllegalStateException("postgres indisponible");
+            }
+        };
+        MoteurRedis moteur = new MoteurRedis(magasin, casse, List.of(new Executeur(JobType.SHELL)), sla, metrics, props, clock, "pod-a");
+        assertThat(moteur.evaluer()).isZero(); // ne lève pas
+        assertThat(magasin.aEvaluer(T, 100)).doesNotContain(p);
+        assertThat(magasin.aEvaluer(T.plusSeconds(5), 100)).contains(p); // reprise à plus tard, pas perdue
     }
 }

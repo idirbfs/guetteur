@@ -182,7 +182,8 @@ public class MagasinMemoire implements MagasinExecutions {
                 c.containsKey("fin") ? Instant.parse(c.get("fin")) : r.fin(),
                 c.containsKey("instance") ? vide(c.get("instance")) : r.instance(),
                 c.containsKey("code") ? Integer.valueOf(c.get("code")) : r.code(),
-                c.containsKey("motif") ? vide(c.get("motif")) : r.motif(), r.sauteParOperateur(), r.details());
+                c.containsKey("motif") ? vide(c.get("motif")) : r.motif(), r.sauteParOperateur(),
+                c.containsKey("details") ? vide(c.get("details")) : r.details());
     }
 
     private static String vide(String s) {
@@ -228,6 +229,11 @@ public class MagasinMemoire implements MagasinExecutions {
     @Override
     public void evaluee(long productionId) {
         aEvaluer.remove(productionId);
+    }
+
+    @Override
+    public void reinscrire(long productionId, Instant a) {
+        aEvaluer.put(productionId, a.toEpochMilli());
     }
 
     @Override

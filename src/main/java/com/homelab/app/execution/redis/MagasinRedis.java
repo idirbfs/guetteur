@@ -346,6 +346,11 @@ public class MagasinRedis implements MagasinExecutions {
     }
 
     @Override
+    public void reinscrire(long productionId, Instant a) {
+        redis().zadd(A_EVALUER, a.toEpochMilli(), String.valueOf(productionId));
+    }
+
+    @Override
     public List<Long> enFile(JobType type) {
         return redis().zrange(cleFile(type), 0, -1).stream().map(m -> Long.parseLong(m.substring(m.indexOf(':') + 1))).toList();
     }

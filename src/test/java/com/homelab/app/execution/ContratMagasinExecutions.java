@@ -898,6 +898,32 @@ public abstract class ContratMagasinExecutions {
         assertThat(m.enFile(JobType.SHELL)).hasSize(3);
     }
 
+    // ---- lot 5 : réinscription et détails d'une transition ----
+
+    @Test
+    void reinscrireRemetLaProductionAEvaluerALInstant() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.SHELL, 1, null);
+        m.evaluee(p);
+        assertThat(m.aEvaluer(T0.plusSeconds(100), 1000)).doesNotContain(p);
+        m.reinscrire(p, T0.plusSeconds(10));
+        assertThat(m.aEvaluer(T0.plusSeconds(9), 1000)).doesNotContain(p);
+        assertThat(m.aEvaluer(T0.plusSeconds(10), 1000)).contains(p);
+    }
+
+    @Test
+    void transitionPeutPoserLesDetailsBornes() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.SHELL, 1, null);
+        long r = m.runs(p).get(0).id();
+        assertThat(m.transition(p, r, RunStatus.WAITING, RunStatus.SKIPPED, Map.of("details", "Porte ET : fausse", "fin", T0.toString())))
+                .isEqualTo(ResultatTransition.FAITE);
+        assertThat(m.run(p, r).orElseThrow().details()).isEqualTo("Porte ET : fausse");
+        assertThat(m.run(p, r).orElseThrow().fin()).isEqualTo(T0);
+        assertThatThrownBy(() -> m.transition(p, r, RunStatus.SKIPPED, RunStatus.SKIPPED, Map.of("details", "x".repeat(501))))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     /** Magasin configuré pour ne jamais être acquitté par WAIT : rien ne démarre, le run revient en file. */
     protected void verifierNonAcquittement(MagasinExecutions m) {
         prets(m, JobType.SHELL, 1);

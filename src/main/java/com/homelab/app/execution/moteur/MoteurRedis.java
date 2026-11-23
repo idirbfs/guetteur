@@ -2,6 +2,7 @@ package com.homelab.app.execution.moteur;
 
 import com.homelab.app.domain.DependencyCondition;
 import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.EtatProduction;
@@ -9,13 +10,16 @@ import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
 import com.homelab.app.execution.ResultatDemarrage;
+import com.homelab.app.execution.ResultatTransition;
 import com.homelab.app.scheduler.ClockService;
 import com.homelab.app.scheduler.LeaseService;
 import com.homelab.app.scheduler.MetriquesSla;
+import com.homelab.app.scheduler.PorteLogique;
 import com.homelab.app.scheduler.SchedulerMetrics;
 import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.scheduler.run.RunExecutor;
 import com.homelab.app.scheduler.run.RunStateService;
+import com.homelab.app.scheduler.run.UnknownVariableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +27,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -33,8 +38,12 @@ import java.util.Optional;
 /**
  * Moteur du mode redis : évalue les productions dues, met en file les runs prêts, prend ceux que les places permettent et
  * les démarre (acquittement WAIT) avant de les lancer. Tourne sur CHAQUE réplique, sans lease : la non double exécution
- * tient à la prise (retrait de la file dans un script) et au jeton de démarrage. Les fins et l'avancement des successeurs
- * sont le lot 5 ; une production n'est donc réévaluée que tant que des runs attendent des prérequis non terminés.
+ * tient à la prise (retrait de la file dans un script) et au jeton de démarrage.
+ *
+ * <p>Avancement par événement : la fin d'un run (script {@code terminer}) réinscrit sa production parmi les productions à
+ * évaluer. L'évaluation retire la production AVANT de la lire (une fin survenue ensuite la réinscrit : rien n'est perdu), fait
+ * avancer ses runs jusqu'à stabilité (prêts, sauts de propagation, portes, erreur d'application) puis la clôture si tous ses
+ * runs sont terminaux. Une production qui n'attend que des runs en cours n'est plus inscrite : plus de famine d'évaluation.
  */
 @Component
 @ConditionalOnProperty(name = "scheduler.moteur.mode", havingValue = "redis")
@@ -47,11 +56,14 @@ public class MoteurRedis {
     static final int PRIORITE_BORNE = 1000;
     /** Productions évaluées au plus par cycle. */
     private static final int PRODUCTIONS_PAR_CYCLE = 500;
+    /** Échéances de retry et prises périmées traitées au plus par cycle. */
+    private static final int ECHEANCES_PAR_CYCLE = 500;
+    /** Délai (ms) avant de réévaluer une production dont l'évaluation a échoué (configuration illisible, base indisponible). */
+    static final long REEVALUATION_APRES_ECHEC_MS = 5_000;
 
     private final MagasinExecutions magasin;
     private final SourceConfiguration source;
     private final Map<JobType, RunExecutor> executeurs = new EnumMap<>(JobType.class);
-    private final GardeRedis garde;
     private final MetriquesSla sla;
     private final SchedulerMetrics metrics;
     private final SchedulerProperties proprietes;
@@ -60,18 +72,17 @@ public class MoteurRedis {
 
     @Autowired
     public MoteurRedis(MagasinExecutions magasin, SourceConfiguration source, Collection<RunExecutor> executeurs,
-                       GardeRedis garde, MetriquesSla sla, SchedulerMetrics metrics, SchedulerProperties proprietes,
+                       MetriquesSla sla, SchedulerMetrics metrics, SchedulerProperties proprietes,
                        ClockService clock, LeaseService lease) {
-        this(magasin, source, executeurs, garde, sla, metrics, proprietes, clock, lease.instanceId());
+        this(magasin, source, executeurs, sla, metrics, proprietes, clock, lease.instanceId());
     }
 
     public MoteurRedis(MagasinExecutions magasin, SourceConfiguration source, Collection<RunExecutor> executeurs,
-                       GardeRedis garde, MetriquesSla sla, SchedulerMetrics metrics, SchedulerProperties proprietes,
+                       MetriquesSla sla, SchedulerMetrics metrics, SchedulerProperties proprietes,
                        ClockService clock, String instance) {
         this.magasin = magasin;
         this.source = source;
         executeurs.forEach(e -> this.executeurs.put(e.type(), e));
-        this.garde = garde;
         this.sla = sla;
         this.metrics = metrics;
         this.proprietes = proprietes;
@@ -79,8 +90,17 @@ public class MoteurRedis {
         this.instance = instance;
     }
 
-    /** Un cycle : évaluation des productions dues, puis, par type d'exécuteur, prise, démarrage et lancement. */
+    /**
+     * Un cycle : retries échus et prises périmées remis en file, évaluation des productions dues, puis, par type d'exécuteur,
+     * prise, démarrage par lot et lancement.
+     */
     public void cycle() {
+        Instant maintenant = clock.now();
+        magasin.relancerRetries(maintenant, ECHEANCES_PAR_CYCLE);
+        int reprises = magasin.reprendrePrisesPerimees(maintenant, proprietes.getMoteur().getPrisePerimeeMs(), ECHEANCES_PAR_CYCLE);
+        if (reprises > 0) {
+            log.warn("{} run(s) pris mais jamais démarrés remis en file (réplique morte ou lancement abandonné)", reprises);
+        }
         evaluer();
         int lot = proprietes.getMoteur().getPriseLot();
         for (Map.Entry<JobType, RunExecutor> e : executeurs.entrySet()) {
@@ -93,24 +113,23 @@ public class MoteurRedis {
                 continue;
             }
             int limite = type == JobType.K8S_JOB ? proprietes.getK8s().getMaxConcurrent() : 0;
-            List<Prise> prises = magasin.prendre(type, lot, places, limite, instance);
+            List<Prise> prises = magasin.prendre(type, lot, places, limite, instance, clock.now());
             if (prises.isEmpty()) {
                 continue;
             }
             metrics.moteurPrises(type.name(), prises.size());
-            for (Prise prise : prises) {
-                try {
-                    lancer(e.getValue(), prise);
-                } catch (RuntimeException ex) {
-                    log.error("Run {} : lancement en échec ({})", prise.runId(), ex.toString());
-                }
+            try {
+                lancerLot(e.getValue(), prises);
+            } catch (RuntimeException ex) {
+                // les prises sans démarrage reviendront en file par la reprise des prises périmées
+                log.error("Lot de {} run(s) {} : démarrage en échec ({})", prises.size(), type, ex.toString());
             }
         }
     }
 
     /**
-     * Évalue les productions dues : chaque run {@code WAITING} dont les prérequis sont terminés et satisfaits passe
-     * {@code PENDING}. Une production reste à évaluer tant qu'un de ses runs attend un prérequis non terminé.
+     * Évalue les productions dues. Chacune est retirée des productions à évaluer AVANT d'être lue ; en cas d'erreur elle est
+     * réinscrite quelques secondes plus tard.
      *
      * @return nombre de runs passés PENDING
      */
@@ -118,83 +137,194 @@ public class MoteurRedis {
         Instant maintenant = clock.now();
         int prepares = 0;
         for (long id : magasin.aEvaluer(maintenant, PRODUCTIONS_PAR_CYCLE)) {
-            Optional<EtatProduction> production = magasin.production(id);
-            if (production.isEmpty()) {
-                magasin.evaluee(id);
-                continue;
-            }
-            List<EtatRun> runs = magasin.runs(id);
-            Map<Long, EtatRun> parEtape = new HashMap<>();
-            runs.forEach(r -> parEtape.put(r.etapeId(), r));
-            boolean attend = false;
-            for (EtatRun run : runs) {
-                if (run.statut() != RunStatus.WAITING) {
-                    continue;
+            magasin.evaluee(id);
+            try {
+                prepares += evaluerProduction(id, maintenant);
+            } catch (RuntimeException e) {
+                log.error("Production {} : évaluation en échec ({}), reprise dans {} s", id, e.toString(),
+                        REEVALUATION_APRES_ECHEC_MS / 1000);
+                try {
+                    magasin.reinscrire(id, maintenant.plusMillis(REEVALUATION_APRES_ECHEC_MS));
+                } catch (RuntimeException ignore) {
+                    // magasin injoignable : les fins ou l'échéance suivante la réinscriront
                 }
-                Etat etat = etat(production.get(), run, parEtape);
-                if (etat == Etat.PRET) {
-                    if (preparer(production.get(), run, maintenant)) {
-                        prepares++;
-                    } else if (magasin.run(id, run.id()).map(r -> r.statut() == RunStatus.WAITING).orElse(false)) {
-                        attend = true; // non préparé (porte, pas d'exécuteur ici) : la production reste à évaluer
-                    }
-                } else if (etat == Etat.ATTEND) {
-                    attend = true;
-                }
-            }
-            if (!attend) {
-                magasin.evaluee(id);
             }
         }
         return prepares;
     }
 
-    private enum Etat { PRET, ATTEND, BLOQUE }
+    /**
+     * Fait avancer une production : runs prêts mis en file, sauts de propagation, portes, erreur d'application, jusqu'à
+     * stabilité (l'état est tenu à jour localement : un saut peut en déclencher un autre dans la même évaluation), puis clôture.
+     */
+    private int evaluerProduction(long id, Instant maintenant) {
+        Optional<EtatProduction> lue = magasin.production(id);
+        if (lue.isEmpty() || (lue.get().statut() != ProductionStatus.PENDING && lue.get().statut() != ProductionStatus.RUNNING)) {
+            return 0;
+        }
+        EtatProduction production = lue.get();
+        List<EtatRun> runs = magasin.runs(id);
+        Map<Long, EtatRun> parEtape = new HashMap<>();
+        runs.forEach(r -> parEtape.put(r.etapeId(), r));
+        int prepares = 0;
+        boolean change = true;
+        while (change) {
+            change = false;
+            for (EtatRun run : new ArrayList<>(parEtape.values())) {
+                if (run.statut() != RunStatus.WAITING) {
+                    continue;
+                }
+                List<Boolean> entrees = satisfactions(production, run, parEtape);
+                if (entrees == null) {
+                    continue; // un prérequis n'est pas terminé
+                }
+                EtatRun apres = switch (run.type()) {
+                    case GATE -> traiterPorte(production, run, entrees, maintenant);
+                    case ERREUR_APPLICATION -> traiterErreurApplication(production, run, entrees, maintenant);
+                    default -> traiterOrdinaire(production, run, entrees, maintenant);
+                };
+                if (apres != null) {
+                    parEtape.put(run.etapeId(), apres);
+                    change = true;
+                    if (apres.statut() == RunStatus.PENDING) {
+                        prepares++;
+                    }
+                }
+            }
+        }
+        cloturer(production, parEtape.values(), maintenant);
+        return prepares;
+    }
 
     /**
-     * PRET : tous les prérequis sont terminés et leurs conditions satisfaites. ATTEND : un prérequis n'est pas terminé.
-     * BLOQUE : prérequis terminés mais une condition non satisfaite (le SKIPPED de propagation est le lot 5).
+     * Satisfaction de chaque lien entrant selon sa condition ; {@code null} si un prérequis n'est pas terminé (le run attend).
+     * Un saut décidé par l'opérateur compte comme terminé OK ; le SKIPPED de propagation reste un échec.
      */
-    private Etat etat(EtatProduction production, EtatRun run, Map<Long, EtatRun> parEtape) {
-        boolean bloque = false;
+    private List<Boolean> satisfactions(EtatProduction production, EtatRun run, Map<Long, EtatRun> parEtape) {
+        List<Boolean> entrees = new ArrayList<>();
         for (SourceConfiguration.Prerequis p : source.prerequis(production.chaineId(), production.versionChaine(), run.etapeId())) {
             EtatRun prerequis = parEtape.get(p.etapeId());
             if (prerequis == null) {
-                return Etat.ATTEND;
+                return null;
             }
             RunStatus st = prerequis.statut();
             if (st == RunStatus.WAITING || st == RunStatus.PENDING || st == RunStatus.RUNNING || st == RunStatus.HELD) {
-                return Etat.ATTEND;
+                return null;
             }
-            // un saut décidé par l'opérateur compte comme terminé OK ; le SKIPPED de propagation reste un échec
             boolean sautOperateur = st == RunStatus.SKIPPED && prerequis.sauteParOperateur();
             boolean ok = st == RunStatus.DONE_OK || sautOperateur;
             boolean echec = st == RunStatus.DONE_KO || st == RunStatus.ABORTED || (st == RunStatus.SKIPPED && !sautOperateur);
             DependencyCondition condition = p.condition() != null ? p.condition() : DependencyCondition.ON_SUCCESS;
-            boolean satisfaite = switch (condition) {
+            entrees.add(switch (condition) {
                 case ON_SUCCESS -> ok;
                 case ON_FAILURE -> echec;
                 case ALWAYS -> true;
-            };
-            if (!satisfaite) {
-                bloque = true;
+            });
+        }
+        return entrees;
+    }
+
+    /** Run ordinaire dont les prérequis sont terminés : prêt (PENDING, en file) ou sauté par propagation. */
+    private EtatRun traiterOrdinaire(EtatProduction production, EtatRun run, List<Boolean> entrees, Instant maintenant) {
+        if (entrees.stream().allMatch(Boolean::booleanValue)) {
+            return preparer(production, run, maintenant) ? avec(run, RunStatus.PENDING) : null;
+        }
+        return transition(production, run, RunStatus.SKIPPED, null, maintenant);
+    }
+
+    /**
+     * Porte logique : évaluée sans exécuteur. Vraie = DONE_OK, fausse = SKIPPED (la production n'est pas en échec) ; un payload
+     * illisible ou un nombre d'entrées invalide = DONE_KO.
+     */
+    private EtatRun traiterPorte(EtatProduction production, EtatRun run, List<Boolean> entrees, Instant maintenant) {
+        PorteLogique.Operateur op;
+        try {
+            op = PorteLogique.lire(source.payload(run.jobId()));
+        } catch (IllegalArgumentException e) {
+            return transition(production, run, RunStatus.DONE_KO, e.getMessage(), maintenant);
+        }
+        String probleme = PorteLogique.problemeArite(op, entrees.size());
+        if (probleme != null) {
+            return transition(production, run, RunStatus.DONE_KO, probleme, maintenant);
+        }
+        boolean vraie = PorteLogique.evaluer(op, entrees);
+        return transition(production, run, vraie ? RunStatus.DONE_OK : RunStatus.SKIPPED,
+                "Porte " + op + " : " + (vraie ? "vraie" : "fausse") + " (entrées : " + entrees + ")", maintenant);
+    }
+
+    /**
+     * Job ERREUR_APPLICATION : prérequis non satisfaits = SKIPPED ; satisfaits = production marquée en erreur (le premier message
+     * est conservé) puis run DONE_OK. Payload illisible ou variable inconnue = DONE_KO.
+     */
+    private EtatRun traiterErreurApplication(EtatProduction production, EtatRun run, List<Boolean> entrees, Instant maintenant) {
+        if (!entrees.stream().allMatch(Boolean::booleanValue)) {
+            return transition(production, run, RunStatus.SKIPPED, null, maintenant);
+        }
+        String message;
+        try {
+            message = source.messageErreur(production, run);
+        } catch (IllegalArgumentException | UnknownVariableException e) {
+            return transition(production, run, RunStatus.DONE_KO, e.getMessage(), maintenant);
+        }
+        // production marquée d'abord (idempotent) : un arrêt entre les deux laisse le run WAITING, rejoué à la réévaluation
+        magasin.marquerEnErreur(production.id(), message);
+        return transition(production, run, RunStatus.DONE_OK, "Application mise en erreur : " + message, maintenant);
+    }
+
+    /** WAITING -> statut terminal (fin = maintenant, détails bornés) ; renvoie le run à jour, ou {@code null} si le CAS est perdu. */
+    private EtatRun transition(EtatProduction production, EtatRun run, RunStatus cible, String details, Instant maintenant) {
+        Map<String, String> champs = new HashMap<>();
+        champs.put("fin", maintenant.toString());
+        if (details != null) {
+            champs.put("details", details.length() <= EtatRun.DETAILS_MAX ? details : details.substring(0, EtatRun.DETAILS_MAX));
+        }
+        if (magasin.transition(production.id(), run.id(), RunStatus.WAITING, cible, champs) != ResultatTransition.FAITE) {
+            return null;
+        }
+        return avec(run, cible);
+    }
+
+    private static EtatRun avec(EtatRun r, RunStatus statut) {
+        return new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), statut, r.tentative(), r.debut(), r.fin(),
+                r.instance(), r.code(), r.motif(), false, r.details());
+    }
+
+    /**
+     * Clôture si tous les runs sont terminaux. En erreur : un run {@code ABORTED}, un {@code DONE_KO} dont le job propage son
+     * échec, ou une mise en erreur explicite (job ERREUR_APPLICATION). Le script relit les runs : un run remis en attente entre-temps
+     * (opérateur) empêche la clôture.
+     */
+    private void cloturer(EtatProduction production, java.util.Collection<EtatRun> runs, Instant maintenant) {
+        if (runs.isEmpty()) {
+            return;
+        }
+        boolean ko = false;
+        for (EtatRun r : runs) {
+            switch (r.statut()) {
+                case DONE_OK, SKIPPED -> { }
+                case DONE_KO -> ko |= source.fin(r.jobId()).propagerErreur();
+                case ABORTED -> ko = true;
+                default -> {
+                    return; // un run n'est pas terminé
+                }
             }
         }
-        return bloque ? Etat.BLOQUE : Etat.PRET;
+        ko |= magasin.enErreur(production.id());
+        ProductionStatus cible = ko ? ProductionStatus.DONE_KO : ProductionStatus.DONE_OK;
+        if (magasin.cloturer(production.id(), cible, maintenant)) {
+            log.info("Production {} terminée : {}", production.id(), cible);
+            if (ko) {
+                metrics.productionKo();
+            }
+        }
     }
 
     private boolean preparer(EtatProduction production, EtatRun run, Instant maintenant) {
-        if (run.type() == JobType.GATE || run.type() == JobType.ERREUR_APPLICATION) {
-            return false; // évalués par le moteur sans exécuteur : lot 9
-        }
         if (run.type() == JobType.AGENT) {
             return pendingSansFile(production, run, "agent : lot 13");
         }
         if (source.aDesRessources(run.jobId())) {
             return pendingSansFile(production, run, "ressources : lot 8");
-        }
-        if (!executeurs.containsKey(run.type())) {
-            return false; // aucun exécuteur sur cette instance : le run reste WAITING pour une réplique qui en a un
         }
         int priorite = Math.max(-PRIORITE_BORNE, Math.min(PRIORITE_BORNE, source.priorite(run.jobId())));
         long score = (PRIORITE_BORNE - priorite) * 1_000_000_000_000L + (maintenant.toEpochMilli() - ORIGINE_SCORE_MS);
@@ -204,28 +334,38 @@ public class MoteurRedis {
     /** PENDING avec un motif, sans entrer dans une file : jamais pris, ne bloque pas la tête de file. */
     private boolean pendingSansFile(EtatProduction production, EtatRun run, String motif) {
         return magasin.transition(production.id(), run.id(), RunStatus.WAITING, RunStatus.PENDING,
-                Map.of("motif", motif)) == com.homelab.app.execution.ResultatTransition.FAITE;
+                Map.of("motif", motif)) == ResultatTransition.FAITE;
     }
 
-    /** Démarre le run pris puis le lance, seulement si le démarrage est acquitté. */
-    private void lancer(RunExecutor executeur, Prise prise) {
+    /**
+     * Démarre le lot de runs pris (un seul {@code WAIT} pour le lot) puis lance ceux dont le démarrage est acquitté : rien n'est
+     * lancé sans acquittement.
+     */
+    private void lancerLot(RunExecutor executeur, List<Prise> prises) {
+        List<ResultatDemarrage> resultats = magasin.demarrerLot(prises, clock.now());
+        for (int i = 0; i < prises.size(); i++) {
+            Prise prise = prises.get(i);
+            ResultatDemarrage res = resultats.get(i);
+            try {
+                if (res.issue() == ResultatDemarrage.Issue.NON_ACQUITTE) {
+                    metrics.moteurNonAcquitte();
+                    log.warn("Run {} : démarrage non acquitté (WAIT), remis en file, rien n'est lancé", prise.runId());
+                } else if (res.issue() == ResultatDemarrage.Issue.DEMARRE) {
+                    lancer(executeur, prise, res);
+                } // PERDU : jeton ou statut différent, un autre a la main
+            } catch (RuntimeException ex) {
+                log.error("Run {} : lancement en échec ({})", prise.runId(), ex.toString());
+            }
+        }
+    }
+
+    /** Lance un run dont le démarrage est acquitté. */
+    private void lancer(RunExecutor executeur, Prise prise, ResultatDemarrage res) {
         Optional<EtatProduction> production = magasin.production(prise.productionId());
-        if (production.isEmpty() || magasin.run(prise.productionId(), prise.runId()).isEmpty()) {
-            return;
-        }
-        ResultatDemarrage res = magasin.demarrer(prise.productionId(), prise.runId(), prise.jeton(), clock.now());
-        if (res.issue() == ResultatDemarrage.Issue.NON_ACQUITTE) {
-            metrics.moteurNonAcquitte();
-            log.warn("Run {} : démarrage non acquitté (WAIT), remis en file, rien n'est lancé", prise.runId());
-            return;
-        }
-        if (res.issue() != ResultatDemarrage.Issue.DEMARRE) {
-            return; // jeton ou statut différent : un autre a la main
-        }
         EtatRun etat;
         try {
             etat = magasin.run(prise.productionId(), prise.runId()).orElseThrow();
-            Run run = source.construireRun(production.get(), etat);
+            Run run = source.construireRun(production.orElseThrow(), etat);
             RunStateService.annoncerPreDemarre(prise.runId());
             executeur.dispatch(run);
         } catch (RuntimeException e) {

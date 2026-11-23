@@ -17,7 +17,7 @@ import java.util.Set;
 public interface MagasinExecutions {
 
     /** Champs que {@link #transition} accepte ; tout autre (secret, payload…) est refusé. */
-    Set<String> CHAMPS_AUTORISES = Set.of("tentative", "debut", "fin", "instance", "code", "motif", "retardMs");
+    Set<String> CHAMPS_AUTORISES = Set.of("tentative", "debut", "fin", "instance", "code", "motif", "retardMs", "details");
 
     /**
      * Crée la production et ses runs, de façon idempotente. Renvoie {@code production.id()} si elle est créée, sinon l'id
@@ -55,6 +55,9 @@ public interface MagasinExecutions {
 
     /** Retire la production des productions à évaluer. */
     void evaluee(long productionId);
+
+    /** Inscrit (ou déplace) la production parmi les productions à évaluer, à évaluer à partir de {@code a} (reprise après une erreur). */
+    void reinscrire(long productionId, Instant a);
 
     /** Runs de la file de prêts du type, dans l'ordre de sortie (lecture : tests et diagnostic). */
     List<Long> enFile(JobType type);
@@ -175,9 +178,12 @@ public interface MagasinExecutions {
 
     /** Refuse tout champ hors liste blanche : aucun secret ni payload ne doit atteindre le magasin. */
     static void verifierChamps(Map<String, String> champs) {
-        for (String nom : champs.keySet()) {
-            if (!CHAMPS_AUTORISES.contains(nom)) {
-                throw new IllegalArgumentException("Champ refusé dans le magasin d'exécution : " + nom);
+        for (Map.Entry<String, String> champ : champs.entrySet()) {
+            if (!CHAMPS_AUTORISES.contains(champ.getKey())) {
+                throw new IllegalArgumentException("Champ refusé dans le magasin d'exécution : " + champ.getKey());
+            }
+            if ("details".equals(champ.getKey()) && champ.getValue() != null && champ.getValue().length() > EtatRun.DETAILS_MAX) {
+                throw new IllegalArgumentException("details dépasse " + EtatRun.DETAILS_MAX + " caractères");
             }
         }
     }
