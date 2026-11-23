@@ -29,6 +29,13 @@ spec:
           effect: PreferNoSchedule
       affinity:
         nodeAffinity:
+          # jamais sur worker (#147) : à 200 000 jobs le porteur du lease y tombait à 54 % de SLA (3,25 cœurs, nœud saturé)
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: NotIn
+                    values: ["worker"]
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
               preference:
