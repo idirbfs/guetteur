@@ -14,6 +14,10 @@ import java.util.Optional;
 
 public interface JobRepository extends JpaRepository<Job, Long> {
 
+    /** Type de chaque job demandé ({@code [id, type]}) : cache des métriques de parallélisme (#147). */
+    @Query("select j.id, j.type from Job j where j.id in :ids")
+    List<Object[]> typesDe(@Param("ids") java.util.Collection<Long> ids);
+
     List<Job> findByChainIdOrderByName(Long chainId);
 
     /**
