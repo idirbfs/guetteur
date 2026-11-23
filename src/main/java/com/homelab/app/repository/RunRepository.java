@@ -242,9 +242,12 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("select r.status from Run r where r.id = :id")
     RunStatus statutDe(@Param("id") Long id);
 
-    /** Nombre de runs non terminés par type de job et statut (métriques de parallélisme) : une requête groupée. */
-    @Query("select r.job.type, r.status, count(r) from Run r where r.status in :statuts group by r.job.type, r.status")
-    List<Object[]> compterActifsParTypeEtStatut(@Param("statuts") List<RunStatus> statuts);
+    /**
+     * Nombre de runs non terminés par job et statut (métriques de parallélisme) : sans jointure sur {@code job} (213 000 lignes
+     * lues en entier toutes les 5 s par réplique à 200 000 jobs, #147) ; le type est résolu par l'appelant (cache).
+     */
+    @Query("select r.job.id, r.status, count(r) from Run r where r.status in :statuts group by r.job.id, r.status")
+    List<Object[]> compterActifsParJobEtStatut(@Param("statuts") List<RunStatus> statuts);
 
     /** Productions, parmi celles-ci, qui ont au moins un run PENDING (avancement ciblé, #148 : relecture utile seulement). */
     @Query("select distinct r.production.id from Run r where r.production.id in :productionIds"

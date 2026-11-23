@@ -329,6 +329,12 @@ public class TriggerScheduler {
         // toujours, les futurs (créneaux anticipés) sont matérialisés d'avance, sans rattrapage (rien n'est manqué)
         Instant horizon = now.plusMillis(properties.getCreneaux().getAnticipationMs());
         List<Instant> tous = computeSlots(trigger, from, horizon, zone, firstRun);
+        if (tous.isEmpty() && !firstRun) {
+            // aucun créneau dans ]marque ; horizon] : laisser la marque où elle est ne change rien (le prochain passage refait le
+            // même calcul depuis la même marque), et évite une écriture de job_trigger par déclencheur et par passage (#147 :
+            // 1 500 UPDATE/s pour 3 800 déclencheurs à 200 000 jobs)
+            return;
+        }
         boolean tronque = tous.size() >= properties.getMaxSlotsPerTick();
         List<Instant> passes = new ArrayList<>();
         List<Instant> futurs = new ArrayList<>();

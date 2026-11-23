@@ -44,7 +44,7 @@ class MetriquesParallelismeTest {
     @Test
     void lesRunsActifsSontComptesParTypeEtStatutAvecLesZeros() {
         MeterRegistry registry = new SimpleMeterRegistry();
-        MetriquesParallelisme metriques = new MetriquesParallelisme(registry, runRepository, productionRepository);
+        MetriquesParallelisme metriques = new MetriquesParallelisme(registry, runRepository, jobRepository, productionRepository);
         metriques.rafraichir();
         double runningAvant = valeur(registry, "SHELL", "RUNNING");
         double waitingAvant = valeur(registry, "SHELL", "WAITING");

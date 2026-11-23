@@ -422,7 +422,8 @@ class AnticipationTest {
         a(T.minusSeconds(10));
         triggerScheduler.computeProductions(clock.now());
         assertThat(productions(c)).isEmpty();
-        assertThat(derniereMarque(t)).isEqualTo(T.minusSeconds(10));
+        // aucun créneau dans ]marque ; maintenant] : la marque n'est pas réécrite (#147, une écriture de moins par passage)
+        assertThat(derniereMarque(t)).isEqualTo(T.minusSeconds(15));
         a(T.plusMillis(15));
         triggerScheduler.computeProductions(clock.now());
         assertThat(productions(c)).hasSize(1);
