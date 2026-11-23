@@ -232,6 +232,9 @@ public class PurgeRetention {
         }
         MapSqlParameterSource p = new MapSqlParameterSource("ids", ids);
         int runs = nomme.update("DELETE FROM run WHERE production_id IN (:ids)", p);
+        // plus de cascade ni de SET NULL depuis V49 : variables d'entrée supprimées, appels de webhook détachés
+        nomme.update("DELETE FROM production_variable WHERE production_id IN (:ids)", p);
+        nomme.update("UPDATE webhook_appel SET production_id = NULL WHERE production_id IN (:ids)", p);
         int productions = nomme.update("DELETE FROM production WHERE id IN (:ids)", p);
         return new long[]{productions, runs};
     }

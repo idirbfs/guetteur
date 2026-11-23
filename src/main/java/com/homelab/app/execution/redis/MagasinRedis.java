@@ -21,7 +21,7 @@ import io.lettuce.core.RedisURI;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -31,6 +31,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 
 /**
@@ -39,7 +41,7 @@ import java.util.Set;
  * n'est écrit. Le mot de passe (variable {@code SCHEDULER_MOTEUR_REDISMOTDEPASSE}) n'est jamais journalisé.
  */
 @Component
-@ConditionalOnProperty(name = "scheduler.moteur.mode", havingValue = "redis")
+@ConditionalOnExpression("'${scheduler.moteur.mode:postgres}'=='redis' and '${scheduler.moteur.magasin:redis}'=='redis'")
 public class MagasinRedis implements MagasinExecutions {
 
     static final String PREFIXE = "app0000:";
@@ -143,25 +145,36 @@ public class MagasinRedis implements MagasinExecutions {
         return PREFIXE + "{p" + p + "}:run:" + r;
     }
 
+    static String cleDerniere(long chaine, LocalDate date) {
+        return PREFIXE + "derniere:" + chaine + ":" + date;
+    }
+
+    static String cleActives(long chaine) {
+        return PREFIXE + "chaine:" + chaine + ":actives";
+    }
+
     private static String texte(Object o) {
         return o == null ? "" : o.toString();
     }
 
     @Override
-    public boolean creerProduction(EtatProduction p, List<EtatRun> runs) {
+    public long creerProduction(EtatProduction p, List<EtatRun> runs) {
+        MagasinExecutions.verifierDetails(runs);
         RedisCommands<String, String> r = redis();
         String unique = PREFIXE + "unique:" + p.chaineId() + ":" + p.date() + ":" + p.occurrence();
         {
-            List<String> cles = new ArrayList<>(List.of(unique, clePro(p.id()), cleRuns(p.id()), ACTIVES));
+            List<String> cles = new ArrayList<>(List.of(unique, clePro(p.id()), cleRuns(p.id()), ACTIVES,
+                    cleDerniere(p.chaineId(), p.date()), cleActives(p.chaineId())));
             List<String> args = new ArrayList<>();
-            args.add(String.valueOf(p.prevueLe().toEpochMilli()));
+            args.add(p.prevueLe() == null ? "0" : String.valueOf(p.prevueLe().toEpochMilli()));
             args.add(String.valueOf(p.id()));
+            args.add(String.valueOf(p.occurrence()));
             Map<String, String> champs = new LinkedHashMap<>();
             champs.put("chaine", String.valueOf(p.chaineId()));
             champs.put("date", p.date().toString());
             champs.put("occurrence", String.valueOf(p.occurrence()));
             champs.put("statut", p.statut().name());
-            champs.put("prevueLe", p.prevueLe().toString());
+            champs.put("prevueLe", texte(p.prevueLe()));
             champs.put("versionChaine", String.valueOf(p.versionChaine()));
             args.add(String.valueOf(champs.size()));
             champs.forEach((k, v) -> {
@@ -181,6 +194,8 @@ public class MagasinRedis implements MagasinExecutions {
                 c.put("instance", texte(e.instance()));
                 c.put("code", texte(e.code()));
                 c.put("motif", texte(e.motif()));
+                c.put("saute", e.sauteParOperateur() ? "1" : "0");
+                c.put("details", texte(e.details()));
                 args.add(String.valueOf(e.id()));
                 args.add(String.valueOf(c.size()));
                 c.forEach((k, v) -> {
@@ -188,9 +203,27 @@ public class MagasinRedis implements MagasinExecutions {
                     args.add(v);
                 });
             }
-            // l'unicité (SET NX) est posée par le script lui-même, atomiquement avec la création : 0 = clé déjà prise
-            return scripts.executer(r, "creer-production", cles.toArray(String[]::new), args.toArray(String[]::new)) == 1;
+            // l'unicité (SET NX) est posée par le script lui-même, atomiquement avec la création ;
+            // le script renvoie l'id créé, ou celui de la production qui détient déjà la clé
+            return scripts.executer(r, "creer-production", cles.toArray(String[]::new), args.toArray(String[]::new));
         }
+    }
+
+    @Override
+    public OptionalInt derniereOccurrence(long chaineId, LocalDate date) {
+        String v = redis().get(cleDerniere(chaineId, date));
+        return v == null ? OptionalInt.empty() : OptionalInt.of(Integer.parseInt(v));
+    }
+
+    @Override
+    public OptionalLong idProduction(long chaineId, LocalDate date, int occurrence) {
+        String v = redis().get(PREFIXE + "unique:" + chaineId + ":" + date + ":" + occurrence);
+        return v == null ? OptionalLong.empty() : OptionalLong.of(Long.parseLong(v));
+    }
+
+    @Override
+    public boolean chaineActive(long chaineId) {
+        return redis().scard(cleActives(chaineId)) > 0;
     }
 
     @Override
@@ -201,7 +234,7 @@ public class MagasinRedis implements MagasinExecutions {
         }
         return Optional.of(new EtatProduction(productionId, Long.parseLong(h.get("chaine")), LocalDate.parse(h.get("date")),
                 Integer.parseInt(h.get("occurrence")), ProductionStatus.valueOf(h.get("statut")),
-                Integer.parseInt(h.get("versionChaine")), Instant.parse(h.get("prevueLe"))));
+                Integer.parseInt(h.get("versionChaine")), instant(h.get("prevueLe"))));
     }
 
     @Override
@@ -222,7 +255,8 @@ public class MagasinRedis implements MagasinExecutions {
         return new EtatRun(runId, productionId, Long.parseLong(h.get("etape")), Long.parseLong(h.get("job")),
                 JobType.valueOf(h.get("type")), RunStatus.valueOf(h.get("statut")), Integer.parseInt(h.get("tentative")),
                 instant(h.get("debut")), instant(h.get("fin")), vide(h.get("instance")),
-                vide(h.get("code")) == null ? null : Integer.valueOf(h.get("code")), vide(h.get("motif")));
+                vide(h.get("code")) == null ? null : Integer.valueOf(h.get("code")), vide(h.get("motif")),
+                "1".equals(h.get("saute")), vide(h.get("details")));
     }
 
     private static Instant instant(String s) {

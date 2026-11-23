@@ -13,13 +13,13 @@ import java.util.List;
  * Un job appartient à une chaîne (V43) : les tests qui créent des jobs à la main les rattachent à la première chaîne de
  * l'application de test (créée au besoin), comme le ferait la création d'un job dans une application.
  */
-final class JobsDeTest {
+public final class JobsDeTest {
 
     private JobsDeTest() {
     }
 
     /** Identifiant de la plus ancienne chaîne de l'application ; une chaîne « defaut-<code> » est créée s'il n'y en a pas. */
-    static Long chaineDe(ChainRepository chains, Environment app) {
+    public static Long chaineDe(ChainRepository chains, Environment app) {
         return chains.findByEnvironmentIdOrderByName(app.getId()).stream()
                 .map(Chain::getId).min(Long::compare)
                 .orElseGet(() -> {

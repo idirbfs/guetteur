@@ -461,6 +461,8 @@ public class ChainController {
                     + " production(s) de l'application sont en attente ou en cours ; les arrêter d'abord");
         }
         int runs = productionRepository.supprimerLesRunsDeLaChaine(chaineId);
+        productionRepository.supprimerVariablesDeLaChaine(chaineId); // plus de cascade (V49)
+        productionRepository.detacherWebhooksDeLaChaine(chaineId);
         int supprimees = productionRepository.supprimerLesProductionsDeLaChaine(chaineId);
         return " avec son historique (" + supprimees + " production(s), " + runs + " run(s))";
     }

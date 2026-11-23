@@ -46,14 +46,14 @@ class MagasinRedisTest extends ContratMagasinExecutions {
         long id = 9_000_000_000L + System.nanoTime() % 1_000_000;
         m.creerProduction(new EtatProduction(id, id, LocalDate.of(2026, 11, 23), 0, ProductionStatus.PENDING, 1,
                 Instant.parse("2026-11-23T10:00:00Z")),
-                List.of(new EtatRun(id + 1, id, 1, 1, JobType.SHELL, RunStatus.WAITING, 0, null, null, null, null, null)));
+                List.of(new EtatRun(id + 1, id, 1, 1, JobType.SHELL, RunStatus.WAITING, 0, null, null, null, null, null, false, null)));
         assertThat(m.transition(id, id + 1, RunStatus.WAITING, RunStatus.PENDING, Map.of())).isEqualTo(ResultatTransition.FAITE);
         connexionTest.sync().scriptFlush();
         assertThat(m.transition(id, id + 1, RunStatus.PENDING, RunStatus.RUNNING, Map.of())).isEqualTo(ResultatTransition.FAITE);
         long id2 = id + 10;
         connexionTest.sync().scriptFlush();
         assertThat(m.creerProduction(new EtatProduction(id2, id2, LocalDate.of(2026, 11, 23), 0, ProductionStatus.PENDING, 1,
-                Instant.parse("2026-11-23T10:00:00Z")), List.of())).isTrue();
+                Instant.parse("2026-11-23T10:00:00Z")), List.of())).isEqualTo(id2);
     }
 
     @AfterAll

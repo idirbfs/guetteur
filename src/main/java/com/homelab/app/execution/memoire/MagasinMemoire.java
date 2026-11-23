@@ -7,21 +7,34 @@ import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.ResultatTransition;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.stereotype.Component;
+
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
-/** Magasin en mémoire (tests) : un verrou par production donne les mêmes garanties d'atomicité qu'un script Redis. */
+/**
+ * Magasin en mémoire (tests seulement : {@code scheduler.moteur.mode=redis} et {@code scheduler.moteur.magasin=memoire}).
+ * Un verrou par production donne les mêmes garanties d'atomicité qu'un script Redis.
+ */
+@Component
+@ConditionalOnExpression("'${scheduler.moteur.mode:postgres}'=='redis' and '${scheduler.moteur.magasin:redis}'=='memoire'")
 public class MagasinMemoire implements MagasinExecutions {
 
     private final Map<Long, EtatProduction> productions = new ConcurrentHashMap<>();
     private final Map<Long, Map<Long, EtatRun>> runs = new ConcurrentHashMap<>();
-    private final Set<String> uniques = ConcurrentHashMap.newKeySet();
+    private final Map<String, Long> uniques = new ConcurrentHashMap<>();
+    private final Map<String, Integer> dernieres = new ConcurrentHashMap<>();
+    private final Map<Long, Set<Long>> actives = new ConcurrentHashMap<>();
     private final Map<Long, ReentrantLock> verrous = new ConcurrentHashMap<>();
     private final List<Evenement> flux = new ArrayList<>();
 
@@ -30,22 +43,52 @@ public class MagasinMemoire implements MagasinExecutions {
     }
 
     @Override
-    public boolean creerProduction(EtatProduction p, List<EtatRun> liste) {
-        if (!uniques.add(p.chaineId() + ":" + p.date() + ":" + p.occurrence())) {
-            return false;
+    public long creerProduction(EtatProduction p, List<EtatRun> liste) {
+        MagasinExecutions.verifierDetails(liste);
+        Long existant = uniques.putIfAbsent(p.chaineId() + ":" + p.date() + ":" + p.occurrence(), p.id());
+        if (existant != null) {
+            return existant;
         }
         ReentrantLock v = verrou(p.id());
         v.lock();
         try {
             Map<Long, EtatRun> parId = new ConcurrentHashMap<>();
             liste.forEach(r -> parId.put(r.id(), new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(),
-                    r.statut(), r.tentative(), r.debut(), r.fin(), vide(r.instance()), r.code(), vide(r.motif()))));
+                    r.statut(), r.tentative(), r.debut(), r.fin(), vide(r.instance()), r.code(), vide(r.motif()),
+                    r.sauteParOperateur(), vide(r.details()))));
             runs.put(p.id(), parId);
             productions.put(p.id(), p);
+            dernieres.merge(p.chaineId() + ":" + p.date(), p.occurrence(), Math::max);
+            actives.computeIfAbsent(p.chaineId(), c -> ConcurrentHashMap.newKeySet()).add(p.id());
         } finally {
             v.unlock();
         }
-        return true;
+        return p.id();
+    }
+
+    /**
+     * Pour les tests seulement : vide l'ensemble des productions actives de la chaîne. La clôture d'une production
+     * (retrait des actives) n'existe qu'au lot 5 ; d'ici là, un test qui veut une chaîne inactive passe par ici.
+     */
+    public void retirerActives(long chaineId) {
+        actives.remove(chaineId);
+    }
+
+    @Override
+    public OptionalInt derniereOccurrence(long chaineId, LocalDate date) {
+        Integer d = dernieres.get(chaineId + ":" + date);
+        return d == null ? OptionalInt.empty() : OptionalInt.of(d);
+    }
+
+    @Override
+    public OptionalLong idProduction(long chaineId, LocalDate date, int occurrence) {
+        Long id = uniques.get(chaineId + ":" + date + ":" + occurrence);
+        return id == null ? OptionalLong.empty() : OptionalLong.of(id);
+    }
+
+    @Override
+    public boolean chaineActive(long chaineId) {
+        return !actives.getOrDefault(chaineId, Set.of()).isEmpty();
     }
 
     @Override
@@ -96,7 +139,7 @@ public class MagasinMemoire implements MagasinExecutions {
                 c.containsKey("fin") ? Instant.parse(c.get("fin")) : r.fin(),
                 c.containsKey("instance") ? vide(c.get("instance")) : r.instance(),
                 c.containsKey("code") ? Integer.valueOf(c.get("code")) : r.code(),
-                c.containsKey("motif") ? vide(c.get("motif")) : r.motif());
+                c.containsKey("motif") ? vide(c.get("motif")) : r.motif(), r.sauteParOperateur(), r.details());
     }
 
     private static String vide(String s) {

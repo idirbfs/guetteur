@@ -90,6 +90,7 @@ class AnticipationTest {
     @Autowired CalendarDayRepository dayRepository;
     @Autowired MeterRegistry registry;
     @Autowired MockMvc mvc;
+    @Autowired com.homelab.app.scheduler.ProductionsAnticipees anticipees;
     @Autowired TransactionTemplate tx;
 
     private Environment app;
@@ -362,6 +363,26 @@ class AnticipationTest {
         assertThat(productions(c)).hasSize(1);
         assertThat(productions(c).get(0).getScheduledAt()).isEqualTo(T);
         assertPasDemarre(c);
+    }
+
+    @Test
+    void annulerLesAnticipeesNeVidePasLeContextePersistanceDeLAppelant() {
+        Chain c = chaine();
+        cyclique(c);
+        a(T.minusSeconds(10));
+        triggerScheduler.computeProductions(clock.now());
+        assertThat(productions(c)).hasSize(1);
+
+        tx.executeWithoutResult(st -> {
+            Chain geree = chainRepository.findById(c.getId()).orElseThrow();
+            assertThat(anticipees.annulerPourChaine(c.getId())).isEqualTo(1);
+            // la modification faite APRÈS l'annulation doit rester écrite : l'entité de l'appelant n'est pas détachée
+            geree.setDescription("modifiée après l'annulation");
+        });
+
+        assertThat(productions(c)).isEmpty();
+        assertThat(chainRepository.findById(c.getId()).orElseThrow().getDescription())
+                .isEqualTo("modifiée après l'annulation");
     }
 
     @Test
