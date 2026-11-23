@@ -975,4 +975,138 @@ public abstract class ContratMagasinExecutions {
         assertThat(r.debut()).isNull();
         assertThat(m.enFile(JobType.SHELL)).containsExactly(x.runId());
     }
+
+    // ---- Lot 6 : échéances de suivi des runs
+
+    @Test
+    void echeancesDuesNeRendQueLesEchues() {
+        MagasinExecutions m = magasin();
+        String a = Echeance.timeout(1, 2, 1);
+        m.programmerEcheances(Map.of(a, T0.plusSeconds(60)));
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(59), 100)).isEmpty();
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(60), 100)).containsExactly(a);
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(600), 100)).isEmpty();
+        assertThat(m.echeancesProgrammees()).isEmpty();
+    }
+
+    @Test
+    void echeancesDuesRespecteLaBorneEtLOrdre() {
+        MagasinExecutions m = magasin();
+        String tard = Echeance.timeout(1, 3, 1);
+        String tot = Echeance.timeout(1, 2, 1);
+        String milieu = Echeance.timeout(1, 4, 1);
+        m.programmerEcheances(Map.of(tard, T0.plusSeconds(30), tot, T0.plusSeconds(10), milieu, T0.plusSeconds(20)));
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(100), 2)).containsExactly(tot, milieu);
+        assertThat(m.echeancesProgrammees()).containsExactly(tard);
+    }
+
+    @Test
+    void programmerEcheanceDeplaceLeMembre() {
+        MagasinExecutions m = magasin();
+        String a = Echeance.timeout(1, 2, 1);
+        m.programmerEcheances(Map.of(a, T0.plusSeconds(10)));
+        m.programmerEcheances(Map.of(a, T0.plusSeconds(100)));
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(50), 10)).isEmpty();
+        assertThat(m.retirerEcheancesDues(T0.plusSeconds(100), 10)).containsExactly(a);
+    }
+
+    @Test
+    void echeanceRetireeUneSeuleFois() throws Exception {
+        MagasinExecutions m = magasin();
+        m.programmerEcheances(Map.of(Echeance.timeout(1, 2, 1), T0));
+        ExecutorService pool = Executors.newFixedThreadPool(16);
+        CountDownLatch depart = new CountDownLatch(1);
+        List<Future<List<String>>> res = new ArrayList<>();
+        for (int i = 0; i < 16; i++) {
+            res.add(pool.submit(() -> {
+                depart.await();
+                return m.retirerEcheancesDues(T0.plusSeconds(1), 10);
+            }));
+        }
+        depart.countDown();
+        int total = 0;
+        for (Future<List<String>> f : res) {
+            total += f.get().size();
+        }
+        pool.shutdown();
+        assertThat(total).isEqualTo(1);
+    }
+
+    @Test
+    void echeancesDeSuiviNeGenentPasLesRetries() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        m.planifierRetry(x.productionId(), x.runId(), 1, 3, null, T0, T0.plusSeconds(60));
+        m.programmerEcheances(Map.of(Echeance.timeout(9, 9, 1), T0)); // échue, en tête de son zset
+        assertThat(m.relancerRetries(T0.plusSeconds(60), 1)).isEqualTo(1);
+        assertThat(m.echeancesProgrammees()).containsExactly(Echeance.timeout(9, 9, 1)); // non touchée par les retries
+    }
+
+    // ---- Lot 6 : battement d'instance, index des runs en cours, verrou
+
+    @Test
+    void instanceVivanteApresBattementEtMorteApresLeTtl() throws Exception {
+        MagasinExecutions m = magasin();
+        Instant maintenant = Instant.now();
+        assertThat(m.instanceVivante("pod-x", maintenant)).isFalse();
+        m.battreInstance("pod-x", 1, maintenant);
+        assertThat(m.instanceVivante("pod-x", maintenant)).isTrue();
+        Thread.sleep(1300);
+        assertThat(m.instanceVivante("pod-x", Instant.now())).isFalse();
+    }
+
+    @Test
+    void runDemarreEstDansLIndexDeSonInstance() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL); // instance pod-a
+        assertThat(m.instancesAvecRunsEnCours()).contains("pod-a");
+        assertThat(m.runsEnCours("pod-a")).containsExactly(new MagasinExecutions.RefRun(x.productionId(), x.runId()));
+        assertThat(m.runsEnCours("pod-b")).isEmpty();
+    }
+
+    @Test
+    void runTermineRetryOuRemisSortDeLIndex() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 3);
+        List<Prise> prises = m.prendre(JobType.SHELL, 3, 3, 0, "pod-a");
+        for (Prise x : prises) {
+            m.demarrer(x.productionId(), x.runId(), x.jeton(), T0);
+        }
+        assertThat(m.runsEnCours("pod-a")).hasSize(3);
+        m.terminer(prises.get(0).productionId(), prises.get(0).runId(), 1, RunStatus.DONE_OK, 0, null, T0);
+        m.planifierRetry(prises.get(1).productionId(), prises.get(1).runId(), 1, 1, null, T0, T0.plusSeconds(5));
+        m.remettreEnFile(prises.get(2).productionId(), prises.get(2).runId(), "pod-a", T0);
+        assertThat(m.runsEnCours("pod-a")).isEmpty();
+        assertThat(m.instancesAvecRunsEnCours()).doesNotContain("pod-a");
+    }
+
+    @Test
+    void retirerDeLIndexRetireUnMembrePerime() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        // le run reste RUNNING : en mémoire l'index se déduit de l'état, le retrait n'a d'effet que sur un membre stocké
+        m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_OK, 0, null, T0);
+        m.retirerDeLIndex("pod-a", new MagasinExecutions.RefRun(x.productionId(), x.runId()));
+        assertThat(m.runsEnCours("pod-a")).isEmpty();
+    }
+
+    @Test
+    void verrouExclusifEtRenduSeulementParSonDetenteur() {
+        MagasinExecutions m = magasin();
+        assertThat(m.prendreVerrou("balayage", "a", 5000)).isTrue();
+        assertThat(m.prendreVerrou("balayage", "b", 5000)).isFalse();
+        assertThat(m.prendreVerrou("balayage", "a", 5000)).isTrue(); // déjà détenu : prolongé
+        m.rendreVerrou("balayage", "b"); // pas le détenteur : sans effet
+        assertThat(m.prendreVerrou("balayage", "b", 5000)).isFalse();
+        m.rendreVerrou("balayage", "a");
+        assertThat(m.prendreVerrou("balayage", "b", 5000)).isTrue();
+    }
+
+    @Test
+    void verrouExpireApresSonTtl() throws Exception {
+        MagasinExecutions m = magasin();
+        assertThat(m.prendreVerrou("court", "a", 200)).isTrue();
+        Thread.sleep(400);
+        assertThat(m.prendreVerrou("court", "b", 200)).isTrue();
+    }
 }

@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -66,6 +67,12 @@ public class MagasinMemoire implements MagasinExecutions {
     private final List<Long> archive = java.util.Collections.synchronizedList(new ArrayList<>());
     /** Références de sortie par "production:run". */
     private final Map<String, String> sorties = new ConcurrentHashMap<>();
+    /** Échéances de suivi des runs (membre -> instant ms) ; distinctes des retries. */
+    private final Map<String, Long> echeancesSuivi = new java.util.LinkedHashMap<>();
+    /** Battements : instance -> instant d'expiration (ms). */
+    private final Map<String, Long> battements = new ConcurrentHashMap<>();
+    /** Verrous courts : nom -> (détenteur, expiration ms). */
+    private final Map<String, Object[]> verrousCourts = new HashMap<>();
     private volatile boolean nonAcquitte;
 
     /** Tests : le démarrage n'est jamais acquitté (comme un WAIT sans réplica). */
@@ -593,6 +600,88 @@ public class MagasinMemoire implements MagasinExecutions {
     public String finDuFlux() {
         synchronized (flux) {
             return flux.isEmpty() ? "0-0" : flux.get(flux.size() - 1).id();
+        }
+    }
+
+    @Override
+    public void programmerEcheances(Map<String, Instant> echeances) {
+        synchronized (echeancesSuivi) {
+            echeances.forEach((membre, a) -> echeancesSuivi.put(membre, a.toEpochMilli()));
+        }
+    }
+
+    @Override
+    public List<String> retirerEcheancesDues(Instant maintenant, int n) {
+        synchronized (echeancesSuivi) {
+            List<String> dues = echeancesSuivi.entrySet().stream()
+                    .filter(e -> e.getValue() <= maintenant.toEpochMilli())
+                    .sorted(Map.Entry.<String, Long>comparingByValue().thenComparing(Map.Entry.comparingByKey()))
+                    .limit(n).map(Map.Entry::getKey).toList();
+            dues.forEach(echeancesSuivi::remove);
+            return dues;
+        }
+    }
+
+    @Override
+    public List<String> echeancesProgrammees() {
+        synchronized (echeancesSuivi) {
+            return echeancesSuivi.entrySet().stream()
+                    .sorted(Map.Entry.<String, Long>comparingByValue().thenComparing(Map.Entry.comparingByKey()))
+                    .map(Map.Entry::getKey).toList();
+        }
+    }
+
+    @Override
+    public void battreInstance(String instance, int ttlS, Instant maintenant) {
+        battements.put(instance, maintenant.toEpochMilli() + ttlS * 1000L);
+    }
+
+    @Override
+    public boolean instanceVivante(String instance, Instant maintenant) {
+        Long fin = battements.get(instance);
+        return fin != null && fin > maintenant.toEpochMilli();
+    }
+
+    /** L'index se déduit de l'état des runs : toujours exact, aucun membre périmé. */
+    @Override
+    public List<String> instancesAvecRunsEnCours() {
+        return runs.values().stream().flatMap(m -> m.values().stream())
+                .filter(r -> r.statut() == RunStatus.RUNNING && r.instance() != null && !r.instance().isEmpty())
+                .map(EtatRun::instance).distinct().toList();
+    }
+
+    @Override
+    public List<RefRun> runsEnCours(String instance) {
+        return runs.values().stream().flatMap(m -> m.values().stream())
+                .filter(r -> r.statut() == RunStatus.RUNNING && instance.equals(r.instance()))
+                .map(r -> new RefRun(r.productionId(), r.id())).toList();
+    }
+
+    @Override
+    public void retirerDeLIndex(String instance, RefRun ref) {
+        // rien : l'index est calculé
+    }
+
+    @Override
+    public boolean prendreVerrou(String nom, String detenteur, long ttlMs) {
+        synchronized (verrousCourts) {
+            Object[] v = verrousCourts.get(nom);
+            long maintenant = System.currentTimeMillis();
+            if (v == null || (long) v[1] <= maintenant || v[0].equals(detenteur)) {
+                verrousCourts.put(nom, new Object[]{detenteur, maintenant + ttlMs});
+                return true;
+            }
+            return false;
+        }
+    }
+
+    @Override
+    public void rendreVerrou(String nom, String detenteur) {
+        synchronized (verrousCourts) {
+            Object[] v = verrousCourts.get(nom);
+            if (v != null && v[0].equals(detenteur)) {
+                verrousCourts.remove(nom);
+            }
         }
     }
 

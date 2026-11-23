@@ -161,6 +161,47 @@ public interface MagasinExecutions {
      */
     boolean referencerSiRunning(long productionId, long runId, String sortie);
 
+    // ---- Échéances de suivi des runs (lot 6, #220)
+
+    /**
+     * Inscrit (ou déplace) des échéances de suivi des runs, membre {@link Echeance#membre()} -> instant. Le zset des retries
+     * est distinct : un retry n'est jamais affamé par ces échéances.
+     */
+    void programmerEcheances(Map<String, Instant> echeances);
+
+    /**
+     * Retire et rend au plus {@code n} échéances de suivi échues (plus ancienne d'abord). Le retrait est atomique : un membre
+     * n'est rendu qu'à UN appelant (retrait conditionnel), qui est seul à le traiter.
+     */
+    List<String> retirerEcheancesDues(Instant maintenant, int n);
+
+    /** Échéances de suivi inscrites, dans l'ordre (lecture : tests et diagnostic). */
+    List<String> echeancesProgrammees();
+
+    /** Run identifié par sa production : membre de l'index des runs en cours d'une instance. */
+    record RefRun(long productionId, long runId) {
+    }
+
+    /** Battement : l'instance est vivante jusqu'à {@code maintenant + ttlS}. Redis : clé avec TTL (l'horloge du serveur fait foi). */
+    void battreInstance(String instance, int ttlS, Instant maintenant);
+
+    boolean instanceVivante(String instance, Instant maintenant);
+
+    /** Instances qui ont au moins un run {@code RUNNING} (index alimenté au démarrage, vidé à la fin ou à la remise en file). */
+    List<String> instancesAvecRunsEnCours();
+
+    /** Runs que l'index attribue à l'instance (peut contenir un membre périmé : vérifier l'état avant d'agir). */
+    List<RefRun> runsEnCours(String instance);
+
+    /** Retire un membre périmé de l'index d'une instance. */
+    void retirerDeLIndex(String instance, RefRun ref);
+
+    /** Verrou court nommé : vrai si {@code detenteur} l'obtient (ou le détient déjà) ; expire après {@code ttlMs}. */
+    boolean prendreVerrou(String nom, String detenteur, long ttlMs);
+
+    /** Rend le verrou, seulement s'il est détenu par {@code detenteur}. */
+    void rendreVerrou(String nom, String detenteur);
+
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
 

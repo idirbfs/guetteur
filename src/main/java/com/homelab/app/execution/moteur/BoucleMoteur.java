@@ -21,10 +21,12 @@ public class BoucleMoteur {
 
     private final MoteurRedis moteur;
     private final SchedulerProperties proprietes;
+    private final EntretienMoteur entretien;
     private volatile boolean actif;
     private Thread fil;
 
-    public BoucleMoteur(MoteurRedis moteur, SchedulerProperties proprietes) {
+    public BoucleMoteur(MoteurRedis moteur, SchedulerProperties proprietes, EntretienMoteur entretien) {
+        this.entretien = entretien;
         this.moteur = moteur;
         this.proprietes = proprietes;
     }
@@ -32,6 +34,7 @@ public class BoucleMoteur {
     @PostConstruct
     void demarrer() {
         actif = true;
+        entretien.demarrerBattement();
         fil = new Thread(this::boucler, "moteur-redis");
         fil.setDaemon(true);
         fil.start();
@@ -56,6 +59,7 @@ public class BoucleMoteur {
     @PreDestroy
     void arreter() throws InterruptedException {
         actif = false;
+        entretien.arreter();
         if (fil != null) {
             fil.interrupt();
             fil.join(5000);

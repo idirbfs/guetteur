@@ -58,6 +58,13 @@ public class MagasinRedis implements MagasinExecutions {
     static final String RUN_PROD = PREFIXE + "runProd";
     /** Échéances datées (score = instant ms) : pour l'instant les retries, {@code retry:<production>:<run>}. */
     static final String ECHEANCES = PREFIXE + "echeances";
+    /** Échéances de suivi des runs (score = instant ms, membre {@code timeout:<production>:<run>:<tentative>}) : zset distinct des retries. */
+    static final String ECHEANCES_RUNS = PREFIXE + "echeances:runs";
+    /** Vie d'une réplique : {@code app0000:instance:<nom>}, chaîne avec TTL (battement). */
+    static final String INSTANCE = PREFIXE + "instance:";
+    /** Runs RUNNING d'une instance : {@code app0000:enCours:<instance>}, ensemble de {@code <production>:<run>}. */
+    static final String EN_COURS = PREFIXE + "enCours:";
+    static final String VERROU = PREFIXE + "verrou:";
     /** Prises en attente de démarrage (score = instant de prise ms, membre {@code <production>:<run>}). */
     static final String PRISES = PREFIXE + "prises";
     /** Productions clôturées à archiver (consommé par l'archiveur, lot 9). */
@@ -565,6 +572,76 @@ public class MagasinRedis implements MagasinExecutions {
 
     static String cleFile(JobType type) {
         return PREFIXE + "pret:" + type.name();
+    }
+
+    @Override
+    public void programmerEcheances(Map<String, Instant> echeances) {
+        if (echeances.isEmpty()) {
+            return;
+        }
+        io.lettuce.core.ScoredValue<String>[] valeurs = echeances.entrySet().stream()
+                .map(e -> io.lettuce.core.ScoredValue.just((double) e.getValue().toEpochMilli(), e.getKey()))
+                .toArray(io.lettuce.core.ScoredValue[]::new);
+        redis().zadd(ECHEANCES_RUNS, valeurs);
+    }
+
+    @Override
+    public List<String> retirerEcheancesDues(Instant maintenant, int n) {
+        return scripts.executerListe(redis(), "echeances-dues", new String[]{ECHEANCES_RUNS},
+                new String[]{String.valueOf(maintenant.toEpochMilli()), String.valueOf(n)});
+    }
+
+    @Override
+    public List<String> echeancesProgrammees() {
+        return redis().zrange(ECHEANCES_RUNS, 0, -1);
+    }
+
+    @Override
+    public void battreInstance(String instance, int ttlS, Instant maintenant) {
+        redis().setex(INSTANCE + instance, ttlS, "1");
+    }
+
+    @Override
+    public boolean instanceVivante(String instance, Instant maintenant) {
+        return redis().exists(INSTANCE + instance) > 0;
+    }
+
+    @Override
+    public List<String> instancesAvecRunsEnCours() {
+        List<String> res = new ArrayList<>();
+        io.lettuce.core.KeyScanCursor<String> curseur = redis().scan(io.lettuce.core.ScanArgs.Builder.matches(EN_COURS + "*").limit(200));
+        while (true) {
+            curseur.getKeys().forEach(k -> res.add(k.substring(EN_COURS.length())));
+            if (curseur.isFinished()) {
+                return res.stream().distinct().toList();
+            }
+            curseur = redis().scan(curseur, io.lettuce.core.ScanArgs.Builder.matches(EN_COURS + "*").limit(200));
+        }
+    }
+
+    @Override
+    public List<RefRun> runsEnCours(String instance) {
+        List<RefRun> res = new ArrayList<>();
+        for (String m : redis().smembers(EN_COURS + instance)) {
+            int sep = m.indexOf(':');
+            res.add(new RefRun(Long.parseLong(m.substring(0, sep)), Long.parseLong(m.substring(sep + 1))));
+        }
+        return res;
+    }
+
+    @Override
+    public void retirerDeLIndex(String instance, RefRun ref) {
+        redis().srem(EN_COURS + instance, ref.productionId() + ":" + ref.runId());
+    }
+
+    @Override
+    public boolean prendreVerrou(String nom, String detenteur, long ttlMs) {
+        return scripts.executer(redis(), "verrou", new String[]{VERROU + nom}, new String[]{detenteur, String.valueOf(ttlMs)}) == 1;
+    }
+
+    @Override
+    public void rendreVerrou(String nom, String detenteur) {
+        scripts.executer(redis(), "rendre-verrou", new String[]{VERROU + nom}, new String[]{detenteur});
     }
 
     @Override

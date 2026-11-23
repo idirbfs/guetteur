@@ -53,6 +53,11 @@ public interface SourceConfiguration {
      */
     String payload(long jobId);
 
+    /** Timeout propre au job (s) ; {@code null} si le job n'en fixe pas ou est inconnu. */
+    default Integer timeoutSecondes(long jobId) {
+        return null;
+    }
+
     /**
      * Message d'un job ERREUR_APPLICATION : payload lu, variables rendues, valeurs secrètes masquées, borné à la limite de la
      * colonne. Le résultat peut être écrit dans le magasin (aucun secret).

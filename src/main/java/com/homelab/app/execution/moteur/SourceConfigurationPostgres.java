@@ -42,7 +42,7 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     private record Conception(int version, Map<Long, List<Prerequis>> parEtape) {
     }
 
-    private record ConfigJob(int priorite, boolean ressources, Fin fin, long lueLe) {
+    private record ConfigJob(int priorite, boolean ressources, Fin fin, Integer timeout, long lueLe) {
     }
 
     private final ChainDependencyRepository dependances;
@@ -100,7 +100,8 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
                     job.getRetryCount() == null ? 0 : job.getRetryCount(),
                     job.getRetryDelaySeconds() == null ? 60 : job.getRetryDelaySeconds(),
                     job.getPropagerErreur() == null || job.getPropagerErreur());
-            c = new ConfigJob(priorite == null ? 0 : priorite, ressources.existsByJobId(jobId), fin, maintenant);
+            c = new ConfigJob(priorite == null ? 0 : priorite, ressources.existsByJobId(jobId), fin,
+                    job == null ? null : job.getTimeoutSeconds(), maintenant);
             if (configsJob.size() > BORNE) {
                 configsJob.clear();
             }
@@ -139,6 +140,11 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     @Override
     public Fin fin(long jobId) {
         return configJob(jobId).fin();
+    }
+
+    @Override
+    public Integer timeoutSecondes(long jobId) {
+        return configJob(jobId).timeout();
     }
 
     @Override

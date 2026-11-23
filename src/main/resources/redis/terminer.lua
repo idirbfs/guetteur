@@ -18,6 +18,10 @@ end
 if ARGV[1] ~= '' and tonumber(redis.call('HGET', KEYS[1], 'tentative') or '0') ~= tonumber(ARGV[1]) then
   return 0
 end
+local instance = redis.call('HGET', KEYS[1], 'instance')
+if instance and instance ~= '' then
+  redis.call('SREM', 'app0000:enCours:' .. instance, ARGV[6] .. ':' .. ARGV[7]) -- sort de l'index des runs en cours
+end
 redis.call('HSET', KEYS[1], 'statut', ARGV[2], 'code', ARGV[3], 'details', ARGV[4])
 redis.call('HDEL', KEYS[4], ARGV[7])
 if redis.call('HGET', KEYS[1], 'type') == 'K8S_JOB' and tonumber(redis.call('GET', KEYS[3]) or '0') > 0 then
