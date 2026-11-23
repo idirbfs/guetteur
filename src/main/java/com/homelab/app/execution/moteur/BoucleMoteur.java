@@ -1,0 +1,64 @@
+package com.homelab.app.execution.moteur;
+
+import com.homelab.app.scheduler.SchedulerProperties;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.stereotype.Component;
+
+/**
+ * Fil de consommation de la réplique (mode redis, {@code scheduler.enabled=true}) : enchaîne les cycles du
+ * {@link MoteurRedis} toutes les {@code scheduler.moteur.prise-ms}. Aucun lease : toutes les répliques consomment. Une
+ * exception dans un cycle est journalisée et ne tue pas le fil.
+ */
+@Component
+@ConditionalOnExpression("'${scheduler.moteur.mode:postgres}'=='redis' and '${scheduler.enabled:true}'=='true'")
+public class BoucleMoteur {
+
+    private static final Logger log = LoggerFactory.getLogger(BoucleMoteur.class);
+
+    private final MoteurRedis moteur;
+    private final SchedulerProperties proprietes;
+    private volatile boolean actif;
+    private Thread fil;
+
+    public BoucleMoteur(MoteurRedis moteur, SchedulerProperties proprietes) {
+        this.moteur = moteur;
+        this.proprietes = proprietes;
+    }
+
+    @PostConstruct
+    void demarrer() {
+        actif = true;
+        fil = new Thread(this::boucler, "moteur-redis");
+        fil.setDaemon(true);
+        fil.start();
+    }
+
+    private void boucler() {
+        while (actif) {
+            try {
+                moteur.cycle();
+            } catch (RuntimeException e) {
+                log.error("Cycle du moteur Redis en échec : {}", e.toString());
+            }
+            try {
+                Thread.sleep(proprietes.getMoteur().getPriseMs());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    @PreDestroy
+    void arreter() throws InterruptedException {
+        actif = false;
+        if (fil != null) {
+            fil.interrupt();
+            fil.join(5000);
+        }
+    }
+}

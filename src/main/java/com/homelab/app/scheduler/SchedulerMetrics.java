@@ -112,6 +112,20 @@ public class SchedulerMetrics {
                 .register(registry).increment();
     }
 
+    /** Runs pris dans les files de prêts par une réplique (moteur Redis), par type de job. */
+    public void moteurPrises(String type, int nombre) {
+        Counter.builder("scheduler_moteur_prises_total")
+                .description("Runs pris dans les files de prêts par une réplique (moteur Redis)")
+                .tags("type", type).register(registry).increment(nombre);
+    }
+
+    /** Démarrage non acquitté par WAIT : le run est revenu PENDING dans sa file, rien n'a été lancé. */
+    public void moteurNonAcquitte() {
+        Counter.builder("scheduler_moteur_non_acquittes_total")
+                .description("Démarrages non acquittés par WAIT (run remis en file, rien lancé)")
+                .register(registry).increment();
+    }
+
     public void runDispatched() {
         runsDispatched.increment();
     }
