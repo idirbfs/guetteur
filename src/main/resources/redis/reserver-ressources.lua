@@ -30,5 +30,6 @@ for i = 4, #ARGV, 4 do
   redis.call('SADD', 'app0000:ressourcesActives', ARGV[i])
   liste[#liste + 1] = ARGV[i] .. ':' .. ARGV[i + 1]
 end
-redis.call('HSET', KEYS[1], 'ressources', table.concat(liste, ','), 'avecRessources', '1')
+-- '-' = aucune ressource (job devenu sans ressource) : le run est tout de même marqué « réservé »
+redis.call('HSET', KEYS[1], 'ressources', #liste > 0 and table.concat(liste, ',') or '-', 'avecRessources', '1')
 return {1, 0, 0, 0}

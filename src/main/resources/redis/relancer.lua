@@ -12,11 +12,17 @@ for _, membre in ipairs(dues) do
     redis.call('ZREM', KEYS[1], membre)
     local cle = 'app0000:{p' .. prod .. '}:run:' .. run
     if redis.call('HGET', cle, 'statut') == 'PENDING' then
-      local type = redis.call('HGET', cle, 'type')
-      redis.call('HSET', cle, 'pretLe', ARGV[1])
       redis.call('HDEL', cle, 'prochainEssai')
-      redis.call('ZADD', 'app0000:pret:' .. type, redis.call('HGET', cle, 'scorePret') or '0', prod .. ':' .. run)
-      remis = remis + 1
+      if redis.call('HGET', cle, 'avecRessources') == '1' then
+        -- un run à ressources doit les réserver de nouveau avant d'entrer en file : le moteur le fera (aReserver)
+        redis.call('HSET', cle, 'attenteRessource', '0', 'motif', 'en attente de la réservation des ressources')
+        redis.call('ZADD', 'app0000:aReserver', ARGV[1], prod .. ':' .. run)
+      else
+        local type = redis.call('HGET', cle, 'type')
+        redis.call('HSET', cle, 'pretLe', ARGV[1])
+        redis.call('ZADD', 'app0000:pret:' .. type, redis.call('HGET', cle, 'scorePret') or '0', prod .. ':' .. run)
+        remis = remis + 1
+      end
     end
   end
 end

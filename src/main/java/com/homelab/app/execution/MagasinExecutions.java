@@ -175,6 +175,33 @@ public interface MagasinExecutions {
     /** Rend tous les jetons du run (compensation, fin, retry, TTL) ; renvoie le nombre de ressources rendues. Idempotent. */
     int libererRessources(long productionId, long runId);
 
+    /**
+     * Le run n'a pas pu réserver : {@code WAITING} (ou déjà en attente) -> {@code PENDING} avec le motif, inscrit dans
+     * l'attente de la ressource bloquante au rang {@code score} (nul = rang mémorisé). Faux si le run est ailleurs (en file,
+     * terminé, arrêté).
+     */
+    boolean mettreEnAttente(long productionId, long runId, long ressourceId, Long score, String motif);
+
+    /**
+     * Script 2 de la réservation : le run, qui détient ses jetons, passe {@code PENDING} et entre dans la file de prêts de son
+     * type au rang {@code score} (nul = rang mémorisé) ; il sort des attentes et son motif est effacé. Faux (rien n'est modifié)
+     * si le run ne détient pas ses jetons ou n'est ni {@code WAITING} ni en attente : l'appelant compense par
+     * {@link #libererRessources}.
+     */
+    boolean preparerReserve(long productionId, long runId, Long score, Instant maintenant);
+
+    /** Runs en attente de la ressource, dans l'ordre de score (priorité, puis ancienneté), au plus n (lecture). */
+    List<RefRun> enAttente(long ressourceId, int n);
+
+    /** Retire une entrée périmée de l'attente d'une ressource (run arrêté, déjà réservé). */
+    void retirerAttente(long ressourceId, RefRun run);
+
+    /** Retire et renvoie au plus n runs dont le retry est échu et qui doivent réserver leurs ressources avant d'entrer en file. */
+    List<RefRun> aReserver(int n);
+
+    /** Retire et renvoie au plus n ressources dont des jetons ont été rendus depuis la dernière lecture (leurs attentes sont à réévaluer). */
+    List<Long> ressourcesLiberees(int n);
+
     /** Quantité utilisée d'une ressource (lecture : tests et diagnostic). */
     int ressourceUtilisee(long ressourceId);
 

@@ -6,6 +6,7 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatRun;
+import com.homelab.app.execution.RefRun;
 import com.homelab.app.execution.ResultatReservation;
 import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
@@ -75,6 +76,10 @@ public class MagasinMemoire implements MagasinExecutions {
     private final Map<String, Map<Long, long[]>> jetonsRessources = new java.util.HashMap<>();
     /** Runs qui ont (eu) des ressources : un retry repasse par la réservation. */
     private final Set<String> avecRessources = new java.util.HashSet<>();
+    /** Attentes par ressource (rang de file, puis ancienneté), retries à réserver et ressources dont des jetons ont été rendus. */
+    private final Map<Long, java.util.TreeSet<Entree>> attentes = new java.util.HashMap<>();
+    private final List<RefRun> aReserver = new ArrayList<>();
+    private final Set<Long> liberees = new java.util.LinkedHashSet<>();
     /** Runs PENDING en attente d'une ressource : "production:run" -> id de la ressource bloquante (0 = à réserver). */
     private final Map<String, Long> attentesRessource = new java.util.HashMap<>();
 
@@ -376,6 +381,7 @@ public class MagasinMemoire implements MagasinExecutions {
             parId.put(runId, new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), cible, r.tentative(),
                     r.debut(), maintenant, r.instance(), code, r.motif(), r.sauteParOperateur(), vide(details)));
             sortirDeRunning(r);
+            libererRessources(productionId, runId);
             aEvaluer.put(productionId, 0L);
             publier(productionId, runId, cible);
             return ResultatTransition.FAITE;
@@ -421,6 +427,7 @@ public class MagasinMemoire implements MagasinExecutions {
             parId.put(runId, new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.PENDING,
                     r.tentative(), r.debut(), null, r.instance(), code, r.motif(), r.sauteParOperateur(), vide(details)));
             sortirDeRunning(r);
+            libererRessources(productionId, runId);
             retries.add(new Entree(prochainEssai.toEpochMilli(), ordreRetry.incrementAndGet(), productionId, runId));
             publier(productionId, runId, RunStatus.PENDING);
             return ResultatTransition.FAITE;
@@ -448,6 +455,16 @@ public class MagasinMemoire implements MagasinExecutions {
                         continue;
                     }
                     String cle = e.productionId() + ":" + e.runId();
+                    synchronized (ressources) {
+                        if (avecRessources.contains(cle)) {
+                            // un run à ressources les réserve de nouveau avant d'entrer en file (le moteur s'en charge)
+                            attentesRessource.put(cle, 0L);
+                            aReserver.add(new RefRun(e.productionId(), e.runId()));
+                            parId.put(e.runId(), appliquer(r, RunStatus.PENDING,
+                                    Map.of("motif", "en attente de la réservation des ressources")));
+                            continue;
+                        }
+                    }
                     long[] rang = rangs.get(cle);
                     long score = rang == null ? 0 : rang[0];
                     rangs.put(cle, new long[]{score, maintenant.toEpochMilli()});
@@ -650,7 +667,10 @@ public class MagasinMemoire implements MagasinExecutions {
         if (pris == null) {
             return 0;
         }
-        pris.forEach((id, jeton) -> utilisees.merge(id, -(int) jeton[0], Integer::sum));
+        pris.forEach((id, jeton) -> {
+            utilisees.merge(id, -(int) jeton[0], Integer::sum);
+            liberees.add(id);
+        });
         return pris.size();
     }
 
@@ -658,6 +678,115 @@ public class MagasinMemoire implements MagasinExecutions {
     public int ressourceUtilisee(long ressourceId) {
         synchronized (ressources) {
             return utilisees.getOrDefault(ressourceId, 0);
+        }
+    }
+
+    @Override
+    public boolean mettreEnAttente(long productionId, long runId, long ressourceId, Long score, String motif) {
+        String cle = productionId + ":" + runId;
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            Map<Long, EtatRun> parId = runs.get(productionId);
+            EtatRun r = parId == null ? null : parId.get(runId);
+            synchronized (ressources) {
+                boolean enAttente = attentesRessource.containsKey(cle);
+                if (r == null || (r.statut() != RunStatus.WAITING && !(r.statut() == RunStatus.PENDING && enAttente))) {
+                    return false;
+                }
+                long rang = score != null ? score : rangs.containsKey(cle) ? rangs.get(cle)[0] : 0L;
+                rangs.merge(cle, new long[]{rang, 0}, (a, b) -> new long[]{b[0], a[1]});
+                retirerDesAttentes(cle);
+                attentesRessource.put(cle, ressourceId);
+                attentes.computeIfAbsent(ressourceId, k -> new java.util.TreeSet<>()).add(new Entree(rang, ordre++, productionId, runId));
+                parId.put(runId, appliquer(r, RunStatus.PENDING, Map.of("motif", motif == null ? "" : motif)));
+                if (r.statut() == RunStatus.WAITING) {
+                    publier(productionId, runId, RunStatus.PENDING);
+                }
+                return true;
+            }
+        } finally {
+            v.unlock();
+        }
+    }
+
+    /** Retire le run de l'attente d'une ressource et de la file des retries à réserver ; l'appelant tient {@link #ressources}. */
+    private void retirerDesAttentes(String cle) {
+        Long ancienne = attentesRessource.remove(cle);
+        if (ancienne != null) {
+            String[] pr = cle.split(":");
+            attentes.getOrDefault(ancienne, new java.util.TreeSet<>())
+                    .removeIf(e -> e.productionId() == Long.parseLong(pr[0]) && e.runId() == Long.parseLong(pr[1]));
+            aReserver.removeIf(x -> x.productionId() == Long.parseLong(pr[0]) && x.runId() == Long.parseLong(pr[1]));
+        }
+    }
+
+    @Override
+    public boolean preparerReserve(long productionId, long runId, Long score, Instant maintenant) {
+        String cle = productionId + ":" + runId;
+        synchronized (pret) {
+            ReentrantLock v = verrou(productionId);
+            v.lock();
+            try {
+                Map<Long, EtatRun> parId = runs.get(productionId);
+                EtatRun r = parId == null ? null : parId.get(runId);
+                synchronized (ressources) {
+                    boolean enAttente = attentesRessource.containsKey(cle);
+                    if (r == null || !jetonsRessources.containsKey(cle)
+                            || (r.statut() != RunStatus.WAITING && !(r.statut() == RunStatus.PENDING && enAttente))) {
+                        return false;
+                    }
+                    long rang = score != null ? score : rangs.containsKey(cle) ? rangs.get(cle)[0] : 0L;
+                    retirerDesAttentes(cle);
+                    parId.put(runId, appliquer(r, RunStatus.PENDING, Map.of("motif", "")));
+                    files.computeIfAbsent(r.type(), t -> new java.util.TreeSet<>()).add(new Entree(rang, ordre++, productionId, runId));
+                    rangs.put(cle, new long[]{rang, maintenant.toEpochMilli()});
+                    if (r.statut() == RunStatus.WAITING) {
+                        publier(productionId, runId, RunStatus.PENDING);
+                    }
+                    return true;
+                }
+            } finally {
+                v.unlock();
+            }
+        }
+    }
+
+    @Override
+    public List<RefRun> enAttente(long ressourceId, int n) {
+        synchronized (ressources) {
+            return attentes.getOrDefault(ressourceId, new java.util.TreeSet<>()).stream().limit(Math.max(0, n))
+                    .map(e -> new RefRun(e.productionId(), e.runId())).toList();
+        }
+    }
+
+    @Override
+    public void retirerAttente(long ressourceId, RefRun run) {
+        synchronized (ressources) {
+            attentes.getOrDefault(ressourceId, new java.util.TreeSet<>())
+                    .removeIf(e -> e.productionId() == run.productionId() && e.runId() == run.runId());
+            String cle = run.productionId() + ":" + run.runId();
+            if (Long.valueOf(ressourceId).equals(attentesRessource.get(cle))) {
+                attentesRessource.remove(cle);
+            }
+        }
+    }
+
+    @Override
+    public List<RefRun> aReserver(int n) {
+        synchronized (ressources) {
+            List<RefRun> res = new ArrayList<>(aReserver.subList(0, Math.min(Math.max(0, n), aReserver.size())));
+            aReserver.removeAll(res);
+            return res;
+        }
+    }
+
+    @Override
+    public List<Long> ressourcesLiberees(int n) {
+        synchronized (ressources) {
+            List<Long> res = liberees.stream().limit(Math.max(0, n)).toList();
+            res.forEach(liberees::remove);
+            return res;
         }
     }
 }

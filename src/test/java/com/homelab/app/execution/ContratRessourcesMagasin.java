@@ -166,4 +166,192 @@ public abstract class ContratRessourcesMagasin {
             pool.shutdownNow();
         }
     }
+
+    // ---- attente, transition réservée, compensation (tâche 2) ----
+
+    private static final String MOTIF = "en attente de la ressource x";
+
+    /** Run réservé puis mis en file (script 1 puis script 2), prêt à être pris. */
+    private void reserverEtMettreEnFile(MagasinExecutions m, Jeu j, int i, long score, BesoinRessource... besoins) {
+        assertThat(reserver(m, j, i, besoins).reservee()).isTrue();
+        assertThat(m.preparerReserve(j.productionId(), j.run(i), score, T0)).isTrue();
+    }
+
+    @Test
+    void compensationSiTransitionPerdue() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        assertThat(reserver(m, j, 0, besoin(r, 1, 1)).reservee()).isTrue();
+        // un opérateur arrête le run entre les deux scripts
+        m.transition(j.productionId(), j.run(0), RunStatus.WAITING, RunStatus.SKIPPED, Map.of());
+
+        assertThat(m.preparerReserve(j.productionId(), j.run(0), 5L, T0)).as("script 2 perdu").isFalse();
+        assertThat(m.enFile(JobType.SHELL)).doesNotContain(j.run(0));
+        assertThat(m.libererRessources(j.productionId(), j.run(0))).isEqualTo(1);
+        assertThat(m.ressourceUtilisee(r)).isZero();
+    }
+
+    @Test
+    void preparerReserveDepuisWaitingEntreEnFile() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        reserverEtMettreEnFile(m, j, 0, 5, besoin(nouvelleRessource(), 1, 1));
+        EtatRun run = m.run(j.productionId(), j.run(0)).orElseThrow();
+        assertThat(run.statut()).isEqualTo(RunStatus.PENDING);
+        assertThat(run.motif()).isNull();
+        assertThat(m.enFile(JobType.SHELL)).contains(j.run(0));
+    }
+
+    @Test
+    void preparerReserveSansJetonsRefuse() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        assertThat(m.preparerReserve(j.productionId(), j.run(0), 5L, T0)).isFalse();
+        assertThat(m.run(j.productionId(), j.run(0)).orElseThrow().statut()).isEqualTo(RunStatus.WAITING);
+    }
+
+    @Test
+    void mettreEnAttenteInscritLeRunParScore() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 3);
+        long r = nouvelleRessource();
+        long[] scores = {30, 10, 20};
+        for (int i = 0; i < 3; i++) {
+            assertThat(m.mettreEnAttente(j.productionId(), j.run(i), r, scores[i], MOTIF)).isTrue();
+        }
+        EtatRun run = m.run(j.productionId(), j.run(0)).orElseThrow();
+        assertThat(run.statut()).isEqualTo(RunStatus.PENDING);
+        assertThat(run.motif()).isEqualTo(MOTIF);
+        assertThat(m.enAttente(r, 10)).extracting(RefRun::runId).containsExactly(j.run(1), j.run(2), j.run(0));
+        assertThat(m.enAttente(r, 2)).hasSize(2);
+        assertThat(m.enFile(JobType.SHELL)).doesNotContain(j.run(0), j.run(1), j.run(2));
+    }
+
+    @Test
+    void mettreEnAttenteRefuseUnRunDejaEnFile() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        reserverEtMettreEnFile(m, j, 0, 5, besoin(nouvelleRessource(), 1, 1));
+        assertThat(m.mettreEnAttente(j.productionId(), j.run(0), nouvelleRessource(), 5L, MOTIF)).isFalse();
+    }
+
+    @Test
+    void mettreEnAttenteDeNouveauDeplaceLeRun() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long a = nouvelleRessource();
+        long b = nouvelleRessource();
+        m.mettreEnAttente(j.productionId(), j.run(0), a, 7L, MOTIF);
+        assertThat(m.mettreEnAttente(j.productionId(), j.run(0), b, null, "autre")).isTrue();
+        assertThat(m.enAttente(b, 10)).extracting(RefRun::runId).containsExactly(j.run(0));
+        assertThat(m.enAttente(a, 10)).as("retiré de l'ancienne attente").isEmpty();
+        assertThat(m.run(j.productionId(), j.run(0)).orElseThrow().motif()).isEqualTo("autre");
+    }
+
+    @Test
+    void sortirDAttenteConserveLeRangMemorise() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 2);
+        long r = nouvelleRessource();
+        reserverEtMettreEnFile(m, j, 1, 50, besoin(nouvelleRessource(), 1, 1)); // déjà en file au rang 50
+        m.mettreEnAttente(j.productionId(), j.run(0), r, 10L, MOTIF);
+        assertThat(reserver(m, j, 0, besoin(r, 1, 1)).reservee()).as("éligible depuis l'attente").isTrue();
+
+        assertThat(m.preparerReserve(j.productionId(), j.run(0), null, T0)).isTrue();
+
+        assertThat(m.enFile(JobType.SHELL)).containsSequence(j.run(0), j.run(1));
+        assertThat(m.enAttente(r, 10)).isEmpty();
+        assertThat(m.run(j.productionId(), j.run(0)).orElseThrow().motif()).isNull();
+    }
+
+    private Prise prendreEtDemarrer(MagasinExecutions m, Jeu j) {
+        Prise prise = m.prendre(JobType.SHELL, 1, 1, 0, "pod-a", T0).get(0);
+        assertThat(m.demarrer(prise.productionId(), prise.runId(), prise.jeton(), T0).issue())
+                .isEqualTo(ResultatDemarrage.Issue.DEMARRE);
+        return prise;
+    }
+
+    @Test
+    void terminerLibereLesJetons() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        reserverEtMettreEnFile(m, j, 0, 5, besoin(r, 1, 1));
+        prendreEtDemarrer(m, j);
+        assertThat(m.ressourceUtilisee(r)).as("un run RUNNING garde son jeton").isEqualTo(1);
+
+        assertThat(m.terminer(j.productionId(), j.run(0), 1, RunStatus.DONE_OK, 0, null, T0)).isEqualTo(ResultatTransition.FAITE);
+
+        assertThat(m.ressourceUtilisee(r)).isZero();
+        assertThat(m.ressourcesLiberees(10)).contains(r);
+    }
+
+    @Test
+    void uneFinPerdueNeLiberePas() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        reserverEtMettreEnFile(m, j, 0, 5, besoin(r, 1, 1));
+        prendreEtDemarrer(m, j);
+
+        assertThat(m.terminer(j.productionId(), j.run(0), 9, RunStatus.DONE_OK, 0, null, T0)).isEqualTo(ResultatTransition.PERDUE);
+        assertThat(m.ressourceUtilisee(r)).isEqualTo(1);
+    }
+
+    @Test
+    void retryLibereEtRenvoieVersLaReservation() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        reserverEtMettreEnFile(m, j, 0, 5, besoin(r, 1, 1));
+        prendreEtDemarrer(m, j);
+
+        assertThat(m.planifierRetry(j.productionId(), j.run(0), 1, 1, "KO", T0, T0.plusSeconds(60)))
+                .isEqualTo(ResultatTransition.FAITE);
+        assertThat(m.ressourceUtilisee(r)).as("jetons rendus au retry").isZero();
+
+        m.relancerRetries(T0.plusSeconds(61), 10);
+
+        assertThat(m.enFile(JobType.SHELL)).as("pas en file sans jetons").doesNotContain(j.run(0));
+        assertThat(m.aReserver(10)).extracting(RefRun::runId).containsExactly(j.run(0));
+        assertThat(m.run(j.productionId(), j.run(0)).orElseThrow().motif()).isNotBlank();
+        assertThat(reserver(m, j, 0, besoin(r, 1, 1)).reservee()).as("éligible à une nouvelle réservation").isTrue();
+        assertThat(m.preparerReserve(j.productionId(), j.run(0), null, T0.plusSeconds(61))).isTrue();
+        assertThat(m.enFile(JobType.SHELL)).contains(j.run(0));
+    }
+
+    @Test
+    void unRetryDUnJobSansRessourceVaDirectementEnFile() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        assertThat(m.preparer(j.productionId(), j.run(0), 5, T0)).isTrue();
+        prendreEtDemarrer(m, j);
+        m.planifierRetry(j.productionId(), j.run(0), 1, 1, "KO", T0, T0.plusSeconds(60));
+        m.relancerRetries(T0.plusSeconds(61), 10);
+        assertThat(m.enFile(JobType.SHELL)).contains(j.run(0));
+        assertThat(m.aReserver(10)).isEmpty();
+    }
+
+    @Test
+    void ressourcesLibereesSontRetirees() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        reserver(m, j, 0, besoin(r, 1, 1));
+        m.libererRessources(j.productionId(), j.run(0));
+
+        assertThat(m.ressourcesLiberees(10)).containsExactly(r);
+        assertThat(m.ressourcesLiberees(10)).isEmpty();
+    }
+
+    @Test
+    void retirerAttenteSupprimeUneEntreePerimee() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        m.mettreEnAttente(j.productionId(), j.run(0), r, 1L, MOTIF);
+        m.retirerAttente(r, new RefRun(j.productionId(), j.run(0)));
+        assertThat(m.enAttente(r, 10)).isEmpty();
+    }
 }
