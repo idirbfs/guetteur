@@ -199,6 +199,15 @@ public class RunScheduler {
     private final Set<Long> filetEnAttente = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /**
+     * Mode {@code redis} : l'état des productions et des runs vit dans le magasin et le moteur Redis les fait avancer. Cet
+     * ordonnanceur (lignes {@code run} de postgres) reste inerte : il ne ferait que rejouer en boucle la fin de runs que le
+     * magasin ne connaît pas (runs postgres laissés par l'ancien moteur au moment de la bascule).
+     */
+    private boolean moteurRedis() {
+        return "redis".equals(properties.getMoteur().getMode());
+    }
+
+    /**
      * Mode réveil (production : {@code ReveilMoteur} actif) : la passe complète ne tient plus le verrou du moteur, ses
      * productions passent par la file du filet (#148). Faux dans les tests qui appellent {@code Engine.tick()} et attendent
      * un avancement complet synchrone.
@@ -231,6 +240,9 @@ public class RunScheduler {
      * @return nombre de productions inscrites
      */
     public int inscrireLeFilet() {
+        if (moteurRedis()) {
+            return 0;
+        }
         List<Production> aFaire = avecTravail(productionRepository.chargerDues(clock.now()));
         List<RunScheduler> v = voies;
         Map<Integer, List<Long>> parVoie = new java.util.HashMap<>();
@@ -318,6 +330,9 @@ public class RunScheduler {
      * @return nombre de passes effectuées (0 si rien n'était signalé)
      */
     public synchronized int avancerCiblees() {
+        if (moteurRedis()) {
+            return 0;
+        }
         Set<Long> ids = prochainesProductions();
         if (ids.isEmpty()) {
             return 0;
@@ -549,6 +564,9 @@ public class RunScheduler {
 
     /** {@code initiale} non nulle : avancement ciblé sur ces productions (puis celles qui changent). */
     private int advance(int maxPasses, Set<Long> initiale) {
+        if (moteurRedis()) {
+            return 0;
+        }
         boolean dejaEnAvancement = EN_AVANCEMENT.get();
         EN_AVANCEMENT.set(true);
         long debut = System.nanoTime();
@@ -803,6 +821,9 @@ public class RunScheduler {
 
     /** Vrai s'il existe au moins une production à faire avancer (le tick rapide ne tourne que dans ce cas). */
     public boolean hasActiveProductions() {
+        if (moteurRedis()) {
+            return false;
+        }
         // une production anticipée qui attend son créneau n'est pas « active » : pas de tick rapide en boucle pendant l'attente
         return !productionRepository.idsDues(clock.now(), org.springframework.data.domain.PageRequest.of(0, 1)).isEmpty();
     }
@@ -1825,6 +1846,9 @@ public class RunScheduler {
      */
     @Transactional
     public void reconcileOrphans() {
+        if (moteurRedis()) {
+            return;
+        }
         Instant now = clock.now();
         List<Run> running = runRepository.findByStatusIn(List.of(RunStatus.RUNNING));
         Set<String> vivantes = null;
