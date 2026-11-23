@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 
 /**
@@ -212,6 +213,12 @@ public class MagasinRedis implements MagasinExecutions {
     public OptionalInt derniereOccurrence(long chaineId, LocalDate date) {
         String v = redis().get(cleDerniere(chaineId, date));
         return v == null ? OptionalInt.empty() : OptionalInt.of(Integer.parseInt(v));
+    }
+
+    @Override
+    public OptionalLong idProduction(long chaineId, LocalDate date, int occurrence) {
+        String v = redis().get(PREFIXE + "unique:" + chaineId + ":" + date + ":" + occurrence);
+        return v == null ? OptionalLong.empty() : OptionalLong.of(Long.parseLong(v));
     }
 
     @Override

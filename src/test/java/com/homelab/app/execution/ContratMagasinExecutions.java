@@ -58,6 +58,18 @@ public abstract class ContratMagasinExecutions {
     }
 
     @Test
+    void idProductionRetrouveLaProductionCreee() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long chaine = IDS.incrementAndGet();
+        LocalDate date = LocalDate.of(2026, 11, 23);
+        assertThat(m.idProduction(chaine, date, 0)).isEmpty();
+        m.creerProduction(production(p, chaine, 0), runs(p, IDS.addAndGet(10), 1));
+        assertThat(m.idProduction(chaine, date, 0)).hasValue(p);
+        assertThat(m.idProduction(chaine, date, 1)).isEmpty();
+    }
+
+    @Test
     void secondeCreationMemeCleRefusee() {
         MagasinExecutions m = magasin();
         long chaine = IDS.incrementAndGet();

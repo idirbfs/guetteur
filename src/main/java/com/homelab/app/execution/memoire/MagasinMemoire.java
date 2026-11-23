@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -67,10 +67,24 @@ public class MagasinMemoire implements MagasinExecutions {
         return p.id();
     }
 
+    /**
+     * Pour les tests seulement : vide l'ensemble des productions actives de la chaîne. La clôture d'une production
+     * (retrait des actives) n'existe qu'au lot 5 ; d'ici là, un test qui veut une chaîne inactive passe par ici.
+     */
+    public void retirerActives(long chaineId) {
+        actives.remove(chaineId);
+    }
+
     @Override
     public OptionalInt derniereOccurrence(long chaineId, LocalDate date) {
         Integer d = dernieres.get(chaineId + ":" + date);
         return d == null ? OptionalInt.empty() : OptionalInt.of(d);
+    }
+
+    @Override
+    public OptionalLong idProduction(long chaineId, LocalDate date, int occurrence) {
+        Long id = uniques.get(chaineId + ":" + date + ":" + occurrence);
+        return id == null ? OptionalLong.empty() : OptionalLong.of(id);
     }
 
     @Override

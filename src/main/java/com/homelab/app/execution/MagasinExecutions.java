@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 
 /** Port du stockage de l'état d'exécution (productions et runs actifs) : implémentations Redis et mémoire. */
@@ -24,6 +25,9 @@ public interface MagasinExecutions {
 
     /** Plus grande occurrence créée pour (chaîne, date) ; vide si aucune. */
     OptionalInt derniereOccurrence(long chaineId, LocalDate date);
+
+    /** Id de la production créée pour (chaîne, date, occurrence) ; vide si aucune. */
+    OptionalLong idProduction(long chaineId, LocalDate date, int occurrence);
 
     /** Vrai si la chaîne a au moins une production active (ajoutée à la création, retirée à la clôture). */
     boolean chaineActive(long chaineId);

@@ -101,6 +101,14 @@ public class Production {
         return id;
     }
 
+    /**
+     * Pour une production non persistée (mode redis : l'état vit dans le magasin d'exécution, jamais sauvegardée par JPA).
+     * Ne jamais l'appeler sur une entité qui sera sauvegardée : l'identifiant est généré par la base.
+     */
+    public void setId(Long id) {
+        this.id = id;
+    }
+
     public int getOccurrence() {
         return occurrence;
     }
