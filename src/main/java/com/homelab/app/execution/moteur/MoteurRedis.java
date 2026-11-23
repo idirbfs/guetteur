@@ -70,6 +70,7 @@ public class MoteurRedis {
     private final ClockService clock;
     private final String instance;
     private final BarriereLiens barriere;
+    private ConclusionSousChaines conclusion;
 
     @Autowired
     public MoteurRedis(MagasinExecutions magasin, SourceConfiguration source, Collection<RunExecutor> executeurs,
@@ -92,6 +93,12 @@ public class MoteurRedis {
         this.barriere = new BarriereLiens(magasin, source, clock);
     }
 
+    /** Conclusion des sous-chaînes (mode redis) ; absente dans les tests qui n'en ont pas besoin. */
+    @Autowired(required = false)
+    public void setConclusion(ConclusionSousChaines conclusion) {
+        this.conclusion = conclusion;
+    }
+
     /**
      * Un cycle : retries échus et prises périmées remis en file, évaluation des productions dues, puis, par type d'exécuteur,
      * prise, démarrage par lot et lancement.
@@ -104,6 +111,9 @@ public class MoteurRedis {
             log.warn("{} run(s) pris mais jamais démarrés remis en file (réplique morte ou lancement abandonné)", reprises);
         }
         evaluer();
+        if (conclusion != null) {
+            conclusion.rejouer();
+        }
         int lot = proprietes.getMoteur().getPriseLot();
         for (Map.Entry<JobType, RunExecutor> e : executeurs.entrySet()) {
             JobType type = e.getKey();
@@ -339,6 +349,9 @@ public class MoteurRedis {
             log.info("Production {} terminée : {}", production.id(), cible);
             if (ko) {
                 metrics.productionKo();
+            }
+            if (conclusion != null) {
+                conclusion.conclure(production.id()); // fille de sous-chaîne : conclut le run parent
             }
         }
     }
