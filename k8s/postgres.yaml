@@ -70,10 +70,10 @@ spec:
             periodSeconds: 30
           resources:
             requests:
-              cpu: "1"
+              cpu: "2"
               memory: 3Gi
             limits:
-              cpu: "4"
+              cpu: "5"
               memory: 8Gi
   volumeClaimTemplates:
     - metadata:
