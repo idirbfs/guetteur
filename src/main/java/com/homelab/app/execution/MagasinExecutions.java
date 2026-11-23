@@ -181,6 +181,29 @@ public interface MagasinExecutions {
      */
     Optional<String> sortie(long productionId, long runId);
 
+    /**
+     * Un run SUB_CHAIN (création ou adoption) attend la fin de la production fille. Inscrit l'attendant ; renvoie vrai si la
+     * fille est DÉJÀ close (elle est alors aussi ajoutée aux filles à conclure : rien ne se perd si l'appelant s'arrête).
+     */
+    boolean attendreFille(long filleId, Attendant attendant);
+
+    /** Attendants inscrits pour la fille. */
+    List<Attendant> attendants(long filleId);
+
+    /** Retire l'attendant ; la fille quitte les filles à conclure quand il n'en reste aucun. */
+    void retirerAttendant(long filleId, Attendant attendant);
+
+    /** Filles closes qui ont encore des attendants (filet de conclusion), au plus {@code n}. */
+    List<Long> fillesAConclure(int n);
+
+    /**
+     * Rouvre une production {@code DONE_KO} ou {@code ABORTED} (nouvelle tentative de l'étape SUB_CHAIN qui l'a créée) :
+     * production {@code RUNNING}, runs {@code DONE_KO}, {@code ABORTED} et {@code SKIPPED} de propagation remis {@code WAITING}
+     * (tentative 0, fin, code et détails effacés ; {@code DONE_OK} et sauts opérateur conservés), erreur d'application
+     * effacée, production réinscrite parmi les actives et à évaluer. Faux si la production est inconnue ou pas en échec.
+     */
+    boolean reouvrirProduction(long productionId, Instant maintenant);
+
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
 

@@ -68,6 +68,9 @@ public class MagasinMemoire implements MagasinExecutions {
     private final Map<String, String> sorties = new ConcurrentHashMap<>();
     /** Index des dépendantes : "chaîne source:date" -> productions qui attendent une production de cette chaîne à cette date. */
     private final Map<String, Set<Long>> dependantes = new ConcurrentHashMap<>();
+    /** Attendants d'une fille de sous-chaîne, et filles closes qui ont encore des attendants (filet de conclusion). */
+    private final Map<Long, Set<com.homelab.app.execution.Attendant>> attendantsParFille = new ConcurrentHashMap<>();
+    private final Set<Long> filesAConclure = ConcurrentHashMap.newKeySet();
     private volatile boolean nonAcquitte;
 
     /** Tests : le démarrage n'est jamais acquitté (comme un WAIT sans réplica). */
@@ -538,6 +541,80 @@ public class MagasinMemoire implements MagasinExecutions {
             if (attendent != null) {
                 attendent.forEach(id -> aEvaluer.put(id, 0L));
             }
+            if (!attendantsParFille.getOrDefault(productionId, Set.of()).isEmpty()) {
+                filesAConclure.add(productionId);
+            }
+            return true;
+        } finally {
+            v.unlock();
+        }
+    }
+
+    @Override
+    public boolean attendreFille(long filleId, com.homelab.app.execution.Attendant attendant) {
+        ReentrantLock v = verrou(filleId);
+        v.lock();
+        try {
+            attendantsParFille.computeIfAbsent(filleId, k -> ConcurrentHashMap.newKeySet()).add(attendant);
+            EtatProduction f = productions.get(filleId);
+            boolean close = f != null && f.statut() != ProductionStatus.PENDING && f.statut() != ProductionStatus.RUNNING;
+            if (close) {
+                filesAConclure.add(filleId);
+            }
+            return close;
+        } finally {
+            v.unlock();
+        }
+    }
+
+    @Override
+    public List<com.homelab.app.execution.Attendant> attendants(long filleId) {
+        return List.copyOf(attendantsParFille.getOrDefault(filleId, Set.of()));
+    }
+
+    @Override
+    public void retirerAttendant(long filleId, com.homelab.app.execution.Attendant attendant) {
+        ReentrantLock v = verrou(filleId);
+        v.lock();
+        try {
+            Set<com.homelab.app.execution.Attendant> a = attendantsParFille.get(filleId);
+            if (a != null) {
+                a.remove(attendant);
+            }
+            if (a == null || a.isEmpty()) {
+                filesAConclure.remove(filleId);
+            }
+        } finally {
+            v.unlock();
+        }
+    }
+
+    @Override
+    public List<Long> fillesAConclure(int n) {
+        return filesAConclure.stream().sorted().limit(n).toList();
+    }
+
+    @Override
+    public boolean reouvrirProduction(long productionId, Instant maintenant) {
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            EtatProduction p = productions.get(productionId);
+            if (p == null || (p.statut() != ProductionStatus.DONE_KO && p.statut() != ProductionStatus.ABORTED)) {
+                return false;
+            }
+            Map<Long, EtatRun> parId = runs.getOrDefault(productionId, Map.of());
+            for (EtatRun r : List.copyOf(parId.values())) {
+                if ((r.statut() == RunStatus.DONE_KO || r.statut() == RunStatus.ABORTED || r.statut() == RunStatus.SKIPPED)
+                        && !r.sauteParOperateur()) {
+                    parId.put(r.id(), new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.WAITING,
+                            0, r.debut(), null, r.instance(), null, r.motif(), false, null));
+                }
+            }
+            erreurs.remove(productionId);
+            productions.put(productionId, p.avecStatut(ProductionStatus.RUNNING));
+            actives.computeIfAbsent(p.chaineId(), c -> ConcurrentHashMap.newKeySet()).add(productionId);
+            aEvaluer.put(productionId, 0L);
             return true;
         } finally {
             v.unlock();

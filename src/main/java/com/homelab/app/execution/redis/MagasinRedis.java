@@ -3,6 +3,7 @@ package com.homelab.app.execution.redis;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
+import com.homelab.app.execution.Attendant;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.Evenement;
@@ -537,7 +538,8 @@ public class MagasinRedis implements MagasinExecutions {
         if (cible != ProductionStatus.DONE_OK && cible != ProductionStatus.DONE_KO && cible != ProductionStatus.SKIPPED) {
             throw new IllegalArgumentException("Statut de clôture attendu (DONE_OK, DONE_KO ou SKIPPED) : " + cible);
         }
-        return scripts.executer(redis(), "cloturer", new String[]{clePro(productionId), cleRuns(productionId), ACTIVES, A_EVALUER, ARCHIVE},
+        return scripts.executer(redis(), "cloturer", new String[]{clePro(productionId), cleRuns(productionId), ACTIVES, A_EVALUER, ARCHIVE,
+                        cleAttendants(productionId), A_CONCLURE},
                 new String[]{cible.name(), maintenant.toString(), String.valueOf(productionId)}) == 1;
     }
 
@@ -564,6 +566,47 @@ public class MagasinRedis implements MagasinExecutions {
     public List<Long> aArchiver() {
         return redis().xrange(ARCHIVE, Range.create("-", "+")).stream()
                 .map(m -> Long.parseLong(m.getBody().get("production"))).toList();
+    }
+
+    /** Filles closes qui ont encore des attendants (filet de conclusion des sous-chaînes). */
+    static final String A_CONCLURE = PREFIXE + "aConclure";
+
+    static String cleAttendants(long filleId) {
+        return PREFIXE + "{p" + filleId + "}:attendants";
+    }
+
+    @Override
+    public boolean attendreFille(long filleId, Attendant attendant) {
+        return scripts.executer(redis(), "attendre-fille", new String[]{cleAttendants(filleId), clePro(filleId), A_CONCLURE},
+                new String[]{attendant.code(), String.valueOf(filleId)}) == 1;
+    }
+
+    @Override
+    public List<Attendant> attendants(long filleId) {
+        return redis().smembers(cleAttendants(filleId)).stream().map(Attendant::depuis).toList();
+    }
+
+    @Override
+    public void retirerAttendant(long filleId, Attendant attendant) {
+        scripts.executer(redis(), "retirer-attendant", new String[]{cleAttendants(filleId), A_CONCLURE},
+                new String[]{attendant.code(), String.valueOf(filleId)});
+    }
+
+    @Override
+    public List<Long> fillesAConclure(int n) {
+        return redis().smembers(A_CONCLURE).stream().map(Long::valueOf).sorted().limit(n).toList();
+    }
+
+    @Override
+    public boolean reouvrirProduction(long productionId, Instant maintenant) {
+        return scripts.executer(redis(), "reouvrir",
+                new String[]{clePro(productionId), cleRuns(productionId), ACTIVES, A_EVALUER, cleActives(chaineDe(productionId))},
+                new String[]{String.valueOf(productionId)}) == 1;
+    }
+
+    private long chaineDe(long productionId) {
+        String c = redis().hget(clePro(productionId), "chaine");
+        return c == null ? 0 : Long.parseLong(c);
     }
 
     static String cleDependantes(long chaineId, LocalDate date) {
