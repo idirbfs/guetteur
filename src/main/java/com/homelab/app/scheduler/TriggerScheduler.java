@@ -99,6 +99,12 @@ public class TriggerScheduler {
         creneauxBloques.set(false);
         ZoneId zone = ZoneId.of(properties.getTimezone());
         List<JobTrigger> actifs = new ArrayList<>(triggerRepository.findByEnabledTrue());
+        // #147 : un déclencheur sans créneau dans ]marque ; horizon] n'a rien à faire. Il est écarté dès la lecture groupée :
+        // ni transaction, ni relecture une à une (260 000 relectures avec calendrier en 3 min à 200 000 jobs), ni écriture.
+        // Même test que processTrigger (qui le refait sur la ligne relue, à jour) : une publication concurrente est vue au
+        // passage suivant, comme avant.
+        Instant horizonDuPassage = now.plusMillis(properties.getCreneaux().getAnticipationMs());
+        actifs.removeIf(t -> sansCreneau(t, horizonDuPassage, zone));
         // composantes connexes du graphe des liens : une production créée sur une chaîne crée aussi celles de ses successeurs
         // (donc verrouille leurs lignes) ; deux lots parallèles ne doivent jamais se partager de chaîne liée, sinon ils
         // pourraient se verrouiller en sens inverse (interblocage). Une composante n'est jamais coupée entre deux lots.
@@ -308,6 +314,17 @@ public class TriggerScheduler {
         return production;
     }
 
+    /** Vrai si ce déclencheur, lu tel quel, n'a aucun créneau à évaluer dans ]marque ; horizon] (rien à créer ni à marquer). */
+    private boolean sansCreneau(JobTrigger trigger, Instant horizon, ZoneId zone) {
+        if (trigger.getTargetType() != TargetType.CHAIN || trigger.getLastFiredAt() == null) {
+            return false;
+        }
+        if (trigger.getScheduleType() != ScheduleType.CRON && trigger.getScheduleType() != ScheduleType.CYCLIC) {
+            return false;
+        }
+        return computeSlots(trigger, trigger.getLastFiredAt(), horizon, zone, false).isEmpty();
+    }
+
     private void processTrigger(JobTrigger trigger, Instant now, ZoneId zone) {
         if (trigger.getTargetType() == TargetType.JOB) {
             log.warn("Déclencheur {} : cible JOB non gérée (chaînes uniquement) au jalon 2", trigger.getId());
@@ -370,7 +387,9 @@ public class TriggerScheduler {
                 break;
             }
         }
-        markFired(trigger, marque);
+        if (!marque.equals(trigger.getLastFiredAt())) {
+            markFired(trigger, marque); // cyclique bloqué : même marque qu'au passage précédent, rien à écrire (#147)
+        }
     }
 
     /**
