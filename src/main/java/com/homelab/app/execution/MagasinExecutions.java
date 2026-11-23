@@ -58,6 +58,17 @@ public interface MagasinExecutions {
     /** Runs de la file de prêts du type, dans l'ordre de sortie (lecture : tests et diagnostic). */
     List<Long> enFile(JobType type);
 
+    /**
+     * Retire de la file de prêts du type au plus {@code min(max, placesLibres)} runs (plus petit score d'abord), en sautant et
+     * retirant les entrées périmées (run plus PENDING), et pose à chacun un jeton unique {@code <instance>:<nonce>} ; le statut
+     * reste PENDING. Pour {@code K8S_JOB}, {@code limiteGlobale} > 0 borne les runs en cours (compteur global, incrémenté par run
+     * pris) ; 0 = aucune borne. Atomique : jamais le même run pour deux appelants.
+     */
+    List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance);
+
+    /** Compteur global des runs K8S_JOB pris ou en cours (lecture). */
+    int k8sEnCours();
+
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
 

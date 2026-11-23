@@ -337,4 +337,117 @@ public abstract class ContratMagasinExecutions {
         m.preparer(p, r.get(2).id(), 3, T0);
         assertThat(m.enFile(JobType.SSH)).containsExactly(r.get(1).id(), r.get(2).id(), r.get(0).id());
     }
+
+    // ---- lot 4 : prise des runs ----
+
+    /** Production de n runs prêts (PENDING en file) du type donné, scores 0..n-1 dans l'ordre des ids. */
+    private List<EtatRun> prets(MagasinExecutions m, JobType type, int n) {
+        long p = productionPrete(m, type, n, null);
+        List<EtatRun> r = m.runs(p);
+        for (int i = 0; i < n; i++) {
+            assertThat(m.preparer(p, r.get(i).id(), i, T0)).isTrue();
+        }
+        return r;
+    }
+
+    @Test
+    void prioriteHauteSortEnPremier() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.SHELL, 3, null);
+        List<EtatRun> r = m.runs(p);
+        m.preparer(p, r.get(0).id(), 30, T0);
+        m.preparer(p, r.get(1).id(), 10, T0);
+        m.preparer(p, r.get(2).id(), 20, T0);
+        List<Prise> prises = m.prendre(JobType.SHELL, 10, 10, 0, "pod-a");
+        assertThat(prises).extracting(Prise::runId).containsExactly(r.get(1).id(), r.get(2).id(), r.get(0).id());
+        assertThat(prises).allSatisfy(x -> assertThat(x.productionId()).isEqualTo(p));
+    }
+
+    @Test
+    void priseBorneeParLesPlaces() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 5);
+        assertThat(m.prendre(JobType.SHELL, 10, 2, 0, "pod-a")).hasSize(2);
+        assertThat(m.enFile(JobType.SHELL)).hasSize(3);
+        assertThat(m.prendre(JobType.SHELL, 10, 0, 0, "pod-a")).isEmpty();
+        assertThat(m.enFile(JobType.SHELL)).hasSize(3);
+    }
+
+    @Test
+    void priseBorneeParLeLot() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 5);
+        assertThat(m.prendre(JobType.SHELL, 3, 10, 0, "pod-a")).hasSize(3);
+        assertThat(m.enFile(JobType.SHELL)).hasSize(2);
+    }
+
+    @Test
+    void priseLaisseLeStatutPendingEtPoseLeJeton() {
+        MagasinExecutions m = magasin();
+        List<EtatRun> r = prets(m, JobType.SHELL, 1);
+        Prise x = m.prendre(JobType.SHELL, 1, 1, 0, "pod-a").get(0);
+        assertThat(m.run(x.productionId(), x.runId()).orElseThrow().statut()).isEqualTo(RunStatus.PENDING);
+        assertThat(x.jeton()).startsWith("pod-a:");
+        assertThat(m.enFile(JobType.SHELL)).doesNotContain(r.get(0).id());
+    }
+
+    @Test
+    void limiteGlobaleK8sRespectee() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.K8S_JOB, 5);
+        assertThat(m.prendre(JobType.K8S_JOB, 10, 10, 2, "pod-a")).hasSize(2);
+        assertThat(m.k8sEnCours()).isEqualTo(2);
+        assertThat(m.prendre(JobType.K8S_JOB, 10, 10, 2, "pod-a")).isEmpty();
+        assertThat(m.enFile(JobType.K8S_JOB)).hasSize(3);
+    }
+
+    @Test
+    void priseSautelEntreesPerimees() {
+        MagasinExecutions m = magasin();
+        List<EtatRun> r = prets(m, JobType.SHELL, 3);
+        long p = r.get(0).productionId();
+        assertThat(m.transition(p, r.get(0).id(), RunStatus.PENDING, RunStatus.RUNNING, Map.of())).isEqualTo(ResultatTransition.FAITE);
+        List<Prise> prises = m.prendre(JobType.SHELL, 2, 2, 0, "pod-a");
+        assertThat(prises).extracting(Prise::runId).containsExactly(r.get(1).id(), r.get(2).id());
+        assertThat(m.enFile(JobType.SHELL)).isEmpty();
+    }
+
+    @Test
+    void priseVideAvecJetonUnique() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 2);
+        List<Prise> prises = m.prendre(JobType.SHELL, 2, 2, 0, "pod-a");
+        assertThat(prises).extracting(Prise::jeton).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void deuxPrisesConcurrentesNePrennentJamaisLeMemeRun() throws Exception {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 200);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch depart = new CountDownLatch(1);
+            List<Future<List<Long>>> fs = new ArrayList<>();
+            for (String instance : List.of("pod-a", "pod-b")) {
+                fs.add(pool.submit(() -> {
+                    depart.await();
+                    List<Long> pris = new ArrayList<>();
+                    List<Prise> lot;
+                    do {
+                        lot = m.prendre(JobType.SHELL, 7, 100, 0, instance);
+                        lot.forEach(x -> pris.add(x.runId()));
+                    } while (!lot.isEmpty());
+                    return pris;
+                }));
+            }
+            depart.countDown();
+            List<Long> tous = new ArrayList<>();
+            for (Future<List<Long>> f : fs) {
+                tous.addAll(f.get());
+            }
+            assertThat(tous).hasSize(200).doesNotHaveDuplicates();
+        } finally {
+            pool.shutdownNow();
+        }
+    }
 }

@@ -7,6 +7,7 @@ import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
+import com.homelab.app.execution.Prise;
 import com.homelab.app.execution.ResultatTransition;
 import com.homelab.app.scheduler.SchedulerProperties;
 import io.lettuce.core.ClientOptions;
@@ -49,6 +50,10 @@ public class MagasinRedis implements MagasinExecutions {
     static final String ACTIVES = PREFIXE + "actives";
     /** Productions à évaluer (score = date prévue en ms, 0 si non anticipée) : inscrites à la création. */
     static final String A_EVALUER = PREFIXE + "aEvaluer";
+    /** Runs K8S_JOB pris ou en cours (plafond global {@code scheduler.k8s.max-concurrent}). */
+    static final String K8S_EN_COURS = PREFIXE + "k8s:enCours";
+    /** Séquence des jetons de prise. */
+    static final String SEQ_JETON = PREFIXE + "seq:jeton";
 
     /** Délai de connexion TCP (ms) ; le délai de commande se déduit de {@code wait-ms} (voir {@link #MARGE_COMMANDE_MS}). */
     static final int DELAI_CONNEXION_MS = 5000;
@@ -305,6 +310,28 @@ public class MagasinRedis implements MagasinExecutions {
     @Override
     public List<Long> enFile(JobType type) {
         return redis().zrange(cleFile(type), 0, -1).stream().map(m -> Long.parseLong(m.substring(m.indexOf(':') + 1))).toList();
+    }
+
+    @Override
+    public List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance) {
+        int n = Math.min(max, placesLibres);
+        if (n <= 0) {
+            return List.of();
+        }
+        boolean k8s = type == JobType.K8S_JOB;
+        List<String> res = scripts.executerListe(redis(), "prendre", new String[]{cleFile(type), K8S_EN_COURS, SEQ_JETON},
+                new String[]{String.valueOf(n), k8s ? "1" : "0", String.valueOf(k8s ? limiteGlobale : 0), instance});
+        List<Prise> prises = new ArrayList<>();
+        for (int i = 0; i + 2 < res.size(); i += 3) {
+            prises.add(new Prise(Long.parseLong(res.get(i)), Long.parseLong(res.get(i + 1)), res.get(i + 2)));
+        }
+        return prises;
+    }
+
+    @Override
+    public int k8sEnCours() {
+        String v = redis().get(K8S_EN_COURS);
+        return v == null ? 0 : Integer.parseInt(v);
     }
 
     static String cleFile(JobType type) {

@@ -40,4 +40,18 @@ final class ScriptsLua {
             return redis.evalsha(nouveau, ScriptOutputType.INTEGER, cles, args);
         }
     }
+
+    /** Exécute le script ; renvoie son résultat liste, converti en chaînes. */
+    java.util.List<String> executerListe(RedisCommands<String, String> redis, String nom, String[] cles, String[] args) {
+        String sha = empreintes.computeIfAbsent(nom, n -> redis.scriptLoad(source(n)));
+        java.util.List<Object> brut;
+        try {
+            brut = redis.evalsha(sha, ScriptOutputType.MULTI, cles, args);
+        } catch (RedisNoScriptException e) {
+            String nouveau = redis.scriptLoad(source(nom));
+            empreintes.put(nom, nouveau);
+            brut = redis.evalsha(nouveau, ScriptOutputType.MULTI, cles, args);
+        }
+        return brut.stream().map(String::valueOf).toList();
+    }
 }

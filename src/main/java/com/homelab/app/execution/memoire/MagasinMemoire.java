@@ -6,6 +6,7 @@ import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
+import com.homelab.app.execution.Prise;
 import com.homelab.app.execution.ResultatTransition;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -44,6 +45,10 @@ public class MagasinMemoire implements MagasinExecutions {
     private final Map<JobType, java.util.TreeSet<Entree>> files = new java.util.EnumMap<>(JobType.class);
     private final Object pret = new Object();
     private long ordre;
+    private final java.util.concurrent.atomic.AtomicLong sequenceJeton = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicInteger k8sEnCours = new java.util.concurrent.atomic.AtomicInteger();
+    /** Jeton de prise par "production:run". */
+    private final Map<String, String> jetons = new ConcurrentHashMap<>();
 
     /** Entrée d'une file de prêts. */
     private record Entree(long score, long ordre, long productionId, long runId) implements Comparable<Entree> {
@@ -206,6 +211,45 @@ public class MagasinMemoire implements MagasinExecutions {
         synchronized (pret) {
             return files.getOrDefault(type, new java.util.TreeSet<>()).stream().map(Entree::runId).toList();
         }
+    }
+
+    @Override
+    public List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance) {
+        int n = Math.min(max, placesLibres);
+        boolean k8s = type == JobType.K8S_JOB;
+        List<Prise> prises = new ArrayList<>();
+        synchronized (pret) {
+            if (k8s && limiteGlobale > 0) {
+                n = Math.min(n, limiteGlobale - k8sEnCours.get());
+            }
+            java.util.TreeSet<Entree> file = files.get(type);
+            while (file != null && prises.size() < n && !file.isEmpty()) {
+                Entree e = file.pollFirst();
+                ReentrantLock v = verrou(e.productionId());
+                v.lock();
+                try {
+                    Map<Long, EtatRun> parId = runs.get(e.productionId());
+                    EtatRun r = parId == null ? null : parId.get(e.runId());
+                    if (r == null || r.statut() != RunStatus.PENDING) {
+                        continue;
+                    }
+                    String jeton = instance + ":" + sequenceJeton.incrementAndGet();
+                    jetons.put(e.productionId() + ":" + e.runId(), jeton);
+                    prises.add(new Prise(e.productionId(), e.runId(), jeton));
+                } finally {
+                    v.unlock();
+                }
+            }
+            if (k8s) {
+                k8sEnCours.addAndGet(prises.size());
+            }
+        }
+        return prises;
+    }
+
+    @Override
+    public int k8sEnCours() {
+        return k8sEnCours.get();
     }
 
     @Override
