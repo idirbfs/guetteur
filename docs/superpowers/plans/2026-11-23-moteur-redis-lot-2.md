@@ -25,7 +25,7 @@
 
 ---
 
-### Tâche 1 : séquences de blocs et `BlocsIdentifiants`
+### Task 1: séquences de blocs et `BlocsIdentifiants`
 
 **Fichiers :**
 - Créer :
