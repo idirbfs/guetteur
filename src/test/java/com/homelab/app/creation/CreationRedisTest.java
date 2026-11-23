@@ -15,7 +15,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
@@ -33,6 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Création des productions dans le magasin d'exécution (mode redis, magasin en mémoire) : rien n'est écrit dans postgres. */
+@AutoConfigureMockMvc
 @SpringBootTest(properties = {"scheduler.moteur.mode=redis", "scheduler.moteur.magasin=memoire"})
 class CreationRedisTest {
 
@@ -75,6 +78,8 @@ class CreationRedisTest {
     @Autowired SautEtapePrevuRepository sautRepository;
     @Autowired MagasinExecutions magasin;
     @Autowired MeterRegistry registry;
+    @Autowired MockMvc mockMvc;
+    @Autowired ProductionVariableRepository variableRepository;
 
     private Environment app;
     private Job job;
@@ -175,6 +180,7 @@ class CreationRedisTest {
         assertThat(idProduction).isGreaterThanOrEqualTo(1_000_000_000_000L);
         EtatProduction p = magasin.production(idProduction).orElseThrow();
         assertThat(p.statut()).isEqualTo(ProductionStatus.PENDING);
+        assertThat(p.prevueLe()).isNull();
         assertThat(p.versionChaine()).isEqualTo(c.getVersion().intValue());
         List<EtatRun> runs = magasin.runs(idProduction);
         assertThat(runs).hasSize(1);
@@ -289,6 +295,46 @@ class CreationRedisTest {
 
         EtatProduction p = magasin.production(idProduction(c, 0)).orElseThrow();
         assertThat(p.prevueLe()).isEqualTo(T);
+    }
+
+    /** Webhook sur une chaîne : renvoie {id du déclencheur, jeton}. */
+    private String[] webhook(Chain c) throws Exception {
+        String reponse = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/v1/triggers").contentType("application/json")
+                        .content("{\"targetId\":" + c.getId() + ",\"scheduleType\":\"WEBHOOK\",\"productionDateOffset\":0,"
+                                + "\"webhookMapping\":\"BRANCHE=ref\"}"))
+                .andReturn().getResponse().getContentAsString();
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(reponse);
+        return new String[]{json.get("id").asText(), json.get("webhookJeton").asText()};
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder appel(String[] h) {
+        return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/hooks/" + h[0])
+                .header("X-Forwarded-For", "10.7." + (Long.parseLong(h[0]) / 250) + "." + (Long.parseLong(h[0]) % 250 + 1))
+                .header("X-Hook-Token", h[1]).contentType("application/json").content("{\"ref\":\"main\"}");
+    }
+
+    @Test
+    void webhookCreeLaProductionDansLeMagasin() throws Exception {
+        Chain c = chaine();
+        String[] h = webhook(c);
+        String reponse = mockMvc.perform(appel(h).header("Idempotency-Key", "cle-redis"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        long id = new com.fasterxml.jackson.databind.ObjectMapper().readTree(reponse).get("productionId").asLong();
+
+        assertThat(id).isGreaterThanOrEqualTo(1_000_000_000_000L);
+        assertThat(magasin.production(id)).isPresent();
+        assertThat(productionRepository.findByChainIdOrderByDateProductionDesc(c.getId())).isEmpty();
+        assertThat(variableRepository.entrees(id)).extracting(ProductionVariable::getName).containsExactly("BRANCHE");
+    }
+
+    @Test
+    void webhookRefuseUneProductionExistanteDansLeMagasin() throws Exception {
+        Chain c = chaine();
+        String[] h = webhook(c);
+        mockMvc.perform(appel(h)).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isCreated());
+        mockMvc.perform(appel(h)).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isConflict());
     }
 
     private long idProduction(Chain c, int occurrence) {

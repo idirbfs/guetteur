@@ -70,6 +70,16 @@ public abstract class ContratMagasinExecutions {
     }
 
     @Test
+    void productionNonAnticipeeSansPrevueLe() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        EtatProduction sans = new EtatProduction(p, p, LocalDate.of(2026, 11, 23), 0, ProductionStatus.PENDING, 3, null);
+        assertThat(m.creerProduction(sans, runs(p, IDS.addAndGet(10), 1))).isEqualTo(p);
+        assertThat(m.production(p)).contains(sans);
+        assertThat(m.production(p).orElseThrow().prevueLe()).isNull();
+    }
+
+    @Test
     void secondeCreationMemeCleRefusee() {
         MagasinExecutions m = magasin();
         long chaine = IDS.incrementAndGet();

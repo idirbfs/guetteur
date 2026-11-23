@@ -221,6 +221,30 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
     @Query(value = "delete from production where chain_id = :chainId", nativeQuery = true)
     int supprimerLesProductionsDeLaChaine(@Param("chainId") Long chainId);
 
+    /**
+     * Ce que les clés étrangères (retirées par V49) faisaient en cascade : variables d'entrée de la production
+     * supprimées, appels de webhook qui la désignent détachés (production_id à nul). À appeler avant toute suppression
+     * de production, dans la même transaction.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "delete from production_variable where production_id = :id", nativeQuery = true)
+    int supprimerVariablesDeLaProduction(@Param("id") Long productionId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "update webhook_appel set production_id = null where production_id = :id", nativeQuery = true)
+    int detacherWebhooksDeLaProduction(@Param("id") Long productionId);
+
+    /** Même effet pour toutes les productions de la chaîne (suppression de l'historique d'une application). */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "delete from production_variable where production_id in (select id from production where chain_id = :chainId)",
+            nativeQuery = true)
+    int supprimerVariablesDeLaChaine(@Param("chainId") Long chainId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "update webhook_appel set production_id = null where production_id in (select id from production where chain_id = :chainId)",
+            nativeQuery = true)
+    int detacherWebhooksDeLaChaine(@Param("chainId") Long chainId);
+
     @Query(value = "select count(*) from run where production_id in (select id from production where chain_id = :chainId)",
             nativeQuery = true)
     long compterLesRunsDeLaChaine(@Param("chainId") Long chainId);

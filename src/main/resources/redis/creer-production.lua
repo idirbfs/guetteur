@@ -6,7 +6,7 @@
 -- KEYS[1] = clé d'unicité, KEYS[2] = hash prod, KEYS[3] = set des runs, KEYS[4] = zset actives,
 -- KEYS[5] = dernière occurrence (chaîne, date), KEYS[6] = set des productions actives de la chaîne,
 -- KEYS[7..] = hash des runs (même ordre que ARGV)
--- ARGV[1] = score (date prévue, ms), ARGV[2] = id de production, ARGV[3] = occurrence,
+-- ARGV[1] = score (date prévue, ms ; 0 si la production n'est pas anticipée), ARGV[2] = id de production, ARGV[3] = occurrence,
 -- ARGV[4] = nombre de champs de la production (paires),
 -- puis les paires champ/valeur de la production, puis pour chaque run : id, nombre de paires, paires.
 if not redis.call('SET', KEYS[1], ARGV[2], 'NX') then

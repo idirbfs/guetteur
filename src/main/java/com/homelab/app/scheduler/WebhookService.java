@@ -61,6 +61,7 @@ public class WebhookService {
     private final JobTriggerRepository triggers;
     private final ChainRepository chains;
     private final ProductionRepository productions;
+    private final com.homelab.app.scheduler.creation.RegistreProductions registre;
     private final TriggerScheduler triggerScheduler;
     private final ProductionDateResolver dateResolver;
     private final CalendarService calendarService;
@@ -78,7 +79,9 @@ public class WebhookService {
                           TriggerScheduler triggerScheduler, ProductionDateResolver dateResolver,
                           CalendarService calendarService, VariableService variables, RunScheduler runScheduler,
                           AuditService audit, ClockService clock, SchedulerProperties properties,
-                          JdbcTemplate jdbc, MeterRegistry metrics) {
+                          JdbcTemplate jdbc, MeterRegistry metrics,
+                          com.homelab.app.scheduler.creation.RegistreProductions registre) {
+        this.registre = registre;
         this.triggers = triggers;
         this.chains = chains;
         this.productions = productions;
@@ -190,7 +193,7 @@ public class WebhookService {
             throw new AppelWebhookRefuse(422, "Jour fermé au calendrier « " + trigger.getCalendar().getName() + " »");
         }
         LocalDate dateProduction = dateResolver.resolve(aujourdhui, trigger);
-        Optional<Production> existante = productions.findByChainIdAndDateProduction(chain.getId(), dateProduction);
+        Optional<Production> existante = registre.derniere(chain.getId(), dateProduction);
         if (existante.isPresent()) {
             compter("conflit");
             throw new AppelWebhookRefuse(409, "Une production existe déjà pour cette chaîne et la date de production "

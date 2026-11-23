@@ -143,6 +143,10 @@ public class ProductionsAnticipees {
             }
         }
         int supprimes = runRepository.supprimerNonDemarres(p.getId(), List.of(RunStatus.WAITING, RunStatus.SKIPPED));
+        if (supprimes == total) {
+            productionRepository.supprimerVariablesDeLaProduction(p.getId()); // plus de cascade (V49)
+            productionRepository.detacherWebhooksDeLaProduction(p.getId());
+        }
         if (supprimes != total || productionRepository.supprimerSiEnAttente(p.getId()) == 0) {
             // un run a déjà quitté WAITING (créneau atteint pendant l'opération) : la production est en cours, la transaction
             // appelante doit être annulée pour ne pas la laisser amputée

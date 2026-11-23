@@ -106,7 +106,7 @@ public class RegistreProductionsRedis implements RegistreProductions {
         long idProduction = blocs.prochaineProduction();
         EtatProduction etat = new EtatProduction(idProduction, chain.getId(), productionDate, occurrence,
                 ProductionStatus.PENDING, chain.getVersion() == null ? 0 : chain.getVersion().intValue(),
-                anticipee ? slot : now);
+                anticipee ? slot : null);
 
         List<EtatRun> runs = new ArrayList<>();
         for (ChainStep step : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(chain.getId())) {

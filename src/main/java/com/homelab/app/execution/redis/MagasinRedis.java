@@ -166,7 +166,7 @@ public class MagasinRedis implements MagasinExecutions {
             List<String> cles = new ArrayList<>(List.of(unique, clePro(p.id()), cleRuns(p.id()), ACTIVES,
                     cleDerniere(p.chaineId(), p.date()), cleActives(p.chaineId())));
             List<String> args = new ArrayList<>();
-            args.add(String.valueOf(p.prevueLe().toEpochMilli()));
+            args.add(p.prevueLe() == null ? "0" : String.valueOf(p.prevueLe().toEpochMilli()));
             args.add(String.valueOf(p.id()));
             args.add(String.valueOf(p.occurrence()));
             Map<String, String> champs = new LinkedHashMap<>();
@@ -174,7 +174,7 @@ public class MagasinRedis implements MagasinExecutions {
             champs.put("date", p.date().toString());
             champs.put("occurrence", String.valueOf(p.occurrence()));
             champs.put("statut", p.statut().name());
-            champs.put("prevueLe", p.prevueLe().toString());
+            champs.put("prevueLe", texte(p.prevueLe()));
             champs.put("versionChaine", String.valueOf(p.versionChaine()));
             args.add(String.valueOf(champs.size()));
             champs.forEach((k, v) -> {
@@ -234,7 +234,7 @@ public class MagasinRedis implements MagasinExecutions {
         }
         return Optional.of(new EtatProduction(productionId, Long.parseLong(h.get("chaine")), LocalDate.parse(h.get("date")),
                 Integer.parseInt(h.get("occurrence")), ProductionStatus.valueOf(h.get("statut")),
-                Integer.parseInt(h.get("versionChaine")), Instant.parse(h.get("prevueLe"))));
+                Integer.parseInt(h.get("versionChaine")), instant(h.get("prevueLe"))));
     }
 
     @Override
