@@ -932,6 +932,136 @@ public abstract class ContratMagasinExecutions {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    // ---- lot 7 : index des dépendantes, clôture SKIPPED, sortie, parent d'une fille ----
+
+    private static final LocalDate JOUR = LocalDate.of(2026, 11, 23);
+
+    @Test
+    void inscrireDependanteEstIdempotenteEtLisible() {
+        MagasinExecutions m = magasin();
+        long source = IDS.incrementAndGet();
+        long b = productionPrete(m, JobType.SHELL, 1, null);
+        m.inscrireDependante(b, source, JOUR);
+        m.inscrireDependante(b, source, JOUR);
+        assertThat(m.dependantes(source, JOUR)).containsExactly(b);
+        assertThat(m.dependantes(source, JOUR.plusDays(1))).isEmpty();
+        assertThat(m.dependantes(source + 1, JOUR)).isEmpty();
+    }
+
+    @Test
+    void retirerDependante() {
+        MagasinExecutions m = magasin();
+        long source = IDS.incrementAndGet();
+        long b = productionPrete(m, JobType.SHELL, 1, null);
+        long c = productionPrete(m, JobType.SHELL, 1, null);
+        m.inscrireDependante(b, source, JOUR);
+        m.inscrireDependante(c, source, JOUR);
+        m.retirerDependante(b, source, JOUR);
+        assertThat(m.dependantes(source, JOUR)).containsExactly(c);
+        m.retirerDependante(b, source, JOUR); // sans effet
+    }
+
+    @Test
+    void clotureReinscritLesDependantesDeLaMemeDate() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        long source = m.production(x.productionId()).orElseThrow().chaineId();
+        long b = productionPrete(m, JobType.SHELL, 1, null);
+        long autreDate = productionPrete(m, JobType.SHELL, 1, null);
+        long autreChaine = productionPrete(m, JobType.SHELL, 1, null);
+        m.inscrireDependante(b, source, JOUR);
+        m.inscrireDependante(autreDate, source, JOUR.plusDays(1));
+        m.inscrireDependante(autreChaine, source + 1_000_000, JOUR);
+        for (long id : List.of(b, autreDate, autreChaine)) {
+            m.evaluee(id);
+        }
+        assertThat(m.aEvaluer(T0, 100)).doesNotContain(b, autreDate, autreChaine);
+
+        m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_OK, 0, null, T0);
+        m.evaluee(x.productionId());
+        assertThat(m.cloturer(x.productionId(), ProductionStatus.DONE_OK, T0)).isTrue();
+
+        assertThat(m.aEvaluer(T0, 100)).contains(b).doesNotContain(autreDate, autreChaine);
+        assertThat(m.dependantes(source, JOUR)).isEmpty();
+        assertThat(m.dependantes(source, JOUR.plusDays(1))).containsExactly(autreDate);
+    }
+
+    @Test
+    void clotureRefuseeNeReinscritPasLesDependantes() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        long source = m.production(x.productionId()).orElseThrow().chaineId();
+        long b = productionPrete(m, JobType.SHELL, 1, null);
+        m.inscrireDependante(b, source, JOUR);
+        m.evaluee(b);
+        assertThat(m.cloturer(x.productionId(), ProductionStatus.DONE_OK, T0)).isFalse(); // un run est actif
+        assertThat(m.aEvaluer(T0, 100)).doesNotContain(b);
+        assertThat(m.dependantes(source, JOUR)).containsExactly(b);
+    }
+
+    @Test
+    void clotureSkippedEstAcceptee() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.SHELL, 2, null);
+        for (EtatRun r : m.runs(p)) {
+            m.transition(p, r.id(), RunStatus.WAITING, RunStatus.SKIPPED, Map.of("fin", T0.toString()));
+        }
+        assertThat(m.cloturer(p, ProductionStatus.SKIPPED, T0)).isTrue();
+        assertThat(m.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.SKIPPED);
+        assertThat(m.chaineActive(p)).isFalse();
+        assertThat(m.aArchiver()).contains(p);
+        assertThat(m.cloturer(p, ProductionStatus.DONE_OK, T0)).isFalse();
+    }
+
+    @Test
+    void parentDUneFilleSeRelit() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        EtatProduction fille = new EtatProduction(p, p, JOUR, 0, ProductionStatus.PENDING, 3, null, 77L, 55L, 12L);
+        m.creerProduction(fille, runs(p, IDS.addAndGet(10), 1));
+        EtatProduction lue = m.production(p).orElseThrow();
+        assertThat(lue.parentRunId()).isEqualTo(77L);
+        assertThat(lue.parentProductionId()).isEqualTo(55L);
+        assertThat(lue.parentEtapeId()).isEqualTo(12L);
+        assertThat(lue).isEqualTo(fille);
+    }
+
+    @Test
+    void parentAbsentHorsFilleEtConserveParLesChangementsDeStatut() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        m.creerProduction(new EtatProduction(p, p, JOUR, 0, ProductionStatus.PENDING, 3, null, 77L, 55L, 12L),
+                runs(p, IDS.addAndGet(10), 1));
+        long autre = productionPrete(m, JobType.SHELL, 1, null);
+        assertThat(m.production(autre).orElseThrow().parentRunId()).isNull();
+        // le démarrage (PENDING -> RUNNING) et la clôture gardent le parent
+        m.preparer(p, m.runs(p).get(0).id(), 0, T0);
+        Prise x = m.prendre(JobType.SHELL, 100, 100, 0, "pod-a").stream().filter(y -> y.productionId() == p).findFirst().orElseThrow();
+        m.demarrer(x.productionId(), x.runId(), x.jeton(), T0);
+        assertThat(m.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.RUNNING);
+        assertThat(m.production(p).orElseThrow().parentRunId()).isEqualTo(77L);
+        m.terminer(p, x.runId(), 1, RunStatus.DONE_OK, 0, null, T0);
+        assertThat(m.cloturer(p, ProductionStatus.DONE_OK, T0)).isTrue();
+        assertThat(m.production(p).orElseThrow().parentRunId()).isEqualTo(77L);
+        assertThat(m.production(p).orElseThrow().parentProductionId()).isEqualTo(55L);
+    }
+
+    @Test
+    void sortieSurvitALaFinDuRun() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        assertThat(m.sortie(x.productionId(), x.runId())).isEmpty();
+        assertThat(m.referencerSiRunning(x.productionId(), x.runId(), "subchain:42")).isTrue();
+        assertThat(m.sortie(x.productionId(), x.runId())).hasValue("subchain:42");
+        m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_OK, 0, "ok", T0);
+        assertThat(m.sortie(x.productionId(), x.runId())).hasValue("subchain:42");
+    }
+
+    @Test
+    void sortieDUnRunInconnuEstVide() {
+        assertThat(magasin().sortie(IDS.incrementAndGet(), IDS.incrementAndGet())).isEmpty();
+    }
+
     /** Magasin configuré pour ne jamais être acquitté par WAIT : rien ne démarre, le run revient en file. */
     protected void verifierNonAcquittement(MagasinExecutions m) {
         prets(m, JobType.SHELL, 1);

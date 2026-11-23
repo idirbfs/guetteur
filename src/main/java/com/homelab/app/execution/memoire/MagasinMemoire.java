@@ -66,6 +66,8 @@ public class MagasinMemoire implements MagasinExecutions {
     private final List<Long> archive = java.util.Collections.synchronizedList(new ArrayList<>());
     /** Références de sortie par "production:run". */
     private final Map<String, String> sorties = new ConcurrentHashMap<>();
+    /** Index des dépendantes : "chaîne source:date" -> productions qui attendent une production de cette chaîne à cette date. */
+    private final Map<String, Set<Long>> dependantes = new ConcurrentHashMap<>();
     private volatile boolean nonAcquitte;
 
     /** Tests : le démarrage n'est jamais acquitté (comme un WAIT sans réplica). */
@@ -300,8 +302,7 @@ public class MagasinMemoire implements MagasinExecutions {
             jetons.remove(cle);
             instantsDePrise.remove(cle);
             productions.computeIfPresent(productionId, (id, p) -> p.statut() == ProductionStatus.PENDING
-                    ? new EtatProduction(p.id(), p.chaineId(), p.date(), p.occurrence(), ProductionStatus.RUNNING,
-                            p.versionChaine(), p.prevueLe())
+                    ? p.avecStatut(ProductionStatus.RUNNING)
                     : p);
             long[] rang = rangs.get(cle);
             long retard = rang == null ? 0 : Math.max(0, maintenant.toEpochMilli() - rang[1]);
@@ -525,14 +526,18 @@ public class MagasinMemoire implements MagasinExecutions {
                     return false;
                 }
             }
-            productions.put(productionId, new EtatProduction(p.id(), p.chaineId(), p.date(), p.occurrence(), cible,
-                    p.versionChaine(), p.prevueLe()));
+            productions.put(productionId, p.avecStatut(cible));
             Set<Long> actives = this.actives.get(p.chaineId());
             if (actives != null) {
                 actives.remove(productionId);
             }
             aEvaluer.remove(productionId);
             archive.add(productionId);
+            // les productions qui attendent une production de cette chaîne pour cette date sont à réévaluer
+            Set<Long> attendent = dependantes.remove(cleDependantes(p.chaineId(), p.date()));
+            if (attendent != null) {
+                attendent.forEach(id -> aEvaluer.put(id, 0L));
+            }
             return true;
         } finally {
             v.unlock();
@@ -540,8 +545,8 @@ public class MagasinMemoire implements MagasinExecutions {
     }
 
     private static void verifierCloture(ProductionStatus cible) {
-        if (cible != ProductionStatus.DONE_OK && cible != ProductionStatus.DONE_KO) {
-            throw new IllegalArgumentException("Statut de clôture attendu (DONE_OK ou DONE_KO) : " + cible);
+        if (cible != ProductionStatus.DONE_OK && cible != ProductionStatus.DONE_KO && cible != ProductionStatus.SKIPPED) {
+            throw new IllegalArgumentException("Statut de clôture attendu (DONE_OK, DONE_KO ou SKIPPED) : " + cible);
         }
     }
 
@@ -574,6 +579,33 @@ public class MagasinMemoire implements MagasinExecutions {
         synchronized (archive) {
             return List.copyOf(archive);
         }
+    }
+
+    private static String cleDependantes(long chaineId, LocalDate date) {
+        return chaineId + ":" + date;
+    }
+
+    @Override
+    public void inscrireDependante(long productionId, long chaineSourceId, LocalDate date) {
+        dependantes.computeIfAbsent(cleDependantes(chaineSourceId, date), k -> ConcurrentHashMap.newKeySet()).add(productionId);
+    }
+
+    @Override
+    public void retirerDependante(long productionId, long chaineSourceId, LocalDate date) {
+        dependantes.computeIfPresent(cleDependantes(chaineSourceId, date), (k, v) -> {
+            v.remove(productionId);
+            return v.isEmpty() ? null : v;
+        });
+    }
+
+    @Override
+    public Set<Long> dependantes(long chaineSourceId, LocalDate date) {
+        return Set.copyOf(dependantes.getOrDefault(cleDependantes(chaineSourceId, date), Set.of()));
+    }
+
+    @Override
+    public Optional<String> sortie(long productionId, long runId) {
+        return Optional.ofNullable(sorties.get(productionId + ":" + runId));
     }
 
     @Override

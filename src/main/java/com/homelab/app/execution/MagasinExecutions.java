@@ -161,6 +161,26 @@ public interface MagasinExecutions {
      */
     boolean referencerSiRunning(long productionId, long runId, String sortie);
 
+    // ---- Lot 7 : liens entre applications et sous-chaînes ----
+
+    /**
+     * Inscrit la production dans l'index des dépendantes de (chaîne source, date) : la clôture d'une production de cette
+     * chaîne pour cette date la réinscrira parmi les productions à évaluer. Idempotent.
+     */
+    void inscrireDependante(long productionId, long chaineSourceId, LocalDate date);
+
+    /** Retire la production de l'index des dépendantes de (chaîne source, date). */
+    void retirerDependante(long productionId, long chaineSourceId, LocalDate date);
+
+    /** Productions inscrites dans l'index des dépendantes de (chaîne source, date) (lecture : tests et diagnostic). */
+    Set<Long> dependantes(long chaineSourceId, LocalDate date);
+
+    /**
+     * Référence de sortie d'un run (ex. {@code subchain:<id>}, jamais un contenu), conservée après la fin du run ; vide si le
+     * run n'en a jamais eu.
+     */
+    Optional<String> sortie(long productionId, long runId);
+
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
 
