@@ -61,6 +61,10 @@ public class ChainController {
     private final PublicateurTempsReel temps;
     private final com.homelab.app.securite.CatalogueDroits catalogueDroits;
 
+    /** Productions de la chaîne encore dans le magasin d'exécution (mode redis seulement ; absent en mode postgres). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.archive.HistoriqueRedis historiqueRedis;
+
     /** Productions anticipées de la chaîne : supprimées avant la chaîne (clé étrangère). */
     @org.springframework.beans.factory.annotation.Autowired
     private com.homelab.app.scheduler.ProductionsAnticipees anticipees;
@@ -446,16 +450,19 @@ public class ChainController {
      */
     private String supprimerLHistorique(Long chaineId, boolean demande) {
         long productions = productionRepository.compterDeLaChaine(chaineId);
-        if (productions == 0) {
+        // mode redis : les productions encore dans le magasin (actives, ou terminées non archivées) comptent aussi
+        var redis = historiqueRedis == null ? com.homelab.app.execution.archive.HistoriqueRedis.Compte.VIDE
+                : historiqueRedis.compter(chaineId);
+        if (productions + redis.productions() == 0) {
             return "";
         }
         if (!demande) {
             long runs = productionRepository.compterLesRunsDeLaChaine(chaineId);
-            throw new ConflictException("Suppression impossible : l'application a " + productions
-                    + " production(s) et " + runs + " exécution(s) de job. Pour les supprimer avec elle, "
+            throw new ConflictException("Suppression impossible : l'application a " + (productions + redis.productions())
+                    + " production(s) et " + (runs + redis.runs()) + " exécution(s) de job. Pour les supprimer avec elle, "
                     + "relancer avec ?historique=" + SUPPRIMER_HISTORIQUE);
         }
-        long actives = productionRepository.compterActivesDeLaChaine(chaineId);
+        long actives = productionRepository.compterActivesDeLaChaine(chaineId) + redis.actives();
         if (actives > 0) {
             throw new ConflictException("Suppression impossible : " + actives
                     + " production(s) de l'application sont en attente ou en cours ; les arrêter d'abord");
@@ -464,7 +471,11 @@ public class ChainController {
         productionRepository.supprimerVariablesDeLaChaine(chaineId); // plus de cascade (V49)
         productionRepository.detacherWebhooksDeLaChaine(chaineId);
         int supprimees = productionRepository.supprimerLesProductionsDeLaChaine(chaineId);
-        return " avec son historique (" + supprimees + " production(s), " + runs + " run(s))";
+        if (redis.productions() > 0) {
+            historiqueRedis.supprimerApresCommit(chaineId); // purge du magasin après le commit seulement
+        }
+        return " avec son historique (" + (supprimees + redis.productions()) + " production(s), "
+                + (runs + redis.runs()) + " run(s))";
     }
 
     private void supprimerLesJobsDeLaChaine(Long chaineId) {

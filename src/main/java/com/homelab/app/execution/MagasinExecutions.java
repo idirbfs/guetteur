@@ -304,6 +304,45 @@ public interface MagasinExecutions {
     /** Identifiant du dernier événement du flux ({@code "0-0"} s'il est vide) : point de départ d'une lecture « à partir de maintenant ». */
     String finDuFlux();
 
+    // ---- archive (lot 9) -----------------------------------------------------------------------------------------
+
+    /**
+     * Demande l'archivage d'une production terminée : ajoute {@code production=<id>} au flux {@code app0000:archive}. Le script
+     * de clôture (lot 5) fait de même ; cette méthode sert aux tests et aux reprises.
+     */
+    void demanderArchivage(long productionId);
+
+    /**
+     * Lit au plus {@code n} demandes pour ce consommateur du groupe {@code archiveur} : les nouvelles, puis celles livrées à un
+     * consommateur (même ce consommateur) et restées sans accusé depuis plus de {@code reclamerApresMs} (crash, échec).
+     */
+    List<DemandeArchivage> aArchiver(String consommateur, int n, long reclamerApresMs);
+
+    /** Production et runs avec leurs champs supplémentaires ; vide si la production n'existe plus. */
+    Optional<ProductionArchivable> lireArchivable(long productionId);
+
+    /**
+     * Supprime les clés d'une production TERMINALE (hash, runs, attente, index des actives et de la chaîne) et fait expirer
+     * dans {@code gardeUniciteS} secondes sa clé d'unicité et, si elle vaut cette occurrence, la dernière occurrence de
+     * (chaîne, date) ; 0 = suppression immédiate. Faux (rien supprimé) si la production n'est pas terminale ou n'existe plus.
+     */
+    boolean purger(long productionId, long gardeUniciteS);
+
+    /** Accuse réception de la demande (retrait du flux). */
+    void acquitterArchivage(String entreeId);
+
+    /** Demandes encore dans le flux (en attente ou livrées sans accusé). */
+    long archivesEnAttente();
+
+    /** Productions encore dans le magasin pour cette chaîne : actives, ou terminées et non encore archivées. */
+    List<EtatProduction> productionsDeLaChaine(long chaineId);
+
+    /**
+     * Suppression d'une application : supprime sans archiver, y compris les clés d'unicité, toutes les productions de la chaîne.
+     * Renvoie le nombre de runs supprimés.
+     */
+    int supprimerProductionsDeLaChaine(long chaineId);
+
     /** Refuse un {@code details} trop long (écrit seulement à la création). */
     static void verifierDetails(List<EtatRun> runs) {
         for (EtatRun r : runs) {

@@ -9,6 +9,12 @@ class MagasinMemoireTest extends ContratMagasinExecutions {
         return new MagasinMemoire();
     }
 
+    @Override
+    protected void poserChamps(MagasinExecutions m, long productionId, java.util.Map<String, String> production,
+                               java.util.Map<Long, java.util.Map<String, String>> runs) {
+        ((MagasinMemoire) m).poserChampsDeTest(productionId, production, runs);
+    }
+
     @Test
     void nonAcquittementSimule() {
         MagasinMemoire m = new MagasinMemoire();

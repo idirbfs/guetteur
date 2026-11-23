@@ -4,6 +4,8 @@ import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.Attendant;
+import com.homelab.app.execution.DemandeArchivage;
+import com.homelab.app.execution.ProductionArchivable;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatRun;
@@ -96,6 +98,7 @@ public class MagasinRedis implements MagasinExecutions {
     /** Vrai si le magasin a créé le client (il le ferme alors à l'arrêt) ; faux pour un client prêté. */
     private final boolean possede;
     private final ScriptsLua scripts = new ScriptsLua();
+    private final ArchiveRedis archive = new ArchiveRedis(this::redis, scripts);
     /** Connexions dédiées au démarrage (script + WAIT sur la même connexion) : au plus {@code wait-connexions} à la fois. */
     private final java.util.concurrent.Semaphore permisDediees;
     private final java.util.concurrent.ConcurrentLinkedQueue<StatefulRedisConnection<String, String>> dediees =
@@ -273,7 +276,12 @@ public class MagasinRedis implements MagasinExecutions {
             }
             // l'unicité (SET NX) est posée par le script lui-même, atomiquement avec la création ;
             // le script renvoie l'id créé, ou celui de la production qui détient déjà la clé
-            return scripts.executer(r, "creer-production", cles.toArray(String[]::new), args.toArray(String[]::new));
+            archive.indexer(p.chaineId(), p.id()); // avant le script : jamais de production non indexée (suppression d'application)
+            long idCree = scripts.executer(r, "creer-production", cles.toArray(String[]::new), args.toArray(String[]::new));
+            if (idCree != p.id()) {
+                archive.desindexer(p.chaineId(), p.id());
+            }
+            return idCree;
         }
     }
 
@@ -856,5 +864,54 @@ public class MagasinRedis implements MagasinExecutions {
     private static RefRun ref(String membre) {
         int i = membre.indexOf(':');
         return new RefRun(Long.parseLong(membre.substring(0, i)), Long.parseLong(membre.substring(i + 1)));
+    }
+
+    // ---- archive (lot 9) : voir ArchiveRedis ----------------------------------------------------------------------
+
+    @Override
+    public void demanderArchivage(long productionId) {
+        archive.demander(productionId);
+    }
+
+    @Override
+    public List<DemandeArchivage> aArchiver(String consommateur, int n, long reclamerApresMs) {
+        return archive.aArchiver(consommateur, n, reclamerApresMs);
+    }
+
+    @Override
+    public Optional<ProductionArchivable> lireArchivable(long productionId) {
+        return archive.lire(productionId, production(productionId), this::runs);
+    }
+
+    @Override
+    public boolean purger(long productionId, long gardeUniciteS) {
+        return archive.purger(productionId, gardeUniciteS, false);
+    }
+
+    @Override
+    public void acquitterArchivage(String entreeId) {
+        archive.acquitter(entreeId);
+    }
+
+    @Override
+    public long archivesEnAttente() {
+        return archive.enAttente();
+    }
+
+    @Override
+    public List<EtatProduction> productionsDeLaChaine(long chaineId) {
+        return archive.idsDeLaChaine(chaineId).stream().map(this::production).flatMap(Optional::stream).toList();
+    }
+
+    @Override
+    public int supprimerProductionsDeLaChaine(long chaineId) {
+        int nbRuns = 0;
+        for (long id : archive.idsDeLaChaine(chaineId)) {
+            nbRuns += redis().scard(cleRuns(id)).intValue();
+            archive.purger(id, 0, true);
+        }
+        archive.viderIndex(chaineId);
+        redis().del(cleActives(chaineId));
+        return nbRuns;
     }
 }

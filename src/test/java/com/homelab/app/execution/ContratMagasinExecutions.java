@@ -1380,4 +1380,168 @@ public abstract class ContratMagasinExecutions {
         Thread.sleep(400);
         assertThat(m.prendreVerrou("court", "b", 200)).isTrue();
     }
+
+    // ---- archive (lot 9) -----------------------------------------------------------------------------------------
+
+    /** Pose des champs supplémentaires bruts sur la production et ses runs (ce que le lot 5 écrira à la clôture). */
+    protected abstract void poserChamps(MagasinExecutions m, long productionId, Map<String, String> production,
+                                        Map<Long, Map<String, String>> runs);
+
+    private static final LocalDate JOUR = LocalDate.of(2026, 11, 23);
+
+    /** Production terminée (DONE_OK) de {@code n} runs DONE_OK, chaîne et occurrence données. */
+    private long terminee(MagasinExecutions m, long chaine, int occurrence, int n) {
+        long p = IDS.incrementAndGet();
+        long premier = IDS.addAndGet(10);
+        List<EtatRun> liste = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            liste.add(new EtatRun(premier + i, p, 10 + i, 20 + i, JobType.SHELL, RunStatus.DONE_OK, 1,
+                    Instant.parse("2026-11-23T10:00:00Z"), Instant.parse("2026-11-23T10:00:05Z"), "pod-a", 0, null, false, null));
+        }
+        m.creerProduction(new EtatProduction(p, chaine, JOUR, occurrence, ProductionStatus.DONE_OK, 3, null), liste);
+        return p;
+    }
+
+    @Test
+    void demandeArchivageLueUneSeuleFoisParConsommateur() {
+        MagasinExecutions m = magasin();
+        long p = terminee(m, IDS.incrementAndGet(), 0, 1);
+        m.demanderArchivage(p);
+        List<DemandeArchivage> a = m.aArchiver("pod-a", 10, 60_000);
+        assertThat(a).extracting(DemandeArchivage::productionId).containsExactly(p);
+        assertThat(m.aArchiver("pod-a", 10, 60_000)).isEmpty();
+        assertThat(m.aArchiver("pod-b", 10, 60_000)).isEmpty();
+        assertThat(m.archivesEnAttente()).isEqualTo(1);
+    }
+
+    @Test
+    void demandeNonAcquitteeRedevientLisibleApresReclamation() throws Exception {
+        MagasinExecutions m = magasin();
+        long p = terminee(m, IDS.incrementAndGet(), 0, 1);
+        m.demanderArchivage(p);
+        assertThat(m.aArchiver("pod-a", 10, 50)).hasSize(1);
+        Thread.sleep(120);
+        assertThat(m.aArchiver("pod-b", 10, 50)).extracting(DemandeArchivage::productionId).containsExactly(p);
+    }
+
+    @Test
+    void acquitterRetireLaDemande() {
+        MagasinExecutions m = magasin();
+        long p = terminee(m, IDS.incrementAndGet(), 0, 1);
+        m.demanderArchivage(p);
+        DemandeArchivage d = m.aArchiver("pod-a", 10, 0).get(0);
+        m.acquitterArchivage(d.id());
+        assertThat(m.archivesEnAttente()).isZero();
+        assertThat(m.aArchiver("pod-b", 10, 0)).isEmpty();
+    }
+
+    @Test
+    void aArchiverRespecteLeNombreDemande() {
+        MagasinExecutions m = magasin();
+        for (int i = 0; i < 5; i++) {
+            m.demanderArchivage(terminee(m, IDS.incrementAndGet(), 0, 1));
+        }
+        assertThat(m.aArchiver("pod-a", 3, 60_000)).hasSize(3);
+        assertThat(m.aArchiver("pod-a", 3, 60_000)).hasSize(2);
+    }
+
+    @Test
+    void lireArchivableRendRunsEtChamps() {
+        MagasinExecutions m = magasin();
+        long p = terminee(m, IDS.incrementAndGet(), 0, 2);
+        long r1 = m.runs(p).get(0).id();
+        poserChamps(m, p, Map.of("fin", "2026-11-23T10:00:09Z", "enErreur", "1", "messageErreur", "boum"),
+                Map.of(r1, Map.of("sortie", "pod-x", "retardMs", "42")));
+        ProductionArchivable a = m.lireArchivable(p).orElseThrow();
+        assertThat(a.production().id()).isEqualTo(p);
+        assertThat(a.production().statut()).isEqualTo(ProductionStatus.DONE_OK);
+        assertThat(a.champs()).containsEntry("fin", "2026-11-23T10:00:09Z").containsEntry("messageErreur", "boum");
+        assertThat(a.runs()).hasSize(2);
+        assertThat(a.runs().get(0).run().id()).isEqualTo(r1);
+        assertThat(a.runs().get(0).champs()).containsEntry("sortie", "pod-x").containsEntry("retardMs", "42");
+        assertThat(a.runs().get(1).champs().get("sortie")).isNull();
+        assertThat(m.lireArchivable(p + 999_999)).isEmpty();
+    }
+
+    @Test
+    void purgerSupprimeLaProductionEtLaRetireDesActives() {
+        MagasinExecutions m = magasin();
+        long chaine = IDS.incrementAndGet();
+        long p = terminee(m, chaine, 0, 2);
+        assertThat(m.chaineActive(chaine)).isTrue();
+        assertThat(m.purger(p, 3600)).isTrue();
+        assertThat(m.production(p)).isEmpty();
+        assertThat(m.runs(p)).isEmpty();
+        assertThat(m.lireArchivable(p)).isEmpty();
+        assertThat(m.chaineActive(chaine)).isFalse();
+        assertThat(m.aEvaluer(Instant.parse("2030-01-01T00:00:00Z"), 100)).doesNotContain(p);
+        assertThat(m.productionsDeLaChaine(chaine)).isEmpty();
+    }
+
+    @Test
+    void purgerGardeUniqueEtDerniereDurantLaGardeSeulement() {
+        MagasinExecutions m = magasin();
+        long chaine = IDS.incrementAndGet();
+        long p = terminee(m, chaine, 0, 1);
+        assertThat(m.purger(p, 3600)).isTrue();
+        assertThat(m.idProduction(chaine, JOUR, 0)).hasValue(p);
+        assertThat(m.derniereOccurrence(chaine, JOUR)).isEqualTo(OptionalInt.of(0));
+        long q = terminee(m, chaine, 1, 1);
+        assertThat(m.purger(q, 0)).isTrue();
+        assertThat(m.idProduction(chaine, JOUR, 1)).isEmpty();
+        assertThat(m.derniereOccurrence(chaine, JOUR)).isEmpty();
+    }
+
+    @Test
+    void derniereDUneOccurrencePlusRecenteNExpirePas() {
+        MagasinExecutions m = magasin();
+        long chaine = IDS.incrementAndGet();
+        long p0 = terminee(m, chaine, 0, 1);
+        long p1 = terminee(m, chaine, 1, 1);
+        assertThat(m.purger(p0, 0)).isTrue();
+        assertThat(m.derniereOccurrence(chaine, JOUR)).isEqualTo(OptionalInt.of(1));
+        assertThat(m.idProduction(chaine, JOUR, 0)).isEmpty();
+        assertThat(m.idProduction(chaine, JOUR, 1)).hasValue(p1);
+    }
+
+    @Test
+    void purgerRefuseUneProductionNonTerminale() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        m.creerProduction(production(p, IDS.incrementAndGet(), 0), runs(p, IDS.addAndGet(10), 1));
+        assertThat(m.purger(p, 0)).isFalse();
+        assertThat(m.production(p)).isPresent();
+        assertThat(m.runs(p)).hasSize(1);
+    }
+
+    @Test
+    void productionsDeLaChaineEtSuppressionTotale() {
+        MagasinExecutions m = magasin();
+        long chaine = IDS.incrementAndGet();
+        long autre = IDS.incrementAndGet();
+        long terminee = terminee(m, chaine, 0, 2);
+        long active = IDS.incrementAndGet();
+        m.creerProduction(production(active, chaine, 1), runs(active, IDS.addAndGet(10), 1));
+        long etrangere = terminee(m, autre, 0, 1);
+        assertThat(m.productionsDeLaChaine(chaine)).extracting(EtatProduction::id).containsExactlyInAnyOrder(terminee, active);
+        assertThat(m.supprimerProductionsDeLaChaine(chaine)).isEqualTo(3);
+        assertThat(m.productionsDeLaChaine(chaine)).isEmpty();
+        assertThat(m.production(terminee)).isEmpty();
+        assertThat(m.production(active)).isEmpty();
+        assertThat(m.chaineActive(chaine)).isFalse();
+        assertThat(m.idProduction(chaine, JOUR, 0)).isEmpty();
+        assertThat(m.derniereOccurrence(chaine, JOUR)).isEmpty();
+        assertThat(m.production(etrangere)).isPresent();
+    }
+
+    @Test
+    void rejeuDeCreationNeLaisseAucuneProductionFantomeDansLIndexDeLaChaine() {
+        MagasinExecutions m = magasin();
+        long chaine = IDS.incrementAndGet();
+        long p1 = IDS.incrementAndGet();
+        long p2 = IDS.incrementAndGet();
+        m.creerProduction(production(p1, chaine, 0), runs(p1, IDS.addAndGet(10), 1));
+        m.creerProduction(production(p2, chaine, 0), runs(p2, IDS.addAndGet(10), 1));
+        assertThat(m.productionsDeLaChaine(chaine)).extracting(EtatProduction::id).containsExactly(p1);
+    }
 }

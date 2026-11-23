@@ -1138,6 +1138,12 @@ public class SchedulerProperties {
         private int instanceTtlS = 10;
         /** Productions terminées archivées en base par lot. */
         private int archiveLot = 500;
+        /** Pause (ms) entre deux cycles de l'archiveur (productions terminées du magasin copiées dans postgres). */
+        private long archiveMs = 1000;
+        /** Délai (s) après lequel une demande d'archivage livrée sans accusé (crash, échec) est reprise par une réplique. */
+        private int archiveReclamationS = 60;
+        /** Durée (s) pendant laquelle les clés d'unicité et de dernière occurrence d'une production archivée sont gardées. */
+        private long archiveGardeS = 172800;
         /** Pause (ms) entre deux cycles de la boucle de consommation d'une réplique (évaluation, prise, démarrage). */
         private int priseMs = 100;
         /** Runs pris au plus par type et par cycle. */
@@ -1173,6 +1179,12 @@ public class SchedulerProperties {
         public void setInstanceTtlS(int v) { this.instanceTtlS = Math.max(1, v); }
         public int getArchiveLot() { return archiveLot; }
         public void setArchiveLot(int v) { this.archiveLot = Math.max(1, v); }
+        public long getArchiveMs() { return archiveMs; }
+        public void setArchiveMs(long v) { this.archiveMs = Math.max(1, v); }
+        public int getArchiveReclamationS() { return archiveReclamationS; }
+        public void setArchiveReclamationS(int v) { this.archiveReclamationS = Math.max(1, v); }
+        public long getArchiveGardeS() { return archiveGardeS; }
+        public void setArchiveGardeS(long v) { this.archiveGardeS = Math.max(0, v); }
         public int getPriseMs() { return priseMs; }
         public void setPriseMs(int v) { this.priseMs = Math.max(1, v); }
         public int getPriseLot() { return priseLot; }

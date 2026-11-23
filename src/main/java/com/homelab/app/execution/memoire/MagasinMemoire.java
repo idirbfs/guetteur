@@ -3,6 +3,8 @@ package com.homelab.app.execution.memoire;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
+import com.homelab.app.execution.DemandeArchivage;
+import com.homelab.app.execution.ProductionArchivable;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatRun;
@@ -67,7 +69,6 @@ public class MagasinMemoire implements MagasinExecutions {
     /** Messages d'erreur d'application par production (le premier est conservé). */
     private final Map<Long, String> erreurs = new ConcurrentHashMap<>();
     /** Productions clôturées, dans l'ordre. */
-    private final List<Long> archive = java.util.Collections.synchronizedList(new ArrayList<>());
     /** Références de sortie par "production:run". */
     private final Map<String, String> sorties = new ConcurrentHashMap<>();
     /** Échéances de suivi des runs (membre -> instant ms) ; distinctes des retries. */
@@ -82,6 +83,28 @@ public class MagasinMemoire implements MagasinExecutions {
     private final Map<Long, Set<com.homelab.app.execution.Attendant>> attendantsParFille = new ConcurrentHashMap<>();
     private final Set<Long> filesAConclure = ConcurrentHashMap.newKeySet();
     private volatile boolean nonAcquitte;
+    /** Toutes les productions du magasin par chaîne (actives ou terminées non archivées). */
+    private final Map<Long, Set<Long>> toutes = new ConcurrentHashMap<>();
+    /** Expiration (ms) des clés d'unicité et de dernière occurrence après la purge d'une production archivée. */
+    private final Map<String, Long> expirations = new ConcurrentHashMap<>();
+    /** Champs supplémentaires bruts : par production, et par "production:run". */
+    private final Map<Long, Map<String, String>> champsProduction = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, String>> champsRun = new ConcurrentHashMap<>();
+    /** Flux d'archive : demandes, livraisons et accusés. */
+    private final List<DemandeEnFlux> archive = new ArrayList<>();
+    private long sequenceArchive;
+
+    /** Demande d'archivage : {@code livreeLe} = 0 tant qu'aucun consommateur ne l'a lue. */
+    private static final class DemandeEnFlux {
+        final String id;
+        final long productionId;
+        long livreeLe;
+
+        DemandeEnFlux(String id, long productionId) {
+            this.id = id;
+            this.productionId = productionId;
+        }
+    }
     /** Ressources (lot 8) : verrou pris APRÈS le verrou de production ; jetons "production:run" -> ressource -> {quantité, acquis ms, ttl ms}. */
     private final Object ressources = new Object();
     private final Map<Long, Integer> utilisees = new java.util.HashMap<>();
@@ -116,7 +139,10 @@ public class MagasinMemoire implements MagasinExecutions {
     @Override
     public long creerProduction(EtatProduction p, List<EtatRun> liste) {
         MagasinExecutions.verifierDetails(liste);
-        Long existant = uniques.putIfAbsent(p.chaineId() + ":" + p.date() + ":" + p.occurrence(), p.id());
+        String cleUnique = p.chaineId() + ":" + p.date() + ":" + p.occurrence();
+        expirer(cleUnique);
+        expirer("d:" + p.chaineId() + ":" + p.date());
+        Long existant = uniques.putIfAbsent(cleUnique, p.id());
         if (existant != null) {
             return existant;
         }
@@ -129,7 +155,12 @@ public class MagasinMemoire implements MagasinExecutions {
                     r.sauteParOperateur(), vide(r.details()))));
             runs.put(p.id(), parId);
             productions.put(p.id(), p);
+            Integer avant = dernieres.get(p.chaineId() + ":" + p.date());
             dernieres.merge(p.chaineId() + ":" + p.date(), p.occurrence(), Math::max);
+            if (avant == null || avant < p.occurrence()) {
+                expirations.remove("d:" + p.chaineId() + ":" + p.date()); // SET Redis : lève l'expiration
+            }
+            toutes.computeIfAbsent(p.chaineId(), c -> ConcurrentHashMap.newKeySet()).add(p.id());
             actives.computeIfAbsent(p.chaineId(), c -> ConcurrentHashMap.newKeySet()).add(p.id());
             aEvaluer.put(p.id(), p.prevueLe() == null ? 0L : p.prevueLe().toEpochMilli());
         } finally {
@@ -148,12 +179,14 @@ public class MagasinMemoire implements MagasinExecutions {
 
     @Override
     public OptionalInt derniereOccurrence(long chaineId, LocalDate date) {
+        expirer("d:" + chaineId + ":" + date);
         Integer d = dernieres.get(chaineId + ":" + date);
         return d == null ? OptionalInt.empty() : OptionalInt.of(d);
     }
 
     @Override
     public OptionalLong idProduction(long chaineId, LocalDate date, int occurrence) {
+        expirer(chaineId + ":" + date + ":" + occurrence);
         Long id = uniques.get(chaineId + ":" + date + ":" + occurrence);
         return id == null ? OptionalLong.empty() : OptionalLong.of(id);
     }
@@ -195,6 +228,10 @@ public class MagasinMemoire implements MagasinExecutions {
                 return ResultatTransition.PERDUE;
             }
             parId.put(runId, appliquer(r, cible, champs));
+            if (champs.containsKey("retardMs")) {
+                champsRun.computeIfAbsent(productionId + ":" + runId, k -> new ConcurrentHashMap<>())
+                        .put("retardMs", champs.get("retardMs"));
+            }
             publier(productionId, runId, cible);
             return ResultatTransition.FAITE;
         } finally {
@@ -569,7 +606,7 @@ public class MagasinMemoire implements MagasinExecutions {
                 actives.remove(productionId);
             }
             aEvaluer.remove(productionId);
-            archive.add(productionId);
+            demanderArchivage(productionId);
             // les productions qui attendent une production de cette chaîne pour cette date sont à réévaluer
             Set<Long> attendent = dependantes.remove(cleDependantes(p.chaineId(), p.date()));
             if (attendent != null) {
@@ -688,7 +725,7 @@ public class MagasinMemoire implements MagasinExecutions {
     @Override
     public List<Long> aArchiver() {
         synchronized (archive) {
-            return List.copyOf(archive);
+            return archive.stream().map(d -> d.productionId).toList();
         }
     }
 
@@ -1080,5 +1117,168 @@ public class MagasinMemoire implements MagasinExecutions {
         synchronized (ressources) {
             liberees.add(ressourceId);
         }
+    }
+
+    // ---- archive (lot 9) -----------------------------------------------------------------------------------------
+
+    /** Supprime une clé d'unicité ou de dernière occurrence dont la garde est échue ("d:" = dernière occurrence). */
+    private void expirer(String cle) {
+        Long limite = expirations.get(cle);
+        if (limite != null && limite <= System.currentTimeMillis()) {
+            expirations.remove(cle);
+            if (cle.startsWith("d:")) {
+                dernieres.remove(cle.substring(2));
+            } else {
+                uniques.remove(cle);
+            }
+        }
+    }
+
+    /** Tests : champs supplémentaires bruts d'une production et de ses runs (ce que le script de clôture écrira). */
+    public void poserChampsDeTest(long productionId, Map<String, String> production, Map<Long, Map<String, String>> parRun) {
+        champsProduction.computeIfAbsent(productionId, k -> new ConcurrentHashMap<>()).putAll(production);
+        parRun.forEach((id, c) -> champsRun.computeIfAbsent(productionId + ":" + id, k -> new ConcurrentHashMap<>()).putAll(c));
+    }
+
+    /** Tests : change le statut d'une production (la clôture et la reprise n'existent pas encore dans le magasin). */
+    public void changerStatutDeTest(long productionId, ProductionStatus statut) {
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            EtatProduction p = productions.get(productionId);
+            if (p != null) {
+                productions.put(productionId, new EtatProduction(p.id(), p.chaineId(), p.date(), p.occurrence(), statut,
+                        p.versionChaine(), p.prevueLe()));
+            }
+        } finally {
+            v.unlock();
+        }
+    }
+
+    @Override
+    public void demanderArchivage(long productionId) {
+        synchronized (archive) {
+            archive.add(new DemandeEnFlux((++sequenceArchive) + "-0", productionId));
+        }
+    }
+
+    @Override
+    public List<DemandeArchivage> aArchiver(String consommateur, int n, long reclamerApresMs) {
+        long maintenant = System.currentTimeMillis();
+        List<DemandeArchivage> res = new ArrayList<>();
+        synchronized (archive) {
+            for (DemandeEnFlux d : archive) {
+                if (res.size() >= n) {
+                    break;
+                }
+                if (d.livreeLe == 0 || maintenant - d.livreeLe > reclamerApresMs) {
+                    d.livreeLe = maintenant;
+                    res.add(new DemandeArchivage(d.id, d.productionId));
+                }
+            }
+        }
+        return res;
+    }
+
+    @Override
+    public Optional<ProductionArchivable> lireArchivable(long productionId) {
+        EtatProduction p = productions.get(productionId);
+        if (p == null) {
+            return Optional.empty();
+        }
+        List<ProductionArchivable.RunArchivable> liste = runs(productionId).stream()
+                .map(r -> new ProductionArchivable.RunArchivable(r,
+                        Map.copyOf(champsRun.getOrDefault(productionId + ":" + r.id(), Map.of())))).toList();
+        return Optional.of(new ProductionArchivable(p, Map.copyOf(champsProduction.getOrDefault(productionId, Map.of())), liste));
+    }
+
+    @Override
+    public boolean purger(long productionId, long gardeUniciteS) {
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            EtatProduction p = productions.get(productionId);
+            if (p == null || !ProductionStatus.TERMINAUX.contains(p.statut())) {
+                return false;
+            }
+            retirer(p, gardeUniciteS);
+            return true;
+        } finally {
+            v.unlock();
+        }
+    }
+
+    /** Retire la production et ses runs ; unique et dernière occurrence expirent après la garde (0 = tout de suite). */
+    private void retirer(EtatProduction p, long gardeUniciteS) {
+        long limite = System.currentTimeMillis() + gardeUniciteS * 1000;
+        Map<Long, EtatRun> parId = runs.remove(p.id());
+        if (parId != null) {
+            parId.keySet().forEach(r -> champsRun.remove(p.id() + ":" + r));
+        }
+        productions.remove(p.id());
+        champsProduction.remove(p.id());
+        aEvaluer.remove(p.id());
+        Set<Long> a = actives.get(p.chaineId());
+        if (a != null) {
+            a.remove(p.id());
+        }
+        Set<Long> t = toutes.get(p.chaineId());
+        if (t != null) {
+            t.remove(p.id());
+        }
+        String cleUnique = p.chaineId() + ":" + p.date() + ":" + p.occurrence();
+        String cleDerniere = p.chaineId() + ":" + p.date();
+        boolean derniere = Integer.valueOf(p.occurrence()).equals(dernieres.get(cleDerniere));
+        if (gardeUniciteS <= 0) {
+            uniques.remove(cleUnique);
+            expirations.remove(cleUnique);
+            if (derniere) {
+                dernieres.remove(cleDerniere);
+                expirations.remove("d:" + cleDerniere);
+            }
+        } else {
+            expirations.put(cleUnique, limite);
+            if (derniere) {
+                expirations.put("d:" + cleDerniere, limite);
+            }
+        }
+    }
+
+    @Override
+    public void acquitterArchivage(String entreeId) {
+        synchronized (archive) {
+            archive.removeIf(d -> d.id.equals(entreeId));
+        }
+    }
+
+    @Override
+    public long archivesEnAttente() {
+        synchronized (archive) {
+            return archive.size();
+        }
+    }
+
+    @Override
+    public List<EtatProduction> productionsDeLaChaine(long chaineId) {
+        return toutes.getOrDefault(chaineId, Set.of()).stream().map(productions::get).filter(java.util.Objects::nonNull)
+                .sorted(java.util.Comparator.comparingLong(EtatProduction::id)).toList();
+    }
+
+    @Override
+    public int supprimerProductionsDeLaChaine(long chaineId) {
+        int nbRuns = 0;
+        for (EtatProduction p : productionsDeLaChaine(chaineId)) {
+            ReentrantLock v = verrou(p.id());
+            v.lock();
+            try {
+                nbRuns += runs.getOrDefault(p.id(), Map.of()).size();
+                retirer(p, 0);
+            } finally {
+                v.unlock();
+            }
+        }
+        toutes.remove(chaineId);
+        actives.remove(chaineId);
+        return nbRuns;
     }
 }
