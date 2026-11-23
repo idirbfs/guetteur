@@ -72,6 +72,14 @@ public class CumulRuns {
     private record Filigrane(Instant valeur, long dernierId) {
     }
 
+    /**
+     * Run archivé à cumuler (mode redis : l'archive écrit {@code run} et ces cumuls dans la même transaction, sans relire la
+     * table). {@code agentId} vaut 0 sans agent, {@code instanceId} est vide ou nul sans instance.
+     */
+    public record LigneStat(long id, String statut, int tentative, Instant debut, Instant fin, Instant finEnregistree,
+                            Long retardMs, long jobId, long agentId, String instanceId, long chaineId, String type) {
+    }
+
     private record Cle(String table, Instant tranche, long chaineId, long jobId, String type, long agentId,
                        String instanceId, String statut) {
     }
@@ -83,6 +91,8 @@ public class CumulRuns {
     private final long periodeMs;
     private final int lot;
     private final Duration marge;
+    /** Mode redis : les cumuls viennent de l'archive ({@link #cumulerArchive}), la table {@code run} n'est plus parcourue. */
+    private final boolean parArchive;
     private final ReentrantLock verrou = new ReentrantLock();
     private ScheduledExecutorService fil;
     private volatile Instant dernierePurge = Instant.EPOCH;
@@ -91,12 +101,18 @@ public class CumulRuns {
     CumulRuns(JdbcTemplate jdbc, PlatformTransactionManager transactions, LeaseService lease, ClockService horloge,
               SchedulerProperties properties) {
         this(jdbc, transactions, lease, horloge, properties.getRuns().getCumulMs(), properties.getRuns().getCumulLot(),
-                properties.getRuns().getCumulMargeMs());
+                properties.getRuns().getCumulMargeMs(), "redis".equals(properties.getMoteur().getMode()));
     }
 
     /** Réglages explicites (tests). */
     CumulRuns(JdbcTemplate jdbc, PlatformTransactionManager transactions, LeaseService lease, ClockService horloge,
               long periodeMs, int lot, long margeMs) {
+        this(jdbc, transactions, lease, horloge, periodeMs, lot, margeMs, false);
+    }
+
+    private CumulRuns(JdbcTemplate jdbc, PlatformTransactionManager transactions, LeaseService lease, ClockService horloge,
+                      long periodeMs, int lot, long margeMs, boolean parArchive) {
+        this.parArchive = parArchive;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(transactions);
         this.lease = lease;
@@ -146,6 +162,10 @@ public class CumulRuns {
             return 0;
         }
         try {
+            if (parArchive) {
+                purger(); // les cumuls sont écrits par l'archive (cumulerArchive) : rien à relire dans run
+                return 0;
+            }
             int total = 0;
             if (!existe(FINS)) {
                 total += rattraperHistorique();
@@ -156,6 +176,29 @@ public class CumulRuns {
             return total;
         } finally {
             verrou.unlock();
+        }
+    }
+
+    /**
+     * Cumule des runs qui viennent d'être archivés : fins (runs terminaux, à leur heure de fin) et démarrages (runs qui ont un
+     * début), mêmes règles que le parcours de {@code run}. À appeler dans la transaction qui écrit les runs : un run n'est
+     * jamais compté deux fois (l'archive n'appelle que pour une production nouvellement insérée).
+     */
+    public void cumulerArchive(List<LigneStat> lignes) {
+        Map<Cle, long[]> cumul = new HashMap<>();
+        for (LigneStat s : lignes) {
+            Ligne l = new Ligne(s.id(), s.statut(), s.tentative(), s.debut(), s.fin(), s.finEnregistree(), s.retardMs(),
+                    s.jobId(), s.agentId(), s.instanceId(), s.chaineId(), s.type());
+            Instant t = s.fin() != null ? s.fin() : s.finEnregistree();
+            if (t != null && RunStatus.TERMINAUX.contains(RunStatus.valueOf(s.statut()))) {
+                ajouterFin(cumul, l, t);
+            }
+            if (s.debut() != null) {
+                ajouterDemarrage(cumul, l);
+            }
+        }
+        if (!cumul.isEmpty()) {
+            ecrire(cumul);
         }
     }
 
