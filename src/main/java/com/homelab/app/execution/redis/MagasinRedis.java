@@ -8,6 +8,7 @@ import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
+import com.homelab.app.execution.ProductionLue;
 import com.homelab.app.execution.ResultatDemarrage;
 import com.homelab.app.execution.ResultatTransition;
 import com.homelab.app.scheduler.SchedulerProperties;
@@ -366,6 +367,42 @@ public class MagasinRedis implements MagasinExecutions {
     public int k8sEnCours() {
         String v = redis().get(K8S_EN_COURS);
         return v == null ? 0 : Integer.parseInt(v);
+    }
+
+    /** Productions lues par appel du script de lecture en bloc. */
+    static final int PAQUET_LECTURE = 100;
+
+    @Override
+    public List<ProductionLue> lireProductions(Set<Long> chaines) {
+        RedisCommands<String, String> r = redis();
+        List<String> ids = r.zrange(ACTIVES, 0, -1);
+        List<ProductionLue> lues = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i += PAQUET_LECTURE) {
+            List<String> args = new ArrayList<>();
+            args.add(String.valueOf(chaines.size()));
+            chaines.forEach(c -> args.add(String.valueOf(c)));
+            args.addAll(ids.subList(i, Math.min(ids.size(), i + PAQUET_LECTURE)));
+            for (Object brut : scripts.executerBrut(r, "lire-productions", new String[0], args.toArray(String[]::new))) {
+                List<?> p = (List<?>) brut;
+                List<ProductionLue.RunLu> runs = new ArrayList<>();
+                for (Object rb : (List<?>) p.get(2)) {
+                    List<?> run = (List<?>) rb;
+                    runs.add(new ProductionLue.RunLu(Long.parseLong(String.valueOf(run.get(0))), paires((List<?>) run.get(1))));
+                }
+                runs.sort(java.util.Comparator.comparingLong(ProductionLue.RunLu::id));
+                lues.add(new ProductionLue(Long.parseLong(String.valueOf(p.get(0))), paires((List<?>) p.get(1)), runs));
+            }
+        }
+        lues.sort(java.util.Comparator.comparingLong(ProductionLue::id));
+        return lues;
+    }
+
+    private static Map<String, String> paires(List<?> plat) {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < plat.size(); i += 2) {
+            m.put(String.valueOf(plat.get(i)), String.valueOf(plat.get(i + 1)));
+        }
+        return m;
     }
 
     static String cleFile(JobType type) {

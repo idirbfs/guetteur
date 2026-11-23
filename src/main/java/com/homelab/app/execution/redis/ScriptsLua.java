@@ -54,4 +54,16 @@ final class ScriptsLua {
         }
         return brut.stream().map(String::valueOf).toList();
     }
+
+    /** Exécute le script ; renvoie son résultat brut (listes imbriquées, chaînes et entiers). */
+    java.util.List<Object> executerBrut(RedisCommands<String, String> redis, String nom, String[] cles, String[] args) {
+        String sha = empreintes.computeIfAbsent(nom, n -> redis.scriptLoad(source(n)));
+        try {
+            return redis.evalsha(sha, ScriptOutputType.MULTI, cles, args);
+        } catch (RedisNoScriptException e) {
+            String nouveau = redis.scriptLoad(source(nom));
+            empreintes.put(nom, nouveau);
+            return redis.evalsha(nouveau, ScriptOutputType.MULTI, cles, args);
+        }
+    }
 }

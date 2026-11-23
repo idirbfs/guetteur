@@ -82,6 +82,13 @@ public interface MagasinExecutions {
     /** Compteur global des runs K8S_JOB pris ou en cours (lecture). */
     int k8sEnCours();
 
+    /**
+     * Lecture en bloc (écrans et métriques) : les productions présentes dans le magasin (actives, ou terminées et pas encore
+     * purgées par l'archive) avec leurs runs, triées par id. {@code chaines} non vide restreint aux productions de ces
+     * chaînes ; vide = toutes. Lecture seule : aucune écriture, aucun événement.
+     */
+    List<ProductionLue> lireProductions(Set<Long> chaines);
+
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
 
