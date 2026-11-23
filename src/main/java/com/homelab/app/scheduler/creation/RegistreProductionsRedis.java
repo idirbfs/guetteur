@@ -61,16 +61,6 @@ public class RegistreProductionsRedis implements RegistreProductions {
     }
 
     @Override
-    public OptionalInt derniereOccurrence(long chaineId, LocalDate date) {
-        OptionalInt dansLeMagasin = magasin.derniereOccurrence(chaineId, date);
-        if (dansLeMagasin.isPresent()) {
-            return dansLeMagasin;
-        }
-        return productionRepository.findFirstByChainIdAndDateProductionOrderByOccurrenceDesc(chaineId, date)
-                .map(p -> OptionalInt.of(p.getOccurrence())).orElseGet(OptionalInt::empty);
-    }
-
-    @Override
     public Optional<Production> derniere(long chaineId, LocalDate date) {
         OptionalInt occurrence = magasin.derniereOccurrence(chaineId, date);
         if (occurrence.isPresent()) {

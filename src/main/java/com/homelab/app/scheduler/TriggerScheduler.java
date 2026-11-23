@@ -18,7 +18,6 @@ import java.time.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.OptionalInt;
 
 /**
  * Transforme les déclencheurs en productions :
@@ -491,11 +490,11 @@ public class TriggerScheduler {
             return inconnue;
         });
         LocalDate productionDate = dateResolver.resolve(fireDate, trigger);
-        OptionalInt existing = registre.derniereOccurrence(trigger.getTargetId(), productionDate);
+        Optional<Production> existing = registre.derniere(trigger.getTargetId(), productionDate); // une seule lecture
         int occurrence = 0;
         if (existing.isPresent()) {
             if (!cycle) {
-                return registre.derniere(trigger.getTargetId(), productionDate).orElse(null); // idempotent : CRON, manuel, webhook = une production par (chaîne, date)
+                return existing.get(); // idempotent : CRON, manuel, webhook = une production par (chaîne, date)
             }
             // CYCLIC : un cycle ne chevauche jamais le précédent (comme VTOM, on attend la fin) ; sinon nouvelle occurrence
             if (registre.chaineActive(chain.getId())) {
@@ -508,7 +507,7 @@ public class TriggerScheduler {
                         String.valueOf(chain.getName()));
                 return null;
             }
-            occurrence = existing.getAsInt() + 1;
+            occurrence = existing.get().getOccurrence() + 1;
         }
 
         Production production = registre.creer(chain, productionDate, occurrence, slot, now);

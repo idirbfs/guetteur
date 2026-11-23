@@ -30,6 +30,13 @@ public class V49__variables_et_webhooks_sans_cles extends BaseJavaMigration {
     @Override
     public void migrate(Context context) throws Exception {
         Connection c = context.getConnection();
+        if ("PostgreSQL".equalsIgnoreCase(c.getMetaData().getDatabaseProductName())) {
+            // ALTER TABLE prend un verrou exclusif bref sur production et run : ne pas attendre indéfiniment derrière
+            // une transaction longue (la migration échoue plutôt que de bloquer le moteur)
+            try (Statement s = c.createStatement()) {
+                s.execute("SET LOCAL lock_timeout = '10s'");
+            }
+        }
         retirer(c, "production_variable", "production_id", "production");
         retirer(c, "production_variable", "run_id", "run");
         retirer(c, "webhook_appel", "production_id", "production");

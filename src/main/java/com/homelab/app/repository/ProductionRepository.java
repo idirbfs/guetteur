@@ -228,11 +228,13 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
      * supprimées, appels de webhook qui la désignent détachés (production_id à nul). À appeler avant toute suppression
      * de production, dans la même transaction.
      */
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    // sans flush ni clear : appelées au milieu de transactions de publication (aspect d'annulation des anticipées),
+    // le contexte de persistance de l'appelant ne doit pas être vidé
+    @Modifying
     @Query(value = "delete from production_variable where production_id = :id", nativeQuery = true)
     int supprimerVariablesDeLaProduction(@Param("id") Long productionId);
 
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Modifying
     @Query(value = "update webhook_appel set production_id = null where production_id = :id", nativeQuery = true)
     int detacherWebhooksDeLaProduction(@Param("id") Long productionId);
 

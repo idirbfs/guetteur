@@ -6,7 +6,6 @@ import com.homelab.app.domain.Production;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Optional;
-import java.util.OptionalInt;
 
 /**
  * Registre des productions : lectures d'existence et création d'une production avec ses runs.
@@ -14,9 +13,6 @@ import java.util.OptionalInt;
  * graphe des successeurs) ; le registre ne fait que lire et écrire.
  */
 public interface RegistreProductions {
-
-    /** Plus grande occurrence existante pour (chaîne, date), vide s'il n'y en a pas. */
-    OptionalInt derniereOccurrence(long chaineId, LocalDate date);
 
     /**
      * Dernière production (plus grande occurrence) pour (chaîne, date). Sert au cas idempotent non cyclique, où

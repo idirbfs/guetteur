@@ -17,7 +17,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
-import java.util.OptionalInt;
 
 /** Registre des productions en base PostgreSQL (mode par défaut), dans la transaction de l'appelant. */
 @Component
@@ -42,12 +41,6 @@ public class RegistreProductionsPostgres implements RegistreProductions {
         this.sautsPrevus = sautsPrevus;
         this.temps = temps;
         this.metrics = metrics;
-    }
-
-    @Override
-    public OptionalInt derniereOccurrence(long chaineId, LocalDate date) {
-        return productionRepository.findFirstByChainIdAndDateProductionOrderByOccurrenceDesc(chaineId, date)
-                .map(p -> OptionalInt.of(p.getOccurrence())).orElseGet(OptionalInt::empty);
     }
 
     @Override
