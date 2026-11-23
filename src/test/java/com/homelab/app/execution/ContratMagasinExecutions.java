@@ -238,6 +238,37 @@ public abstract class ContratMagasinExecutions {
     }
 
     @Test
+    void finDuFluxApresLeDernierEvenementEtLectureVide() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long r = IDS.addAndGet(10);
+        m.creerProduction(production(p, p, 0), runs(p, r, 1));
+        String avant = m.finDuFlux();
+        m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of());
+        String apres = m.finDuFlux();
+        assertThat(apres).isNotEqualTo(avant);
+        assertThat(m.evenements(avant, 10)).extracting(Evenement::id).containsExactly(apres);
+        assertThat(m.evenements(apres, 10)).isEmpty();
+    }
+
+    @Test
+    void finDuFluxVideEstZero() {
+        assertThat(magasin().finDuFlux()).isEqualTo("0-0");
+    }
+
+    @Test
+    void evenementDeTransitionSansContexteDansLeFlux() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long r = IDS.addAndGet(10);
+        m.creerProduction(production(p, p, 0), runs(p, r, 1));
+        m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of());
+        Evenement e = m.evenements("0", 1000).stream().filter(x -> x.runId() == r).findFirst().orElseThrow();
+        assertThat(e.chaineId()).isZero();
+        assertThat(e.environnement()).isNull();
+    }
+
+    @Test
     void aucunSecretNiPayloadDansLesChamps() {
         MagasinExecutions m = magasin();
         long p = IDS.incrementAndGet();

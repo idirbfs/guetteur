@@ -75,6 +75,19 @@ class RelaisOutbox {
         this.instance = instance;
     }
 
+    /** Mode moteur redis : les événements viennent du stream ({@link RelaisFlux}), l'outbox ne sert plus à rien. */
+    private volatile boolean modeRedis;
+
+    @Autowired(required = false)
+    void setProprietesMoteur(com.homelab.app.scheduler.SchedulerProperties moteur) {
+        this.modeRedis = "redis".equals(moteur.getMoteur().getMode());
+    }
+
+    /** Vrai si l'outbox est utilisée : activée par le réglage et hors mode moteur redis. */
+    boolean actif() {
+        return proprietes.isOutboxEnabled() && !modeRedis;
+    }
+
     /** Abonnés internes et clients non navigateurs (facultatif : absent dans les tests unitaires). */
     @Autowired(required = false)
     void setAbonnes(Abonnes abonnes) {
@@ -96,7 +109,12 @@ class RelaisOutbox {
 
     /** Écrit un lot d'événements complets pour les autres répliques. Ne lève jamais. */
     void ecrire(List<EvenementTempsReel> evenements) {
-        if (!proprietes.isOutboxEnabled() || evenements.isEmpty()) {
+        if (modeRedis && proprietes.isOutboxEnabled() && !evenements.isEmpty()) {
+            // repli impossible : relais Redis absent ou en panne, les indices ne partent pas vers les autres répliques
+            metrics.pertes(TempsReelMetrics.OUTBOX, evenements.size());
+            return;
+        }
+        if (!actif() || evenements.isEmpty()) {
             return;
         }
         try {
@@ -125,7 +143,7 @@ class RelaisOutbox {
      * Les identifiants des dernières lignes sont marqués vus (le recouvrement ne les rejoue pas).
      */
     synchronized void initialiser() {
-        if (filigrane != null || !proprietes.isOutboxEnabled()) {
+        if (filigrane != null || !actif()) {
             return;
         }
         try {
@@ -143,7 +161,7 @@ class RelaisOutbox {
 
     /** Lit les lignes des autres répliques et les pousse aux clients locaux. Ne lève jamais. */
     synchronized void lire() {
-        if (!proprietes.isOutboxEnabled()) {
+        if (!actif()) {
             metrics.lectureSautee("desactive");
             return;
         }

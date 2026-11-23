@@ -15,6 +15,7 @@ import io.lettuce.core.ClientOptions;
 import io.lettuce.core.Limit;
 import io.lettuce.core.SocketOptions;
 import io.lettuce.core.TimeoutOptions;
+import io.lettuce.core.StreamMessage;
 import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import io.lettuce.core.Range;
@@ -568,8 +569,24 @@ public class MagasinRedis implements MagasinExecutions {
 
     @Override
     public List<Evenement> evenements(String apres, int n) {
-        return redis().xrange(FLUX, Range.from(Range.Boundary.excluding(apres), Range.Boundary.unbounded()), Limit.from(n))
-                .stream().map(m -> new Evenement(m.getId(), Long.parseLong(m.getBody().get("production")),
-                        Long.parseLong(m.getBody().get("run")), RunStatus.valueOf(m.getBody().get("statut")))).toList();
+        List<Evenement> lus = new ArrayList<>();
+        for (StreamMessage<String, String> m : redis().xrange(FLUX,
+                Range.from(Range.Boundary.excluding(apres), Range.Boundary.unbounded()), Limit.from(n))) {
+            try {
+                Map<String, String> c = m.getBody();
+                lus.add(new Evenement(m.getId(), Long.parseLong(c.get("production")),
+                        Long.parseLong(c.getOrDefault("run", "0")), RunStatus.valueOf(c.get("statut")),
+                        Long.parseLong(c.getOrDefault("chaine", "0")), c.get("env")));
+            } catch (RuntimeException e) {
+                // entrée illisible (champ absent, statut inconnu) : ignorée, elle ne doit pas bloquer les suivantes
+            }
+        }
+        return lus;
+    }
+
+    @Override
+    public String finDuFlux() {
+        List<StreamMessage<String, String>> dernier = redis().xrevrange(FLUX, Range.unbounded(), Limit.from(1));
+        return dernier.isEmpty() ? "0-0" : dernier.get(0).getId();
     }
 }

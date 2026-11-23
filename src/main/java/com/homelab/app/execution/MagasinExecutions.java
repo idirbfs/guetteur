@@ -166,6 +166,8 @@ public interface MagasinExecutions {
 
     /** Longueur maximale du message d'erreur d'application. */
     int MESSAGE_ERREUR_MAX = 500;
+    /** Identifiant du dernier événement du flux ({@code "0-0"} s'il est vide) : point de départ d'une lecture « à partir de maintenant ». */
+    String finDuFlux();
 
     /** Refuse un {@code details} trop long (écrit seulement à la création). */
     static void verifierDetails(List<EtatRun> runs) {

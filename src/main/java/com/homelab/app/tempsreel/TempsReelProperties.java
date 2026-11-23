@@ -175,6 +175,14 @@ public class TempsReelProperties {
     public void setRedisBase(int redisBase) { this.redisBase = redisBase; }
     public String getRedisCanal() { return redisCanal; }
     public void setRedisCanal(String redisCanal) { this.redisCanal = redisCanal; }
+    /** Mode moteur redis : période (ms) de lecture du stream des événements et événements lus au plus par lecture. */
+    private long fluxMs = 100;
+    private int fluxLot = 500;
+
+    public long getFluxMs() { return fluxMs; }
+    public void setFluxMs(long fluxMs) { this.fluxMs = Math.max(20, fluxMs); }
+    public int getFluxLot() { return fluxLot; }
+    public void setFluxLot(int fluxLot) { this.fluxLot = Math.max(1, fluxLot); }
     public long getRedisDelaiMs() { return redisDelaiMs; }
     public void setRedisDelaiMs(long redisDelaiMs) { this.redisDelaiMs = Math.max(50, redisDelaiMs); }
     @com.fasterxml.jackson.annotation.JsonIgnore

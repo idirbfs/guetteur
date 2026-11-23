@@ -39,6 +39,32 @@ class MagasinRedisTest extends ContratMagasinExecutions {
         return dernier;
     }
 
+    /** Champs facultatifs du flux (chaine, env) et événement de production (run absent) lus par le magasin. */
+    @Test
+    void evenementAvecContexteEtEvenementDeProductionSontLus() {
+        MagasinExecutions m = magasin();
+        connexionTest.sync().xadd("app0000:evenements", Map.of("production", "7", "run", "9", "statut", "RUNNING",
+                "chaine", "42", "env", "PROD"));
+        connexionTest.sync().xadd("app0000:evenements", Map.of("production", "7", "statut", "DONE_OK", "chaine", "42"));
+        List<Evenement> lus = m.evenements("0", 10);
+        assertThat(lus).hasSize(2);
+        assertThat(lus.get(0)).extracting(Evenement::runId, Evenement::statut, Evenement::chaineId, Evenement::environnement)
+                .containsExactly(9L, RunStatus.RUNNING, 42L, "PROD");
+        assertThat(lus.get(1)).extracting(Evenement::runId, Evenement::statut, Evenement::chaineId, Evenement::environnement)
+                .containsExactly(0L, RunStatus.DONE_OK, 42L, null);
+        assertThat(m.finDuFlux()).isEqualTo(lus.get(1).id());
+    }
+
+    /** Une entrée illisible du flux est ignorée sans bloquer les suivantes. */
+    @Test
+    void entreeIllisibleDuFluxIgnoree() {
+        MagasinExecutions m = magasin();
+        connexionTest.sync().xadd("app0000:evenements", Map.of("production", "7", "statut", "INCONNU"));
+        connexionTest.sync().xadd("app0000:evenements", Map.of("statut", "RUNNING"));
+        connexionTest.sync().xadd("app0000:evenements", Map.of("production", "7", "run", "9", "statut", "RUNNING"));
+        assertThat(m.evenements("0", 10)).extracting(Evenement::runId).containsExactly(9L);
+    }
+
     /** Aucune réplique n'acquitte (Redis d'essai seul) : WAIT 1 échoue, le run revient PENDING dans sa file. */
     @Test
     void waitSansReplicaEstNonAcquitte() {

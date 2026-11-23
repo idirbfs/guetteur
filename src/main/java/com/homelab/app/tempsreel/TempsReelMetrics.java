@@ -22,6 +22,8 @@ public class TempsReelMetrics {
     public static final String CLIENT_LENT = "client_lent";
     public static final String ENVOI = "envoi";
     public static final String OUTBOX = "outbox";
+    /** Lecture du stream des événements (mode moteur redis) en échec. */
+    public static final String FLUX = "flux";
 
     private final MeterRegistry registry;
     private final AtomicInteger clients = new AtomicInteger();
@@ -54,7 +56,7 @@ public class TempsReelMetrics {
                 .baseUnit("seconds")
                 .serviceLevelObjectives(0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10, 30)
                 .register(registry);
-        for (String raison : new String[]{FILE, RESOLUTION, CLIENT_LENT, ENVOI, OUTBOX}) {
+        for (String raison : new String[]{FILE, RESOLUTION, CLIENT_LENT, ENVOI, OUTBOX, FLUX}) {
             perdu(raison);
         }
     }
