@@ -69,17 +69,26 @@ public class MoteurRedis {
     private final SchedulerProperties proprietes;
     private final ClockService clock;
     private final String instance;
+    /** Battement, orphelins, échéances et remises échouées ; {@code null} sans entretien (tests du moteur seul). */
+    private final EntretienMoteur entretien;
 
     @Autowired
     public MoteurRedis(MagasinExecutions magasin, SourceConfiguration source, Collection<RunExecutor> executeurs,
                        MetriquesSla sla, SchedulerMetrics metrics, SchedulerProperties proprietes,
-                       ClockService clock, LeaseService lease) {
-        this(magasin, source, executeurs, sla, metrics, proprietes, clock, lease.instanceId());
+                       ClockService clock, LeaseService lease, EntretienMoteur entretien) {
+        this(magasin, source, executeurs, sla, metrics, proprietes, clock, lease.instanceId(), entretien);
     }
 
     public MoteurRedis(MagasinExecutions magasin, SourceConfiguration source, Collection<RunExecutor> executeurs,
                        MetriquesSla sla, SchedulerMetrics metrics, SchedulerProperties proprietes,
                        ClockService clock, String instance) {
+        this(magasin, source, executeurs, sla, metrics, proprietes, clock, instance, null);
+    }
+
+    public MoteurRedis(MagasinExecutions magasin, SourceConfiguration source, Collection<RunExecutor> executeurs,
+                       MetriquesSla sla, SchedulerMetrics metrics, SchedulerProperties proprietes,
+                       ClockService clock, String instance, EntretienMoteur entretien) {
+        this.entretien = entretien;
         this.magasin = magasin;
         this.source = source;
         executeurs.forEach(e -> this.executeurs.put(e.type(), e));
@@ -95,6 +104,9 @@ public class MoteurRedis {
      * prise, démarrage par lot et lancement.
      */
     public void cycle() {
+        if (entretien != null) {
+            entretien.entretenir();
+        }
         Instant maintenant = clock.now();
         magasin.relancerRetries(maintenant, ECHEANCES_PAR_CYCLE);
         int reprises = magasin.reprendrePrisesPerimees(maintenant, proprietes.getMoteur().getPrisePerimeeMs(), ECHEANCES_PAR_CYCLE);
@@ -342,7 +354,17 @@ public class MoteurRedis {
      * lancé sans acquittement.
      */
     private void lancerLot(RunExecutor executeur, List<Prise> prises) {
-        List<ResultatDemarrage> resultats = magasin.demarrerLot(prises, clock.now());
+        List<ResultatDemarrage> resultats;
+        try {
+            resultats = magasin.demarrerLot(prises, clock.now());
+        } catch (RuntimeException e) {
+            // état incertain (des runs ont pu passer RUNNING) : remise en file retentée à chaque cycle jusqu'à une réponse
+            if (entretien != null) {
+                prises.forEach(p -> entretien.aRemettre(p.productionId(), p.runId()));
+            }
+            throw e;
+        }
+        suivreLesDemarres(prises, resultats);
         for (int i = 0; i < prises.size(); i++) {
             Prise prise = prises.get(i);
             ResultatDemarrage res = resultats.get(i);
@@ -359,6 +381,24 @@ public class MoteurRedis {
         }
     }
 
+    /** Inscrit l'échéance de perte des runs démarrés du lot (un seul appel au magasin) ; sans effet sur le lancement en cas d'échec. */
+    private void suivreLesDemarres(List<Prise> prises, List<ResultatDemarrage> resultats) {
+        if (entretien == null) {
+            return;
+        }
+        try {
+            List<EtatRun> demarres = new ArrayList<>();
+            for (int i = 0; i < prises.size(); i++) {
+                if (resultats.get(i).issue() == ResultatDemarrage.Issue.DEMARRE) {
+                    magasin.run(prises.get(i).productionId(), prises.get(i).runId()).ifPresent(demarres::add);
+                }
+            }
+            entretien.suivre(demarres);
+        } catch (RuntimeException e) {
+            log.error("Échéances de suivi du lot non inscrites ({}) : le balayage des orphelins reste le filet", e.toString());
+        }
+    }
+
     /** Lance un run dont le démarrage est acquitté. */
     private void lancer(RunExecutor executeur, Prise prise, ResultatDemarrage res) {
         Optional<EtatProduction> production = magasin.production(prise.productionId());
@@ -370,7 +410,14 @@ public class MoteurRedis {
             executeur.dispatch(run);
         } catch (RuntimeException e) {
             log.error("Run {} : lancement impossible ({}), remis en file", prise.runId(), e.toString());
-            magasin.remettreEnFile(prise.productionId(), prise.runId(), instance, clock.now());
+            try {
+                magasin.remettreEnFile(prise.productionId(), prise.runId(), instance, clock.now());
+            } catch (RuntimeException ex) {
+                if (entretien != null) {
+                    entretien.aRemettre(prise.productionId(), prise.runId()); // retenté à chaque cycle
+                }
+                throw ex;
+            }
             return;
         } finally {
             RunStateService.oublierPreDemarre(prise.runId());
