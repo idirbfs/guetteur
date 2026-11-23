@@ -4,7 +4,10 @@ import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.EtatProduction;
+import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatRun;
+import com.homelab.app.execution.RefRun;
+import com.homelab.app.execution.ResultatReservation;
 import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
@@ -69,6 +72,12 @@ public class MagasinRedis implements MagasinExecutions {
     static final String PRISES = PREFIXE + "prises";
     /** Productions clôturées à archiver (consommé par l'archiveur, lot 9). */
     static final String ARCHIVE = PREFIXE + "archive";
+    /** Retries échus de runs à ressources, à réserver avant d'entrer en file (lot 8). */
+    static final String A_RESERVER = PREFIXE + "aReserver";
+    /** Ressources dont des jetons ont été rendus : leurs attentes sont à réévaluer (lot 8). */
+    static final String RESSOURCES_LIBEREES = PREFIXE + "ressourcesLiberees";
+    /** Ressources dont des jetons sont détenus (à balayer). */
+    static final String RESSOURCES_ACTIVES = PREFIXE + "ressourcesActives";
     /** Séquence des jetons de prise. */
     static final String SEQ_JETON = PREFIXE + "seq:jeton";
 
@@ -504,6 +513,10 @@ public class MagasinRedis implements MagasinExecutions {
                 new String[]{cleRun(productionId, runId), FLUX, K8S_EN_COURS, RUN_PROD, A_EVALUER, ECHEANCES},
                 new String[]{tentative == null ? "" : String.valueOf(tentative), cible.name(), texte(code), texte(details),
                         maintenant.toString(), String.valueOf(productionId), String.valueOf(runId), prochainEssai});
+        if (res == 1) {
+            // jetons rendus juste après la fin ; un crash entre les deux est rattrapé par le balayage
+            libererRessources(productionId, runId);
+        }
         return res < 0 ? ResultatTransition.ABSENTE : res == 0 ? ResultatTransition.PERDUE : ResultatTransition.FAITE;
     }
 
@@ -665,5 +678,105 @@ public class MagasinRedis implements MagasinExecutions {
     public String finDuFlux() {
         List<StreamMessage<String, String>> dernier = redis().xrevrange(FLUX, Range.unbounded(), Limit.from(1));
         return dernier.isEmpty() ? "0-0" : dernier.get(0).getId();
+    }
+
+    @Override
+    public ResultatReservation reserverRessources(long productionId, long runId, List<BesoinRessource> besoins, Instant maintenant) {
+        List<String> args = new ArrayList<>(List.of(String.valueOf(productionId), String.valueOf(runId),
+                String.valueOf(maintenant.toEpochMilli())));
+        for (BesoinRessource b : besoins) {
+            args.add(String.valueOf(b.ressourceId()));
+            args.add(String.valueOf(b.quantite()));
+            args.add(String.valueOf(b.capacite()));
+            args.add(String.valueOf(b.ttlSecondes() * 1000));
+        }
+        List<String> res = scripts.executerListe(redis(), "reserver-ressources", new String[]{cleRun(productionId, runId)},
+                args.toArray(String[]::new));
+        return switch (Integer.parseInt(res.get(0))) {
+            case 1 -> ResultatReservation.RESERVEE;
+            case 0 -> new ResultatReservation(ResultatReservation.Etat.REFUSEE, Long.parseLong(res.get(1)),
+                    Integer.parseInt(res.get(2)), Integer.parseInt(res.get(3)));
+            default -> ResultatReservation.NON_ELIGIBLE;
+        };
+    }
+
+    @Override
+    public int libererRessources(long productionId, long runId) {
+        return (int) scripts.executer(redis(), "liberer-ressources", new String[]{cleRun(productionId, runId)},
+                new String[]{String.valueOf(productionId), String.valueOf(runId)});
+    }
+
+    @Override
+    public int ressourceUtilisee(long ressourceId) {
+        String v = redis().hget(cleRessource(ressourceId), "u");
+        return v == null ? 0 : Integer.parseInt(v);
+    }
+
+    static String cleRessource(long id) {
+        return PREFIXE + "ressource:" + id;
+    }
+
+    @Override
+    public int balayerRessources(Instant maintenant) {
+        RedisCommands<String, String> r = redis();
+        int rendus = 0;
+        for (String id : r.smembers(RESSOURCES_ACTIVES)) {
+            rendus += (int) scripts.executer(r, "balayer-ressource", new String[]{cleRessource(Long.parseLong(id))},
+                    new String[]{String.valueOf(maintenant.toEpochMilli()), id});
+        }
+        return rendus;
+    }
+
+    @Override
+    public void reinscrireAReserver(RefRun run) {
+        redis().zadd(A_RESERVER, 0, run.productionId() + ":" + run.runId());
+    }
+
+    @Override
+    public void signalerRessource(long ressourceId) {
+        redis().sadd(RESSOURCES_LIBEREES, String.valueOf(ressourceId));
+    }
+
+    static String cleAttente(long ressourceId) {
+        return PREFIXE + "attenteRessource:" + ressourceId;
+    }
+
+    @Override
+    public boolean mettreEnAttente(long productionId, long runId, long ressourceId, Long score, String motif) {
+        return scripts.executer(redis(), "attendre-ressource", new String[]{cleRun(productionId, runId), FLUX},
+                new String[]{String.valueOf(ressourceId), score == null ? "" : String.valueOf(score), texte(motif),
+                        String.valueOf(productionId), String.valueOf(runId)}) == 1;
+    }
+
+    @Override
+    public boolean preparerReserve(long productionId, long runId, Long score, Instant maintenant) {
+        return scripts.executer(redis(), "preparer-reserve", new String[]{cleRun(productionId, runId), FLUX},
+                new String[]{score == null ? "" : String.valueOf(score), String.valueOf(maintenant.toEpochMilli()),
+                        String.valueOf(productionId), String.valueOf(runId)}) == 1;
+    }
+
+    @Override
+    public List<RefRun> enAttente(long ressourceId, int n) {
+        return redis().zrange(cleAttente(ressourceId), 0, Math.max(0, n) - 1).stream().map(MagasinRedis::ref).toList();
+    }
+
+    @Override
+    public void retirerAttente(long ressourceId, RefRun run) {
+        redis().zrem(cleAttente(ressourceId), run.productionId() + ":" + run.runId());
+    }
+
+    @Override
+    public List<RefRun> aReserver(int n) {
+        return redis().zpopmin(A_RESERVER, n).stream().map(v -> ref(v.getValue())).toList();
+    }
+
+    @Override
+    public List<Long> ressourcesLiberees(int n) {
+        return redis().spop(RESSOURCES_LIBEREES, n).stream().map(Long::parseLong).toList();
+    }
+
+    private static RefRun ref(String membre) {
+        int i = membre.indexOf(':');
+        return new RefRun(Long.parseLong(membre.substring(0, i)), Long.parseLong(membre.substring(i + 1)));
     }
 }

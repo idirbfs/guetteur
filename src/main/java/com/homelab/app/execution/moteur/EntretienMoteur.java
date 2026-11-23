@@ -5,7 +5,7 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.Echeance;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.MagasinExecutions;
-import com.homelab.app.execution.MagasinExecutions.RefRun;
+import com.homelab.app.execution.RefRun;
 import com.homelab.app.scheduler.ClockService;
 import com.homelab.app.scheduler.LeaseService;
 import com.homelab.app.scheduler.SchedulerProperties;

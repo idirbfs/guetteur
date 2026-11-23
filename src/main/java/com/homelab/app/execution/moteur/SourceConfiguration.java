@@ -2,6 +2,7 @@ package com.homelab.app.execution.moteur;
 
 import com.homelab.app.domain.DependencyCondition;
 import com.homelab.app.domain.Run;
+import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 
@@ -32,8 +33,13 @@ public interface SourceConfiguration {
     /** Priorité du job (plus haute = prise en premier) ; 0 si inconnu. */
     int priorite(long jobId);
 
-    /** Vrai si le job consomme des ressources (traité au lot 8 : le run n'est pas mis en file). */
-    boolean aDesRessources(long jobId);
+    /** Jetons que le job consomme, par ressource croissante (ordre d'acquisition) ; vide si aucun ou si le job est inconnu. */
+    List<BesoinRessource> ressources(long jobId);
+
+    /** Vrai si le job consomme des ressources. */
+    default boolean aDesRessources(long jobId) {
+        return !ressources(jobId).isEmpty();
+    }
 
     /** Environnement et nom de la chaîne pour les métriques. */
     Contexte contexte(long chaineId);

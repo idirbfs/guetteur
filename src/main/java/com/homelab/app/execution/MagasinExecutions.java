@@ -178,10 +178,6 @@ public interface MagasinExecutions {
     /** Échéances de suivi inscrites, dans l'ordre (lecture : tests et diagnostic). */
     List<String> echeancesProgrammees();
 
-    /** Run identifié par sa production : membre de l'index des runs en cours d'une instance. */
-    record RefRun(long productionId, long runId) {
-    }
-
     /** Battement : l'instance est vivante jusqu'à {@code maintenant + ttlS}. Redis : clé avec TTL (l'horloge du serveur fait foi). */
     void battreInstance(String instance, int ttlS, Instant maintenant);
 
@@ -201,6 +197,62 @@ public interface MagasinExecutions {
 
     /** Rend le verrou, seulement s'il est détenu par {@code detenteur}. */
     void rendreVerrou(String nom, String detenteur);
+    // ---- Ressources MUTEX et QUOTA (lot 8) ----
+
+    /**
+     * Script 1 de la réservation : prend TOUS les jetons du job pour ce run, ou aucun (tout ou rien, atomique, sans verrou
+     * d'ordre). Idempotent : un run qui détient déjà ses jetons réussit sans rien reprendre. Refuse ({@code NON_ELIGIBLE}) un
+     * run qui n'est ni {@code WAITING} ni en attente de ressource. {@code REFUSEE} décrit la première ressource (id croissant)
+     * qui manque. La transition du run est le script 2 ({@link #preparerReserve}) ; si elle est perdue,
+     * {@link #libererRessources} compense.
+     */
+    ResultatReservation reserverRessources(long productionId, long runId, List<BesoinRessource> besoins, Instant maintenant);
+
+    /** Rend tous les jetons du run (compensation, fin, retry, TTL) ; renvoie le nombre de ressources rendues. Idempotent. */
+    int libererRessources(long productionId, long runId);
+
+    /**
+     * Le run n'a pas pu réserver : {@code WAITING} (ou déjà en attente) -> {@code PENDING} avec le motif, inscrit dans
+     * l'attente de la ressource bloquante au rang {@code score} (nul = rang mémorisé). Faux si le run est ailleurs (en file,
+     * terminé, arrêté).
+     */
+    boolean mettreEnAttente(long productionId, long runId, long ressourceId, Long score, String motif);
+
+    /**
+     * Script 2 de la réservation : le run, qui détient ses jetons, passe {@code PENDING} et entre dans la file de prêts de son
+     * type au rang {@code score} (nul = rang mémorisé) ; il sort des attentes et son motif est effacé. Faux (rien n'est modifié)
+     * si le run ne détient pas ses jetons ou n'est ni {@code WAITING} ni en attente : l'appelant compense par
+     * {@link #libererRessources}.
+     */
+    boolean preparerReserve(long productionId, long runId, Long score, Instant maintenant);
+
+    /** Runs en attente de la ressource, dans l'ordre de score (priorité, puis ancienneté), au plus n (lecture). */
+    List<RefRun> enAttente(long ressourceId, int n);
+
+    /** Retire une entrée périmée de l'attente d'une ressource (run arrêté, déjà réservé). */
+    void retirerAttente(long ressourceId, RefRun run);
+
+    /** Retire et renvoie au plus n runs dont le retry est échu et qui doivent réserver leurs ressources avant d'entrer en file. */
+    List<RefRun> aReserver(int n);
+
+    /** Retire et renvoie au plus n ressources dont des jetons ont été rendus depuis la dernière lecture (leurs attentes sont à réévaluer). */
+    List<Long> ressourcesLiberees(int n);
+
+    /**
+     * Balayage : rend tous les jetons des runs terminaux, absents, en attente d'un retry, ou dont la réservation {@code PENDING}
+     * (ni prise ni démarrée) dépasse le TTL de la ressource (le run repart alors en attente, hors file). Un run
+     * {@code RUNNING} ou pris ne perd jamais son jeton. Renvoie le nombre de runs dont les jetons ont été rendus.
+     */
+    int balayerRessources(Instant maintenant);
+
+    /** Remet un run dans les retries à réserver (reprise après un échec de traitement). */
+    void reinscrireAReserver(RefRun run);
+
+    /** Signale de nouveau une ressource libérée (ses attentes seront réévaluées). */
+    void signalerRessource(long ressourceId);
+
+    /** Quantité utilisée d'une ressource (lecture : tests et diagnostic). */
+    int ressourceUtilisee(long ressourceId);
 
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);

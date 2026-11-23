@@ -1060,7 +1060,7 @@ public abstract class ContratMagasinExecutions {
         MagasinExecutions m = magasin();
         Prise x = enCours(m, JobType.SHELL); // instance pod-a
         assertThat(m.instancesAvecRunsEnCours()).contains("pod-a");
-        assertThat(m.runsEnCours("pod-a")).containsExactly(new MagasinExecutions.RefRun(x.productionId(), x.runId()));
+        assertThat(m.runsEnCours("pod-a")).containsExactly(new RefRun(x.productionId(), x.runId()));
         assertThat(m.runsEnCours("pod-b")).isEmpty();
     }
 
@@ -1086,7 +1086,7 @@ public abstract class ContratMagasinExecutions {
         Prise x = enCours(m, JobType.SHELL);
         // le run reste RUNNING : en mémoire l'index se déduit de l'état, le retrait n'a d'effet que sur un membre stocké
         m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_OK, 0, null, T0);
-        m.retirerDeLIndex("pod-a", new MagasinExecutions.RefRun(x.productionId(), x.runId()));
+        m.retirerDeLIndex("pod-a", new RefRun(x.productionId(), x.runId()));
         assertThat(m.runsEnCours("pod-a")).isEmpty();
     }
 
