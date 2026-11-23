@@ -43,6 +43,16 @@ spec:
                   - key: kubernetes.io/hostname
                     operator: In
                     values: ["master"]
+        # sur le nœud de postgres (#147) : le moteur attend surtout ses allers-retours SQL ; à 200 000 jobs, app sur worker-2 et
+        # postgres sur master = SLA 95 %, les deux sur master = 99,8 %
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: postgres
       imagePullSecrets:
         - name: gitea-registry
       serviceAccountName: scheduler
