@@ -20,8 +20,9 @@ spec:
     spec:
       # arrêt propre : vidange des runs locaux jusqu'à 900 s (scheduler.vidange.max-secondes) + marge
       terminationGracePeriodSeconds: 960
-      # master de préférence (#148) : sous charge, le porteur du lease consomme ~3 cœurs (bridé à 48 % sur worker, 3,25 cœurs) ;
-      # master en a 7,25. L'anti-affinité passe après (poids 10) : répartir les répliques si master n'a plus de place.
+      # master de préférence (#148) : sous charge, le porteur du lease consomme ~3 cœurs ; master en a 7,25, worker 3,25 (SLA 90 %
+      # avec le porteur sur worker, 100 % sur master). Plus d'anti-affinité : les deux répliques sur master quand il a la place
+      # (la réplique sans lease est presque inactive), ailleurs sinon. Contrepartie : une panne de master arrête les deux le temps de les replanifier ailleurs.
       tolerations:
         - key: node-role.kubernetes.io/control-plane
           operator: Exists
@@ -35,14 +36,6 @@ spec:
                   - key: kubernetes.io/hostname
                     operator: In
                     values: ["master"]
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 10
-              podAffinityTerm:
-                topologyKey: kubernetes.io/hostname
-                labelSelector:
-                  matchLabels:
-                    app: app
       imagePullSecrets:
         - name: gitea-registry
       serviceAccountName: scheduler
