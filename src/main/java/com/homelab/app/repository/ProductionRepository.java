@@ -208,9 +208,11 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
     long compterActivesDeLaChaine(@Param("chainId") Long chainId);
 
     /**
-     * Supprime les runs puis les productions de la chaîne (variables de production et jetons de ressources par
-     * cascade ; {@code production.parent_run_id} et {@code webhook_appel.production_id} qui les désignent passent à
-     * nul). Réservé à la suppression explicite de l'historique d'une application, dans sa transaction.
+     * Supprime les runs puis les productions de la chaîne. Les jetons de ressources partent par cascade ;
+     * {@code production.parent_run_id} qui les désigne passe à nul. Les variables de production et les appels de
+     * webhook n'ont plus de clé étrangère (V49) : l'appelant appelle d'abord {@link #supprimerVariablesDeLaChaine}
+     * et {@link #detacherWebhooksDeLaChaine}. Réservé à la suppression explicite de l'historique d'une application,
+     * dans sa transaction.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = "delete from run where production_id in (select id from production where chain_id = :chainId)",

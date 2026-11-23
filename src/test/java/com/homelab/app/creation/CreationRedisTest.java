@@ -78,7 +78,11 @@ class CreationRedisTest {
     @Autowired SautEtapePrevuRepository sautRepository;
     @Autowired MagasinExecutions magasin;
     @Autowired MeterRegistry registry;
+    @Autowired com.homelab.app.scheduler.creation.RegistreProductions registre;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.homelab.app.tempsreel.PublicateurTempsReel publicateur;
     @Autowired MockMvc mockMvc;
+    @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @Autowired ProductionVariableRepository variableRepository;
 
     private Environment app;
@@ -312,6 +316,30 @@ class CreationRedisTest {
         return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/hooks/" + h[0])
                 .header("X-Forwarded-For", "10.7." + (Long.parseLong(h[0]) / 250) + "." + (Long.parseLong(h[0]) % 250 + 1))
                 .header("X-Hook-Token", h[1]).contentType("application/json").content("{\"ref\":\"main\"}");
+    }
+
+    @Test
+    void creerRetrouveLaProductionExistanteQuandLIdDiffere() {
+        properties.getCreneaux().setAnticipationMs(10_000);
+        Chain c = chaine();
+        Instant maintenant = T.minusSeconds(10);
+        // production déjà dans le magasin (id A), un run
+        long idA = 1_000_000_000_000L + 777_000L + N.incrementAndGet();
+        magasin.creerProduction(new EtatProduction(idA, c.getId(), JOUR, 0, ProductionStatus.PENDING, 0, null),
+                List.of(new EtatRun(idA + 1, idA, 1L, 1L, JobType.SHELL, RunStatus.WAITING, 0, null, null, null, null,
+                        null, false, null)));
+        var compteurAvant = registry.find("scheduler_productions_anticipees_total").counter();
+        double anticipeesAvant = compteurAvant == null ? 0 : compteurAvant.count();
+        org.mockito.Mockito.clearInvocations(publicateur);
+
+        // créneau futur : une création réelle compterait une anticipation et publierait PRODUCTION_UPDATED
+        Production rendue = tx.execute(st -> registre.creer(c, JOUR, 0, T, maintenant));
+
+        assertThat(rendue.getId()).isEqualTo(idA);
+        assertThat(magasin.runs(idA)).hasSize(1);
+        var compteurApres = registry.find("scheduler_productions_anticipees_total").counter();
+        assertThat(compteurApres == null ? 0 : compteurApres.count()).isEqualTo(anticipeesAvant);
+        org.mockito.Mockito.verify(publicateur, org.mockito.Mockito.never()).publier(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
