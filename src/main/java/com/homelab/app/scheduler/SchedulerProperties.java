@@ -1118,6 +1118,8 @@ public class SchedulerProperties {
     public static class Moteur {
         /** {@code postgres} (ancien moteur) ou {@code redis} (état des productions et runs actifs dans Redis). */
         private String mode = "postgres";
+        /** Avec {@code mode=redis} : {@code redis} (MagasinRedis) ou {@code memoire} (MagasinMemoire, tests seulement). */
+        private String magasin = "redis";
         /** Hôte Redis (mode redis) ; vide si on passe par des sentinelles. */
         private String redisHote = "";
         private int redisPort = 6379;
@@ -1139,6 +1141,8 @@ public class SchedulerProperties {
 
         public String getMode() { return mode; }
         public void setMode(String v) { this.mode = v == null ? "postgres" : v; }
+        public String getMagasin() { return magasin; }
+        public void setMagasin(String v) { this.magasin = v == null ? "redis" : v; }
         public String getRedisHote() { return redisHote; }
         public void setRedisHote(String v) { this.redisHote = v == null ? "" : v; }
         public int getRedisPort() { return redisPort; }

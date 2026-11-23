@@ -2,9 +2,11 @@ package com.homelab.app.execution;
 
 import com.homelab.app.domain.RunStatus;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 
 /** Port du stockage de l'état d'exécution (productions et runs actifs) : implémentations Redis et mémoire. */
@@ -13,8 +15,18 @@ public interface MagasinExecutions {
     /** Champs que {@link #transition} accepte ; tout autre (secret, payload…) est refusé. */
     Set<String> CHAMPS_AUTORISES = Set.of("tentative", "debut", "fin", "instance", "code", "motif");
 
-    /** Crée la production et ses runs (WAITING) ; faux si (chaîne, date, occurrence) existe déjà. */
-    boolean creerProduction(EtatProduction production, List<EtatRun> runs);
+    /**
+     * Crée la production et ses runs, de façon idempotente. Renvoie {@code production.id()} si elle est créée, sinon l'id
+     * de la production déjà existante pour (chaîne, date, occurrence) : un rejeu après un délai dépassé est sans ambiguïté.
+     * Met aussi à jour la dernière occurrence de (chaîne, date) et l'ensemble des productions actives de la chaîne.
+     */
+    long creerProduction(EtatProduction production, List<EtatRun> runs);
+
+    /** Plus grande occurrence créée pour (chaîne, date) ; vide si aucune. */
+    OptionalInt derniereOccurrence(long chaineId, LocalDate date);
+
+    /** Vrai si la chaîne a au moins une production active (ajoutée à la création, retirée à la clôture). */
+    boolean chaineActive(long chaineId);
 
     Optional<EtatProduction> production(long productionId);
 
@@ -27,6 +39,15 @@ public interface MagasinExecutions {
 
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
+
+    /** Refuse un {@code details} trop long (écrit seulement à la création). */
+    static void verifierDetails(List<EtatRun> runs) {
+        for (EtatRun r : runs) {
+            if (r.details() != null && r.details().length() > EtatRun.DETAILS_MAX) {
+                throw new IllegalArgumentException("details dépasse " + EtatRun.DETAILS_MAX + " caractères");
+            }
+        }
+    }
 
     /** Refuse tout champ hors liste blanche : aucun secret ni payload ne doit atteindre le magasin. */
     static void verifierChamps(Map<String, String> champs) {

@@ -45,16 +45,25 @@ class BlocsIdentifiantsTest {
     @Test
     void nouveauBlocALaFrontiere() {
         BlocsIdentifiants blocs = new BlocsIdentifiants(jdbc);
-        Set<Long> valeurs = new HashSet<>();
-        long premier = blocs.prochainRun();
-        valeurs.add(premier);
-        long dernier = premier;
-        for (int i = 0; i < BlocsIdentifiants.TAILLE_BLOC; i++) {
-            dernier = blocs.prochainRun();
-            valeurs.add(dernier);
+        int taille = (int) BlocsIdentifiants.TAILLE_BLOC;
+        List<Long> valeurs = new ArrayList<>();
+        for (int i = 0; i <= taille; i++) {
+            valeurs.add(blocs.prochainRun());
         }
-        assertThat(valeurs).hasSize((int) BlocsIdentifiants.TAILLE_BLOC + 1);
-        assertThat(dernier).isGreaterThanOrEqualTo(premier + BlocsIdentifiants.TAILLE_BLOC);
+        long premier = valeurs.get(0);
+        assertThat(new HashSet<>(valeurs)).hasSize(taille + 1);
+        // une instance neuve démarre au début de son bloc : la 10 000e valeur clôt le bloc, la suivante ouvre un autre bloc
+        assertThat(valeurs.get(taille - 1)).isEqualTo(premier + taille - 1);
+        assertThat(valeurs.get(taille)).isGreaterThanOrEqualTo(premier + taille);
+    }
+
+    @Test
+    void tailleDeBlocEgaleALIncrementDesSequences() {
+        for (String sequence : List.of("run_id_bloc", "production_id_bloc")) {
+            Long increment = jdbc.queryForObject(
+                    "select increment from information_schema.sequences where lower(sequence_name) = ?", Long.class, sequence);
+            assertThat(increment).as(sequence).isEqualTo(BlocsIdentifiants.TAILLE_BLOC);
+        }
     }
 
     @Test
