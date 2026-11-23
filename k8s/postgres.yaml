@@ -55,6 +55,18 @@ spec:
             - max_wal_size=2GB
             - -c
             - checkpoint_timeout=15min
+            # #147 : la base tient en cache (shared_buffers + page cache) : coût d'accès aléatoire proche du séquentiel, sinon le
+            # planificateur lit la table run en entier (1,5 M lignes) au lieu de suivre idx_run_production (441 ms -> 152 ms).
+            - -c
+            - random_page_cost=1.1
+            # JIT inutile pour des requêtes courtes répétées des milliers de fois par seconde (compilation = CPU perdue).
+            - -c
+            - jit=off
+            # Mesure du coût par requête (vue pg_stat_statements, extension créée à la main : CREATE EXTENSION pg_stat_statements).
+            - -c
+            - shared_preload_libraries=pg_stat_statements
+            - -c
+            - pg_stat_statements.max=2000
           ports:
             - containerPort: 5432
           env:
