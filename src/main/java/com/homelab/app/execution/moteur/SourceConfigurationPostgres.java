@@ -11,6 +11,8 @@ import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.repository.ChainDependencyRepository;
+import com.homelab.app.repository.ChainLinkRepository;
+import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
@@ -56,13 +58,18 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     private final JobRessourceRepository ressources;
     private final RessourceRepository definitions;
     private final VariableService variables;
+    private final ChainLinkRepository liens;
+    private final ProductionRepository productions;
     private final Map<Long, Conception> conceptions = new ConcurrentHashMap<>();
     private final Map<Long, ConfigJob> configsJob = new ConcurrentHashMap<>();
     private final Map<Long, Contexte> contextes = new ConcurrentHashMap<>();
 
     public SourceConfigurationPostgres(ChainDependencyRepository dependances, ChainRepository chaines,
                                        ChainStepRepository etapes, JobRepository jobs, JobRessourceRepository ressources,
-                                       RessourceRepository definitions, VariableService variables) {
+                                       RessourceRepository definitions, VariableService variables, ChainLinkRepository liens,
+                                       ProductionRepository productions) {
+        this.liens = liens;
+        this.productions = productions;
         this.dependances = dependances;
         this.chaines = chaines;
         this.etapes = etapes;
@@ -213,5 +220,27 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
         run.setAttempt(Math.max(0, etat.tentative() - 1));
         run.setSkippedByOperator(etat.sauteParOperateur());
         return run;
+    }
+
+    @Override
+    public List<LienEntrant> liensEntrants(long chaineId) {
+        if (liens == null) {
+            return List.of();
+        }
+        return liens.findByToChainIdIn(List.of(chaineId)).stream()
+                .map(l -> new LienEntrant(l.getFromChainId(), l.getCondition())).toList();
+    }
+
+    @Override
+    public java.util.Optional<com.homelab.app.domain.ProductionStatus> statutArchive(long chaineId, java.time.LocalDate date,
+                                                                                    int occurrence) {
+        if (productions == null) {
+            return java.util.Optional.empty();
+        }
+        java.util.TreeMap<Integer, com.homelab.app.domain.ProductionStatus> parOccurrence = new java.util.TreeMap<>();
+        for (Object[] l : productions.etatsDesSources(List.of(chaineId), List.of(date))) {
+            parOccurrence.put(((Number) l[2]).intValue(), (com.homelab.app.domain.ProductionStatus) l[3]);
+        }
+        return java.util.Optional.ofNullable(parOccurrence.floorEntry(occurrence)).map(java.util.Map.Entry::getValue);
     }
 }

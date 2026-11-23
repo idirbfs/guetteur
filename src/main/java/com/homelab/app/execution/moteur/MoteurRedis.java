@@ -82,6 +82,8 @@ public class MoteurRedis {
     private final EntretienMoteur entretien;
     /** Dernier balayage des ressources (ms) : au plus un toutes les {@link #BALAYAGE_RESSOURCES_MS}. */
     private final AtomicLong dernierBalayage = new AtomicLong();
+    private final BarriereLiens barriere;
+    private ConclusionSousChaines conclusion;
 
     @Autowired
     public MoteurRedis(MagasinExecutions magasin, SourceConfiguration source, Collection<RunExecutor> executeurs,
@@ -108,6 +110,13 @@ public class MoteurRedis {
         this.proprietes = proprietes;
         this.clock = clock;
         this.instance = instance;
+        this.barriere = new BarriereLiens(magasin, source, clock);
+    }
+
+    /** Conclusion des sous-chaînes (mode redis) ; absente dans les tests qui n'en ont pas besoin. */
+    @Autowired(required = false)
+    public void setConclusion(ConclusionSousChaines conclusion) {
+        this.conclusion = conclusion;
     }
 
     /**
@@ -126,6 +135,9 @@ public class MoteurRedis {
         }
         reserverEtEveiller(maintenant);
         evaluer();
+        if (conclusion != null) {
+            conclusion.rejouer();
+        }
         int lot = proprietes.getMoteur().getPriseLot();
         for (Map.Entry<JobType, RunExecutor> e : executeurs.entrySet()) {
             JobType type = e.getKey();
@@ -235,6 +247,16 @@ public class MoteurRedis {
             return 0;
         }
         EtatProduction production = lue.get();
+        switch (barriere.evaluer(production)) {
+            case ATTENTE -> {
+                return 0; // réveillée par la clôture d'une source (index des dépendantes) ou à la fin de la date
+            }
+            case NON_SATISFAITE -> {
+                sauter(production, maintenant);
+                return 0;
+            }
+            case SATISFAITE -> { }
+        }
         List<EtatRun> runs = magasin.runs(id);
         Map<Long, EtatRun> parEtape = new HashMap<>();
         runs.forEach(r -> parEtape.put(r.etapeId(), r));
@@ -266,6 +288,21 @@ public class MoteurRedis {
         }
         cloturer(production, parEtape.values(), maintenant);
         return prepares;
+    }
+
+    /** Un lien entre applications n'est pas satisfait : runs WAITING -> SKIPPED puis production SKIPPED (pas un échec). */
+    private void sauter(EtatProduction production, Instant maintenant) {
+        for (EtatRun r : magasin.runs(production.id())) {
+            if (r.statut() == RunStatus.WAITING) {
+                transition(production, r, RunStatus.SKIPPED, null, maintenant);
+            }
+        }
+        if (magasin.cloturer(production.id(), ProductionStatus.SKIPPED, maintenant)) {
+            log.info("Production {} sautée : un lien vers une autre application n'est pas satisfait", production.id());
+            if (conclusion != null) {
+                conclusion.conclure(production.id());
+            }
+        }
     }
 
     /**
@@ -387,6 +424,9 @@ public class MoteurRedis {
             log.info("Production {} terminée : {}", production.id(), cible);
             if (ko) {
                 metrics.productionKo();
+            }
+            if (conclusion != null) {
+                conclusion.conclure(production.id()); // fille de sous-chaîne : conclut le run parent
             }
         }
     }

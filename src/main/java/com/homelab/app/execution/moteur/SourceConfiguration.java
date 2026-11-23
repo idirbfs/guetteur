@@ -6,7 +6,9 @@ import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Configuration lue par le moteur Redis : prérequis, priorité et ressources des jobs, contexte de métriques, et entité
@@ -72,4 +74,21 @@ public interface SourceConfiguration {
      * @throws com.homelab.app.scheduler.run.UnknownVariableException variable inconnue
      */
     String messageErreur(EtatProduction production, EtatRun run);
+
+    /** Lien exécutable entrant {@code départ -> chaîne} avec sa condition (liens entre applications). */
+    record LienEntrant(long departId, DependencyCondition condition) {
+    }
+
+    /** Liens entrants de la chaîne (aucun par défaut : sources sans liens). */
+    default List<LienEntrant> liensEntrants(long chaineId) {
+        return List.of();
+    }
+
+    /**
+     * Statut de la dernière production de la chaîne pour cette date dont l'occurrence est inférieure ou égale à celle demandée,
+     * lue hors magasin (production archivée ou antérieure à la bascule) ; vide s'il n'y en a pas.
+     */
+    default Optional<com.homelab.app.domain.ProductionStatus> statutArchive(long chaineId, LocalDate date, int occurrence) {
+        return Optional.empty();
+    }
 }

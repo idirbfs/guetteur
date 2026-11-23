@@ -76,6 +76,11 @@ public class MagasinMemoire implements MagasinExecutions {
     private final Map<String, Long> battements = new ConcurrentHashMap<>();
     /** Verrous courts : nom -> (détenteur, expiration ms). */
     private final Map<String, Object[]> verrousCourts = new HashMap<>();
+    /** Index des dépendantes : "chaîne source:date" -> productions qui attendent une production de cette chaîne à cette date. */
+    private final Map<String, Set<Long>> dependantes = new ConcurrentHashMap<>();
+    /** Attendants d'une fille de sous-chaîne, et filles closes qui ont encore des attendants (filet de conclusion). */
+    private final Map<Long, Set<com.homelab.app.execution.Attendant>> attendantsParFille = new ConcurrentHashMap<>();
+    private final Set<Long> filesAConclure = ConcurrentHashMap.newKeySet();
     private volatile boolean nonAcquitte;
     /** Ressources (lot 8) : verrou pris APRÈS le verrou de production ; jetons "production:run" -> ressource -> {quantité, acquis ms, ttl ms}. */
     private final Object ressources = new Object();
@@ -322,8 +327,7 @@ public class MagasinMemoire implements MagasinExecutions {
             jetons.remove(cle);
             instantsDePrise.remove(cle);
             productions.computeIfPresent(productionId, (id, p) -> p.statut() == ProductionStatus.PENDING
-                    ? new EtatProduction(p.id(), p.chaineId(), p.date(), p.occurrence(), ProductionStatus.RUNNING,
-                            p.versionChaine(), p.prevueLe())
+                    ? p.avecStatut(ProductionStatus.RUNNING)
                     : p);
             long[] rang = rangs.get(cle);
             long retard = rang == null ? 0 : Math.max(0, maintenant.toEpochMilli() - rang[1]);
@@ -559,14 +563,92 @@ public class MagasinMemoire implements MagasinExecutions {
                     return false;
                 }
             }
-            productions.put(productionId, new EtatProduction(p.id(), p.chaineId(), p.date(), p.occurrence(), cible,
-                    p.versionChaine(), p.prevueLe()));
+            productions.put(productionId, p.avecStatut(cible));
             Set<Long> actives = this.actives.get(p.chaineId());
             if (actives != null) {
                 actives.remove(productionId);
             }
             aEvaluer.remove(productionId);
             archive.add(productionId);
+            // les productions qui attendent une production de cette chaîne pour cette date sont à réévaluer
+            Set<Long> attendent = dependantes.remove(cleDependantes(p.chaineId(), p.date()));
+            if (attendent != null) {
+                attendent.forEach(id -> aEvaluer.put(id, 0L));
+            }
+            if (!attendantsParFille.getOrDefault(productionId, Set.of()).isEmpty()) {
+                filesAConclure.add(productionId);
+            }
+            return true;
+        } finally {
+            v.unlock();
+        }
+    }
+
+    @Override
+    public boolean attendreFille(long filleId, com.homelab.app.execution.Attendant attendant) {
+        ReentrantLock v = verrou(filleId);
+        v.lock();
+        try {
+            attendantsParFille.computeIfAbsent(filleId, k -> ConcurrentHashMap.newKeySet()).add(attendant);
+            EtatProduction f = productions.get(filleId);
+            boolean close = f != null && f.statut() != ProductionStatus.PENDING && f.statut() != ProductionStatus.RUNNING;
+            if (close) {
+                filesAConclure.add(filleId);
+            }
+            return close;
+        } finally {
+            v.unlock();
+        }
+    }
+
+    @Override
+    public List<com.homelab.app.execution.Attendant> attendants(long filleId) {
+        return List.copyOf(attendantsParFille.getOrDefault(filleId, Set.of()));
+    }
+
+    @Override
+    public void retirerAttendant(long filleId, com.homelab.app.execution.Attendant attendant) {
+        ReentrantLock v = verrou(filleId);
+        v.lock();
+        try {
+            Set<com.homelab.app.execution.Attendant> a = attendantsParFille.get(filleId);
+            if (a != null) {
+                a.remove(attendant);
+            }
+            if (a == null || a.isEmpty()) {
+                filesAConclure.remove(filleId);
+            }
+        } finally {
+            v.unlock();
+        }
+    }
+
+    @Override
+    public List<Long> fillesAConclure(int n) {
+        return filesAConclure.stream().sorted().limit(n).toList();
+    }
+
+    @Override
+    public boolean reouvrirProduction(long productionId, Instant maintenant) {
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            EtatProduction p = productions.get(productionId);
+            if (p == null || (p.statut() != ProductionStatus.DONE_KO && p.statut() != ProductionStatus.ABORTED)) {
+                return false;
+            }
+            Map<Long, EtatRun> parId = runs.getOrDefault(productionId, Map.of());
+            for (EtatRun r : List.copyOf(parId.values())) {
+                if ((r.statut() == RunStatus.DONE_KO || r.statut() == RunStatus.ABORTED || r.statut() == RunStatus.SKIPPED)
+                        && !r.sauteParOperateur()) {
+                    parId.put(r.id(), new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.WAITING,
+                            0, r.debut(), null, r.instance(), null, r.motif(), false, null));
+                }
+            }
+            erreurs.remove(productionId);
+            productions.put(productionId, p.avecStatut(ProductionStatus.RUNNING));
+            actives.computeIfAbsent(p.chaineId(), c -> ConcurrentHashMap.newKeySet()).add(productionId);
+            aEvaluer.put(productionId, 0L);
             return true;
         } finally {
             v.unlock();
@@ -574,8 +656,8 @@ public class MagasinMemoire implements MagasinExecutions {
     }
 
     private static void verifierCloture(ProductionStatus cible) {
-        if (cible != ProductionStatus.DONE_OK && cible != ProductionStatus.DONE_KO) {
-            throw new IllegalArgumentException("Statut de clôture attendu (DONE_OK ou DONE_KO) : " + cible);
+        if (cible != ProductionStatus.DONE_OK && cible != ProductionStatus.DONE_KO && cible != ProductionStatus.SKIPPED) {
+            throw new IllegalArgumentException("Statut de clôture attendu (DONE_OK, DONE_KO ou SKIPPED) : " + cible);
         }
     }
 
@@ -608,6 +690,33 @@ public class MagasinMemoire implements MagasinExecutions {
         synchronized (archive) {
             return List.copyOf(archive);
         }
+    }
+
+    private static String cleDependantes(long chaineId, LocalDate date) {
+        return chaineId + ":" + date;
+    }
+
+    @Override
+    public void inscrireDependante(long productionId, long chaineSourceId, LocalDate date) {
+        dependantes.computeIfAbsent(cleDependantes(chaineSourceId, date), k -> ConcurrentHashMap.newKeySet()).add(productionId);
+    }
+
+    @Override
+    public void retirerDependante(long productionId, long chaineSourceId, LocalDate date) {
+        dependantes.computeIfPresent(cleDependantes(chaineSourceId, date), (k, v) -> {
+            v.remove(productionId);
+            return v.isEmpty() ? null : v;
+        });
+    }
+
+    @Override
+    public Set<Long> dependantes(long chaineSourceId, LocalDate date) {
+        return Set.copyOf(dependantes.getOrDefault(cleDependantes(chaineSourceId, date), Set.of()));
+    }
+
+    @Override
+    public Optional<String> sortie(long productionId, long runId) {
+        return Optional.ofNullable(sorties.get(productionId + ":" + runId));
     }
 
     @Override

@@ -3,6 +3,7 @@ package com.homelab.app.execution.redis;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
+import com.homelab.app.execution.Attendant;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatRun;
@@ -238,6 +239,11 @@ public class MagasinRedis implements MagasinExecutions {
             champs.put("statut", p.statut().name());
             champs.put("prevueLe", texte(p.prevueLe()));
             champs.put("versionChaine", String.valueOf(p.versionChaine()));
+            if (p.parentRunId() != null) {
+                champs.put("parentRun", String.valueOf(p.parentRunId()));
+                champs.put("parentProd", texte(p.parentProductionId()));
+                champs.put("parentEtape", texte(p.parentEtapeId()));
+            }
             args.add(String.valueOf(champs.size()));
             champs.forEach((k, v) -> {
                 args.add(k);
@@ -296,7 +302,8 @@ public class MagasinRedis implements MagasinExecutions {
         }
         return Optional.of(new EtatProduction(productionId, Long.parseLong(h.get("chaine")), LocalDate.parse(h.get("date")),
                 Integer.parseInt(h.get("occurrence")), ProductionStatus.valueOf(h.get("statut")),
-                Integer.parseInt(h.get("versionChaine")), instant(h.get("prevueLe"))));
+                Integer.parseInt(h.get("versionChaine")), instant(h.get("prevueLe")), entier(h.get("parentRun")),
+                entier(h.get("parentProd")), entier(h.get("parentEtape"))));
     }
 
     @Override
@@ -319,6 +326,10 @@ public class MagasinRedis implements MagasinExecutions {
                 instant(h.get("debut")), instant(h.get("fin")), vide(h.get("instance")),
                 vide(h.get("code")) == null ? null : Integer.valueOf(h.get("code")), vide(h.get("motif")),
                 "1".equals(h.get("saute")), vide(h.get("details")));
+    }
+
+    private static Long entier(String s) {
+        return s == null || s.isEmpty() ? null : Long.valueOf(s);
     }
 
     private static Instant instant(String s) {
@@ -545,10 +556,11 @@ public class MagasinRedis implements MagasinExecutions {
 
     @Override
     public boolean cloturer(long productionId, ProductionStatus cible, Instant maintenant) {
-        if (cible != ProductionStatus.DONE_OK && cible != ProductionStatus.DONE_KO) {
-            throw new IllegalArgumentException("Statut de clôture attendu (DONE_OK ou DONE_KO) : " + cible);
+        if (cible != ProductionStatus.DONE_OK && cible != ProductionStatus.DONE_KO && cible != ProductionStatus.SKIPPED) {
+            throw new IllegalArgumentException("Statut de clôture attendu (DONE_OK, DONE_KO ou SKIPPED) : " + cible);
         }
-        return scripts.executer(redis(), "cloturer", new String[]{clePro(productionId), cleRuns(productionId), ACTIVES, A_EVALUER, ARCHIVE},
+        return scripts.executer(redis(), "cloturer", new String[]{clePro(productionId), cleRuns(productionId), ACTIVES, A_EVALUER, ARCHIVE,
+                        cleAttendants(productionId), A_CONCLURE},
                 new String[]{cible.name(), maintenant.toString(), String.valueOf(productionId)}) == 1;
     }
 
@@ -575,6 +587,72 @@ public class MagasinRedis implements MagasinExecutions {
     public List<Long> aArchiver() {
         return redis().xrange(ARCHIVE, Range.create("-", "+")).stream()
                 .map(m -> Long.parseLong(m.getBody().get("production"))).toList();
+    }
+
+    /** Filles closes qui ont encore des attendants (filet de conclusion des sous-chaînes). */
+    static final String A_CONCLURE = PREFIXE + "aConclure";
+
+    static String cleAttendants(long filleId) {
+        return PREFIXE + "{p" + filleId + "}:attendants";
+    }
+
+    @Override
+    public boolean attendreFille(long filleId, Attendant attendant) {
+        return scripts.executer(redis(), "attendre-fille", new String[]{cleAttendants(filleId), clePro(filleId), A_CONCLURE},
+                new String[]{attendant.code(), String.valueOf(filleId)}) == 1;
+    }
+
+    @Override
+    public List<Attendant> attendants(long filleId) {
+        return redis().smembers(cleAttendants(filleId)).stream().map(Attendant::depuis).toList();
+    }
+
+    @Override
+    public void retirerAttendant(long filleId, Attendant attendant) {
+        scripts.executer(redis(), "retirer-attendant", new String[]{cleAttendants(filleId), A_CONCLURE},
+                new String[]{attendant.code(), String.valueOf(filleId)});
+    }
+
+    @Override
+    public List<Long> fillesAConclure(int n) {
+        return redis().smembers(A_CONCLURE).stream().map(Long::valueOf).sorted().limit(n).toList();
+    }
+
+    @Override
+    public boolean reouvrirProduction(long productionId, Instant maintenant) {
+        return scripts.executer(redis(), "reouvrir",
+                new String[]{clePro(productionId), cleRuns(productionId), ACTIVES, A_EVALUER, cleActives(chaineDe(productionId))},
+                new String[]{String.valueOf(productionId)}) == 1;
+    }
+
+    private long chaineDe(long productionId) {
+        String c = redis().hget(clePro(productionId), "chaine");
+        return c == null ? 0 : Long.parseLong(c);
+    }
+
+    static String cleDependantes(long chaineId, LocalDate date) {
+        return PREFIXE + "dependantes:" + chaineId + ":" + date;
+    }
+
+    @Override
+    public void inscrireDependante(long productionId, long chaineSourceId, LocalDate date) {
+        redis().sadd(cleDependantes(chaineSourceId, date), String.valueOf(productionId));
+    }
+
+    @Override
+    public void retirerDependante(long productionId, long chaineSourceId, LocalDate date) {
+        redis().srem(cleDependantes(chaineSourceId, date), String.valueOf(productionId));
+    }
+
+    @Override
+    public Set<Long> dependantes(long chaineSourceId, LocalDate date) {
+        return redis().smembers(cleDependantes(chaineSourceId, date)).stream().map(Long::valueOf)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    @Override
+    public Optional<String> sortie(long productionId, long runId) {
+        return Optional.ofNullable(vide(redis().hget(cleRun(productionId, runId), "sortie")));
     }
 
     @Override

@@ -34,4 +34,14 @@ public interface RegistreProductions {
      * renvoie la production créée.
      */
     Production creer(Chain chaine, LocalDate date, int occurrence, Instant creneau, Instant maintenant);
+
+    /**
+     * Crée la production fille d'une étape SUB_CHAIN (occurrence 0, date donnée) avec son parent ; renvoie la production
+     * créée, ou celle qui existe déjà (création concurrente). Mode redis seulement : en mode postgres c'est
+     * {@code SousChaineLanceur}, jamais ce registre.
+     */
+    default Production creerFille(Chain chaine, LocalDate date, long parentProductionId, long parentRunId, long parentEtapeId,
+                                  Instant maintenant) {
+        throw new UnsupportedOperationException("Production fille créée par SousChaineLanceur en mode postgres");
+    }
 }

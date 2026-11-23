@@ -37,6 +37,8 @@ class SourceConfigurationTest {
     @Autowired RessourceRepository ressources;
     @Autowired RunRepository runs;
     @Autowired VariableRepository variables;
+    @Autowired ChainLinkRepository liens;
+    @Autowired ProductionRepository productions;
 
     @Test
     void prerequisCachesParVersion() {
@@ -46,7 +48,7 @@ class SourceConfigurationTest {
                 new com.homelab.app.scheduler.run.DependanceLegere(1L, 20L, 11L, DependencyCondition.ON_SUCCESS, true)));
         SourceConfigurationPostgres s = new SourceConfigurationPostgres(depot, mock(ChainRepository.class),
                 mock(ChainStepRepository.class), mock(JobRepository.class), mock(JobRessourceRepository.class),
-                mock(com.homelab.app.repository.RessourceRepository.class), mock(com.homelab.app.scheduler.VariableService.class));
+                mock(com.homelab.app.repository.RessourceRepository.class), mock(com.homelab.app.scheduler.VariableService.class), null, null);
 
         assertThat(s.prerequis(1L, 3, 20L)).containsExactly(
                 new SourceConfiguration.Prerequis(10L, DependencyCondition.ON_FAILURE)); // le prérequis retiré est exclu
@@ -216,5 +218,42 @@ class SourceConfigurationTest {
                 .isInstanceOf(IllegalArgumentException.class);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> message(c, j, "{\"message\":\"{{INCONNUE}}\"}"))
                 .isInstanceOf(com.homelab.app.scheduler.run.UnknownVariableException.class);
+    }
+
+    @Test
+    void liensEntrants() {
+        Environment env = environnement();
+        Chain a = chaine(env);
+        Chain c = chaine(env);
+        Chain b = chaine(env);
+        liens.save(new ChainLink(a.getId(), b.getId(), DependencyCondition.ON_SUCCESS));
+        liens.save(new ChainLink(c.getId(), b.getId(), DependencyCondition.ALWAYS));
+
+        assertThat(source.liensEntrants(b.getId())).containsExactlyInAnyOrder(
+                new SourceConfiguration.LienEntrant(a.getId(), DependencyCondition.ON_SUCCESS),
+                new SourceConfiguration.LienEntrant(c.getId(), DependencyCondition.ALWAYS));
+        assertThat(source.liensEntrants(a.getId())).isEmpty();
+    }
+
+    @Test
+    void statutArchiveDernierRangInferieur() {
+        Chain a = chaine(environnement());
+        LocalDate jour = LocalDate.of(2026, 11, 23);
+        production(a, jour, 0, ProductionStatus.DONE_OK);
+        production(a, jour, 2, ProductionStatus.DONE_KO);
+
+        assertThat(source.statutArchive(a.getId(), jour, 0)).contains(ProductionStatus.DONE_OK);
+        assertThat(source.statutArchive(a.getId(), jour, 1)).contains(ProductionStatus.DONE_OK);
+        assertThat(source.statutArchive(a.getId(), jour, 5)).contains(ProductionStatus.DONE_KO);
+        assertThat(source.statutArchive(a.getId(), jour.plusDays(1), 0)).isEmpty();
+    }
+
+    private void production(Chain c, LocalDate date, int occurrence, ProductionStatus statut) {
+        Production p = new Production();
+        p.setChain(c);
+        p.setDateProduction(date);
+        p.setOccurrence(occurrence);
+        p.setStatus(statut);
+        productions.save(p);
     }
 }
