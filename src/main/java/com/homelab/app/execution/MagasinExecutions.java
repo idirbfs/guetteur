@@ -202,6 +202,13 @@ public interface MagasinExecutions {
     /** Retire et renvoie au plus n ressources dont des jetons ont été rendus depuis la dernière lecture (leurs attentes sont à réévaluer). */
     List<Long> ressourcesLiberees(int n);
 
+    /**
+     * Balayage : rend tous les jetons des runs terminaux, absents, en attente d'un retry, ou dont la réservation {@code PENDING}
+     * (ni prise ni démarrée) dépasse le TTL de la ressource (le run repart alors en attente, hors file). Un run
+     * {@code RUNNING} ou pris ne perd jamais son jeton. Renvoie le nombre de runs dont les jetons ont été rendus.
+     */
+    int balayerRessources(Instant maintenant);
+
     /** Quantité utilisée d'une ressource (lecture : tests et diagnostic). */
     int ressourceUtilisee(long ressourceId);
 

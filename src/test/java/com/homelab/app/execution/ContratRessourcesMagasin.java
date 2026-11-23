@@ -354,4 +354,104 @@ public abstract class ContratRessourcesMagasin {
         m.retirerAttente(r, new RefRun(j.productionId(), j.run(0)));
         assertThat(m.enAttente(r, 10)).isEmpty();
     }
+
+    // ---- balayage et TTL (tâche 3) ----
+
+    private static final Instant APRES_TTL = T0.plusSeconds(3601);
+
+    @Test
+    void ttlLibereUneReservationAbandonnee() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        reserverEtMettreEnFile(m, j, 0, 5, besoin(r, 1, 1));
+
+        assertThat(m.balayerRessources(APRES_TTL)).isEqualTo(1);
+
+        assertThat(m.ressourceUtilisee(r)).isZero();
+        assertThat(m.enFile(JobType.SHELL)).as("plus en file sans jeton").doesNotContain(j.run(0));
+        assertThat(m.aReserver(10)).extracting(RefRun::runId).containsExactly(j.run(0));
+        EtatRun run = m.run(j.productionId(), j.run(0)).orElseThrow();
+        assertThat(run.statut()).isEqualTo(RunStatus.PENDING);
+        assertThat(run.motif()).isNotBlank();
+        assertThat(m.ressourcesLiberees(10)).contains(r);
+        assertThat(reserver(m, j, 0, besoin(r, 1, 1)).reservee()).as("peut réserver de nouveau").isTrue();
+    }
+
+    @Test
+    void ttlNeLiberePasUnRunEnCours() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        reserverEtMettreEnFile(m, j, 0, 5, besoin(r, 1, 1));
+        prendreEtDemarrer(m, j);
+
+        assertThat(m.balayerRessources(T0.plusSeconds(7200))).isZero();
+        assertThat(m.ressourceUtilisee(r)).isEqualTo(1);
+    }
+
+    @Test
+    void ttlNeLiberePasUneRunPrisNonDemarre() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        reserverEtMettreEnFile(m, j, 0, 5, besoin(r, 1, 1));
+        m.prendre(JobType.SHELL, 1, 1, 0, "pod-a", T0);
+
+        assertThat(m.balayerRessources(APRES_TTL)).isZero();
+        assertThat(m.ressourceUtilisee(r)).isEqualTo(1);
+    }
+
+    @Test
+    void ttlNeLiberePasUneReservationRecente() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        reserverEtMettreEnFile(m, j, 0, 5, besoin(r, 1, 1));
+
+        assertThat(m.balayerRessources(T0.plusSeconds(10))).isZero();
+        assertThat(m.ressourceUtilisee(r)).isEqualTo(1);
+        assertThat(m.enFile(JobType.SHELL)).contains(j.run(0));
+    }
+
+    @Test
+    void balayageLibereUnRunTerminalSansCrochet() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        long r2 = nouvelleRessource();
+        assertThat(reserver(m, j, 0, besoin(r, 1, 1), besoin(r2, 2, 3)).reservee()).isTrue();
+        m.transition(j.productionId(), j.run(0), RunStatus.WAITING, RunStatus.SKIPPED, Map.of());
+
+        assertThat(m.balayerRessources(T0.plusSeconds(1))).as("un run, toutes ses ressources").isEqualTo(1);
+
+        assertThat(m.ressourceUtilisee(r)).isZero();
+        assertThat(m.ressourceUtilisee(r2)).isZero();
+    }
+
+    @Test
+    void balayageLibereUnRunAbandonneParTransition() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        reserverEtMettreEnFile(m, j, 0, 5, besoin(r, 1, 1));
+        m.transition(j.productionId(), j.run(0), RunStatus.PENDING, RunStatus.ABORTED, Map.of());
+
+        assertThat(m.balayerRessources(T0.plusSeconds(1))).isEqualTo(1);
+        assertThat(m.ressourceUtilisee(r)).isZero();
+    }
+
+    @Test
+    void balayageNeFaitRienPourUnRetryDejaLibere() {
+        MagasinExecutions m = magasin();
+        Jeu j = jeu(m, 1);
+        long r = nouvelleRessource();
+        reserverEtMettreEnFile(m, j, 0, 5, besoin(r, 1, 1));
+        prendreEtDemarrer(m, j);
+        m.planifierRetry(j.productionId(), j.run(0), 1, 1, "KO", T0, T0.plusSeconds(60));
+        assertThat(m.reserverRessources(j.productionId(), j.run(0), List.of(besoin(r, 1, 1)), T0).reservee()).isFalse();
+
+        assertThat(m.balayerRessources(T0.plusSeconds(1))).isZero();
+        assertThat(m.ressourceUtilisee(r)).isZero();
+    }
 }

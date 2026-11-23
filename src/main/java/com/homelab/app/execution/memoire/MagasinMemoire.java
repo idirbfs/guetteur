@@ -789,4 +789,69 @@ public class MagasinMemoire implements MagasinExecutions {
             return res;
         }
     }
+
+    @Override
+    public int balayerRessources(Instant maintenant) {
+        List<String> cles;
+        synchronized (ressources) {
+            cles = new ArrayList<>(jetonsRessources.keySet());
+        }
+        int rendus = 0;
+        for (String cle : cles) {
+            String[] pr = cle.split(":");
+            long productionId = Long.parseLong(pr[0]);
+            long runId = Long.parseLong(pr[1]);
+            synchronized (pret) {
+                ReentrantLock v = verrou(productionId);
+                v.lock();
+                try {
+                    synchronized (ressources) {
+                        rendus += balayerUnRun(cle, productionId, runId, maintenant.toEpochMilli());
+                    }
+                } finally {
+                    v.unlock();
+                }
+            }
+        }
+        return rendus;
+    }
+
+    /** Voir {@link #balayerRessources} ; l'appelant tient {@link #pret}, le verrou de production et {@link #ressources}. */
+    private int balayerUnRun(String cle, long productionId, long runId, long maintenant) {
+        Map<Long, long[]> pris = jetonsRessources.get(cle);
+        if (pris == null) {
+            return 0;
+        }
+        Map<Long, EtatRun> parId = runs.get(productionId);
+        EtatRun r = parId == null ? null : parId.get(runId);
+        boolean perime = pris.values().stream().anyMatch(j -> maintenant - j[1] > j[2]);
+        boolean rendre;
+        boolean relancer = false;
+        if (r == null) {
+            rendre = true;
+        } else {
+            switch (r.statut()) {
+                case DONE_OK, DONE_KO, SKIPPED, ABORTED -> rendre = true;
+                case PENDING -> {
+                    boolean enRetry = retries.stream().anyMatch(e -> e.productionId() == productionId && e.runId() == runId);
+                    relancer = !enRetry && perime && !instantsDePrise.containsKey(cle);
+                    rendre = enRetry || relancer;
+                }
+                case WAITING -> rendre = perime;
+                default -> rendre = false;
+            }
+        }
+        if (!rendre) {
+            return 0;
+        }
+        rendre(cle);
+        if (relancer) {
+            files.getOrDefault(r.type(), new java.util.TreeSet<>()).removeIf(e -> e.productionId() == productionId && e.runId() == runId);
+            retirerDesAttentes(cle);
+            attentesRessource.put(cle, 0L);
+            aReserver.add(new RefRun(productionId, runId));
+            parId.put(runId, appliquer(r, RunStatus.PENDING, Map.of("motif", "en attente de la réservation des ressources")));
+        }
+        return 1;
+    }
 }

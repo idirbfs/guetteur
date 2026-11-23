@@ -68,6 +68,8 @@ public class MagasinRedis implements MagasinExecutions {
     static final String A_RESERVER = PREFIXE + "aReserver";
     /** Ressources dont des jetons ont été rendus : leurs attentes sont à réévaluer (lot 8). */
     static final String RESSOURCES_LIBEREES = PREFIXE + "ressourcesLiberees";
+    /** Ressources dont des jetons sont détenus (à balayer). */
+    static final String RESSOURCES_ACTIVES = PREFIXE + "ressourcesActives";
     /** Séquence des jetons de prise. */
     static final String SEQ_JETON = PREFIXE + "seq:jeton";
 
@@ -618,6 +620,17 @@ public class MagasinRedis implements MagasinExecutions {
 
     static String cleRessource(long id) {
         return PREFIXE + "ressource:" + id;
+    }
+
+    @Override
+    public int balayerRessources(Instant maintenant) {
+        RedisCommands<String, String> r = redis();
+        int rendus = 0;
+        for (String id : r.smembers(RESSOURCES_ACTIVES)) {
+            rendus += (int) scripts.executer(r, "balayer-ressource", new String[]{cleRessource(Long.parseLong(id))},
+                    new String[]{String.valueOf(maintenant.toEpochMilli()), id});
+        }
+        return rendus;
     }
 
     static String cleAttente(long ressourceId) {
