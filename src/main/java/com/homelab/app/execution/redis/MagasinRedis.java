@@ -9,7 +9,12 @@ import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.ResultatTransition;
 import com.homelab.app.scheduler.SchedulerProperties;
+import io.lettuce.core.ClientOptions;
 import io.lettuce.core.Limit;
+import io.lettuce.core.SocketOptions;
+import io.lettuce.core.TimeoutOptions;
+import jakarta.annotation.PreDestroy;
+import java.time.Duration;
 import io.lettuce.core.Range;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
@@ -41,18 +46,51 @@ public class MagasinRedis implements MagasinExecutions {
     static final String FLUX = PREFIXE + "evenements";
     static final String ACTIVES = PREFIXE + "actives";
 
+    /** Délai de connexion TCP (ms) ; le délai de commande se déduit de {@code wait-ms} (voir {@link #MARGE_COMMANDE_MS}). */
+    static final int DELAI_CONNEXION_MS = 5000;
+    /** Marge (ms) ajoutée à {@code wait-ms} pour borner une commande : un WAIT complet doit pouvoir aboutir. */
+    static final int MARGE_COMMANDE_MS = 2000;
+
     private final RedisClient client;
+    /** Vrai si le magasin a créé le client (il le ferme alors à l'arrêt) ; faux pour un client prêté. */
+    private final boolean possede;
     private final ScriptsLua scripts = new ScriptsLua();
     private volatile StatefulRedisConnection<String, String> connexion;
 
     @Autowired
     public MagasinRedis(SchedulerProperties proprietes) {
-        this(RedisClient.create(uri(proprietes.getMoteur())));
+        this(creerClient(proprietes.getMoteur()), true);
+    }
+
+    private static RedisClient creerClient(SchedulerProperties.Moteur m) {
+        RedisClient c = RedisClient.create(uri(m));
+        c.setOptions(ClientOptions.builder().autoReconnect(true)
+                .socketOptions(SocketOptions.builder().connectTimeout(Duration.ofMillis(DELAI_CONNEXION_MS)).build())
+                .timeoutOptions(TimeoutOptions.enabled(Duration.ofMillis((long) m.getWaitMs() + MARGE_COMMANDE_MS))).build());
+        return c;
     }
 
     /** Client déjà configuré (tests). */
     public MagasinRedis(RedisClient client) {
+        this(client, false);
+    }
+
+    private MagasinRedis(RedisClient client, boolean possede) {
         this.client = client;
+        this.possede = possede;
+    }
+
+    /** Ferme la connexion et, si le magasin possède le client, l'éteint. */
+    @PreDestroy
+    public void fermer() {
+        StatefulRedisConnection<String, String> c = connexion;
+        connexion = null;
+        if (c != null) {
+            c.close();
+        }
+        if (possede) {
+            client.shutdown();
+        }
     }
 
     private static RedisURI uri(SchedulerProperties.Moteur m) {
@@ -72,7 +110,7 @@ public class MagasinRedis implements MagasinExecutions {
         } else {
             throw new IllegalStateException("scheduler.moteur.mode=redis exige scheduler.moteur.redis-hote ou redis-sentinelles");
         }
-        b.withDatabase(m.getRedisBase());
+        b.withDatabase(m.getRedisBase()).withTimeout(Duration.ofMillis((long) m.getWaitMs() + MARGE_COMMANDE_MS));
         if (!m.getRedisMotDePasse().isEmpty()) {
             b.withPassword(m.getRedisMotDePasse().toCharArray());
         }
@@ -113,11 +151,8 @@ public class MagasinRedis implements MagasinExecutions {
     public boolean creerProduction(EtatProduction p, List<EtatRun> runs) {
         RedisCommands<String, String> r = redis();
         String unique = PREFIXE + "unique:" + p.chaineId() + ":" + p.date() + ":" + p.occurrence();
-        if (!"OK".equals(r.set(unique, String.valueOf(p.id()), io.lettuce.core.SetArgs.Builder.nx()))) {
-            return false;
-        }
-        try {
-            List<String> cles = new ArrayList<>(List.of(clePro(p.id()), cleRuns(p.id()), ACTIVES));
+        {
+            List<String> cles = new ArrayList<>(List.of(unique, clePro(p.id()), cleRuns(p.id()), ACTIVES));
             List<String> args = new ArrayList<>();
             args.add(String.valueOf(p.prevueLe().toEpochMilli()));
             args.add(String.valueOf(p.id()));
@@ -153,11 +188,8 @@ public class MagasinRedis implements MagasinExecutions {
                     args.add(v);
                 });
             }
-            scripts.executer(r, "creer-production", cles.toArray(String[]::new), args.toArray(String[]::new));
-            return true;
-        } catch (RuntimeException e) {
-            r.del(unique);
-            throw e;
+            // l'unicité (SET NX) est posée par le script lui-même, atomiquement avec la création : 0 = clé déjà prise
+            return scripts.executer(r, "creer-production", cles.toArray(String[]::new), args.toArray(String[]::new)) == 1;
         }
     }
 

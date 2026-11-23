@@ -152,4 +152,17 @@ public abstract class ContratMagasinExecutions {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(m.run(p, r).orElseThrow().statut()).isEqualTo(RunStatus.WAITING);
     }
+
+    @Test
+    void motifVideEstNul() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long r = IDS.addAndGet(10);
+        m.creerProduction(production(p, p, 0), runs(p, r, 1));
+        m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of("motif", "attente", "instance", "pod-a"));
+        m.transition(p, r, RunStatus.PENDING, RunStatus.RUNNING, Map.of("motif", "", "instance", ""));
+        EtatRun lu = m.run(p, r).orElseThrow();
+        assertThat(lu.motif()).isNull();
+        assertThat(lu.instance()).isNull();
+    }
 }

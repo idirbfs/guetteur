@@ -13,5 +13,5 @@ redis.call('HSET', KEYS[1], 'statut', ARGV[2])
 for i = 5, #ARGV, 2 do
   redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1])
 end
-redis.call('XADD', KEYS[2], '*', 'production', ARGV[3], 'run', ARGV[4], 'statut', ARGV[2])
+redis.call('XADD', KEYS[2], 'MAXLEN', '~', 1000000, '*', 'production', ARGV[3], 'run', ARGV[4], 'statut', ARGV[2])
 return 1

@@ -38,7 +38,8 @@ public class MagasinMemoire implements MagasinExecutions {
         v.lock();
         try {
             Map<Long, EtatRun> parId = new ConcurrentHashMap<>();
-            liste.forEach(r -> parId.put(r.id(), r));
+            liste.forEach(r -> parId.put(r.id(), new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(),
+                    r.statut(), r.tentative(), r.debut(), r.fin(), vide(r.instance()), r.code(), vide(r.motif()))));
             runs.put(p.id(), parId);
             productions.put(p.id(), p);
         } finally {
@@ -93,9 +94,13 @@ public class MagasinMemoire implements MagasinExecutions {
                 c.containsKey("tentative") ? Integer.parseInt(c.get("tentative")) : r.tentative(),
                 c.containsKey("debut") ? Instant.parse(c.get("debut")) : r.debut(),
                 c.containsKey("fin") ? Instant.parse(c.get("fin")) : r.fin(),
-                c.getOrDefault("instance", r.instance()),
+                c.containsKey("instance") ? vide(c.get("instance")) : r.instance(),
                 c.containsKey("code") ? Integer.valueOf(c.get("code")) : r.code(),
-                c.getOrDefault("motif", r.motif()));
+                c.containsKey("motif") ? vide(c.get("motif")) : r.motif());
+    }
+
+    private static String vide(String s) {
+        return s == null || s.isEmpty() ? null : s;
     }
 
     @Override
