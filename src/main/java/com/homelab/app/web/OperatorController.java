@@ -34,17 +34,13 @@ public class OperatorController {
         this.productionRepository = productionRepository;
     }
 
-    /** L'application visée est résolue depuis la production du run. */
+    /** L'application visée est résolue depuis la production du run (magasin d'exécution ou base). */
     private void assertOperateRun(Long runId) {
-        runRepository.findById(runId).ifPresentOrElse(
-                run -> auth.assertDroit(run.getProduction().getChain(), TypeDroit.PRODUCTION, ActionDroit.EXECUTE),
-                () -> { throw new ResourceNotFoundException("Run introuvable : " + runId); });
+        auth.assertDroit(operatorService.chaineDuRun(runId), TypeDroit.PRODUCTION, ActionDroit.EXECUTE);
     }
 
     private void assertOperateProduction(Long productionId) {
-        productionRepository.findById(productionId).ifPresentOrElse(
-                p -> auth.assertDroit(p.getChain(), TypeDroit.PRODUCTION, ActionDroit.EXECUTE),
-                () -> { throw new ResourceNotFoundException("Production introuvable : " + productionId); });
+        auth.assertDroit(operatorService.chaineDeLaProduction(productionId), TypeDroit.PRODUCTION, ActionDroit.EXECUTE);
     }
 
     @PostMapping("/runs/{id}/rerun")

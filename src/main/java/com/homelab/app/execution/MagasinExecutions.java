@@ -309,6 +309,47 @@ public interface MagasinExecutions {
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
 
+    // ---- Actions opérateur (lot 12) ----
+
+    /**
+     * Action d'opérateur sur un run, atomique. Le run sort du circuit d'exécution s'il n'y reste pas (file de prêts, prise, échéance
+     * de retry, correspondance run -> production, place K8S) ; les runs remis en jeu réinscrivent la production à évaluer.
+     * {@code cible} ne sert qu'à {@link ActionRun#DEFINIR}. {@code trace} (jamais de secret) est ajoutée aux détails, bornée à
+     * {@link EtatRun#DETAILS_MAX} (fin conservée) ; pour {@code DEFINIR} elle est placée en tête.
+     */
+    ResultatAction agirSurRun(long productionId, long runId, ActionRun action, RunStatus cible, String trace, Instant maintenant);
+
+    /**
+     * Action d'opérateur sur une production, atomique. {@code nouveauxRuns} (runs {@code WAITING} des étapes ajoutées à la chaîne
+     * depuis la création) et {@code versionChaine} (> 0) ne servent qu'à {@link ActionProduction#RELANCER}.
+     */
+    ResultatAction agirSurProduction(long productionId, ActionProduction action, String trace, Instant maintenant,
+                                     int versionChaine, List<EtatRun> nouveauxRuns);
+
+    /** Production d'un run quel que soit son statut : runs en cours, productions actives, puis productions closes à archiver. */
+    OptionalLong localiserRun(long runId);
+
+    /**
+     * Recharge dans le magasin une production archivée (action d'un opérateur) : production, runs, mise en erreur, runs forcés,
+     * clé d'unicité reposée, {@code epoch} incrémenté. Idempotent : faux si la production existe déjà (rien n'est écrit).
+     */
+    boolean recharger(ProductionArchivee archivee);
+
+    /**
+     * Retire du magasin une production rechargée dont l'action a été refusée : seulement si elle est close et rechargée sans
+     * avoir été rouverte depuis ({@code epoch} = 1). Faux sinon, rien n'est supprimé.
+     */
+    boolean retirerRechargee(long productionId);
+
+    /** Vrai si le run a été « forcé OK » par un opérateur (historique, conservé par la reprise). */
+    boolean estForce(long productionId, long runId);
+
+    /**
+     * Génération de la production : 0 à la création, +1 à chaque rechargement depuis l'archive et à chaque réouverture d'une
+     * production close. L'archiveur ne doit purger une production close que si l'{@code epoch} n'a pas changé depuis sa lecture.
+     */
+    int epoch(long productionId);
+
     /** Longueur maximale du message d'erreur d'application. */
     int MESSAGE_ERREUR_MAX = 500;
     /** Identifiant du dernier événement du flux ({@code "0-0"} s'il est vide) : point de départ d'une lecture « à partir de maintenant ». */

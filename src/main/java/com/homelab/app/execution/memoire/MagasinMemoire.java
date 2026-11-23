@@ -6,6 +6,10 @@ import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.DemandeArchivage;
 import com.homelab.app.execution.ProductionArchivable;
 import com.homelab.app.execution.ProductionLue;
+import com.homelab.app.execution.ActionProduction;
+import com.homelab.app.execution.ActionRun;
+import com.homelab.app.execution.ProductionArchivee;
+import com.homelab.app.execution.ResultatAction;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatRun;
@@ -84,6 +88,10 @@ public class MagasinMemoire implements MagasinExecutions {
     private final Map<Long, Set<com.homelab.app.execution.Attendant>> attendantsParFille = new ConcurrentHashMap<>();
     private final Set<Long> filesAConclure = ConcurrentHashMap.newKeySet();
     private volatile boolean nonAcquitte;
+    /** Runs « forcés OK » par un opérateur ("production:run"), conservés par la reprise. */
+    private final Set<String> forces = ConcurrentHashMap.newKeySet();
+    /** Génération par production : +1 au rechargement depuis l'archive et à la réouverture d'une production close. */
+    private final Map<Long, Integer> epochs = new ConcurrentHashMap<>();
     /** Toutes les productions du magasin par chaîne (actives ou terminées non archivées). */
     private final Map<Long, Set<Long>> toutes = new ConcurrentHashMap<>();
     /** Expiration (ms) des clés d'unicité et de dernière occurrence après la purge d'une production archivée. */
@@ -1369,5 +1377,368 @@ public class MagasinMemoire implements MagasinExecutions {
         toutes.remove(chaineId);
         actives.remove(chaineId);
         return nbRuns;
+    }
+
+    // ---- Actions opérateur (lot 12) ----
+
+    private static boolean close(ProductionStatus s) {
+        return ProductionStatus.TERMINAUX.contains(s);
+    }
+
+    private static String borner(String s) {
+        return s.length() <= EtatRun.DETAILS_MAX ? s : s.substring(s.length() - EtatRun.DETAILS_MAX);
+    }
+
+    /** Détails existants suivis de la trace, bornés (fin conservée). */
+    private static String ajouter(String existant, String trace) {
+        return trace == null || trace.isBlank() ? existant : borner(existant == null ? trace : existant + " | " + trace);
+    }
+
+    /** Trace placée en tête des détails existants. */
+    private static String devant(String existant, String trace) {
+        return trace == null || trace.isBlank() ? existant : borner(existant == null ? trace : trace + " | " + existant);
+    }
+
+    private static EtatRun nouveau(EtatRun r, RunStatus statut, int tentative, Instant debut, Instant fin, String instance,
+                                   Integer code, boolean saute, String details) {
+        return new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), statut, tentative, debut, fin, instance,
+                code, r.motif(), saute, details);
+    }
+
+    private static EtatProduction avecStatut(EtatProduction p, ProductionStatus statut) {
+        return new EtatProduction(p.id(), p.chaineId(), p.date(), p.occurrence(), statut, p.versionChaine(), p.prevueLe());
+    }
+
+    /**
+     * Sort le run du circuit d'exécution (file de prêts, prise, échéance de retry, correspondance run -> production, place K8S
+     * s'il était RUNNING ou pris). Appelé sous le verrou {@code pret} et celui de la production.
+     */
+    private void sortir(EtatRun r) {
+        String cle = r.productionId() + ":" + r.id();
+        java.util.TreeSet<Entree> file = files.get(r.type());
+        if (file != null) {
+            file.removeIf(e -> e.productionId() == r.productionId() && e.runId() == r.id());
+        }
+        boolean pris = jetons.remove(cle) != null;
+        instantsDePrise.remove(cle);
+        retries.removeIf(e -> e.productionId() == r.productionId() && e.runId() == r.id());
+        runProd.remove(r.id());
+        sorties.remove(cle);
+        if (r.type() == JobType.K8S_JOB && (r.statut() == RunStatus.RUNNING || pris)) {
+            k8sEnCours.updateAndGet(c -> Math.max(0, c - 1));
+        }
+    }
+
+    /** Remet le run comme neuf (WAITING, compteurs à zéro), sorti du circuit ; les détails sont conservés. */
+    private void remettre(Map<Long, EtatRun> parId, EtatRun r, boolean effacerSaut) {
+        sortir(r);
+        parId.put(r.id(), nouveau(r, RunStatus.WAITING, 0, null, null, null, null,
+                !effacerSaut && r.sauteParOperateur(), r.details()));
+        publier(r.productionId(), r.id(), RunStatus.WAITING);
+    }
+
+    /** Les SKIPPED de propagation (pas les sauts opérateur) repartent en WAITING ; renvoie leur nombre. */
+    private int remettreSautes(Map<Long, EtatRun> parId) {
+        int n = 0;
+        for (EtatRun x : List.copyOf(parId.values())) {
+            if (x.statut() == RunStatus.SKIPPED && !x.sauteParOperateur()) {
+                remettre(parId, x, false);
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private void rouvrir(EtatProduction p) {
+        productions.put(p.id(), avecStatut(p, ProductionStatus.RUNNING));
+        if (close(p.statut())) {
+            epochs.merge(p.id(), 1, Integer::sum);
+            actives.computeIfAbsent(p.chaineId(), c -> ConcurrentHashMap.newKeySet()).add(p.id());
+        }
+    }
+
+    /** Production encore active : à réévaluer. Production close et rechargée : elle repart vers l'archive. */
+    private void apresAction(long productionId) {
+        EtatProduction p = productions.get(productionId);
+        if (!close(p.statut())) {
+            aEvaluer.put(productionId, 0L);
+        } else if (epochs.getOrDefault(productionId, 0) > 0) {
+            archive.add(productionId);
+        }
+    }
+
+    @Override
+    public ResultatAction agirSurRun(long productionId, long runId, ActionRun action, RunStatus cible, String trace,
+                                     Instant maintenant) {
+        if (action == ActionRun.DEFINIR && cible != RunStatus.DONE_OK && cible != RunStatus.DONE_KO
+                && cible != RunStatus.RUNNING && cible != RunStatus.WAITING) {
+            throw new IllegalArgumentException("Statut non modifiable : " + cible);
+        }
+        synchronized (pret) {
+            ReentrantLock v = verrou(productionId);
+            v.lock();
+            try {
+                Map<Long, EtatRun> parId = runs.get(productionId);
+                EtatProduction p = productions.get(productionId);
+                EtatRun r = parId == null ? null : parId.get(runId);
+                if (p == null || r == null) {
+                    return ResultatAction.absente();
+                }
+                RunStatus avant = r.statut();
+                ProductionStatus ps = p.statut();
+                boolean rouvrir = false;
+                switch (action) {
+                    case MAINTENIR -> {
+                        if (avant != RunStatus.WAITING && avant != RunStatus.PENDING) {
+                            return ResultatAction.refus(ResultatAction.Code.STATUT_REFUSE, avant, ps);
+                        }
+                        sortir(r);
+                        parId.put(runId, nouveau(r, RunStatus.HELD, r.tentative(), r.debut(), r.fin(), r.instance(), r.code(),
+                                r.sauteParOperateur(), r.details()));
+                        publier(productionId, runId, RunStatus.HELD);
+                        return ResultatAction.faite(avant, ps, 1);
+                    }
+                    case LIBERER -> {
+                        if (avant != RunStatus.HELD) {
+                            return ResultatAction.refus(ResultatAction.Code.STATUT_REFUSE, avant, ps);
+                        }
+                        remettre(parId, r, false);
+                    }
+                    case SAUTER -> {
+                        if (avant != RunStatus.WAITING && avant != RunStatus.PENDING && avant != RunStatus.HELD) {
+                            return ResultatAction.refus(ResultatAction.Code.STATUT_REFUSE, avant, ps);
+                        }
+                        sortir(r);
+                        parId.put(runId, nouveau(r, RunStatus.SKIPPED, r.tentative(), r.debut(), maintenant, r.instance(),
+                                r.code(), true, ajouter(r.details(), trace)));
+                        publier(productionId, runId, RunStatus.SKIPPED);
+                    }
+                    case ARRETER -> {
+                        if (avant != RunStatus.WAITING && avant != RunStatus.PENDING && avant != RunStatus.RUNNING
+                                && avant != RunStatus.HELD) {
+                            return ResultatAction.refus(ResultatAction.Code.STATUT_REFUSE, avant, ps);
+                        }
+                        sortir(r);
+                        parId.put(runId, nouveau(r, RunStatus.ABORTED, r.tentative(), r.debut(), maintenant, r.instance(),
+                                r.code(), r.sauteParOperateur(), ajouter(r.details(), trace)));
+                        publier(productionId, runId, RunStatus.ABORTED);
+                    }
+                    case FORCER_OK -> {
+                        if (avant != RunStatus.DONE_KO && avant != RunStatus.ABORTED) {
+                            return ResultatAction.refus(ResultatAction.Code.STATUT_REFUSE, avant, ps);
+                        }
+                        parId.put(runId, nouveau(r, RunStatus.DONE_OK, r.tentative(), r.debut(),
+                                r.fin() == null ? maintenant : r.fin(), r.instance(), r.code(), r.sauteParOperateur(),
+                                ajouter(r.details(), trace)));
+                        forces.add(productionId + ":" + runId);
+                        publier(productionId, runId, RunStatus.DONE_OK);
+                        int remis = remettreSautes(parId);
+                        rouvrir = ps == ProductionStatus.DONE_KO || ps == ProductionStatus.ABORTED || (close(ps) && remis > 0);
+                    }
+                    case DEFINIR -> {
+                        if (avant == cible) {
+                            return ResultatAction.faite(avant, ps, 0);
+                        }
+                        sortir(r);
+                        switch (cible) {
+                            case DONE_OK, DONE_KO -> parId.put(runId, nouveau(r, cible, r.tentative(),
+                                    r.debut() == null ? maintenant : r.debut(), maintenant, r.instance(),
+                                    r.code() == null ? (cible == RunStatus.DONE_OK ? 0 : 1) : r.code(), r.sauteParOperateur(),
+                                    devant(r.details(), trace)));
+                            case RUNNING -> {
+                                parId.put(runId, nouveau(r, RunStatus.RUNNING, r.tentative() + 1, maintenant, null, null,
+                                        r.code(), r.sauteParOperateur(), devant(r.details(), trace)));
+                                runProd.put(runId, productionId);
+                                if (r.type() == JobType.K8S_JOB) {
+                                    k8sEnCours.incrementAndGet();
+                                }
+                            }
+                            default -> parId.put(runId, nouveau(r, RunStatus.WAITING, 0, null, null, null, null,
+                                    r.sauteParOperateur(), devant(r.details(), trace)));
+                        }
+                        publier(productionId, runId, cible);
+                        if (cible == RunStatus.DONE_OK || cible == RunStatus.WAITING) {
+                            remettreSautes(parId);
+                        }
+                        rouvrir = (cible == RunStatus.RUNNING && (close(ps) || ps == ProductionStatus.PENDING))
+                                || (cible == RunStatus.WAITING && close(ps))
+                                || (cible == RunStatus.DONE_OK && (ps == ProductionStatus.DONE_KO || ps == ProductionStatus.ABORTED));
+                    }
+                }
+                if (rouvrir) {
+                    rouvrir(p);
+                }
+                apresAction(productionId);
+                return ResultatAction.faite(avant, ps, action == ActionRun.DEFINIR && avant == cible ? 0 : 1);
+            } finally {
+                v.unlock();
+            }
+        }
+    }
+
+    @Override
+    public ResultatAction agirSurProduction(long productionId, ActionProduction action, String trace, Instant maintenant,
+                                            int versionChaine, List<EtatRun> nouveauxRuns) {
+        synchronized (pret) {
+            ReentrantLock v = verrou(productionId);
+            v.lock();
+            try {
+                Map<Long, EtatRun> parId = runs.get(productionId);
+                EtatProduction p = productions.get(productionId);
+                if (p == null || parId == null) {
+                    return ResultatAction.absente();
+                }
+                ProductionStatus ps = p.statut();
+                int touches = 0;
+                switch (action) {
+                    case REPRENDRE -> {
+                        if (parId.values().stream().anyMatch(r -> r.statut() == RunStatus.RUNNING)) {
+                            return ResultatAction.refus(ResultatAction.Code.RUN_EN_COURS, null, ps);
+                        }
+                        if (ps != ProductionStatus.DONE_KO && ps != ProductionStatus.ABORTED) {
+                            return ResultatAction.refus(ResultatAction.Code.PRODUCTION_REFUSEE, null, ps);
+                        }
+                        long enEchec = parId.values().stream()
+                                .filter(r -> r.statut() == RunStatus.DONE_KO || r.statut() == RunStatus.ABORTED).count();
+                        if (enEchec == 0 && !erreurs.containsKey(productionId)) {
+                            return ResultatAction.refus(ResultatAction.Code.RIEN_A_REPRENDRE, null, ps);
+                        }
+                        for (EtatRun r : List.copyOf(parId.values())) {
+                            if (r.statut() == RunStatus.DONE_KO || r.statut() == RunStatus.ABORTED
+                                    || (r.statut() == RunStatus.SKIPPED && !r.sauteParOperateur())) {
+                                remettre(parId, r, false);
+                                touches++;
+                            }
+                        }
+                        if (erreurs.remove(productionId) != null) {
+                            for (EtatRun r : List.copyOf(parId.values())) {
+                                if (r.type() == JobType.ERREUR_APPLICATION && r.statut() == RunStatus.DONE_OK) {
+                                    remettre(parId, r, false);
+                                    touches++;
+                                }
+                            }
+                        }
+                        rouvrir(p);
+                    }
+                    case RELANCER -> {
+                        for (EtatRun r : List.copyOf(parId.values())) {
+                            remettre(parId, r, true);
+                            touches++;
+                        }
+                        for (EtatRun n : nouveauxRuns) {
+                            parId.put(n.id(), n);
+                            publier(productionId, n.id(), RunStatus.WAITING);
+                            touches++;
+                        }
+                        EtatProduction relue = productions.get(productionId);
+                        boolean etaitFermee = close(ps);
+                        productions.put(productionId, new EtatProduction(relue.id(), relue.chaineId(), relue.date(),
+                                relue.occurrence(), ProductionStatus.PENDING, versionChaine > 0 ? versionChaine : relue.versionChaine(),
+                                relue.prevueLe()));
+                        if (etaitFermee) {
+                            epochs.merge(productionId, 1, Integer::sum);
+                            actives.computeIfAbsent(p.chaineId(), c -> ConcurrentHashMap.newKeySet()).add(productionId);
+                        }
+                    }
+                    case ARRETER -> {
+                        if (ps != ProductionStatus.PENDING && ps != ProductionStatus.RUNNING) {
+                            return ResultatAction.refus(ResultatAction.Code.PRODUCTION_REFUSEE, null, ps);
+                        }
+                        for (EtatRun r : List.copyOf(parId.values())) {
+                            if (r.statut() == RunStatus.WAITING || r.statut() == RunStatus.PENDING
+                                    || r.statut() == RunStatus.RUNNING || r.statut() == RunStatus.HELD) {
+                                sortir(r);
+                                parId.put(r.id(), nouveau(r, RunStatus.ABORTED, r.tentative(), r.debut(), maintenant,
+                                        r.instance(), r.code(), r.sauteParOperateur(), ajouter(r.details(), trace)));
+                                publier(productionId, r.id(), RunStatus.ABORTED);
+                                touches++;
+                            }
+                        }
+                        productions.put(productionId, avecStatut(p, ProductionStatus.ABORTED));
+                        Set<Long> actives = this.actives.get(p.chaineId());
+                        if (actives != null) {
+                            actives.remove(productionId);
+                        }
+                        aEvaluer.remove(productionId);
+                        archive.add(productionId);
+                        return ResultatAction.faite(null, ps, touches);
+                    }
+                }
+                apresAction(productionId);
+                return ResultatAction.faite(null, ps, touches);
+            } finally {
+                v.unlock();
+            }
+        }
+    }
+
+    @Override
+    public OptionalLong localiserRun(long runId) {
+        OptionalLong enCours = productionDuRun(runId);
+        if (enCours.isPresent()) {
+            return enCours;
+        }
+        return runs.entrySet().stream().filter(e -> e.getValue().containsKey(runId)).mapToLong(Map.Entry::getKey).findFirst();
+    }
+
+    @Override
+    public boolean recharger(ProductionArchivee a) {
+        EtatProduction p = a.production();
+        synchronized (pret) {
+            ReentrantLock v = verrou(p.id());
+            v.lock();
+            try {
+                if (productions.containsKey(p.id())) {
+                    return false;
+                }
+                Map<Long, EtatRun> parId = new ConcurrentHashMap<>();
+                a.runs().forEach(r -> parId.put(r.id(), r));
+                runs.put(p.id(), parId);
+                productions.put(p.id(), p);
+                uniques.put(p.chaineId() + ":" + p.date() + ":" + p.occurrence(), p.id());
+                dernieres.merge(p.chaineId() + ":" + p.date(), p.occurrence(), Math::max);
+                epochs.put(p.id(), 1);
+                if (a.enErreur()) {
+                    erreurs.put(p.id(), a.messageErreur() == null ? "" : a.messageErreur());
+                }
+                a.forces().forEach(r -> forces.add(p.id() + ":" + r));
+                return true;
+            } finally {
+                v.unlock();
+            }
+        }
+    }
+
+    @Override
+    public boolean retirerRechargee(long productionId) {
+        synchronized (pret) {
+            ReentrantLock v = verrou(productionId);
+            v.lock();
+            try {
+                EtatProduction p = productions.get(productionId);
+                if (p == null || !close(p.statut()) || epochs.getOrDefault(productionId, 0) != 1) {
+                    return false;
+                }
+                productions.remove(productionId);
+                runs.remove(productionId);
+                uniques.remove(p.chaineId() + ":" + p.date() + ":" + p.occurrence());
+                erreurs.remove(productionId);
+                epochs.remove(productionId);
+                forces.removeIf(c -> c.startsWith(productionId + ":"));
+                return true;
+            } finally {
+                v.unlock();
+            }
+        }
+    }
+
+    @Override
+    public boolean estForce(long productionId, long runId) {
+        return forces.contains(productionId + ":" + runId);
+    }
+
+    @Override
+    public int epoch(long productionId) {
+        return epochs.getOrDefault(productionId, 0);
     }
 }
