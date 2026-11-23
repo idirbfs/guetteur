@@ -317,6 +317,21 @@ public class MagasinMemoire implements MagasinExecutions {
         return k8sEnCours.get();
     }
 
+    /** Tests : ajoute un événement au flux (l'identifiant est attribué par le magasin ; celui du paramètre est ignoré). */
+    public void injecterEvenement(Evenement e) {
+        synchronized (flux) {
+            flux.add(new Evenement((flux.size() + 1) + "-0", e.productionId(), e.runId(), e.statut(), e.chaineId(),
+                    e.environnement()));
+        }
+    }
+
+    @Override
+    public String finDuFlux() {
+        synchronized (flux) {
+            return flux.isEmpty() ? "0-0" : flux.get(flux.size() - 1).id();
+        }
+    }
+
     @Override
     public List<Evenement> evenements(String apres, int n) {
         long depuis = Long.parseLong(apres.split("-")[0]);

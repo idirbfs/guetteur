@@ -85,6 +85,9 @@ public interface MagasinExecutions {
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
 
+    /** Identifiant du dernier événement du flux ({@code "0-0"} s'il est vide) : point de départ d'une lecture « à partir de maintenant ». */
+    String finDuFlux();
+
     /** Refuse un {@code details} trop long (écrit seulement à la création). */
     static void verifierDetails(List<EtatRun> runs) {
         for (EtatRun r : runs) {
