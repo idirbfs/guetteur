@@ -143,6 +143,14 @@ public class Run {
         return id;
     }
 
+    /**
+     * Pour un run non persistant (mode redis : l'état vit dans le magasin d'exécution, l'entité n'est qu'un porteur passé aux
+     * exécuteurs, jamais sauvegardée par JPA). Ne jamais l'appeler sur une entité qui sera sauvegardée.
+     */
+    public void setId(Long id) {
+        this.id = id;
+    }
+
     public Production getProduction() {
         return production;
     }

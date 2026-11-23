@@ -1,0 +1,130 @@
+package com.homelab.app.execution.moteur;
+
+import com.homelab.app.JobsDeTest;
+import com.homelab.app.domain.*;
+import com.homelab.app.execution.EtatProduction;
+import com.homelab.app.execution.EtatRun;
+import com.homelab.app.repository.*;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/** Configuration lue dans postgres pour le moteur Redis : cache par version, priorité, ressources, run non persisté. */
+@SpringBootTest(properties = {"scheduler.moteur.mode=redis", "scheduler.moteur.magasin=memoire"})
+class SourceConfigurationTest {
+
+    private static final AtomicInteger N = new AtomicInteger();
+
+    @Autowired SourceConfiguration source;
+    @Autowired EnvironmentRepository environments;
+    @Autowired ChainRepository chaines;
+    @Autowired ChainStepRepository etapes;
+    @Autowired ChainDependencyRepository dependances;
+    @Autowired JobRepository jobs;
+    @Autowired JobRessourceRepository jobRessources;
+    @Autowired RessourceRepository ressources;
+    @Autowired RunRepository runs;
+
+    @Test
+    void prerequisCachesParVersion() {
+        ChainDependencyRepository depot = mock(ChainDependencyRepository.class);
+        when(depot.dependancesLegeres(anyLong())).thenReturn(List.of(
+                new com.homelab.app.scheduler.run.DependanceLegere(1L, 20L, 10L, DependencyCondition.ON_FAILURE, false),
+                new com.homelab.app.scheduler.run.DependanceLegere(1L, 20L, 11L, DependencyCondition.ON_SUCCESS, true)));
+        SourceConfigurationPostgres s = new SourceConfigurationPostgres(depot, mock(ChainRepository.class),
+                mock(ChainStepRepository.class), mock(JobRepository.class), mock(JobRessourceRepository.class));
+
+        assertThat(s.prerequis(1L, 3, 20L)).containsExactly(
+                new SourceConfiguration.Prerequis(10L, DependencyCondition.ON_FAILURE)); // le prérequis retiré est exclu
+        assertThat(s.prerequis(1L, 3, 21L)).isEmpty();
+        verify(depot, times(1)).dependancesLegeres(1L);
+        s.prerequis(1L, 4, 20L); // nouvelle version : relu
+        verify(depot, times(2)).dependancesLegeres(1L);
+    }
+
+    private Job job(Chain c, String nom, int priorite) {
+        Job j = new Job();
+        j.setChainId(c.getId());
+        j.setName(nom);
+        j.setType(JobType.SHELL);
+        j.setTaskPayload("true");
+        j.setPriorite(priorite);
+        return jobs.save(j);
+    }
+
+    private Chain chaine(Environment env) {
+        Chain c = new Chain();
+        c.setEnvironment(env);
+        c.setName("chaine-" + N.incrementAndGet());
+        return chaines.save(c);
+    }
+
+    private Environment environnement() {
+        Environment e = new Environment();
+        e.setCode("SRC-" + N.incrementAndGet());
+        return environments.save(e);
+    }
+
+    @Test
+    void prioriteEtRessourcesDuJob() {
+        Environment env = environnement();
+        Chain c = chaine(env);
+        Job simple = job(c, "simple", 7);
+        Job avecRessource = job(c, "ressource", -3);
+        Ressource r = new Ressource();
+        r.setEnvironment(env);
+        r.setName("mutex");
+        r.setType(RessourceType.MUTEX);
+        r.setCapacite(1);
+        r = ressources.save(r);
+        jobRessources.save(new JobRessource(avecRessource.getId(), r.getId(), 1));
+
+        assertThat(source.priorite(simple.getId())).isEqualTo(7);
+        assertThat(source.priorite(avecRessource.getId())).isEqualTo(-3);
+        assertThat(source.aDesRessources(simple.getId())).isFalse();
+        assertThat(source.aDesRessources(avecRessource.getId())).isTrue();
+        assertThat(source.contexte(c.getId())).isEqualTo(new SourceConfiguration.Contexte(env.getCode(), c.getName()));
+    }
+
+    @Test
+    void runConstruitSansEtrePersiste() {
+        Environment env = environnement();
+        Chain c = chaine(env);
+        Job j = job(c, "j", 0);
+        ChainStep etape = new ChainStep();
+        etape.setChain(c);
+        etape.setJob(j);
+        etape.setName("etape");
+        etape = etapes.save(etape);
+        long avant = runs.count();
+
+        EtatProduction p = new EtatProduction(1_000_000_000_500L, c.getId(), LocalDate.of(2026, 11, 23), 0,
+                ProductionStatus.PENDING, 1, null);
+        EtatRun e = new EtatRun(1_000_000_000_501L, p.id(), etape.getId(), j.getId(), JobType.SHELL, RunStatus.RUNNING, 3,
+                Instant.parse("2026-11-23T10:00:00Z"), null, "pod-a", null, null, false, null);
+        Run run = source.construireRun(p, e);
+
+        assertThat(runs.count()).isEqualTo(avant);
+        assertThat(run.getId()).isEqualTo(e.id());
+        assertThat(run.getAttempt()).isEqualTo(2);
+        assertThat(run.getStatus()).isEqualTo(RunStatus.RUNNING);
+        assertThat(run.getJob().getId()).isEqualTo(j.getId());
+        assertThat(run.getJob().getTaskPayload()).isEqualTo("true");
+        assertThat(run.getChainStep().getId()).isEqualTo(etape.getId());
+        assertThat(run.getProduction().getId()).isEqualTo(p.id());
+        assertThat(run.getProduction().getChain().getId()).isEqualTo(c.getId());
+        assertThat(run.getProduction().getChain().getEnvironmentCode()).isEqualTo(env.getCode());
+    }
+}

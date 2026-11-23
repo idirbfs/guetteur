@@ -1,0 +1,151 @@
+package com.homelab.app.execution.moteur;
+
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.ChainStep;
+import com.homelab.app.domain.Job;
+import com.homelab.app.domain.Production;
+import com.homelab.app.domain.Run;
+import com.homelab.app.execution.EtatProduction;
+import com.homelab.app.execution.EtatRun;
+import com.homelab.app.repository.ChainDependencyRepository;
+import com.homelab.app.repository.ChainRepository;
+import com.homelab.app.repository.ChainStepRepository;
+import com.homelab.app.repository.JobRepository;
+import com.homelab.app.repository.JobRessourceRepository;
+import com.homelab.app.scheduler.run.DependanceLegere;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Configuration lue dans postgres (chaînes, étapes, dépendances, jobs) : lectures seules. Les prérequis sont gardés en
+ * cache par (chaîne, version) : une publication change la version, donc la conception est relue. Priorité et ressources
+ * d'un job sont gardées {@link #VALIDITE_MS} (un job modifié est pris en compte au plus tard après ce délai).
+ */
+@Component
+@ConditionalOnProperty(name = "scheduler.moteur.mode", havingValue = "redis")
+public class SourceConfigurationPostgres implements SourceConfiguration {
+
+    /** Durée de validité (ms) de la priorité et des ressources d'un job en cache. */
+    static final long VALIDITE_MS = 30_000;
+    /** Borne des caches : au-delà, ils sont vidés (relus à la demande). */
+    private static final int BORNE = 100_000;
+
+    private record Conception(int version, Map<Long, List<Prerequis>> parEtape) {
+    }
+
+    private record ConfigJob(int priorite, boolean ressources, long lueLe) {
+    }
+
+    private final ChainDependencyRepository dependances;
+    private final ChainRepository chaines;
+    private final ChainStepRepository etapes;
+    private final JobRepository jobs;
+    private final JobRessourceRepository ressources;
+    private final Map<Long, Conception> conceptions = new ConcurrentHashMap<>();
+    private final Map<Long, ConfigJob> configsJob = new ConcurrentHashMap<>();
+    private final Map<Long, Contexte> contextes = new ConcurrentHashMap<>();
+
+    public SourceConfigurationPostgres(ChainDependencyRepository dependances, ChainRepository chaines,
+                                       ChainStepRepository etapes, JobRepository jobs, JobRessourceRepository ressources) {
+        this.dependances = dependances;
+        this.chaines = chaines;
+        this.etapes = etapes;
+        this.jobs = jobs;
+        this.ressources = ressources;
+    }
+
+    @Override
+    public List<Prerequis> prerequis(long chaineId, int version, long etapeId) {
+        Conception c = conceptions.get(chaineId);
+        if (c == null || c.version() != version) {
+            c = lireConception(chaineId, version);
+            if (conceptions.size() > BORNE) {
+                conceptions.clear();
+            }
+            conceptions.put(chaineId, c);
+        }
+        return c.parEtape().getOrDefault(etapeId, List.of());
+    }
+
+    private Conception lireConception(long chaineId, int version) {
+        Map<Long, List<Prerequis>> parEtape = new HashMap<>();
+        for (DependanceLegere d : dependances.dependancesLegeres(chaineId)) {
+            if (d.prerequisRetire()) {
+                continue; // un prérequis retiré n'a plus de run dans les productions créées après son retrait
+            }
+            parEtape.computeIfAbsent(d.etapeId(), k -> new ArrayList<>()).add(new Prerequis(d.prerequisId(), d.condition()));
+        }
+        return new Conception(version, parEtape);
+    }
+
+    private ConfigJob configJob(long jobId) {
+        long maintenant = System.currentTimeMillis();
+        ConfigJob c = configsJob.get(jobId);
+        if (c == null || maintenant - c.lueLe() > VALIDITE_MS) {
+            Integer priorite = jobs.findById(jobId).map(Job::getPriorite).orElse(0);
+            c = new ConfigJob(priorite == null ? 0 : priorite, ressources.existsByJobId(jobId), maintenant);
+            if (configsJob.size() > BORNE) {
+                configsJob.clear();
+            }
+            configsJob.put(jobId, c);
+        }
+        return c;
+    }
+
+    @Override
+    public int priorite(long jobId) {
+        return configJob(jobId).priorite();
+    }
+
+    @Override
+    public boolean aDesRessources(long jobId) {
+        return configJob(jobId).ressources();
+    }
+
+    @Override
+    public Contexte contexte(long chaineId) {
+        Contexte c = contextes.get(chaineId);
+        if (c == null) {
+            Chain chain = chaines.findById(chaineId).orElse(null);
+            c = new Contexte(chain == null || chain.getEnvironmentCode() == null ? "inconnue" : chain.getEnvironmentCode(),
+                    chain == null ? "inconnue" : chain.getName());
+            if (chain != null) {
+                if (contextes.size() > BORNE) {
+                    contextes.clear();
+                }
+                contextes.put(chaineId, c);
+            }
+        }
+        return c;
+    }
+
+    @Override
+    public Run construireRun(EtatProduction production, EtatRun etat) {
+        Chain chain = chaines.findById(production.chaineId()).orElseThrow(
+                () -> new IllegalStateException("Chaîne " + production.chaineId() + " introuvable"));
+        ChainStep etape = etapes.findById(etat.etapeId()).orElseThrow(
+                () -> new IllegalStateException("Étape " + etat.etapeId() + " introuvable"));
+        Job job = jobs.findById(etat.jobId()).orElseThrow(
+                () -> new IllegalStateException("Job " + etat.jobId() + " introuvable"));
+        Production p = new Production();
+        p.setId(production.id());
+        p.setChain(chain);
+        p.setDateProduction(production.date());
+        p.setOccurrence(production.occurrence());
+        Run run = new Run();
+        run.setId(etat.id());
+        run.setProduction(p);
+        run.setChainStep(etape);
+        run.setJob(job);
+        run.setStatus(etat.statut());
+        run.setAttempt(Math.max(0, etat.tentative() - 1));
+        run.setSkippedByOperator(etat.sauteParOperateur());
+        return run;
+    }
+}

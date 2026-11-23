@@ -1138,6 +1138,10 @@ public class SchedulerProperties {
         private int instanceTtlS = 10;
         /** Productions terminées archivées en base par lot. */
         private int archiveLot = 500;
+        /** Pause (ms) entre deux cycles de la boucle de consommation d'une réplique (évaluation, prise, démarrage). */
+        private int priseMs = 100;
+        /** Runs pris au plus par type et par cycle. */
+        private int priseLot = 50;
 
         public String getMode() { return mode; }
         public void setMode(String v) { this.mode = v == null ? "postgres" : v; }
@@ -1163,6 +1167,10 @@ public class SchedulerProperties {
         public void setInstanceTtlS(int v) { this.instanceTtlS = Math.max(1, v); }
         public int getArchiveLot() { return archiveLot; }
         public void setArchiveLot(int v) { this.archiveLot = Math.max(1, v); }
+        public int getPriseMs() { return priseMs; }
+        public void setPriseMs(int v) { this.priseMs = Math.max(1, v); }
+        public int getPriseLot() { return priseLot; }
+        public void setPriseLot(int v) { this.priseLot = Math.max(1, v); }
     }
 
     private final Metriques metriques = new Metriques();

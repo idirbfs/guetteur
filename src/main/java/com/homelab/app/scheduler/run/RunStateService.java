@@ -78,6 +78,13 @@ public class RunStateService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.homelab.app.scheduler.LeaseService lease;
 
+    /**
+     * Garde du moteur Redis : présente seulement en mode redis, elle prend la garde de lancement, la remise sans lancement et les
+     * fins des runs du magasin, avant tout accès au dépôt (aucune écriture dans postgres pour ces runs).
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeRedis gardeRedis;
+
     private String instance() {
         return lease != null ? lease.instanceId() : null;
     }
@@ -269,6 +276,9 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean remettreEnAttenteSansLancement(Long runId) {
+        if (gardeRedis != null) {
+            return gardeRedis.remettreEnAttenteSansLancement(runId);
+        }
         if (runRepository.cas(runId, RunStatus.RUNNING, RunStatus.PENDING, null, null) != 1) {
             return false;
         }
@@ -546,6 +556,10 @@ public class RunStateService {
     /** * -> DONE_OK / DONE_KO (CAS avec l'état lu avant l'appel). */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markTerminal(Run run, RunStatus finalStatus, Integer exitCode, String outputRef, String details) {
+        if (gardeRedis != null) {
+            gardeRedis.finNonTraitee("markTerminal", run == null ? null : run.getId());
+            return;
+        }
         Optional<Run> freshOpt = runRepository.findById(run.getId());
         if (freshOpt.isEmpty()) {
             return;
@@ -607,6 +621,10 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public java.util.Set<Long> terminerLot(List<FinDeRun> fins) {
+        if (gardeRedis != null) {
+            fins.forEach(f -> gardeRedis.finNonTraitee("terminerLot", f.run() == null ? null : f.run().getId()));
+            return new java.util.LinkedHashSet<>();
+        }
         verifierFencing();
         // ordre de verrou commun (ids croissants) : deux lots de fins concurrents (fil fins-par-lot et passe) s'interbloquaient (#165)
         fins = finsEnOrdreDeVerrou(fins);
@@ -649,6 +667,10 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleFailure(Run run, Integer exitCode, String details) {
+        if (gardeRedis != null) {
+            gardeRedis.finNonTraitee("handleFailure", run == null ? null : run.getId());
+            return;
+        }
         echouer(run, exitCode, details, null);
     }
 
@@ -682,6 +704,9 @@ public class RunStateService {
         if (runId == null) {
             return null;
         }
+        if (gardeRedis != null) {
+            return gardeRedis.tentativeLancable(runId);
+        }
         // lecture directe (pas d'entité en cache de session) : le statut vient d'être écrit par un autre thread. Trois colonnes
         // seulement (#147 : la relecture de l'entité chargeait run + étape + chaîne + environnement + job + production)
         List<Object[]> lignes = runRepository.gardeDeLancement(runId);
@@ -705,6 +730,10 @@ public class RunStateService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markTerminalTentative(Run run, int tentative, RunStatus finalStatus, Integer exitCode, String outputRef,
                                       String details) {
+        if (gardeRedis != null) {
+            gardeRedis.finNonTraitee("markTerminalTentative", run == null ? null : run.getId());
+            return;
+        }
         if (tentativePerimee(run.getId(), tentative)) {
             return;
         }
@@ -714,6 +743,10 @@ public class RunStateService {
     /** Échec d'une tentative précise (#93) : comme {@link #handleFailure}, ignoré si la tentative est périmée. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleFailureTentative(Run run, int tentative, Integer exitCode, String details) {
+        if (gardeRedis != null) {
+            gardeRedis.finNonTraitee("handleFailureTentative", run == null ? null : run.getId());
+            return;
+        }
         if (tentativePerimee(run.getId(), tentative)) {
             return;
         }
