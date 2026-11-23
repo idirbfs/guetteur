@@ -91,6 +91,9 @@ public class RemiseDesRuns {
     private final int timeoutDefautSecondes;
     private final MetriquesRemise metriques;
     private final CacheLancers cache;
+    /** Runs AGENT du magasin (mode redis seulement) : remise, renvoi et arrêts lisent le magasin, plus la table run. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeAgentsRedis redis;
 
     /** Agents dont une remise est demandée et pas encore commencée (réveils coalescés). */
     private final Map<Long, String> signales = new ConcurrentHashMap<>();
@@ -326,6 +329,9 @@ public class RemiseDesRuns {
         if (lu.isEmpty() || lu.get().isSuspendu()) {
             return 0;
         }
+        if (redis != null) {
+            return remettreRunsMagasin(agentId, lu.get());
+        }
         long places = lu.get().getRunsMax() - runs.compterRunningDeLAgent(agentId);
         if (places <= 0) {
             return 0;
@@ -465,6 +471,74 @@ public class RemiseDesRuns {
     }
 
     /**
+     * Remise sur le magasin (mode redis) : runs prêts de la file de l'agent, LANCER préparés (variables lues par run), remise
+     * atomique acquittée (WAIT) par {@link RunStateService#remettreAgentLotMagasin} puis envoi des seuls runs remis. Aucun
+     * LANCER sans remise acquittée ; lot non acquitté ou en erreur : les runs sont revenus en file, rien n'est envoyé.
+     */
+    private int remettreRunsMagasin(Long agentId, Agent agent) {
+        long places = agent.getRunsMax() - redis.enCours(agentId);
+        if (places <= 0) {
+            return 0;
+        }
+        List<com.homelab.app.execution.MagasinAgents.RunRef> prets = redis.pretsPourAgent(agentId, (int) places);
+        int envoyes = 0;
+        for (int debut = 0; debut < prets.size(); debut += TAILLE_LOT) {
+            if (!registre.estConnecteIci(agentId)) {
+                break; // session perdue : les runs restants attendent PENDING dans la file
+            }
+            Map<com.homelab.app.execution.MagasinAgents.RunRef, MessageAgent.Lancer> messages = new LinkedHashMap<>();
+            List<com.homelab.app.execution.MagasinAgents.Remise> demandes = new ArrayList<>();
+            for (com.homelab.app.execution.MagasinAgents.RunRef ref : prets.subList(debut, Math.min(prets.size(), debut + TAILLE_LOT))) {
+                String lancementId = UUID.randomUUID().toString();
+                try {
+                    Run run = redis.construireRun(ref).orElse(null);
+                    if (run == null) {
+                        continue;
+                    }
+                    messages.put(ref, lancer(run, lancementId, variables.resolve(run)));
+                    demandes.add(new com.homelab.app.execution.MagasinAgents.Remise(ref.productionId(), ref.runId(), lancementId));
+                } catch (PayloadInvalide e) {
+                    log.error("Run {} : {} ; run en échec sans remise", ref.runId(), e.getMessage());
+                    redis.echecAvantRemise(ref.productionId(), ref.runId(), e.getMessage());
+                } catch (RuntimeException e) {
+                    log.error("Run {} : préparation du LANCER impossible ({}) ; run laissé PENDING, suivant", ref.runId(),
+                            e.getClass().getSimpleName());
+                }
+            }
+            List<com.homelab.app.execution.MagasinAgents.RunRef> pris;
+            try {
+                pris = runState.remettreAgentLotMagasin(agentId, demandes);
+            } catch (RuntimeException e) {
+                log.warn("Remise à l'agent {} en échec ({}) : rien n'est envoyé, la relecture reprendra", agentId,
+                        e.getClass().getSimpleName());
+                break;
+            }
+            for (com.homelab.app.execution.MagasinAgents.RunRef ref : pris) {
+                MessageAgent.Lancer message = messages.get(ref);
+                if (message != null && registre.envoyer(agentId, message)) {
+                    envoyes++;
+                } else {
+                    log.warn("Run {} : envoi du LANCER à l'agent {} impossible ; le run reste RUNNING, renvoi après {} s sans RECU",
+                            ref.runId(), agentId, proprietes.getRenvoiSecondes());
+                }
+            }
+        }
+        return envoyes;
+    }
+
+    /** Runs RUNNING de l'agent remis avant {@code avant} et sans accusé (le magasin en mode redis, sinon la base). */
+    private List<Run> remisSansRecu(Long agentId, Instant avant) {
+        if (redis == null) {
+            return runs.remisSansRecu(agentId, avant);
+        }
+        List<Run> res = new ArrayList<>();
+        for (com.homelab.app.execution.MagasinAgents.RunRef ref : redis.remisSansRecu(agentId, avant)) {
+            redis.construireRun(ref).ifPresent(res::add);
+        }
+        return res;
+    }
+
+    /**
      * Productions {@code PENDING -> RUNNING} dont une étape de tête vient d'être remise « à l'heure » : ce que fait le moteur
      * à la fin de sa passe (CAS sur PENDING, idempotent : le moteur peut l'avoir fait avant ou le faire après). Après l'envoi
      * des LANCER ; un échec n'est pas grave, le moteur le fera au tick suivant.
@@ -519,7 +593,7 @@ public class RemiseDesRuns {
         }
         Instant avant = horloge.now().minusSeconds(proprietes.getRenvoiSecondes());
         int renvoyes = 0;
-        for (Run run : runs.remisSansRecu(agentId, avant)) {
+        for (Run run : remisSansRecu(agentId, avant)) {
             String lancementId = run.getLancementId();
             if (lancementId == null || connusDeLAgent.contains(lancementId)) {
                 continue;
@@ -637,6 +711,16 @@ public class RemiseDesRuns {
     private int rejouerArretsPerdus(Long agentId, Set<String> enCours) {
         int envoyes = 0;
         for (String lancementId : enCours) {
+            if (redis != null) {
+                var ref = redis.runDuLancement(lancementId);
+                boolean arrete = ref.isPresent() && redis.run(ref.get()).filter(r -> r.statut() == RunStatus.ABORTED).isPresent()
+                        && redis.lancement(ref.get().productionId(), ref.get().runId())
+                                .filter(l -> agentId.equals(l.agentId()) && l.lancementId().equals(lancementId)).isPresent();
+                if (arrete && registre.envoyer(agentId, new MessageAgent.Arreter(lancementId))) {
+                    envoyes++;
+                }
+                continue;
+            }
             Optional<Run> run = runs.findByLancementId(lancementId);
             if (run.isPresent() && run.get().getStatus() == RunStatus.ABORTED
                     && agentId.equals(run.get().getAgentId())

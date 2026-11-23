@@ -58,6 +58,9 @@ public class ResultatsAgent {
     private final ClockService horloge;
     private final AgentRegistry registre;
     private final RemiseDesRuns remise;
+    /** Runs AGENT du magasin (mode redis seulement). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeAgentsRedis redis;
 
     public ResultatsAgent(RunRepository runs, RunStateService runState, VariableService variables,
                           DecalageHorloge decalage, ClockService horloge, AgentRegistry registre,
@@ -88,13 +91,16 @@ public class ResultatsAgent {
     }
 
     private boolean appliquerSansAcquitter(Long agentId, Fini f) {
-        Optional<Run> lu = runs.findByLancementId(f.lancementId());
+        Optional<Run> lu = redis != null ? lireDuMagasin(f.lancementId()) : runs.findByLancementId(f.lancementId());
         if (lu.isEmpty()) {
             log.info("FINI de l'agent {} pour un lancement inconnu {} : acquitté sans effet", agentId, f.lancementId());
             return false;
         }
         Run run = lu.get();
-        if (run.getStatus() != RunStatus.RUNNING || !agentId.equals(run.getAgentId())) {
+        Long agentDuRun = redis != null
+                ? redis.lancement(run.getProduction().getId(), run.getId()).map(l -> l.agentId()).orElse(null)
+                : run.getAgentId();
+        if (run.getStatus() != RunStatus.RUNNING || !agentId.equals(agentDuRun)) {
             log.info("FINI de l'agent {} (lancement {}) pour le run {} en {} : acquitté sans effet", agentId,
                     f.lancementId(), run.getId(), run.getStatus());
             return false;
@@ -126,6 +132,25 @@ public class ResultatsAgent {
                     f.lancementId(), f.code(), f.motif());
         }
         return change;
+    }
+
+    /**
+     * Run du magasin remis sous ce lancement, sous forme d'entité non persistée (statut, agent et début du lancement courant) ;
+     * vide si le lancement est inconnu. Seul le magasin sait si le résultat est périmé : {@code RunStateService} le re-vérifie.
+     */
+    private Optional<Run> lireDuMagasin(String lancementId) {
+        var ref = redis.runDuLancement(lancementId);
+        if (ref.isEmpty()) {
+            return Optional.empty();
+        }
+        var etat = redis.run(ref.get());
+        var lancement = redis.lancement(ref.get().productionId(), ref.get().runId());
+        if (etat.isEmpty() || lancement.isEmpty() || !lancement.get().lancementId().equals(lancementId)) {
+            return Optional.empty(); // lancement remplacé par une nouvelle tentative : résultat périmé
+        }
+        Optional<Run> run = redis.construireRun(ref.get());
+        run.ifPresent(r -> r.setStartedAt(etat.get().debut()));
+        return run;
     }
 
     /**

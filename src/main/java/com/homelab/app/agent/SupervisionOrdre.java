@@ -26,6 +26,10 @@ import java.util.Set;
  */
 @Service
 public class SupervisionOrdre {
+    /** Runs AGENT du magasin (mode redis seulement) : ajoutés aux comptes de la table run. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeAgentsRedis redis;
+
 
     static final int MESSAGE_MAX = 512;
     private static final int VERSION_MAX = 32;
@@ -100,7 +104,7 @@ public class SupervisionOrdre {
                     enLigne ? a.getVersion() : null);
         }
         if (a.getVidangeDepuis() != null && runs != null) {
-            long restants = runs.compterRemisNonTermines(a.getId());
+            long restants = runs.compterRemisNonTermines(a.getId()) + (redis == null ? 0 : redis.enCours(a.getId()));
             if (restants > 0) {
                 // vidange (spec arrêt propre §3) : l'ordre reste celui d'un agent actif, sans mise à jour, tant que des runs
                 // remis tournent ; il est livré tel quel dès qu'ils sont tous terminés
