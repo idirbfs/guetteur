@@ -27,6 +27,10 @@ import java.util.Map;
 @Component
 @ConditionalOnProperty(name = "scheduler.agents.enabled", havingValue = "true", matchIfMissing = true)
 public class MetriquesAgents {
+    /** Runs AGENT du magasin (mode redis seulement) : ajoutés aux comptes de la table run. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeAgentsRedis redis;
+
 
     private static final Logger log = LoggerFactory.getLogger(MetriquesAgents.class);
 
@@ -59,7 +63,7 @@ public class MetriquesAgents {
             Map<EtatAgent, Long> comptes = new EnumMap<>(EtatAgent.class);
             List<MultiGauge.Row<?>> lignesRuns = new ArrayList<>();
             for (Agent a : agents.findAll()) {
-                long n = enCours.getOrDefault(a.getId(), 0L);
+                long n = enCours.getOrDefault(a.getId(), 0L) + (redis == null ? 0 : redis.enCours(a.getId()));
                 comptes.merge(service.etat(a, plusHaute, n), 1L, Long::sum);
                 lignesRuns.add(MultiGauge.Row.of(Tags.of("agent", a.getNom()), n));
             }

@@ -101,11 +101,23 @@ public class RegistreProductionsRedis implements RegistreProductions {
     /** Crée la production et ses runs WAITING (un par étape active) dans le magasin ; rejeu : renvoie la production existante. */
     @Override
     public Production creer(Chain chain, LocalDate productionDate, int occurrence, Instant slot, Instant now) {
+        return creer(chain, productionDate, occurrence, slot, now, null, null, null);
+    }
+
+    /** Production fille d'une étape SUB_CHAIN : occurrence 0, immédiate, avec son parent (run, production, étape). */
+    @Override
+    public Production creerFille(Chain chain, LocalDate date, long parentProductionId, long parentRunId, long parentEtapeId,
+                                 Instant now) {
+        return creer(chain, date, 0, now, now, parentRunId, parentProductionId, parentEtapeId);
+    }
+
+    private Production creer(Chain chain, LocalDate productionDate, int occurrence, Instant slot, Instant now,
+                             Long parentRunId, Long parentProductionId, Long parentEtapeId) {
         boolean anticipee = slot.isAfter(now);
         long idProduction = blocs.prochaineProduction();
         EtatProduction etat = new EtatProduction(idProduction, chain.getId(), productionDate, occurrence,
                 ProductionStatus.PENDING, chain.getVersion() == null ? 0 : chain.getVersion().intValue(),
-                anticipee ? slot : null);
+                anticipee ? slot : null, parentRunId, parentProductionId, parentEtapeId);
 
         List<EtatRun> runs = new ArrayList<>();
         for (ChainStep step : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(chain.getId())) {
@@ -151,6 +163,7 @@ public class RegistreProductionsRedis implements RegistreProductions {
         p.setOccurrence(etat.occurrence());
         p.setStatus(etat.statut());
         p.setScheduledAt(etat.prevueLe());
+        p.setParentRunId(etat.parentRunId());
         return p;
     }
 }

@@ -7,6 +7,7 @@ import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.LanceurSousChaineRedis;
 import com.homelab.app.scheduler.OperatorService;
 import com.homelab.app.scheduler.SousChaineLanceur;
 import com.homelab.app.scheduler.SousChaineLanceur.Resultat;
@@ -44,6 +45,14 @@ public class SubChainExecutor extends ExecutorSupport implements RunExecutor {
     private final SousChaineLanceur lanceur;
     private final ProductionRepository productionRepository;
     private final RunRepository runRepository;
+    /** Présent seulement en mode redis : la production fille vit alors dans le magasin d'exécution. */
+    private LanceurSousChaineRedis lanceurRedis;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLanceurRedis(LanceurSousChaineRedis lanceurRedis) {
+        this.lanceurRedis = lanceurRedis;
+    }
+
     /** Fourni à la demande : OperatorService reçoit déjà la liste des exécuteurs (dépendance circulaire sinon). */
     private final ObjectProvider<OperatorService> operatorService;
 
@@ -73,15 +82,23 @@ public class SubChainExecutor extends ExecutorSupport implements RunExecutor {
     public void dispatch(Run run) {
         // un nouvel essai ne doit jamais relire le lien de l'essai précédent (fille en échec) : on l'efface
         // AVANT le passage en RUNNING ; s'il y avait un arrêt entre les deux, le poll relance (lien absent)
-        lanceur.effacerLeLien(run.getId());
+        if (lanceurRedis == null) {
+            lanceur.effacerLeLien(run.getId());
+        }
         if (!start(run)) {
             return; // CAS PENDING -> RUNNING perdu : rien n'est créé
+        }
+        if (lanceurRedis != null) {
+            lanceurRedis.effacerLeLien(run); // run RUNNING : le lien est écrit dans le magasin
         }
         lancer(run);
     }
 
     @Override
     public boolean poll(Run run) {
+        if (lanceurRedis != null) {
+            return appliquer(run, lanceurRedis.sonder(run));
+        }
         String ref = run.getOutputRef();
         if (ref == null || !ref.startsWith(SousChaineService.PREFIXE_REF)) {
             // l'entité peut être périmée (cache de premier niveau) : on relit le lien en base
@@ -145,12 +162,17 @@ public class SubChainExecutor extends ExecutorSupport implements RunExecutor {
     private boolean lancer(Run run) {
         Resultat resultat;
         try {
-            resultat = lanceur.lancerOuAdopter(run.getId());
+            resultat = lanceurRedis != null ? lanceurRedis.lancer(run) : lanceur.lancerOuAdopter(run.getId());
         } catch (RuntimeException e) {
             LOG.warn("Run {} : lancement de la production fille impossible", run.getId(), e);
             fail(run, 500, "Lancement de la production fille impossible : " + e.getMessage());
             return true;
         }
+        return appliquer(run, resultat);
+    }
+
+    /** Applique le résultat d'un lancement ou d'une sonde au run. Renvoie vrai si l'état du run a changé. */
+    private boolean appliquer(Run run, Resultat resultat) {
         switch (resultat.issue()) {
             case TERMINE_OK:
                 terminerOk(run, SousChaineService.PREFIXE_REF + resultat.productionId(), resultat.productionId(),

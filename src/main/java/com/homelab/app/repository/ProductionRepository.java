@@ -184,6 +184,26 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
     List<Object[]> dernierStatutParChaine(@Param("chaines") java.util.Collection<Long> chaines);
 
     /**
+     * Dernière production (date de production la plus récente, puis plus grande occurrence) de chacune de ces chaînes, avec de
+     * quoi la comparer à celles du magasin d'exécution : lignes {chaîne, statut, date, occurrence, id} (mode redis).
+     */
+    @Query("select p.chain.id, p.status, p.dateProduction, p.occurrence, p.id from Production p where p.chain.id in :chaines"
+            + " and p.dateProduction = (select max(p2.dateProduction) from Production p2 where p2.chain.id = p.chain.id)"
+            + " and p.occurrence = (select max(p3.occurrence) from Production p3 where p3.chain.id = p.chain.id"
+            + " and p3.dateProduction = p.dateProduction)")
+    List<Object[]> derniereParChaine(@Param("chaines") java.util.Collection<Long> chaines);
+
+    /**
+     * Productions « ouvertes » une à une (mêmes règles que {@link #ouvertesParChaine}) : lignes {chaîne, id, date}. Mode redis :
+     * l'appelant écarte celles que le magasin d'exécution détient et additionne lui-même.
+     */
+    @Query("select p.chain.id, p.id, p.dateProduction from Production p where p.status in :toujoursOuverts "
+            + "or (p.status = com.homelab.app.domain.ProductionStatus.DONE_OK and exists "
+            + "(select 1 from Run r where r.production = p and r.status in :echecs))")
+    List<Object[]> ouvertesParProduction(@Param("toujoursOuverts") java.util.Collection<ProductionStatus> toujoursOuverts,
+                                         @Param("echecs") java.util.Collection<com.homelab.app.domain.RunStatus> echecs);
+
+    /**
      * Productions « ouvertes » par chaîne : lignes {chaîne, nombre de productions antérieures à {@code aujourdhui},
      * plus petite date de production}. Ouverte = statut dans {@code toujoursOuverts}, ou {@code DONE_OK} avec au moins
      * un run en échec ({@code echecs}). {@code SKIPPED} n'est jamais ouverte (n'est pas dans {@code toujoursOuverts}).

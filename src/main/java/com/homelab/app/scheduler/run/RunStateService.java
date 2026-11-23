@@ -78,6 +78,17 @@ public class RunStateService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.homelab.app.scheduler.LeaseService lease;
 
+    /**
+     * Garde du moteur Redis : présente seulement en mode redis, elle prend la garde de lancement, la remise sans lancement et les
+     * fins des runs du magasin, avant tout accès au dépôt (aucune écriture dans postgres pour ces runs).
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeRedis gardeRedis;
+
+    /** Runs AGENT du magasin (mode redis) : accusés, résultats et remise, sans accès à la table run. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeAgentsRedis gardeAgents;
+
     private String instance() {
         return lease != null ? lease.instanceId() : null;
     }
@@ -269,6 +280,9 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean remettreEnAttenteSansLancement(Long runId) {
+        if (gardeRedis != null) {
+            return gardeRedis.remettreEnAttenteSansLancement(runId);
+        }
         if (runRepository.cas(runId, RunStatus.RUNNING, RunStatus.PENDING, null, null) != 1) {
             return false;
         }
@@ -331,6 +345,23 @@ public class RunStateService {
             n += productionRepository.cas(id, ProductionStatus.PENDING, ProductionStatus.RUNNING, startedAt, null);
         }
         return n;
+    }
+
+    /**
+     * Remise par lot sur le magasin (mode redis) : la ligne de l'agent est verrouillée d'abord (ordre chaîne, agent, runs), suspension
+     * et {@code runs_max} relus en base, puis le script du magasin pose les lancements et le lot est acquitté (WAIT) avant retour.
+     * Commité (acquitté) avant tout envoi de {@code LANCER}.
+     *
+     * @return les runs effectivement remis ; vide si l'agent est absent ou suspendu, ou si le lot n'est pas acquitté
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public List<com.homelab.app.execution.RefRun> remettreAgentLotMagasin(
+            Long agentId, List<com.homelab.app.execution.MagasinAgents.Remise> demandes) {
+        Optional<Agent> verrou = agentRepository.lockById(agentId);
+        if (gardeAgents == null || verrou.isEmpty() || verrou.get().isSuspendu() || demandes.isEmpty()) {
+            return List.of();
+        }
+        return gardeAgents.remettreLot(agentId, verrou.get().getRunsMax(), demandes);
     }
 
     /**
@@ -519,6 +550,9 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean marquerRenvoi(Long runId, String lancementId, Instant avant) {
+        if (gardeAgents != null) {
+            return gardeAgents.marquerRenvoi(lancementId, avant);
+        }
         return runRepository.marquerRenvoi(runId, lancementId, avant, clock.now()) == 1;
     }
 
@@ -529,6 +563,9 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean marquerRecu(Long agentId, String lancementId) {
+        if (gardeAgents != null) {
+            return gardeAgents.marquerRecu(agentId, lancementId);
+        }
         return runRepository.marquerRecu(lancementId, agentRepository.getReferenceById(agentId), clock.now()) == 1;
     }
 
@@ -540,12 +577,19 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean referencerSiRunning(Long runId, String outputRef) {
+        if (gardeRedis != null) {
+            return gardeRedis.referencer(runId, outputRef);
+        }
         return runRepository.updateOutputRefIfRunning(runId, truncate(outputRef, 32768)) == 1;
     }
 
     /** * -> DONE_OK / DONE_KO (CAS avec l'état lu avant l'appel). */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markTerminal(Run run, RunStatus finalStatus, Integer exitCode, String outputRef, String details) {
+        if (gardeRedis != null) {
+            gardeRedis.terminer(run == null ? null : run.getId(), null, finalStatus, exitCode, details);
+            return;
+        }
         Optional<Run> freshOpt = runRepository.findById(run.getId());
         if (freshOpt.isEmpty()) {
             return;
@@ -607,6 +651,9 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public java.util.Set<Long> terminerLot(List<FinDeRun> fins) {
+        if (gardeRedis != null) {
+            return gardeRedis.terminerLot(fins);
+        }
         verifierFencing();
         // ordre de verrou commun (ids croissants) : deux lots de fins concurrents (fil fins-par-lot et passe) s'interbloquaient (#165)
         fins = finsEnOrdreDeVerrou(fins);
@@ -649,6 +696,10 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleFailure(Run run, Integer exitCode, String details) {
+        if (gardeRedis != null) {
+            gardeRedis.echouer(run == null ? null : run.getId(), null, exitCode, details);
+            return;
+        }
         echouer(run, exitCode, details, null);
     }
 
@@ -682,6 +733,9 @@ public class RunStateService {
         if (runId == null) {
             return null;
         }
+        if (gardeRedis != null) {
+            return gardeRedis.tentativeLancable(runId);
+        }
         // lecture directe (pas d'entité en cache de session) : le statut vient d'être écrit par un autre thread. Trois colonnes
         // seulement (#147 : la relecture de l'entité chargeait run + étape + chaîne + environnement + job + production)
         List<Object[]> lignes = runRepository.gardeDeLancement(runId);
@@ -705,6 +759,10 @@ public class RunStateService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markTerminalTentative(Run run, int tentative, RunStatus finalStatus, Integer exitCode, String outputRef,
                                       String details) {
+        if (gardeRedis != null) {
+            gardeRedis.terminer(run == null ? null : run.getId(), tentative, finalStatus, exitCode, details);
+            return;
+        }
         if (tentativePerimee(run.getId(), tentative)) {
             return;
         }
@@ -714,6 +772,10 @@ public class RunStateService {
     /** Échec d'une tentative précise (#93) : comme {@link #handleFailure}, ignoré si la tentative est périmée. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleFailureTentative(Run run, int tentative, Integer exitCode, String details) {
+        if (gardeRedis != null) {
+            gardeRedis.echouer(run == null ? null : run.getId(), tentative, exitCode, details);
+            return;
+        }
         if (tentativePerimee(run.getId(), tentative)) {
             return;
         }
@@ -808,6 +870,9 @@ public class RunStateService {
         if (statut != RunStatus.DONE_OK && statut != RunStatus.DONE_KO) {
             throw new RequeteInvalide("statut final attendu (DONE_OK ou DONE_KO) : " + statut);
         }
+        if (gardeAgents != null) {
+            return gardeAgents.terminerAgent(lancementId, statut, code, details, finCorrigee);
+        }
         return terminerAgentIci(runId, lancementId, statut, code, details, finCorrigee);
     }
 
@@ -822,6 +887,9 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean echecAgent(Long runId, String lancementId, Integer code, String details, Instant finCorrigee) {
+        if (gardeAgents != null) {
+            return gardeAgents.echecAgent(lancementId, code, details, finCorrigee);
+        }
         Optional<Run> lu = runRepository.findById(runId);
         if (lu.isEmpty() || lu.get().getStatus() != RunStatus.RUNNING
                 || !lancementId.equals(lu.get().getLancementId())) {
@@ -868,6 +936,9 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean demarrageAgent(String lancementId, Instant debutCorrige, String pid) {
+        if (gardeAgents != null) {
+            return gardeAgents.demarrageAgent(lancementId, debutCorrige, pid);
+        }
         return runRepository.demarrageAgent(lancementId, debutCorrige, pid == null ? null : "pid:" + pid) == 1;
     }
 

@@ -50,8 +50,10 @@ class PlanificateurTempsReel {
         planifier(concentrateur::battement, battementMs, battementMs);
         planifier(() -> concentrateur.balayer(clock.now(), delaiMuetNanos), 1000, 1000);
         if (proprietes.isOutboxEnabled()) {
-            planifier(outbox::lire, proprietes.getOutboxPollMs(), proprietes.getOutboxPollMs());
-            planifier(outbox::purger, 60_000, 60_000);
+            if (outbox.actif()) {
+                planifier(outbox::lire, proprietes.getOutboxPollMs(), proprietes.getOutboxPollMs());
+            }
+            planifier(outbox::purger, 60_000, 60_000); // aussi en mode redis : vide les lignes d'avant la bascule
         }
     }
 

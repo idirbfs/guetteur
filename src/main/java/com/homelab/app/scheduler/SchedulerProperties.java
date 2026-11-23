@@ -1138,6 +1138,30 @@ public class SchedulerProperties {
         private int instanceTtlS = 10;
         /** Productions terminées archivées en base par lot. */
         private int archiveLot = 500;
+        /** Pause (ms) entre deux cycles de l'archiveur (productions terminées du magasin copiées dans postgres). */
+        private long archiveMs = 1000;
+        /** Délai (s) après lequel une demande d'archivage livrée sans accusé (crash, échec) est reprise par une réplique. */
+        private int archiveReclamationS = 60;
+        /** Durée (s) pendant laquelle les clés d'unicité et de dernière occurrence d'une production archivée sont gardées. */
+        private long archiveGardeS = 172800;
+        /** Pause (ms) entre deux cycles de la boucle de consommation d'une réplique (évaluation, prise, démarrage). */
+        private int priseMs = 100;
+        /** Runs pris au plus par type et par cycle. */
+        private int priseLot = 50;
+        /** Âge (ms) à partir duquel un run pris mais jamais démarré est remis dans sa file (réplique morte entre prise et démarrage). */
+        private long prisePerimeeMs = 30_000;
+        /** Connexions Redis dédiées au démarrage (script + WAIT sur la même connexion), au plus autant de lots à la fois. */
+        private int waitConnexions = 4;
+        /** Période (ms) du balayage des runs orphelins (instances sans battement) et des échéances de suivi des runs. */
+        private long orphelinsMs = 10_000;
+        /**
+         * Validité (ms) de la lecture d'ensemble du magasin que garde {@code LecteurRedis} pour les durées prévues (une fois
+         * par job, sans index) : 0 = jamais de cache. Les écrans de liste ne l'utilisent pas.
+         */
+        private int lectureCacheMs = 1000;
+
+        public int getLectureCacheMs() { return lectureCacheMs; }
+        public void setLectureCacheMs(int v) { this.lectureCacheMs = Math.max(0, v); }
 
         public String getMode() { return mode; }
         public void setMode(String v) { this.mode = v == null ? "postgres" : v; }
@@ -1163,6 +1187,22 @@ public class SchedulerProperties {
         public void setInstanceTtlS(int v) { this.instanceTtlS = Math.max(1, v); }
         public int getArchiveLot() { return archiveLot; }
         public void setArchiveLot(int v) { this.archiveLot = Math.max(1, v); }
+        public long getArchiveMs() { return archiveMs; }
+        public void setArchiveMs(long v) { this.archiveMs = Math.max(1, v); }
+        public int getArchiveReclamationS() { return archiveReclamationS; }
+        public void setArchiveReclamationS(int v) { this.archiveReclamationS = Math.max(1, v); }
+        public long getArchiveGardeS() { return archiveGardeS; }
+        public void setArchiveGardeS(long v) { this.archiveGardeS = Math.max(0, v); }
+        public int getPriseMs() { return priseMs; }
+        public void setPriseMs(int v) { this.priseMs = Math.max(1, v); }
+        public int getPriseLot() { return priseLot; }
+        public void setPriseLot(int v) { this.priseLot = Math.max(1, v); }
+        public long getPrisePerimeeMs() { return prisePerimeeMs; }
+        public void setPrisePerimeeMs(long v) { this.prisePerimeeMs = Math.max(1000, v); }
+        public int getWaitConnexions() { return waitConnexions; }
+        public void setWaitConnexions(int v) { this.waitConnexions = Math.max(1, v); }
+        public long getOrphelinsMs() { return orphelinsMs; }
+        public void setOrphelinsMs(long v) { this.orphelinsMs = Math.max(100, v); }
     }
 
     private final Metriques metriques = new Metriques();

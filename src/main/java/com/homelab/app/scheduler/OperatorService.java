@@ -56,6 +56,12 @@ public class OperatorService {
     private final AgentRepository agentRepository;
     private final com.homelab.app.repository.SautEtapePrevuRepository sautsPrevus;
 
+    /** Actions de l'opérateur du mode redis : présentes seulement dans ce mode, elles remplacent l'accès aux tables run/production. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.OperateursRedis redis;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.scheduler.creation.RegistreProductions registre;
+
     public OperatorService(RunRepository runRepository, ProductionRepository productionRepository,
                            ChainStepRepository stepRepository, ChainRepository chainRepository,
                            RunScheduler runScheduler, RunStateService runState, AuditService audit,
@@ -106,6 +112,9 @@ public class OperatorService {
     /** Maintien : stoppe un run WAITING / PENDING (à l'exécuteur près). */
     @Transactional
     public Run holdRun(Long runId, String who) {
+        if (redis != null) {
+            return redis.maintenir(runId, who);
+        }
         Run run = findRun(runId);
         if (run.getStatus() != RunStatus.WAITING && run.getStatus() != RunStatus.PENDING) {
             throw new RequeteInvalide(
@@ -126,6 +135,9 @@ public class OperatorService {
      */
     @Transactional
     public Run skipRun(Long runId, String who) {
+        if (redis != null) {
+            return redis.sauter(runId, who);
+        }
         verrouillerLaChaineDuRun(runId);
         Long productionId = findRun(runId).getProduction().getId();
         // verrou de ligne sur la production : sérialise le saut avec une reprise ou un forçage
@@ -160,7 +172,8 @@ public class OperatorService {
         if (step.isRetired()) {
             throw new ConflictException("Saut prévu impossible : l'étape " + step.getName() + " est retirée");
         }
-        if (productionRepository.findByChainIdAndDateProduction(step.getChain().getId(), date).isPresent()) {
+        if (registre != null ? registre.derniere(step.getChain().getId(), date).isPresent()
+                : productionRepository.findByChainIdAndDateProduction(step.getChain().getId(), date).isPresent()) {
             throw new ConflictException("La production du " + date + " existe déjà : sauter directement le run de l'étape");
         }
         return sautsPrevus.findByChainStepIdOrderByDateProduction(stepId).stream()
@@ -191,6 +204,16 @@ public class OperatorService {
         return sautsPrevus.findByChainStepIdOrderByDateProduction(stepId);
     }
 
+    /** Chaîne d'un run, pour le contrôle de droit (le run peut ne vivre que dans le magasin d'exécution). */
+    public com.homelab.app.domain.Chain chaineDuRun(Long runId) {
+        return redis != null ? redis.chaineDuRun(runId) : findRun(runId).getProduction().getChain();
+    }
+
+    /** Chaîne d'une production, pour le contrôle de droit. */
+    public com.homelab.app.domain.Chain chaineDeLaProduction(Long productionId) {
+        return redis != null ? redis.chaineDeLaProduction(productionId) : findProduction(productionId).getChain();
+    }
+
     public ChainStep findStep(Long stepId) {
         return stepRepository.findById(stepId)
                 .orElseThrow(() -> new ResourceNotFoundException("Étape introuvable : " + stepId));
@@ -199,6 +222,9 @@ public class OperatorService {
     /** Libère un run HELD (retour WAITING). */
     @Transactional
     public Run releaseRun(Long runId, String who) {
+        if (redis != null) {
+            return redis.liberer(runId, who);
+        }
         Run run = findRun(runId);
         if (run.getStatus() != RunStatus.HELD) {
             throw new RequeteInvalide("Seuls les runs HELD peuvent être libérés (statut actuel : " + run.getStatus() + ")");
@@ -212,6 +238,9 @@ public class OperatorService {
     /** Arrêt : interrompt réellement l'exécution en cours et clos le run ABORTED. */
     @Transactional
     public Run abortRun(Long runId, String who) {
+        if (redis != null) {
+            return redis.arreter(runId, who);
+        }
         Run run = findRun(runId);
         RunExecutor executor = executors.get(run.getJob().getType());
         boolean killed = executor != null && executor.abort(run);
@@ -228,6 +257,9 @@ public class OperatorService {
     /** Relance l'intégralité d'une production (tous les runs repartent de zéro). */
     @Transactional
     public Production rerunProduction(Long productionId, String who) {
+        if (redis != null) {
+            return redis.relancer(productionId, who);
+        }
         verrouillerLaChaine(productionId);
         refuserSiRunAgentEnCours(productionId, r -> true);
         Production production = findProduction(productionId);
@@ -290,6 +322,9 @@ public class OperatorService {
      */
     @Transactional
     public Production resumeProduction(Long productionId, String who) {
+        if (redis != null) {
+            return redis.reprendre(productionId, who);
+        }
         verrouillerLaChaine(productionId);
         Production production = productionRepository.findByIdForUpdate(productionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + productionId));
@@ -345,6 +380,9 @@ public class OperatorService {
      */
     @Transactional
     public Run forceOk(Long runId, String who) {
+        if (redis != null) {
+            return redis.forcerOk(runId, who);
+        }
         verrouillerLaChaineDuRun(runId);
         Long productionId = findRun(runId).getProduction().getId();
         // verrou de ligne sur la production avant les CAS : sérialise avec une reprise ou un autre forçage
@@ -405,6 +443,9 @@ public class OperatorService {
                 && cible != RunStatus.WAITING) {
             throw new RequeteInvalide("Statut non modifiable : " + cible
                     + " (valeurs permises : DONE_OK, DONE_KO, RUNNING, WAITING)");
+        }
+        if (redis != null) {
+            return redis.definirStatut(runId, cible, who);
         }
         verrouillerLaChaineDuRun(runId);
         Long productionId = findRun(runId).getProduction().getId();
@@ -470,6 +511,9 @@ public class OperatorService {
     /** Arrête tous les runs actifs de la production et clos cette dernière. */
     @Transactional
     public Production abortProduction(Long productionId, String who) {
+        if (redis != null) {
+            return redis.arreterProduction(productionId, who);
+        }
         Production production = findProduction(productionId);
         for (Run run : runRepository.findByProductionId(productionId)) {
             if (run.getStatus() == RunStatus.RUNNING || run.getStatus() == RunStatus.PENDING

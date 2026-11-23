@@ -3,16 +3,30 @@ package com.homelab.app.execution.redis;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
+import com.homelab.app.execution.Attendant;
+import com.homelab.app.execution.DemandeArchivage;
+import com.homelab.app.execution.ProductionArchivable;
+import com.homelab.app.execution.ActionProduction;
+import com.homelab.app.execution.ActionRun;
+import com.homelab.app.execution.ProductionArchivee;
+import com.homelab.app.execution.ResultatAction;
 import com.homelab.app.execution.EtatProduction;
+import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatRun;
+import com.homelab.app.execution.RefRun;
+import com.homelab.app.execution.ResultatReservation;
 import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
+import com.homelab.app.execution.Prise;
+import com.homelab.app.execution.ProductionLue;
+import com.homelab.app.execution.ResultatDemarrage;
 import com.homelab.app.execution.ResultatTransition;
 import com.homelab.app.scheduler.SchedulerProperties;
 import io.lettuce.core.ClientOptions;
 import io.lettuce.core.Limit;
 import io.lettuce.core.SocketOptions;
 import io.lettuce.core.TimeoutOptions;
+import io.lettuce.core.StreamMessage;
 import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import io.lettuce.core.Range;
@@ -42,26 +56,65 @@ import java.util.Set;
  */
 @Component
 @ConditionalOnExpression("'${scheduler.moteur.mode:postgres}'=='redis' and '${scheduler.moteur.magasin:redis}'=='redis'")
-public class MagasinRedis implements MagasinExecutions {
+public class MagasinRedis implements MagasinExecutions, com.homelab.app.execution.MagasinAgents {
 
     static final String PREFIXE = "app0000:";
     static final String FLUX = PREFIXE + "evenements";
     static final String ACTIVES = PREFIXE + "actives";
+    /** Productions à évaluer (score = date prévue en ms, 0 si non anticipée) : inscrites à la création. */
+    static final String A_EVALUER = PREFIXE + "aEvaluer";
+    /** Runs K8S_JOB pris ou en cours (plafond global {@code scheduler.k8s.max-concurrent}). */
+    static final String K8S_EN_COURS = PREFIXE + "k8s:enCours";
+    /** Correspondance run -> production des runs RUNNING. */
+    static final String RUN_PROD = PREFIXE + "runProd";
+    /** Échéances datées (score = instant ms) : pour l'instant les retries, {@code retry:<production>:<run>}. */
+    static final String ECHEANCES = PREFIXE + "echeances";
+    /** Échéances de suivi des runs (score = instant ms, membre {@code timeout:<production>:<run>:<tentative>}) : zset distinct des retries. */
+    static final String ECHEANCES_RUNS = PREFIXE + "echeances:runs";
+    /** Vie d'une réplique : {@code app0000:instance:<nom>}, chaîne avec TTL (battement). */
+    static final String INSTANCE = PREFIXE + "instance:";
+    /** Runs RUNNING d'une instance : {@code app0000:enCours:<instance>}, ensemble de {@code <production>:<run>}. */
+    static final String EN_COURS = PREFIXE + "enCours:";
+    static final String VERROU = PREFIXE + "verrou:";
+    /** Prises en attente de démarrage (score = instant de prise ms, membre {@code <production>:<run>}). */
+    static final String PRISES = PREFIXE + "prises";
+    /** Productions clôturées à archiver (consommé par l'archiveur, lot 9). */
+    static final String ARCHIVE = PREFIXE + "archive";
+    /** Retries échus de runs à ressources, à réserver avant d'entrer en file (lot 8). */
+    static final String A_RESERVER = PREFIXE + "aReserver";
+    /** Ressources dont des jetons ont été rendus : leurs attentes sont à réévaluer (lot 8). */
+    static final String RESSOURCES_LIBEREES = PREFIXE + "ressourcesLiberees";
+    /** Ressources dont des jetons sont détenus (à balayer). */
+    static final String RESSOURCES_ACTIVES = PREFIXE + "ressourcesActives";
+    /** Séquence des jetons de prise. */
+    static final String SEQ_JETON = PREFIXE + "seq:jeton";
 
+    /** Connexions dédiées au démarrage par défaut (constructeurs de test). */
+    static final int DEFAUT_CONNEXIONS = 4;
     /** Délai de connexion TCP (ms) ; le délai de commande se déduit de {@code wait-ms} (voir {@link #MARGE_COMMANDE_MS}). */
     static final int DELAI_CONNEXION_MS = 5000;
     /** Marge (ms) ajoutée à {@code wait-ms} pour borner une commande : un WAIT complet doit pouvoir aboutir. */
     static final int MARGE_COMMANDE_MS = 2000;
 
     private final RedisClient client;
+    /** Répliques qui doivent acquitter le démarrage (WAIT) et délai (ms) de ce WAIT. */
+    private final int waitReplicas;
+    private final int waitMs;
     /** Vrai si le magasin a créé le client (il le ferme alors à l'arrêt) ; faux pour un client prêté. */
     private final boolean possede;
     private final ScriptsLua scripts = new ScriptsLua();
+    private final ArchiveRedis archive = new ArchiveRedis(this::redis, scripts);
+    /** Connexions dédiées au démarrage (script + WAIT sur la même connexion) : au plus {@code wait-connexions} à la fois. */
+    private final java.util.concurrent.Semaphore permisDediees;
+    private final java.util.concurrent.ConcurrentLinkedQueue<StatefulRedisConnection<String, String>> dediees =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private volatile boolean fermee;
     private volatile StatefulRedisConnection<String, String> connexion;
 
     @Autowired
     public MagasinRedis(SchedulerProperties proprietes) {
-        this(creerClient(proprietes.getMoteur()), true);
+        this(creerClient(proprietes.getMoteur()), true, proprietes.getMoteur().getWaitReplicas(),
+                proprietes.getMoteur().getWaitMs(), proprietes.getMoteur().getWaitConnexions());
     }
 
     private static RedisClient creerClient(SchedulerProperties.Moteur m) {
@@ -72,19 +125,37 @@ public class MagasinRedis implements MagasinExecutions {
         return c;
     }
 
-    /** Client déjà configuré (tests). */
+    /** Client déjà configuré (tests), sans exigence de réplicas. */
     public MagasinRedis(RedisClient client) {
-        this(client, false);
+        this(client, false, 0, 0, DEFAUT_CONNEXIONS);
     }
 
-    private MagasinRedis(RedisClient client, boolean possede) {
+    /** Client déjà configuré (tests), avec les réglages de WAIT. */
+    public MagasinRedis(RedisClient client, int waitReplicas, int waitMs) {
+        this(client, false, waitReplicas, waitMs, DEFAUT_CONNEXIONS);
+    }
+
+    /** Client déjà configuré (tests), avec les réglages de WAIT et le nombre de connexions dédiées au démarrage. */
+    public MagasinRedis(RedisClient client, int waitReplicas, int waitMs, int connexionsDediees) {
+        this(client, false, waitReplicas, waitMs, connexionsDediees);
+    }
+
+    private MagasinRedis(RedisClient client, boolean possede, int waitReplicas, int waitMs, int connexionsDediees) {
+        this.permisDediees = new java.util.concurrent.Semaphore(Math.max(1, connexionsDediees));
         this.client = client;
         this.possede = possede;
+        this.waitReplicas = waitReplicas;
+        this.waitMs = waitMs;
     }
 
     /** Ferme la connexion et, si le magasin possède le client, l'éteint. */
     @PreDestroy
     public void fermer() {
+        fermee = true;
+        StatefulRedisConnection<String, String> d;
+        while ((d = dediees.poll()) != null) {
+            d.close();
+        }
         StatefulRedisConnection<String, String> c = connexion;
         connexion = null;
         if (c != null) {
@@ -164,7 +235,7 @@ public class MagasinRedis implements MagasinExecutions {
         String unique = PREFIXE + "unique:" + p.chaineId() + ":" + p.date() + ":" + p.occurrence();
         {
             List<String> cles = new ArrayList<>(List.of(unique, clePro(p.id()), cleRuns(p.id()), ACTIVES,
-                    cleDerniere(p.chaineId(), p.date()), cleActives(p.chaineId())));
+                    cleDerniere(p.chaineId(), p.date()), cleActives(p.chaineId()), A_EVALUER));
             List<String> args = new ArrayList<>();
             args.add(p.prevueLe() == null ? "0" : String.valueOf(p.prevueLe().toEpochMilli()));
             args.add(String.valueOf(p.id()));
@@ -176,6 +247,11 @@ public class MagasinRedis implements MagasinExecutions {
             champs.put("statut", p.statut().name());
             champs.put("prevueLe", texte(p.prevueLe()));
             champs.put("versionChaine", String.valueOf(p.versionChaine()));
+            if (p.parentRunId() != null) {
+                champs.put("parentRun", String.valueOf(p.parentRunId()));
+                champs.put("parentProd", texte(p.parentProductionId()));
+                champs.put("parentEtape", texte(p.parentEtapeId()));
+            }
             args.add(String.valueOf(champs.size()));
             champs.forEach((k, v) -> {
                 args.add(k);
@@ -205,7 +281,12 @@ public class MagasinRedis implements MagasinExecutions {
             }
             // l'unicité (SET NX) est posée par le script lui-même, atomiquement avec la création ;
             // le script renvoie l'id créé, ou celui de la production qui détient déjà la clé
-            return scripts.executer(r, "creer-production", cles.toArray(String[]::new), args.toArray(String[]::new));
+            archive.indexer(p.chaineId(), p.id()); // avant le script : jamais de production non indexée (suppression d'application)
+            long idCree = scripts.executer(r, "creer-production", cles.toArray(String[]::new), args.toArray(String[]::new));
+            if (idCree != p.id()) {
+                archive.desindexer(p.chaineId(), p.id());
+            }
+            return idCree;
         }
     }
 
@@ -234,7 +315,8 @@ public class MagasinRedis implements MagasinExecutions {
         }
         return Optional.of(new EtatProduction(productionId, Long.parseLong(h.get("chaine")), LocalDate.parse(h.get("date")),
                 Integer.parseInt(h.get("occurrence")), ProductionStatus.valueOf(h.get("statut")),
-                Integer.parseInt(h.get("versionChaine")), instant(h.get("prevueLe"))));
+                Integer.parseInt(h.get("versionChaine")), instant(h.get("prevueLe")), entier(h.get("parentRun")),
+                entier(h.get("parentProd")), entier(h.get("parentEtape"))));
     }
 
     @Override
@@ -257,6 +339,10 @@ public class MagasinRedis implements MagasinExecutions {
                 instant(h.get("debut")), instant(h.get("fin")), vide(h.get("instance")),
                 vide(h.get("code")) == null ? null : Integer.valueOf(h.get("code")), vide(h.get("motif")),
                 "1".equals(h.get("saute")), vide(h.get("details")));
+    }
+
+    private static Long entier(String s) {
+        return s == null || s.isEmpty() ? null : Long.valueOf(s);
     }
 
     private static Instant instant(String s) {
@@ -283,9 +369,852 @@ public class MagasinRedis implements MagasinExecutions {
     }
 
     @Override
+    public boolean preparer(long productionId, long runId, long score, Instant maintenant) {
+        return scripts.executer(redis(), "preparer", new String[]{cleRun(productionId, runId), FLUX},
+                new String[]{String.valueOf(score), String.valueOf(maintenant.toEpochMilli()), String.valueOf(productionId),
+                        String.valueOf(runId)}) == 1;
+    }
+
+    @Override
+    public List<Long> aEvaluer(Instant maintenant, int n) {
+        return redis().zrangebyscore(A_EVALUER, Range.create(0, maintenant.toEpochMilli()), Limit.from(n))
+                .stream().map(Long::parseLong).toList();
+    }
+
+    @Override
+    public void evaluee(long productionId) {
+        redis().zrem(A_EVALUER, String.valueOf(productionId));
+    }
+
+    @Override
+    public void reinscrire(long productionId, Instant a) {
+        // LT : ne repousse jamais une évaluation déjà plus proche (une fin concurrente l'a inscrite à 0)
+        redis().zadd(A_EVALUER, io.lettuce.core.ZAddArgs.Builder.lt(), a.toEpochMilli(), String.valueOf(productionId));
+    }
+
+    @Override
+    public List<Long> enFile(JobType type) {
+        return redis().zrange(cleFile(type), 0, -1).stream().map(m -> Long.parseLong(m.substring(m.indexOf(':') + 1))).toList();
+    }
+
+    @Override
+    public List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance, Instant maintenant) {
+        int n = Math.min(max, placesLibres);
+        if (n <= 0) {
+            return List.of();
+        }
+        boolean k8s = type == JobType.K8S_JOB;
+        List<String> res = scripts.executerListe(redis(), "prendre", new String[]{cleFile(type), K8S_EN_COURS, SEQ_JETON, PRISES},
+                new String[]{String.valueOf(n), k8s ? "1" : "0", String.valueOf(k8s ? limiteGlobale : 0), instance,
+                        String.valueOf(maintenant.toEpochMilli())});
+        List<Prise> prises = new ArrayList<>();
+        for (int i = 0; i + 2 < res.size(); i += 3) {
+            prises.add(new Prise(Long.parseLong(res.get(i)), Long.parseLong(res.get(i + 1)), res.get(i + 2)));
+        }
+        return prises;
+    }
+
+    @Override
+    public List<ResultatDemarrage> demarrerLot(List<Prise> prises, Instant maintenant) {
+        if (prises.isEmpty()) {
+            return List.of();
+        }
+        // WAIT ne couvre que les écritures de SA connexion : le script et le WAIT partent de la même connexion dédiée, qui
+        // n'est jamais la connexion partagée (le WAIT la bloquerait pour tous les autres appels)
+        List<ResultatDemarrage> res = new ArrayList<>(prises.size());
+        List<Prise> demarres = new ArrayList<>();
+        StatefulRedisConnection<String, String> c = emprunterDediee();
+        boolean sain = false;
+        try {
+            RedisCommands<String, String> cmd = c.sync();
+            for (Prise p : prises) {
+                List<String> r = scripts.executerListe(cmd, "demarrer",
+                        new String[]{cleRun(p.productionId(), p.runId()), FLUX, RUN_PROD, PRISES},
+                        new String[]{p.jeton(), String.valueOf(maintenant.toEpochMilli()), maintenant.toString(),
+                                String.valueOf(p.productionId()), String.valueOf(p.runId())});
+                if ("1".equals(r.get(0))) {
+                    demarres.add(p);
+                    res.add(new ResultatDemarrage(ResultatDemarrage.Issue.DEMARRE, Long.parseLong(r.get(1))));
+                } else {
+                    res.add(new ResultatDemarrage(ResultatDemarrage.Issue.PERDU, 0));
+                }
+            }
+            // le démarrage n'est valable que si assez de répliques l'ont reçu : sinon rien n'est lancé
+            boolean acquitte = demarres.isEmpty() || waitReplicas <= 0
+                    || cmd.waitForReplication(waitReplicas, waitMs) >= waitReplicas;
+            sain = true;
+            if (!acquitte) {
+                remettreLesDemarres(demarres, maintenant);
+                for (int i = 0; i < res.size(); i++) {
+                    if (res.get(i).issue() == ResultatDemarrage.Issue.DEMARRE) {
+                        res.set(i, new ResultatDemarrage(ResultatDemarrage.Issue.NON_ACQUITTE, 0));
+                    }
+                }
+            }
+            return res;
+        } catch (RuntimeException e) {
+            // erreur au milieu du lot : les runs déjà démarrés ne seront pas lancés, ils reviennent en file si possible
+            try {
+                // toutes les prises du lot, pas seulement celles dont la réponse a été lue : un script dont la réponse est
+                // perdue a pu démarrer son run (remettre.lua ne touche qu'un run RUNNING de cette instance)
+                remettreLesDemarres(prises, maintenant);
+            } catch (RuntimeException ignore) {
+                // la reprise des runs RUNNING sans exécution traitera le reste
+            }
+            throw e;
+        } finally {
+            rendreDediee(c, sain);
+        }
+    }
+
+    private void remettreLesDemarres(List<Prise> demarres, Instant maintenant) {
+        for (Prise p : demarres) {
+            remettreEnFile(p.productionId(), p.runId(), p.jeton().substring(0, p.jeton().lastIndexOf(':')), maintenant);
+        }
+    }
+
+    /** Emprunte une connexion dédiée au démarrage ; au plus {@code wait-connexions} à la fois, les autres attendent. */
+    private StatefulRedisConnection<String, String> emprunterDediee() {
+        try {
+            permisDediees.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrompu pendant l'attente d'une connexion Redis de démarrage", e);
+        }
+        try {
+            StatefulRedisConnection<String, String> c = dediees.poll();
+            while (c != null && !c.isOpen()) {
+                c = dediees.poll();
+            }
+            return c != null ? c : client.connect();
+        } catch (RuntimeException e) {
+            permisDediees.release();
+            throw e;
+        }
+    }
+
+    /** Rend la connexion si elle est saine ; sinon (erreur, connexion fermée) elle est fermée et non réutilisée. */
+    private void rendreDediee(StatefulRedisConnection<String, String> c, boolean sain) {
+        try {
+            if (sain && c.isOpen() && !fermee) {
+                dediees.offer(c);
+            } else {
+                c.close();
+            }
+        } finally {
+            permisDediees.release();
+        }
+    }
+
+    @Override
+    public boolean remettreEnFile(long productionId, long runId, String instance, Instant maintenant) {
+        return scripts.executer(redis(), "remettre", new String[]{cleRun(productionId, runId), FLUX, K8S_EN_COURS, RUN_PROD},
+                new String[]{instance, String.valueOf(productionId), String.valueOf(runId)}) == 1;
+    }
+
+    @Override
+    public ResultatTransition terminer(long productionId, long runId, Integer tentative, RunStatus cible, Integer code,
+                                       String details, Instant maintenant) {
+        if (cible != RunStatus.DONE_OK && cible != RunStatus.DONE_KO) {
+            throw new IllegalArgumentException("Statut de fin attendu (DONE_OK ou DONE_KO) : " + cible);
+        }
+        return finir(productionId, runId, tentative, cible, code, details, maintenant, "");
+    }
+
+    @Override
+    public ResultatTransition planifierRetry(long productionId, long runId, int tentative, Integer code, String details,
+                                             Instant maintenant, Instant prochainEssai) {
+        return finir(productionId, runId, tentative, RunStatus.PENDING, code, details, maintenant,
+                String.valueOf(prochainEssai.toEpochMilli()));
+    }
+
+    private ResultatTransition finir(long productionId, long runId, Integer tentative, RunStatus cible, Integer code,
+                                     String details, Instant maintenant, String prochainEssai) {
+        if (details != null && details.length() > EtatRun.DETAILS_MAX) {
+            throw new IllegalArgumentException("details dépasse " + EtatRun.DETAILS_MAX + " caractères");
+        }
+        long res = scripts.executer(redis(), "terminer",
+                new String[]{cleRun(productionId, runId), FLUX, K8S_EN_COURS, RUN_PROD, A_EVALUER, ECHEANCES},
+                new String[]{tentative == null ? "" : String.valueOf(tentative), cible.name(), texte(code), texte(details),
+                        maintenant.toString(), String.valueOf(productionId), String.valueOf(runId), prochainEssai});
+        if (res == 1) {
+            // jetons rendus juste après la fin ; un crash entre les deux est rattrapé par le balayage
+            libererRessources(productionId, runId);
+        }
+        return res < 0 ? ResultatTransition.ABSENTE : res == 0 ? ResultatTransition.PERDUE : ResultatTransition.FAITE;
+    }
+
+    @Override
+    public int relancerRetries(Instant maintenant, int n) {
+        return (int) scripts.executer(redis(), "relancer", new String[]{ECHEANCES},
+                new String[]{String.valueOf(maintenant.toEpochMilli()), String.valueOf(n)});
+    }
+
+    @Override
+    public OptionalLong productionDuRun(long runId) {
+        String v = redis().hget(RUN_PROD, String.valueOf(runId));
+        return v == null ? OptionalLong.empty() : OptionalLong.of(Long.parseLong(v));
+    }
+
+    @Override
+    public boolean referencerSiRunning(long productionId, long runId, String sortie) {
+        return scripts.executer(redis(), "referencer", new String[]{cleRun(productionId, runId)}, new String[]{sortie}) == 1;
+    }
+
+    @Override
+    public int reprendrePrisesPerimees(Instant maintenant, long delaiMs, int n) {
+        return (int) scripts.executer(redis(), "reprendre", new String[]{PRISES, K8S_EN_COURS},
+                new String[]{String.valueOf(maintenant.toEpochMilli() - delaiMs), String.valueOf(n)});
+    }
+
+    @Override
+    public boolean cloturer(long productionId, ProductionStatus cible, Instant maintenant) {
+        if (cible != ProductionStatus.DONE_OK && cible != ProductionStatus.DONE_KO && cible != ProductionStatus.SKIPPED) {
+            throw new IllegalArgumentException("Statut de clôture attendu (DONE_OK, DONE_KO ou SKIPPED) : " + cible);
+        }
+        return scripts.executer(redis(), "cloturer", new String[]{clePro(productionId), cleRuns(productionId), ACTIVES, A_EVALUER, ARCHIVE,
+                        cleAttendants(productionId), A_CONCLURE},
+                new String[]{cible.name(), maintenant.toString(), String.valueOf(productionId)}) == 1;
+    }
+
+    @Override
+    public boolean marquerEnErreur(long productionId, String message) {
+        if (message != null && message.length() > MESSAGE_ERREUR_MAX) {
+            throw new IllegalArgumentException("message dépasse " + MESSAGE_ERREUR_MAX + " caractères");
+        }
+        return scripts.executer(redis(), "erreur-production", new String[]{clePro(productionId)},
+                new String[]{texte(message)}) == 1;
+    }
+
+    @Override
+    public boolean enErreur(long productionId) {
+        return "1".equals(redis().hget(clePro(productionId), "enErreur"));
+    }
+
+    @Override
+    public Optional<String> messageErreur(long productionId) {
+        return Optional.ofNullable(vide(redis().hget(clePro(productionId), "messageErreur")));
+    }
+
+    @Override
+    public List<Long> aArchiver() {
+        return redis().xrange(ARCHIVE, Range.create("-", "+")).stream()
+                .map(m -> Long.parseLong(m.getBody().get("production"))).toList();
+    }
+
+    /** Filles closes qui ont encore des attendants (filet de conclusion des sous-chaînes). */
+    static final String A_CONCLURE = PREFIXE + "aConclure";
+
+    static String cleAttendants(long filleId) {
+        return PREFIXE + "{p" + filleId + "}:attendants";
+    }
+
+    @Override
+    public boolean attendreFille(long filleId, Attendant attendant) {
+        return scripts.executer(redis(), "attendre-fille", new String[]{cleAttendants(filleId), clePro(filleId), A_CONCLURE},
+                new String[]{attendant.code(), String.valueOf(filleId)}) == 1;
+    }
+
+    @Override
+    public List<Attendant> attendants(long filleId) {
+        return redis().smembers(cleAttendants(filleId)).stream().map(Attendant::depuis).toList();
+    }
+
+    @Override
+    public void retirerAttendant(long filleId, Attendant attendant) {
+        scripts.executer(redis(), "retirer-attendant", new String[]{cleAttendants(filleId), A_CONCLURE},
+                new String[]{attendant.code(), String.valueOf(filleId)});
+    }
+
+    @Override
+    public List<Long> fillesAConclure(int n) {
+        return redis().smembers(A_CONCLURE).stream().map(Long::valueOf).sorted().limit(n).toList();
+    }
+
+    @Override
+    public boolean reouvrirProduction(long productionId, Instant maintenant) {
+        return scripts.executer(redis(), "reouvrir",
+                new String[]{clePro(productionId), cleRuns(productionId), ACTIVES, A_EVALUER, cleActives(chaineDe(productionId))},
+                new String[]{String.valueOf(productionId)}) == 1;
+    }
+
+    private long chaineDe(long productionId) {
+        String c = redis().hget(clePro(productionId), "chaine");
+        return c == null ? 0 : Long.parseLong(c);
+    }
+
+    static String cleDependantes(long chaineId, LocalDate date) {
+        return PREFIXE + "dependantes:" + chaineId + ":" + date;
+    }
+
+    @Override
+    public void inscrireDependante(long productionId, long chaineSourceId, LocalDate date) {
+        redis().sadd(cleDependantes(chaineSourceId, date), String.valueOf(productionId));
+    }
+
+    @Override
+    public void retirerDependante(long productionId, long chaineSourceId, LocalDate date) {
+        redis().srem(cleDependantes(chaineSourceId, date), String.valueOf(productionId));
+    }
+
+    @Override
+    public Set<Long> dependantes(long chaineSourceId, LocalDate date) {
+        return redis().smembers(cleDependantes(chaineSourceId, date)).stream().map(Long::valueOf)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    @Override
+    public Optional<String> sortie(long productionId, long runId) {
+        return Optional.ofNullable(vide(redis().hget(cleRun(productionId, runId), "sortie")));
+    }
+
+    @Override
+    public int k8sEnCours() {
+        String v = redis().get(K8S_EN_COURS);
+        return v == null ? 0 : Integer.parseInt(v);
+    }
+
+    /** Productions lues par appel du script de lecture en bloc. */
+    static final int PAQUET_LECTURE = 100;
+
+    @Override
+    public List<ProductionLue> lireProductions(Set<Long> chaines) {
+        RedisCommands<String, String> r = redis();
+        List<String> ids = r.zrange(ACTIVES, 0, -1);
+        List<ProductionLue> lues = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i += PAQUET_LECTURE) {
+            List<String> args = new ArrayList<>();
+            args.add(String.valueOf(chaines.size()));
+            chaines.forEach(c -> args.add(String.valueOf(c)));
+            args.addAll(ids.subList(i, Math.min(ids.size(), i + PAQUET_LECTURE)));
+            for (Object brut : scripts.executerBrut(r, "lire-productions", new String[0], args.toArray(String[]::new))) {
+                lues.add(production(brut));
+            }
+        }
+        lues.sort(java.util.Comparator.comparingLong(ProductionLue::id));
+        return lues;
+    }
+
+    @Override
+    public Optional<ProductionLue> lireProduction(long productionId) {
+        List<Object> res = scripts.executerBrut(redis(), "lire-productions", new String[0],
+                new String[]{"0", String.valueOf(productionId)});
+        return res.isEmpty() ? Optional.empty() : Optional.of(production(res.get(0)));
+    }
+
+    private static ProductionLue production(Object brut) {
+        List<?> p = (List<?>) brut;
+        List<ProductionLue.RunLu> runs = new ArrayList<>();
+        for (Object rb : (List<?>) p.get(2)) {
+            List<?> run = (List<?>) rb;
+            runs.add(new ProductionLue.RunLu(Long.parseLong(String.valueOf(run.get(0))), paires((List<?>) run.get(1))));
+        }
+        runs.sort(java.util.Comparator.comparingLong(ProductionLue.RunLu::id));
+        return new ProductionLue(Long.parseLong(String.valueOf(p.get(0))), paires((List<?>) p.get(1)), runs);
+    }
+
+    private static Map<String, String> paires(List<?> plat) {
+        Map<String, String> m = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < plat.size(); i += 2) {
+            m.put(String.valueOf(plat.get(i)), String.valueOf(plat.get(i + 1)));
+        }
+        return m;
+    }
+
+    static String cleFile(JobType type) {
+        return PREFIXE + "pret:" + type.name();
+    }
+
+    @Override
+    public void programmerEcheances(Map<String, Instant> echeances) {
+        if (echeances.isEmpty()) {
+            return;
+        }
+        io.lettuce.core.ScoredValue<String>[] valeurs = echeances.entrySet().stream()
+                .map(e -> io.lettuce.core.ScoredValue.just((double) e.getValue().toEpochMilli(), e.getKey()))
+                .toArray(io.lettuce.core.ScoredValue[]::new);
+        redis().zadd(ECHEANCES_RUNS, valeurs);
+    }
+
+    @Override
+    public List<String> retirerEcheancesDues(Instant maintenant, int n) {
+        return scripts.executerListe(redis(), "echeances-dues", new String[]{ECHEANCES_RUNS},
+                new String[]{String.valueOf(maintenant.toEpochMilli()), String.valueOf(n)});
+    }
+
+    @Override
+    public List<String> echeancesProgrammees() {
+        return redis().zrange(ECHEANCES_RUNS, 0, -1);
+    }
+
+    @Override
+    public void battreInstance(String instance, int ttlS, Instant maintenant) {
+        redis().setex(INSTANCE + instance, ttlS, "1");
+    }
+
+    @Override
+    public boolean instanceVivante(String instance, Instant maintenant) {
+        return redis().exists(INSTANCE + instance) > 0;
+    }
+
+    @Override
+    public List<String> instancesAvecRunsEnCours() {
+        List<String> res = new ArrayList<>();
+        io.lettuce.core.KeyScanCursor<String> curseur = redis().scan(io.lettuce.core.ScanArgs.Builder.matches(EN_COURS + "*").limit(200));
+        while (true) {
+            curseur.getKeys().forEach(k -> res.add(k.substring(EN_COURS.length())));
+            if (curseur.isFinished()) {
+                return res.stream().distinct().toList();
+            }
+            curseur = redis().scan(curseur, io.lettuce.core.ScanArgs.Builder.matches(EN_COURS + "*").limit(200));
+        }
+    }
+
+    @Override
+    public List<RefRun> runsEnCours(String instance) {
+        List<RefRun> res = new ArrayList<>();
+        for (String m : redis().smembers(EN_COURS + instance)) {
+            int sep = m.indexOf(':');
+            res.add(new RefRun(Long.parseLong(m.substring(0, sep)), Long.parseLong(m.substring(sep + 1))));
+        }
+        return res;
+    }
+
+    @Override
+    public void retirerDeLIndex(String instance, RefRun ref) {
+        redis().srem(EN_COURS + instance, ref.productionId() + ":" + ref.runId());
+    }
+
+    @Override
+    public boolean prendreVerrou(String nom, String detenteur, long ttlMs) {
+        return scripts.executer(redis(), "verrou", new String[]{VERROU + nom}, new String[]{detenteur, String.valueOf(ttlMs)}) == 1;
+    }
+
+    @Override
+    public void rendreVerrou(String nom, String detenteur) {
+        scripts.executer(redis(), "rendre-verrou", new String[]{VERROU + nom}, new String[]{detenteur});
+    }
+
+    @Override
     public List<Evenement> evenements(String apres, int n) {
-        return redis().xrange(FLUX, Range.from(Range.Boundary.excluding(apres), Range.Boundary.unbounded()), Limit.from(n))
-                .stream().map(m -> new Evenement(m.getId(), Long.parseLong(m.getBody().get("production")),
-                        Long.parseLong(m.getBody().get("run")), RunStatus.valueOf(m.getBody().get("statut")))).toList();
+        List<Evenement> lus = new ArrayList<>();
+        for (StreamMessage<String, String> m : redis().xrange(FLUX,
+                Range.from(Range.Boundary.excluding(apres), Range.Boundary.unbounded()), Limit.from(n))) {
+            try {
+                Map<String, String> c = m.getBody();
+                lus.add(new Evenement(m.getId(), Long.parseLong(c.get("production")),
+                        Long.parseLong(c.getOrDefault("run", "0")), RunStatus.valueOf(c.get("statut")),
+                        Long.parseLong(c.getOrDefault("chaine", "0")), c.get("env")));
+            } catch (RuntimeException e) {
+                // entrée illisible (champ absent, statut inconnu) : ignorée, elle ne doit pas bloquer les suivantes
+            }
+        }
+        return lus;
+    }
+
+    @Override
+    public String finDuFlux() {
+        List<StreamMessage<String, String>> dernier = redis().xrevrange(FLUX, Range.unbounded(), Limit.from(1));
+        return dernier.isEmpty() ? "0-0" : dernier.get(0).getId();
+    }
+
+    @Override
+    public ResultatReservation reserverRessources(long productionId, long runId, List<BesoinRessource> besoins, Instant maintenant) {
+        List<String> args = new ArrayList<>(List.of(String.valueOf(productionId), String.valueOf(runId),
+                String.valueOf(maintenant.toEpochMilli())));
+        for (BesoinRessource b : besoins) {
+            args.add(String.valueOf(b.ressourceId()));
+            args.add(String.valueOf(b.quantite()));
+            args.add(String.valueOf(b.capacite()));
+            args.add(String.valueOf(b.ttlSecondes() * 1000));
+        }
+        List<String> res = scripts.executerListe(redis(), "reserver-ressources", new String[]{cleRun(productionId, runId)},
+                args.toArray(String[]::new));
+        return switch (Integer.parseInt(res.get(0))) {
+            case 1 -> ResultatReservation.RESERVEE;
+            case 0 -> new ResultatReservation(ResultatReservation.Etat.REFUSEE, Long.parseLong(res.get(1)),
+                    Integer.parseInt(res.get(2)), Integer.parseInt(res.get(3)));
+            default -> ResultatReservation.NON_ELIGIBLE;
+        };
+    }
+
+    @Override
+    public int libererRessources(long productionId, long runId) {
+        return (int) scripts.executer(redis(), "liberer-ressources", new String[]{cleRun(productionId, runId)},
+                new String[]{String.valueOf(productionId), String.valueOf(runId)});
+    }
+
+    @Override
+    public int ressourceUtilisee(long ressourceId) {
+        String v = redis().hget(cleRessource(ressourceId), "u");
+        return v == null ? 0 : Integer.parseInt(v);
+    }
+
+    static String cleRessource(long id) {
+        return PREFIXE + "ressource:" + id;
+    }
+
+    @Override
+    public int balayerRessources(Instant maintenant) {
+        RedisCommands<String, String> r = redis();
+        int rendus = 0;
+        for (String id : r.smembers(RESSOURCES_ACTIVES)) {
+            rendus += (int) scripts.executer(r, "balayer-ressource", new String[]{cleRessource(Long.parseLong(id))},
+                    new String[]{String.valueOf(maintenant.toEpochMilli()), id});
+        }
+        return rendus;
+    }
+
+    @Override
+    public void reinscrireAReserver(RefRun run) {
+        redis().zadd(A_RESERVER, 0, run.productionId() + ":" + run.runId());
+    }
+
+    @Override
+    public void signalerRessource(long ressourceId) {
+        redis().sadd(RESSOURCES_LIBEREES, String.valueOf(ressourceId));
+    }
+
+    static String cleAttente(long ressourceId) {
+        return PREFIXE + "attenteRessource:" + ressourceId;
+    }
+
+    @Override
+    public boolean mettreEnAttente(long productionId, long runId, long ressourceId, Long score, String motif) {
+        return scripts.executer(redis(), "attendre-ressource", new String[]{cleRun(productionId, runId), FLUX},
+                new String[]{String.valueOf(ressourceId), score == null ? "" : String.valueOf(score), texte(motif),
+                        String.valueOf(productionId), String.valueOf(runId)}) == 1;
+    }
+
+    @Override
+    public boolean preparerReserve(long productionId, long runId, Long score, Instant maintenant) {
+        return scripts.executer(redis(), "preparer-reserve", new String[]{cleRun(productionId, runId), FLUX},
+                new String[]{score == null ? "" : String.valueOf(score), String.valueOf(maintenant.toEpochMilli()),
+                        String.valueOf(productionId), String.valueOf(runId)}) == 1;
+    }
+
+    @Override
+    public List<RefRun> enAttente(long ressourceId, int n) {
+        return redis().zrange(cleAttente(ressourceId), 0, Math.max(0, n) - 1).stream().map(MagasinRedis::ref).toList();
+    }
+
+    @Override
+    public void retirerAttente(long ressourceId, RefRun run) {
+        redis().zrem(cleAttente(ressourceId), run.productionId() + ":" + run.runId());
+    }
+
+    @Override
+    public List<RefRun> aReserver(int n) {
+        return redis().zpopmin(A_RESERVER, n).stream().map(v -> ref(v.getValue())).toList();
+    }
+
+    @Override
+    public List<Long> ressourcesLiberees(int n) {
+        return redis().spop(RESSOURCES_LIBEREES, n).stream().map(Long::parseLong).toList();
+    }
+
+    // ---- archive (lot 9) : voir ArchiveRedis ----------------------------------------------------------------------
+
+    @Override
+    public void demanderArchivage(long productionId) {
+        archive.demander(productionId);
+    }
+
+    @Override
+    public List<DemandeArchivage> aArchiver(String consommateur, int n, long reclamerApresMs) {
+        return archive.aArchiver(consommateur, n, reclamerApresMs);
+    }
+
+    @Override
+    public Optional<ProductionArchivable> lireArchivable(long productionId) {
+        return archive.lire(productionId, production(productionId), this::runs);
+    }
+
+    @Override
+    public boolean purger(long productionId, long gardeUniciteS) {
+        return archive.purger(productionId, gardeUniciteS, false);
+    }
+
+    @Override
+    public void acquitterArchivage(String entreeId) {
+        archive.acquitter(entreeId);
+    }
+
+    @Override
+    public long archivesEnAttente() {
+        return archive.enAttente();
+    }
+
+    @Override
+    public List<EtatProduction> productionsDeLaChaine(long chaineId) {
+        return archive.idsDeLaChaine(chaineId).stream().map(id -> production(id.longValue())).flatMap(Optional::stream).toList();
+    }
+
+    @Override
+    public int supprimerProductionsDeLaChaine(long chaineId) {
+        int nbRuns = 0;
+        for (long id : archive.idsDeLaChaine(chaineId)) {
+            nbRuns += redis().scard(cleRuns(id)).intValue();
+            archive.purger(id, 0, true);
+        }
+        archive.viderIndex(chaineId);
+        redis().del(cleActives(chaineId));
+        return nbRuns;
+    }
+
+    // ---- Actions opérateur (lot 12) ----
+
+    private String[] clesOperateur(long productionId) {
+        return new String[]{clePro(productionId), cleRuns(productionId), FLUX, K8S_EN_COURS, RUN_PROD, A_EVALUER, ECHEANCES,
+                PRISES, ACTIVES, ARCHIVE};
+    }
+
+    private static ResultatAction resultat(List<String> r) {
+        return new ResultatAction(ResultatAction.Code.valueOf(r.get(0)),
+                r.get(1).isEmpty() ? null : RunStatus.valueOf(r.get(1)),
+                r.get(2).isEmpty() ? null : ProductionStatus.valueOf(r.get(2)), Integer.parseInt(r.get(3)));
+    }
+
+    @Override
+    public ResultatAction agirSurRun(long productionId, long runId, ActionRun action, RunStatus cible, String trace,
+                                     Instant maintenant) {
+        if (action == ActionRun.DEFINIR && cible != RunStatus.DONE_OK && cible != RunStatus.DONE_KO
+                && cible != RunStatus.RUNNING && cible != RunStatus.WAITING) {
+            throw new IllegalArgumentException("Statut non modifiable : " + cible);
+        }
+        return resultat(scripts.executerListe(redis(), "operateur", clesOperateur(productionId),
+                new String[]{"RUN", action.name(), cible == null ? "" : cible.name(), texte(trace), maintenant.toString(),
+                        String.valueOf(maintenant.toEpochMilli()), String.valueOf(productionId), String.valueOf(runId)}));
+    }
+
+    @Override
+    public ResultatAction agirSurProduction(long productionId, ActionProduction action, String trace, Instant maintenant,
+                                            int versionChaine, List<EtatRun> nouveauxRuns) {
+        List<String> args = new ArrayList<>(List.of("PRODUCTION", action.name(), "", texte(trace), maintenant.toString(),
+                String.valueOf(maintenant.toEpochMilli()), String.valueOf(productionId), String.valueOf(versionChaine),
+                String.valueOf(nouveauxRuns.size())));
+        for (EtatRun n : nouveauxRuns) {
+            args.addAll(List.of(String.valueOf(n.id()), String.valueOf(n.etapeId()), String.valueOf(n.jobId()), n.type().name()));
+        }
+        return resultat(scripts.executerListe(redis(), "operateur", clesOperateur(productionId), args.toArray(String[]::new)));
+    }
+
+    @Override
+    public OptionalLong localiserRun(long runId) {
+        long p = scripts.executer(redis(), "localiser-run", new String[]{RUN_PROD, ACTIVES, ARCHIVE},
+                new String[]{String.valueOf(runId)});
+        return p == 0 ? OptionalLong.empty() : OptionalLong.of(p);
+    }
+
+    @Override
+    public boolean recharger(ProductionArchivee a) {
+        EtatProduction p = a.production();
+        List<String> cles = new ArrayList<>(List.of(PREFIXE + "unique:" + p.chaineId() + ":" + p.date() + ":" + p.occurrence(),
+                clePro(p.id()), cleRuns(p.id()), cleDerniere(p.chaineId(), p.date())));
+        List<String> args = new ArrayList<>(List.of(String.valueOf(p.id()), String.valueOf(p.occurrence())));
+        Map<String, String> champs = new LinkedHashMap<>();
+        champs.put("chaine", String.valueOf(p.chaineId()));
+        champs.put("date", p.date().toString());
+        champs.put("occurrence", String.valueOf(p.occurrence()));
+        champs.put("statut", p.statut().name());
+        champs.put("prevueLe", texte(p.prevueLe()));
+        champs.put("versionChaine", String.valueOf(p.versionChaine()));
+        champs.put("epoch", "1");
+        if (a.enErreur()) {
+            champs.put("enErreur", "1");
+            champs.put("messageErreur", texte(a.messageErreur()));
+        }
+        args.add(String.valueOf(champs.size()));
+        champs.forEach((k, v) -> {
+            args.add(k);
+            args.add(v);
+        });
+        for (EtatRun e : a.runs()) {
+            cles.add(cleRun(p.id(), e.id()));
+            Map<String, String> c = new LinkedHashMap<>();
+            c.put("etape", String.valueOf(e.etapeId()));
+            c.put("job", String.valueOf(e.jobId()));
+            c.put("type", e.type().name());
+            c.put("statut", e.statut().name());
+            c.put("tentative", String.valueOf(e.tentative()));
+            c.put("debut", texte(e.debut()));
+            c.put("fin", texte(e.fin()));
+            c.put("instance", texte(e.instance()));
+            c.put("code", texte(e.code()));
+            c.put("motif", texte(e.motif()));
+            c.put("saute", e.sauteParOperateur() ? "1" : "0");
+            c.put("details", texte(e.details()));
+            if (a.forces().contains(e.id())) {
+                c.put("force", "1");
+            }
+            args.add(String.valueOf(e.id()));
+            args.add(String.valueOf(c.size()));
+            c.forEach((k, v) -> {
+                args.add(k);
+                args.add(v);
+            });
+        }
+        return scripts.executer(redis(), "recharger", cles.toArray(String[]::new), args.toArray(String[]::new)) == 1;
+    }
+
+    @Override
+    public boolean retirerRechargee(long productionId) {
+        return scripts.executer(redis(), "retirer-rechargee", new String[]{clePro(productionId), cleRuns(productionId)},
+                new String[]{String.valueOf(productionId)}) == 1;
+    }
+
+    @Override
+    public boolean estForce(long productionId, long runId) {
+        return "1".equals(redis().hget(cleRun(productionId, runId), "force"));
+    }
+
+    @Override
+    public int epoch(long productionId) {
+        String v = redis().hget(clePro(productionId), "epoch");
+        return v == null ? 0 : Integer.parseInt(v);
+    }
+
+    // ------------------------------------------------------------------ agents (lot 13)
+
+    static String cleFileAgent(long agentId) {
+        return cleFile(JobType.AGENT) + ":" + agentId;
+    }
+
+    static String cleEnCoursAgent(long agentId) {
+        return PREFIXE + "agent:" + agentId + ":enCours";
+    }
+
+    static String cleLancement(String lancementId) {
+        return PREFIXE + "lancement:" + lancementId;
+    }
+
+    private static RefRun ref(String membre) {
+        int i = membre.indexOf(':');
+        return new RefRun(Long.parseLong(membre.substring(0, i)), Long.parseLong(membre.substring(i + 1)));
+    }
+
+    @Override
+    public boolean preparerPourAgent(long productionId, long runId, long score, long agentId, Instant maintenant) {
+        return scripts.executer(redis(), "preparer-agent",
+                new String[]{cleRun(productionId, runId), FLUX, cleFileAgent(agentId)},
+                new String[]{String.valueOf(score), String.valueOf(maintenant.toEpochMilli()), String.valueOf(productionId),
+                        String.valueOf(runId), String.valueOf(agentId)}) == 1;
+    }
+
+    @Override
+    public List<RefRun> pretsPourAgent(long agentId, int n) {
+        return scripts.executerListe(redis(), "prets-agent", new String[]{cleFile(JobType.AGENT), cleFileAgent(agentId)},
+                new String[]{String.valueOf(n), String.valueOf(agentId)}).stream().map(MagasinRedis::ref).toList();
+    }
+
+    @Override
+    public List<RefRun> remettreAgentLot(long agentId, int runsMax, List<Remise> demandes, Instant maintenant) {
+        if (demandes.isEmpty()) {
+            return List.of();
+        }
+        // même principe que demarrerLot : script et WAIT sur la même connexion dédiée ; non acquitté = rien n'est remis
+        StatefulRedisConnection<String, String> c = emprunterDediee();
+        boolean sain = false;
+        try {
+            RedisCommands<String, String> cmd = c.sync();
+            List<String> args = new ArrayList<>(List.of(String.valueOf(agentId), String.valueOf(runsMax),
+                    String.valueOf(maintenant.toEpochMilli()), maintenant.toString(), String.valueOf(LANCEMENT_TTL_SECONDES)));
+            for (Remise d : demandes) {
+                args.add(String.valueOf(d.productionId()));
+                args.add(String.valueOf(d.runId()));
+                args.add(d.lancementId());
+            }
+            List<String> pris;
+            try {
+                pris = scripts.executerListe(cmd, "remettre-agent",
+                        new String[]{cleFile(JobType.AGENT), cleFileAgent(agentId), cleEnCoursAgent(agentId), FLUX, RUN_PROD},
+                        args.toArray(String[]::new));
+                boolean acquitte = pris.isEmpty() || waitReplicas <= 0 || cmd.waitForReplication(waitReplicas, waitMs) >= waitReplicas;
+                sain = true;
+                if (acquitte) {
+                    return pris.stream().map(MagasinRedis::ref).toList();
+                }
+            } catch (RuntimeException e) {
+                // réponse perdue : le script a pu remettre des runs qui ne seront pas envoyés, on les annule
+                annulerRemises(agentId, demandes);
+                throw e;
+            }
+            annulerRemises(agentId, demandes);
+            return List.of();
+        } finally {
+            rendreDediee(c, sain);
+        }
+    }
+
+    private void annulerRemises(long agentId, List<Remise> demandes) {
+        List<String> args = new ArrayList<>(List.of(String.valueOf(agentId)));
+        for (Remise d : demandes) {
+            args.add(String.valueOf(d.productionId()));
+            args.add(String.valueOf(d.runId()));
+            args.add(d.lancementId());
+        }
+        scripts.executer(redis(), "annuler-remise-agent",
+                new String[]{FLUX, cleFileAgent(agentId), cleEnCoursAgent(agentId), RUN_PROD}, args.toArray(String[]::new));
+    }
+
+    @Override
+    public int enCoursDeLAgent(long agentId) {
+        return (int) scripts.executer(redis(), "en-cours-agent", new String[]{cleEnCoursAgent(agentId)},
+                new String[]{String.valueOf(agentId)});
+    }
+
+    @Override
+    public int enAttenteDeLAgent(long agentId) {
+        return redis().zcard(cleFileAgent(agentId)).intValue();
+    }
+
+    @Override
+    public Optional<Lancement> lancement(long productionId, long runId) {
+        Map<String, String> h = redis().hgetall(cleRun(productionId, runId));
+        String id = vide(h.get("lancementId"));
+        if (id == null) {
+            return Optional.empty();
+        }
+        String recu = vide(h.get("recuLe"));
+        return Optional.of(new Lancement(id, Long.parseLong(h.get("agent")),
+                Instant.ofEpochMilli(Long.parseLong(h.get("remisLe"))), recu == null ? null : Instant.ofEpochMilli(Long.parseLong(recu))));
+    }
+
+    @Override
+    public Optional<RefRun> runDuLancement(String lancementId) {
+        String v = lancementId == null ? null : redis().get(cleLancement(lancementId));
+        return v == null ? Optional.empty() : Optional.of(ref(v));
+    }
+
+    @Override
+    public List<RefRun> remisSansRecu(long agentId, Instant avant) {
+        return scripts.executerListe(redis(), "sans-recu-agent", new String[]{cleEnCoursAgent(agentId)},
+                new String[]{String.valueOf(agentId), String.valueOf(avant.toEpochMilli())}).stream().map(MagasinRedis::ref)
+                .sorted(java.util.Comparator.comparingLong(RefRun::runId)).toList();
+    }
+
+    private boolean accuse(String lancementId, String... args) {
+        if (lancementId == null) {
+            return false;
+        }
+        String[] tous = new String[args.length + 1];
+        System.arraycopy(args, 0, tous, 0, args.length);
+        tous[args.length] = lancementId;
+        return scripts.executer(redis(), "accuse-agent", new String[]{cleLancement(lancementId)}, tous) == 1;
+    }
+
+    @Override
+    public boolean marquerRecu(long agentId, String lancementId, Instant maintenant) {
+        return accuse(lancementId, "recu", String.valueOf(agentId), String.valueOf(maintenant.toEpochMilli()), "");
+    }
+
+    @Override
+    public boolean marquerRenvoi(String lancementId, Instant avant, Instant maintenant) {
+        return accuse(lancementId, "renvoi", String.valueOf(avant.toEpochMilli()), String.valueOf(maintenant.toEpochMilli()), "");
+    }
+
+    @Override
+    public boolean demarrageAgent(String lancementId, Instant debut, String sortie) {
+        return accuse(lancementId, "demarrage", debut.toString(), sortie == null ? "0" : "1", sortie == null ? "" : sortie);
     }
 }

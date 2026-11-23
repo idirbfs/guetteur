@@ -164,7 +164,11 @@ public class StatistiquesRuns {
     private record Entree(CompletableFuture<StatistiquesVue> resultat, long expireNs) {
     }
 
-    public StatistiquesRuns(JdbcTemplate jdbc, ClockService horloge, SchedulerProperties properties) {
+    private final com.homelab.app.execution.lecture.LecteurExecutions lecteur;
+
+    public StatistiquesRuns(JdbcTemplate jdbc, ClockService horloge, SchedulerProperties properties,
+                            com.homelab.app.execution.lecture.LecteurExecutions lecteur) {
+        this.lecteur = lecteur;
         this.jdbc = jdbc;
         this.horloge = horloge;
         this.cacheMs = properties.getRuns().getStatsCacheMs();
@@ -432,6 +436,9 @@ public class StatistiquesRuns {
 
     /** Runs PENDING / RUNNING, lus dans {@code run} : filtres de dimension et droits, mais pas la période. */
     private EnCours enCours(FiltresRuns f, AppAuth.Acces acces) {
+        if (lecteur.actif()) {
+            return enCoursDuMagasin(f, acces);
+        }
         StringBuilder where = new StringBuilder(" where r.status in ('PENDING', 'RUNNING')");
         List<Object> params = new ArrayList<>();
         f.sql(where, params);
@@ -465,6 +472,52 @@ public class StatistiquesRuns {
                         + " order by n desc, r.instance_id",
                 (rs, i) -> new ParInstance(rs.getString(1), rs.getLong(2)), params.toArray());
         return new EnCours(compteurs[0], compteurs[1], parType, agents, instances, plusAncien[0]);
+    }
+
+    /**
+     * Mode redis : les runs PENDING / RUNNING vivent dans le magasin d'exécution (jamais dans l'archive), mêmes filtres de
+     * dimension et mêmes droits que la requête SQL, sans la période.
+     */
+    private EnCours enCoursDuMagasin(FiltresRuns f, AppAuth.Acces acces) {
+        long enAttente = 0;
+        long enCours = 0;
+        Map<String, Long> parType = new java.util.TreeMap<>();
+        Instant plusAncien = null;
+        Map<Long, Long> parAgentId = new HashMap<>();
+        Map<String, Long> parInstanceId = new HashMap<>();
+        for (var p : lecteur.productions(new java.util.HashSet<>(f.chaines()))) {
+            if (!FiltresRunsMemoire.autorise(acces, p)) {
+                continue;
+            }
+            for (var r : p.runs()) {
+                if ((r.statut() != com.homelab.app.domain.RunStatus.PENDING && r.statut() != com.homelab.app.domain.RunStatus.RUNNING)
+                        || !FiltresRunsMemoire.dimensions(f, p, r)) {
+                    continue;
+                }
+                if (r.statut() == com.homelab.app.domain.RunStatus.PENDING) {
+                    enAttente++;
+                    continue;
+                }
+                enCours++;
+                parType.merge(r.type().name(), 1L, Long::sum);
+                if (r.debut() != null && (plusAncien == null || r.debut().isBefore(plusAncien))) {
+                    plusAncien = r.debut();
+                }
+                if (r.agentId() != null) {
+                    parAgentId.merge(r.agentId(), 1L, Long::sum);
+                }
+                if (r.instance() != null) {
+                    parInstanceId.merge(r.instance(), 1L, Long::sum);
+                }
+            }
+        }
+        Map<Long, String> noms = lecteur.nomsDesAgents(parAgentId.keySet());
+        List<ParAgent> agents = parAgentId.entrySet().stream().filter(e -> noms.containsKey(e.getKey()))
+                .map(e -> new ParAgent(e.getKey(), noms.get(e.getKey()), e.getValue()))
+                .sorted(Comparator.comparingLong(ParAgent::n).reversed().thenComparingLong(ParAgent::id)).toList();
+        List<ParInstance> instances = parInstanceId.entrySet().stream().map(e -> new ParInstance(e.getKey(), e.getValue()))
+                .sorted(Comparator.comparingLong(ParInstance::n).reversed().thenComparing(ParInstance::id)).toList();
+        return new EnCours(enAttente, enCours, parType, agents, instances, plusAncien);
     }
 
     // ---- utilitaires ---------------------------------------------------------------------------------------------
