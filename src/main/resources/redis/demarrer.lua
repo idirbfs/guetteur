@@ -17,6 +17,7 @@ redis.call('HSET', KEYS[1], 'statut', 'RUNNING', 'tentative', tentative, 'debut'
   'retardMs', retard)
 redis.call('HDEL', KEYS[1], 'jeton')
 redis.call('HSET', KEYS[3], ARGV[5], ARGV[4])
+redis.call('SADD', 'app0000:enCours:' .. instance, ARGV[4] .. ':' .. ARGV[5]) -- index des runs en cours de l'instance (balayage des orphelins)
 redis.call('ZREM', KEYS[4], ARGV[4] .. ':' .. ARGV[5])
 local cleProd = 'app0000:{p' .. ARGV[4] .. '}:prod'
 if redis.call('HGET', cleProd, 'statut') == 'PENDING' then
