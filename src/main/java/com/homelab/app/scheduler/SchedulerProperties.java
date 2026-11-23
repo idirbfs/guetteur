@@ -1154,6 +1154,14 @@ public class SchedulerProperties {
         private int waitConnexions = 4;
         /** Période (ms) du balayage des runs orphelins (instances sans battement) et des échéances de suivi des runs. */
         private long orphelinsMs = 10_000;
+        /**
+         * Validité (ms) de la lecture d'ensemble du magasin que garde {@code LecteurRedis} pour les durées prévues (une fois
+         * par job, sans index) : 0 = jamais de cache. Les écrans de liste ne l'utilisent pas.
+         */
+        private int lectureCacheMs = 1000;
+
+        public int getLectureCacheMs() { return lectureCacheMs; }
+        public void setLectureCacheMs(int v) { this.lectureCacheMs = Math.max(0, v); }
 
         public String getMode() { return mode; }
         public void setMode(String v) { this.mode = v == null ? "postgres" : v; }

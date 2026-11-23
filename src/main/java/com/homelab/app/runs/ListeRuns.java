@@ -75,9 +75,11 @@ public class ListeRuns {
             + " left join agent ag on ag.id = r.agent_id";
 
     private final JdbcTemplate jdbc;
+    private final ListeRunsMagasin magasin;
 
-    public ListeRuns(JdbcTemplate jdbc) {
+    public ListeRuns(JdbcTemplate jdbc, ListeRunsMagasin magasin) {
         this.jdbc = jdbc;
+        this.magasin = magasin;
     }
 
     /** Valide la taille demandée (1..200, défaut 50) ; {@link IllegalArgumentException} (400) sinon. */
@@ -96,9 +98,67 @@ public class ListeRuns {
     }
 
     public PageRuns lire(FiltresRuns filtres, Tri tri, int taille, String curseur, AppAuth.Acces acces) {
+        if (magasin.actif()) {
+            return lireAvecMagasin(filtres, tri, taille, curseur, acces);
+        }
         Requete q = requete(filtres, tri, taille, curseur, acces);
         List<Object[]> brut = jdbc.query(q.sql(), (rs, i) -> new Object[]{ligne(rs), cle(rs, tri)}, q.params().toArray());
         return page(brut, tri, taille);
+    }
+
+    /**
+     * Mode redis : les runs des productions du magasin (Redis l'emporte) et ceux de l'archive postgres, fusionnés dans l'ordre
+     * du tri. L'archive est relue par curseur tant que les lignes masquées par le magasin laissent la page incomplète.
+     */
+    private PageRuns lireAvecMagasin(FiltresRuns filtres, Tri tri, int taille, String curseur, AppAuth.Acces acces) {
+        Comparable<?> cleCurseur = null;
+        Long idCurseur = null;
+        if (curseur != null && !curseur.isBlank()) {
+            Curseur c = Curseur.decoder(curseur, tri.nom);
+            cleCurseur = tri.instant ? (Comparable<?>) parseInstant(c.cle()) : (Comparable<?>) parseLong(c.cle());
+            idCurseur = c.id();
+        }
+        ListeRunsMagasin.Part part = magasin.lire(filtres, tri, taille + 1, cleCurseur, idCurseur, acces);
+        List<RunLigne> archive = new ArrayList<>();
+        String suite = curseur;
+        boolean epuisee = false;
+        while (archive.size() < taille + 1 && !epuisee) {
+            Requete q = requete(filtres, tri, taille, suite, acces);
+            List<Object[]> brut = jdbc.query(q.sql(), (rs, i) -> new Object[]{ligne(rs), cle(rs, tri)}, q.params().toArray());
+            for (Object[] o : brut) {
+                RunLigne l = (RunLigne) o[0];
+                if (!part.productions().contains(l.productionId())) {
+                    archive.add(l);
+                }
+            }
+            if (brut.size() < taille + 1) {
+                epuisee = true;
+            } else {
+                Object[] derniere = brut.get(brut.size() - 1);
+                suite = new Curseur(tri.nom, (String) derniere[1], ((RunLigne) derniere[0]).id()).encoder();
+            }
+        }
+        List<RunLigne> toutes = new ArrayList<>(archive);
+        toutes.addAll(part.lignes());
+        toutes.sort((a, b) -> {
+            int c = ListeRunsMagasin.comparer(cleDe(b, tri), cleDe(a, tri));
+            return c != 0 ? c : Long.compare(b.id(), a.id());
+        });
+        List<Object[]> brut = new ArrayList<>();
+        for (RunLigne l : toutes.subList(0, Math.min(toutes.size(), taille + 1))) {
+            brut.add(new Object[]{l, cleDe(l, tri).toString()});
+        }
+        return page(brut, tri, taille);
+    }
+
+    /** Clé de tri d'une ligne (même valeur que la colonne SQL de {@link Tri#cle}). */
+    private static Comparable<?> cleDe(RunLigne l, Tri tri) {
+        return switch (tri) {
+            case DEBUT -> l.debut();
+            case FIN -> l.fin();
+            case DUREE -> l.dureeMs() == null ? -1L : l.dureeMs();
+            case RETARD -> l.retardMs() == null ? -1L : l.retardMs();
+        };
     }
 
     Requete requete(FiltresRuns filtres, Tri tri, int taille, String curseur, AppAuth.Acces acces) {

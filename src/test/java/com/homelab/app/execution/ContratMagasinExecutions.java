@@ -1544,4 +1544,65 @@ public abstract class ContratMagasinExecutions {
         m.creerProduction(production(p2, chaine, 0), runs(p2, IDS.addAndGet(10), 1));
         assertThat(m.productionsDeLaChaine(chaine)).extracting(EtatProduction::id).containsExactly(p1);
     }
+
+    @Test
+    void lireProductionsRendChampsEtRuns() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long r = IDS.addAndGet(10);
+        m.creerProduction(production(p, 77, 2), runs(p, r, 2));
+        List<ProductionLue> lues = m.lireProductions(java.util.Set.of());
+        assertThat(lues).hasSize(1);
+        ProductionLue l = lues.get(0);
+        assertThat(l.id()).isEqualTo(p);
+        assertThat(l.champs()).containsEntry("chaine", "77").containsEntry("date", "2026-11-23")
+                .containsEntry("occurrence", "2").containsEntry("statut", "PENDING").containsEntry("versionChaine", "3");
+        assertThat(l.runs()).extracting(ProductionLue.RunLu::id).containsExactly(r, r + 1);
+        assertThat(l.runs().get(0).champs()).containsEntry("statut", "WAITING").containsEntry("type", "SHELL")
+                .containsEntry("etape", "10").containsEntry("job", "20").containsEntry("tentative", "0");
+        assertThat(l.runs().get(1).champs()).containsEntry("etape", "11").containsEntry("job", "21");
+    }
+
+    @Test
+    void lireProductionsFiltreParChaine() {
+        MagasinExecutions m = magasin();
+        long a = IDS.incrementAndGet();
+        long b = IDS.incrementAndGet();
+        m.creerProduction(production(a, 501, 0), runs(a, IDS.addAndGet(10), 1));
+        m.creerProduction(production(b, 502, 0), runs(b, IDS.addAndGet(10), 1));
+        assertThat(m.lireProductions(java.util.Set.of(502L))).extracting(ProductionLue::id).containsExactly(b);
+        assertThat(m.lireProductions(java.util.Set.of(501L, 502L))).extracting(ProductionLue::id).containsExactlyInAnyOrder(a, b);
+        assertThat(m.lireProductions(java.util.Set.of(999L))).isEmpty();
+        assertThat(m.lireProductions(java.util.Set.of())).hasSize(2);
+    }
+
+    @Test
+    void lireProductionsVoitLesTransitions() {
+        MagasinExecutions m = magasin();
+        long p = IDS.incrementAndGet();
+        long r = IDS.addAndGet(10);
+        m.creerProduction(production(p, 601, 0), runs(p, r, 1));
+        m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of());
+        m.transition(p, r, RunStatus.PENDING, RunStatus.RUNNING, Map.of("tentative", "1", "debut", "2026-11-23T10:00:00Z",
+                "instance", "pod-a", "retardMs", "42"));
+        Map<String, String> c = m.lireProductions(java.util.Set.of()).get(0).runs().get(0).champs();
+        assertThat(c).containsEntry("statut", "RUNNING").containsEntry("tentative", "1")
+                .containsEntry("debut", "2026-11-23T10:00:00Z").containsEntry("instance", "pod-a").containsEntry("retardMs", "42");
+    }
+
+    @Test
+    void lireProductionsSansProductionRendVide() {
+        assertThat(magasin().lireProductions(java.util.Set.of())).isEmpty();
+    }
+
+    @Test
+    void lireProductionsLitPlusDUnPaquet() {
+        MagasinExecutions m = magasin();
+        for (int i = 0; i < 250; i++) {
+            long p = IDS.incrementAndGet();
+            m.creerProduction(production(p, 700 + (i % 3), i / 3), runs(p, IDS.addAndGet(10), 2));
+        }
+        assertThat(m.lireProductions(java.util.Set.of())).hasSize(250);
+        assertThat(m.lireProductions(java.util.Set.of(700L))).hasSize(84);
+    }
 }

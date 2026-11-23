@@ -574,6 +574,17 @@ public interface RunRepository extends JpaRepository<Run, Long> {
            " order by r.endedAt desc, r.id desc")
     List<Bornes> findRecentBornes(@Param("jobId") Long jobId, Pageable page);
 
+    /** Bornes d'un run terminé avec son identité (mode redis : écarter les productions que le magasin détient). */
+    record BornesDe(Long runId, Long productionId, Instant startedAt, Instant endedAt) {
+    }
+
+    /** Comme {@link #findRecentBornes} avec l'identité de chaque run (mêmes filtres, même ordre). */
+    @Query("select new com.homelab.app.repository.RunRepository$BornesDe(r.id, r.production.id, r.startedAt, r.endedAt) from Run r" +
+           " where r.job.id = :jobId and r.status = com.homelab.app.domain.RunStatus.DONE_OK and r.forced = false" +
+           " and r.startedAt is not null and r.endedAt is not null and r.endedAt > r.startedAt" +
+           " order by r.endedAt desc, r.id desc")
+    List<BornesDe> findRecentBornesDe(@Param("jobId") Long jobId, Pageable page);
+
     /** Durées en secondes (fractionnaires, précision milliseconde) calculées en Java, portable H2/PostgreSQL. */
     default List<Double> findRecentDurationsSeconds(Long jobId, Pageable page) {
         return findRecentBornes(jobId, page).stream()
@@ -616,6 +627,12 @@ public interface RunRepository extends JpaRepository<Run, Long> {
             + "and r.production.status <> :sautee group by r.production.chain.id")
     List<Object[]> echecsParChaine(@Param("echecs") java.util.Collection<RunStatus> echecs,
                                    @Param("sautee") com.homelab.app.domain.ProductionStatus sautee);
+
+    /** Runs en échec comptés production par production (mode redis, voir {@link #echecsParChaine}) : {chaîne, production, nombre}. */
+    @Query("select r.production.chain.id, r.production.id, count(r) from Run r where r.status in :echecs "
+            + "and r.production.status <> :sautee group by r.production.chain.id, r.production.id")
+    List<Object[]> echecsParProduction(@Param("echecs") java.util.Collection<RunStatus> echecs,
+                                       @Param("sautee") com.homelab.app.domain.ProductionStatus sautee);
 
     /** Supprime les runs de la production qui n'ont pas démarré (WAITING, ou SKIPPED par saut prévu) ; retourne leur nombre. */
     @org.springframework.data.jpa.repository.Modifying

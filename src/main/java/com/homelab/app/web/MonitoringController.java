@@ -35,9 +35,12 @@ public class MonitoringController {
     private final RunRepository runRepository;
     private final AppAuth auth;
     private final com.homelab.app.scheduler.VariableService variables;
+    private final com.homelab.app.execution.lecture.LecteurExecutions lecteur;
 
     public MonitoringController(ProductionRepository productionRepository, RunRepository runRepository, AppAuth auth,
-                                com.homelab.app.scheduler.VariableService variables) {
+                                com.homelab.app.scheduler.VariableService variables,
+                                com.homelab.app.execution.lecture.LecteurExecutions lecteur) {
+        this.lecteur = lecteur;
         this.variables = variables;
         this.productionRepository = productionRepository;
         this.runRepository = runRepository;
@@ -60,7 +63,11 @@ public class MonitoringController {
                               @RequestParam(required = false) Long environmentId,
                               @RequestParam(required = false) String q) {
         if (page == null) {
-            return filterAllowed(productionRepository.findAll().stream()
+            List<Production> toutes = productionRepository.findAll();
+            if (lecteur.actif()) {
+                toutes = fusionnerAvecLeMagasin(toutes, chainId);
+            }
+            return filterAllowed(toutes.stream()
                     .filter(p -> date == null || date.equals(p.getDateProduction()))
                     .filter(p -> chainId == null || chainId.equals(p.getChain().getId()))
                     .filter(p -> environmentId == null || environmentId.equals(p.getChain().getEnvironmentId()))
@@ -82,6 +89,9 @@ public class MonitoringController {
             }
             return cb.and(preds.toArray(new Predicate[0]));
         };
+        if (lecteur.actif()) {
+            return pageAvecLeMagasin(spec, pageable, page, date, from, to, status, environmentId, chainId, q);
+        }
         Page<Production> result = productionRepository.findAll(spec, pageable);
         return new PageResponse<>(filterAllowed(result.getContent()), result.getNumber(), result.getSize(),
                 result.getTotalElements());
@@ -94,7 +104,13 @@ public class MonitoringController {
         for (ProductionStatus st : ProductionStatus.values()) {
             res.put(st.name(), 0L);
         }
-        if (auth.acces(TypeDroit.PRODUCTION, ActionDroit.READ).tout()) {
+        if (lecteur.actif()) {
+            for (Production p : filterAllowed(fusionnerAvecLeMagasin(productionRepository.findByDateProductionOrderByChainAsc(date), null))) {
+                if (date.equals(p.getDateProduction())) {
+                    res.merge(p.getStatus().name(), 1L, Long::sum);
+                }
+            }
+        } else if (auth.acces(TypeDroit.PRODUCTION, ActionDroit.READ).tout()) {
             for (Object[] row : productionRepository.countByStatusForDate(date)) {
                 res.put(((ProductionStatus) row[0]).name(), (Long) row[1]);
             }
@@ -105,6 +121,47 @@ public class MonitoringController {
             }
         }
         return res;
+    }
+
+    /** Mode redis : productions du magasin (elles masquent celles de l'archive de même id), triées par id ; chaîne supprimée = cachée. */
+    private List<Production> fusionnerAvecLeMagasin(List<Production> archive, Long chainId) {
+        List<Production> magasin = lecteur.productions(chainId == null ? Set.of() : Set.of(chainId)).stream()
+                .filter(v -> v.chaine() != null).map(lecteur::entite).toList();
+        Set<Long> ids = new java.util.HashSet<>();
+        magasin.forEach(p -> ids.add(p.getId()));
+        List<Production> res = new ArrayList<>(archive.stream().filter(p -> !ids.contains(p.getId())).toList());
+        res.addAll(magasin);
+        res.sort(java.util.Comparator.comparing(Production::getId));
+        return res;
+    }
+
+    /** Mode redis : page fusionnée (date desc, id desc) de l'archive (filtrée par la spécification) et du magasin. */
+    private Object pageAvecLeMagasin(Specification<Production> spec, Pageable pageable, int page, LocalDate date, LocalDate from,
+                                     LocalDate to, ProductionStatus status, Long environmentId, Long chainId, String q) {
+        String motif = q == null || q.isBlank() ? null : q.trim().toLowerCase(Locale.ROOT);
+        List<Production> magasin = fusionnerAvecLeMagasin(List.of(), chainId).stream()
+                .filter(p -> date == null || date.equals(p.getDateProduction()))
+                .filter(p -> from == null || !p.getDateProduction().isBefore(from))
+                .filter(p -> to == null || !p.getDateProduction().isAfter(to))
+                .filter(p -> status == null || status == p.getStatus())
+                .filter(p -> environmentId == null || environmentId.equals(p.getChain().getEnvironmentId()))
+                .filter(p -> motif == null || p.getChain().getName().toLowerCase(Locale.ROOT).contains(motif))
+                .toList();
+        Set<Long> ids = new java.util.HashSet<>(lecteur.productions(chainId == null ? Set.of() : Set.of(chainId)).stream()
+                .map(com.homelab.app.execution.lecture.ProductionVue::id).toList());
+        Specification<Production> horsMagasin = ids.isEmpty() ? spec
+                : spec.and((root, query, cb) -> cb.not(root.get("id").in(ids)));
+        int jusqua = (pageable.getPageNumber() + 1) * pageable.getPageSize();
+        Page<Production> archive = productionRepository.findAll(horsMagasin,
+                org.springframework.data.domain.PageRequest.of(0, jusqua, pageable.getSort()));
+        List<Production> tous = new ArrayList<>(archive.getContent());
+        tous.addAll(magasin);
+        tous.sort(java.util.Comparator.comparing(Production::getDateProduction).reversed()
+                .thenComparing(java.util.Comparator.comparing(Production::getId).reversed()));
+        int debut = Math.min(tous.size(), pageable.getPageNumber() * pageable.getPageSize());
+        List<Production> tranche = tous.subList(debut, Math.min(tous.size(), jusqua));
+        return new PageResponse<>(filterAllowed(tranche), pageable.getPageNumber(), pageable.getPageSize(),
+                archive.getTotalElements() + magasin.size());
     }
 
     private List<Production> filterAllowed(List<Production> list) {
@@ -119,6 +176,13 @@ public class MonitoringController {
 
     @GetMapping("/productions/{id}/runs")
     public List<Run> runs(@PathVariable Long id) {
+        if (lecteur.actif()) {
+            var vue = lecteur.production(id).filter(v -> v.chaine() != null);
+            if (vue.isPresent()) {
+                auth.assertDroit(lecteur.entite(vue.get()).getChain(), TypeDroit.PRODUCTION, ActionDroit.READ);
+                return lecteur.entitesDesRuns(vue.get());
+            }
+        }
         Production production = productionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + id));
         auth.assertDroit(production.getChain(), TypeDroit.PRODUCTION, ActionDroit.READ);

@@ -5,6 +5,7 @@ import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.DemandeArchivage;
 import com.homelab.app.execution.ProductionArchivable;
+import com.homelab.app.execution.ProductionLue;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatRun;
@@ -368,6 +369,7 @@ public class MagasinMemoire implements MagasinExecutions {
                     : p);
             long[] rang = rangs.get(cle);
             long retard = rang == null ? 0 : Math.max(0, maintenant.toEpochMilli() - rang[1]);
+            champsRun.computeIfAbsent(cle, k -> new ConcurrentHashMap<>()).put("retardMs", String.valueOf(retard));
             parId.put(runId, new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.RUNNING,
                     r.tentative() + 1, maintenant, r.fin(), jeton.substring(0, jeton.lastIndexOf(':')), r.code(), r.motif(),
                     r.sauteParOperateur(), r.details()));
@@ -754,6 +756,93 @@ public class MagasinMemoire implements MagasinExecutions {
     @Override
     public Optional<String> sortie(long productionId, long runId) {
         return Optional.ofNullable(sorties.get(productionId + ":" + runId));
+    }
+
+    /** Pour les tests seulement : vide le magasin (productions, runs, files, champs, événements). */
+    public void vider() {
+        synchronized (pret) {
+            productions.clear();
+            runs.clear();
+            uniques.clear();
+            dernieres.clear();
+            actives.clear();
+            aEvaluer.clear();
+            files.clear();
+            jetons.clear();
+            rangs.clear();
+            champsRun.clear();
+            champsProduction.clear();
+            k8sEnCours.set(0);
+        }
+        synchronized (flux) {
+            flux.clear();
+        }
+    }
+
+    /**
+     * Pour les tests seulement : pose le statut et des champs de la production que {@link EtatProduction} ne porte pas
+     * ({@code debut}, {@code fin}, {@code enErreur}, {@code messageErreur}, {@code parentRun}…), comme le feront les fins (lot 5).
+     */
+    public void poserProduction(long productionId, ProductionStatus statut, Map<String, String> champs) {
+        productions.computeIfPresent(productionId, (id, p) -> statut == null ? p : new EtatProduction(p.id(), p.chaineId(),
+                p.date(), p.occurrence(), statut, p.versionChaine(), p.prevueLe()));
+        champsProduction.computeIfAbsent(productionId, k -> new ConcurrentHashMap<>()).putAll(champs);
+    }
+
+    /** Pour les tests seulement : pose des champs de run hors {@link EtatRun} ({@code force}, {@code agent}, {@code retardMs}…). */
+    public void poserRun(long productionId, long runId, Map<String, String> champs) {
+        champsRun.computeIfAbsent(productionId + ":" + runId, k -> new ConcurrentHashMap<>()).putAll(champs);
+    }
+
+    @Override
+    public Optional<ProductionLue> lireProduction(long productionId) {
+        EtatProduction p = productions.get(productionId);
+        return p == null ? Optional.empty() : Optional.of(lue(p));
+    }
+
+    @Override
+    public List<ProductionLue> lireProductions(Set<Long> chaines) {
+        List<ProductionLue> lues = new ArrayList<>();
+        for (EtatProduction p : productions.values()) {
+            if (!chaines.isEmpty() && !chaines.contains(p.chaineId())) {
+                continue;
+            }
+            lues.add(lue(p));
+        }
+        lues.sort(java.util.Comparator.comparingLong(ProductionLue::id));
+        return lues;
+    }
+
+    private ProductionLue lue(EtatProduction p) {
+        {
+            Map<String, String> champs = new java.util.LinkedHashMap<>();
+            champs.put("chaine", String.valueOf(p.chaineId()));
+            champs.put("date", p.date().toString());
+            champs.put("occurrence", String.valueOf(p.occurrence()));
+            champs.put("statut", p.statut().name());
+            champs.put("prevueLe", p.prevueLe() == null ? "" : p.prevueLe().toString());
+            champs.put("versionChaine", String.valueOf(p.versionChaine()));
+            champs.putAll(champsProduction.getOrDefault(p.id(), Map.of()));
+            List<ProductionLue.RunLu> lus = new ArrayList<>();
+            for (EtatRun r : runs(p.id())) {
+                Map<String, String> c = new java.util.LinkedHashMap<>();
+                c.put("etape", String.valueOf(r.etapeId()));
+                c.put("job", String.valueOf(r.jobId()));
+                c.put("type", r.type().name());
+                c.put("statut", r.statut().name());
+                c.put("tentative", String.valueOf(r.tentative()));
+                c.put("debut", r.debut() == null ? "" : r.debut().toString());
+                c.put("fin", r.fin() == null ? "" : r.fin().toString());
+                c.put("instance", r.instance() == null ? "" : r.instance());
+                c.put("code", r.code() == null ? "" : String.valueOf(r.code()));
+                c.put("motif", r.motif() == null ? "" : r.motif());
+                c.put("saute", r.sauteParOperateur() ? "1" : "0");
+                c.put("details", r.details() == null ? "" : r.details());
+                c.putAll(champsRun.getOrDefault(p.id() + ":" + r.id(), Map.of()));
+                lus.add(new ProductionLue.RunLu(r.id(), c));
+            }
+            return new ProductionLue(p.id(), champs, lus);
+        }
     }
 
     @Override

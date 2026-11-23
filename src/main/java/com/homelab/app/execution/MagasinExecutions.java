@@ -296,6 +296,16 @@ public interface MagasinExecutions {
      */
     boolean reouvrirProduction(long productionId, Instant maintenant);
 
+    /**
+     * Lecture en bloc (écrans et métriques) : les productions présentes dans le magasin (actives, ou terminées et pas encore
+     * purgées par l'archive) avec leurs runs, triées par id. {@code chaines} non vide restreint aux productions de ces
+     * chaînes ; vide = toutes. Lecture seule : aucune écriture, aucun événement.
+     */
+    List<ProductionLue> lireProductions(Set<Long> chaines);
+
+    /** Lecture d'une production et de ses runs (comme {@link #lireProductions}) ; vide si elle n'est pas dans le magasin. */
+    Optional<ProductionLue> lireProduction(long productionId);
+
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
 

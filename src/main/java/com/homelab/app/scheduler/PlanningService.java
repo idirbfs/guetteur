@@ -3,6 +3,8 @@ package com.homelab.app.scheduler;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.JobTrigger;
 import com.homelab.app.domain.Production;
+import com.homelab.app.execution.lecture.LecteurExecutions;
+import com.homelab.app.execution.lecture.ProductionVue;
 import com.homelab.app.domain.ScheduleType;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.JobTriggerRepository;
@@ -37,10 +39,12 @@ public class PlanningService {
     private final CalendarService calendarService;
     private final ProductionDateResolver dateResolver;
     private final SchedulerProperties properties;
+    private final LecteurExecutions lecteur;
 
     public PlanningService(JobTriggerRepository triggerRepository, ChainRepository chainRepository,
                            ProductionRepository productionRepository, CalendarService calendarService,
-                           ProductionDateResolver dateResolver, SchedulerProperties properties) {
+                           ProductionDateResolver dateResolver, SchedulerProperties properties, LecteurExecutions lecteur) {
+        this.lecteur = lecteur;
         this.triggerRepository = triggerRepository;
         this.chainRepository = chainRepository;
         this.productionRepository = productionRepository;
@@ -138,8 +142,12 @@ public class PlanningService {
         // productions existantes indexées par (chainId -> dateProduction)
         // dernière occurrence seulement : un cyclique produit des centaines de productions par jour et par chaîne
         List<Production> recent = productionRepository.dernieresOccurrences(today.minusDays(2), today.plusDays(horizon));
+        List<Chain> chaines = chainRepository.findAll();
+        if (lecteur.actif()) {
+            recent = avecLeMagasin(recent, chaines, today.minusDays(2), today.plusDays(horizon));
+        }
 
-        for (Chain chain : chainRepository.findAll()) {
+        for (Chain chain : chaines) {
             List<JobTrigger> triggers = byChain.getOrDefault(chain.getId(), List.of());
             List<DayCell> cells = new ArrayList<>();
             for (int i = 0; i < horizon; i++) {
@@ -213,6 +221,43 @@ public class PlanningService {
                     chain.getEnvironmentCode()));
         }
         return result;
+    }
+
+    /**
+     * Mode redis : dernière occurrence de chaque (chaîne, date) parmi l'archive (écartée si la production est dans le magasin,
+     * qui l'emporte) et les productions du magasin. Seuls id, chaîne, date, occurrence et statut servent au planning.
+     */
+    private List<Production> avecLeMagasin(List<Production> archive, List<Chain> chaines, LocalDate debut, LocalDate fin) {
+        Map<Long, Chain> parId = new java.util.HashMap<>();
+        chaines.forEach(c -> parId.put(c.getId(), c));
+        Map<String, Production> derniere = new LinkedHashMap<>();
+        List<ProductionVue> magasin = lecteur.productions(Set.of());
+        Set<Long> masquees = new java.util.HashSet<>();
+        magasin.forEach(p -> masquees.add(p.id()));
+        for (Production p : archive) {
+            if (!masquees.contains(p.getId())) {
+                retenir(derniere, p);
+            }
+        }
+        for (ProductionVue v : magasin) {
+            Chain c = parId.get(v.chaineId());
+            if (c == null || v.date().isBefore(debut) || v.date().isAfter(fin)) {
+                continue;
+            }
+            Production p = new Production();
+            p.setId(v.id());
+            p.setChain(c);
+            p.setDateProduction(v.date());
+            p.setOccurrence(v.occurrence());
+            p.setStatus(v.statut());
+            retenir(derniere, p);
+        }
+        return new ArrayList<>(derniere.values());
+    }
+
+    private static void retenir(Map<String, Production> derniere, Production p) {
+        derniere.merge(p.getChain().getId() + "|" + p.getDateProduction(), p,
+                (a, b) -> b.getOccurrence() > a.getOccurrence() ? b : a);
     }
 
     /** Date de production prévisionnelle pour un tirage à l'instant 'slot'. */

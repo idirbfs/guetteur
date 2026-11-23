@@ -136,6 +136,26 @@ public class Run {
         return motifAttente;
     }
 
+    /**
+     * Pour un run non persistant (mode redis : vue d'un run du magasin pour les écrans). Ces colonnes sont écrites par des
+     * UPDATE ciblés ; ne jamais appeler ces setters sur une entité qui sera sauvegardée.
+     */
+    public void setMotifAttente(String motifAttente) {
+        this.motifAttente = motifAttente;
+    }
+
+    public void setForced(boolean forced) {
+        this.forced = forced;
+    }
+
+    public void setRetardMs(Long retardMs) {
+        this.retardMs = retardMs;
+    }
+
+    public void setInstanceId(String instanceId) {
+        this.instanceId = instanceId;
+    }
+
     public Run() {
     }
 
