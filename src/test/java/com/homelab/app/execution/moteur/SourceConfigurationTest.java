@@ -134,13 +134,11 @@ class SourceConfigurationTest {
     void timeoutDuJob() {
         Chain c = chaine(environnement());
         Job sans = job(c, "sans-timeout", 0);
-        sans.setTimeoutSeconds(null);
-        jobs.save(sans);
         Job avec = job(c, "avec-timeout", 0);
         avec.setTimeoutSeconds(900);
         jobs.save(avec);
 
-        assertThat(source.timeoutSecondes(sans.getId())).isNull();
+        assertThat(source.timeoutSecondes(sans.getId())).isEqualTo(3600); // défaut de la colonne
         assertThat(source.timeoutSecondes(avec.getId())).isEqualTo(900);
         assertThat(source.timeoutSecondes(987_654_321L)).isNull();
     }
