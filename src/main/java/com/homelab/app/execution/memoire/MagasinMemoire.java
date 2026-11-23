@@ -52,6 +52,13 @@ public class MagasinMemoire implements MagasinExecutions {
     private final Map<String, String> jetons = new ConcurrentHashMap<>();
     /** Score de file et instant de mise en file (ms) par "production:run". */
     private final Map<String, long[]> rangs = new ConcurrentHashMap<>();
+    /** Production des runs RUNNING (correspondance run -> production). */
+    private final Map<Long, Long> runProd = new ConcurrentHashMap<>();
+    /** Échéances de retry : (instant ms, ordre, production, run), plus petit instant d'abord. */
+    private final java.util.concurrent.ConcurrentSkipListSet<Entree> retries = new java.util.concurrent.ConcurrentSkipListSet<>();
+    private final java.util.concurrent.atomic.AtomicLong ordreRetry = new java.util.concurrent.atomic.AtomicLong();
+    /** Références de sortie par "production:run". */
+    private final Map<String, String> sorties = new ConcurrentHashMap<>();
     private volatile boolean nonAcquitte;
 
     /** Tests : le démarrage n'est jamais acquitté (comme un WAIT sans réplica). */
@@ -274,6 +281,7 @@ public class MagasinMemoire implements MagasinExecutions {
             parId.put(runId, new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.RUNNING,
                     r.tentative() + 1, maintenant, r.fin(), jeton.substring(0, jeton.lastIndexOf(':')), r.code(), r.motif(),
                     r.sauteParOperateur(), r.details()));
+            runProd.put(runId, productionId);
             publier(productionId, runId, RunStatus.RUNNING);
             if (!nonAcquitte) {
                 return new ResultatDemarrage(ResultatDemarrage.Issue.DEMARRE, retard);
@@ -298,6 +306,7 @@ public class MagasinMemoire implements MagasinExecutions {
                 }
                 parId.put(runId, new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.PENDING,
                         r.tentative() - 1, null, r.fin(), null, r.code(), r.motif(), r.sauteParOperateur(), r.details()));
+                runProd.remove(runId);
                 long[] rang = rangs.get(productionId + ":" + runId);
                 files.computeIfAbsent(r.type(), t -> new java.util.TreeSet<>())
                         .add(new Entree(rang == null ? 0 : rang[0], ordre++, productionId, runId));
@@ -309,6 +318,133 @@ public class MagasinMemoire implements MagasinExecutions {
             } finally {
                 v.unlock();
             }
+        }
+    }
+
+    @Override
+    public ResultatTransition terminer(long productionId, long runId, Integer tentative, RunStatus cible, Integer code,
+                                       String details, Instant maintenant) {
+        verifierFin(cible, details);
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            Map<Long, EtatRun> parId = runs.get(productionId);
+            EtatRun r = parId == null ? null : parId.get(runId);
+            if (r == null) {
+                return ResultatTransition.ABSENTE;
+            }
+            if (r.statut() != RunStatus.RUNNING || (tentative != null && r.tentative() != tentative)) {
+                return ResultatTransition.PERDUE;
+            }
+            parId.put(runId, new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), cible, r.tentative(),
+                    r.debut(), maintenant, r.instance(), code, r.motif(), r.sauteParOperateur(), vide(details)));
+            sortirDeRunning(r);
+            aEvaluer.put(productionId, 0L);
+            publier(productionId, runId, cible);
+            return ResultatTransition.FAITE;
+        } finally {
+            v.unlock();
+        }
+    }
+
+    /** Effets communs d'une sortie de RUNNING : place K8S rendue, correspondance run -> production retirée. */
+    private void sortirDeRunning(EtatRun r) {
+        runProd.remove(r.id());
+        if (r.type() == JobType.K8S_JOB) {
+            k8sEnCours.updateAndGet(c -> Math.max(0, c - 1));
+        }
+    }
+
+    private static void verifierFin(RunStatus cible, String details) {
+        if (cible != RunStatus.DONE_OK && cible != RunStatus.DONE_KO) {
+            throw new IllegalArgumentException("Statut de fin attendu (DONE_OK ou DONE_KO) : " + cible);
+        }
+        if (details != null && details.length() > EtatRun.DETAILS_MAX) {
+            throw new IllegalArgumentException("details dépasse " + EtatRun.DETAILS_MAX + " caractères");
+        }
+    }
+
+    @Override
+    public ResultatTransition planifierRetry(long productionId, long runId, int tentative, Integer code, String details,
+                                             Instant maintenant, Instant prochainEssai) {
+        if (details != null && details.length() > EtatRun.DETAILS_MAX) {
+            throw new IllegalArgumentException("details dépasse " + EtatRun.DETAILS_MAX + " caractères");
+        }
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            Map<Long, EtatRun> parId = runs.get(productionId);
+            EtatRun r = parId == null ? null : parId.get(runId);
+            if (r == null) {
+                return ResultatTransition.ABSENTE;
+            }
+            if (r.statut() != RunStatus.RUNNING || r.tentative() != tentative) {
+                return ResultatTransition.PERDUE;
+            }
+            parId.put(runId, new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.PENDING,
+                    r.tentative(), r.debut(), null, r.instance(), code, r.motif(), r.sauteParOperateur(), vide(details)));
+            sortirDeRunning(r);
+            retries.add(new Entree(prochainEssai.toEpochMilli(), ordreRetry.incrementAndGet(), productionId, runId));
+            publier(productionId, runId, RunStatus.PENDING);
+            return ResultatTransition.FAITE;
+        } finally {
+            v.unlock();
+        }
+    }
+
+    @Override
+    public int relancerRetries(Instant maintenant, int n) {
+        int remis = 0;
+        synchronized (pret) {
+            Entree e;
+            while (remis < n && (e = retries.pollFirst()) != null) {
+                if (e.score() > maintenant.toEpochMilli()) {
+                    retries.add(e);
+                    break;
+                }
+                ReentrantLock v = verrou(e.productionId());
+                v.lock();
+                try {
+                    Map<Long, EtatRun> parId = runs.get(e.productionId());
+                    EtatRun r = parId == null ? null : parId.get(e.runId());
+                    if (r == null || r.statut() != RunStatus.PENDING) {
+                        continue;
+                    }
+                    String cle = e.productionId() + ":" + e.runId();
+                    long[] rang = rangs.get(cle);
+                    long score = rang == null ? 0 : rang[0];
+                    rangs.put(cle, new long[]{score, maintenant.toEpochMilli()});
+                    files.computeIfAbsent(r.type(), t -> new java.util.TreeSet<>())
+                            .add(new Entree(score, ordre++, e.productionId(), e.runId()));
+                    remis++;
+                } finally {
+                    v.unlock();
+                }
+            }
+        }
+        return remis;
+    }
+
+    @Override
+    public OptionalLong productionDuRun(long runId) {
+        Long p = runProd.get(runId);
+        return p == null ? OptionalLong.empty() : OptionalLong.of(p);
+    }
+
+    @Override
+    public boolean referencerSiRunning(long productionId, long runId, String sortie) {
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            Map<Long, EtatRun> parId = runs.get(productionId);
+            EtatRun r = parId == null ? null : parId.get(runId);
+            if (r == null || r.statut() != RunStatus.RUNNING) {
+                return false;
+            }
+            sorties.put(productionId + ":" + runId, sortie);
+            return true;
+        } finally {
+            v.unlock();
         }
     }
 

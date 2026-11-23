@@ -535,6 +535,205 @@ public abstract class ContratMagasinExecutions {
         assertThat(m.prendre(JobType.K8S_JOB, 10, 10, 2, "pod-a")).hasSize(1);
     }
 
+    // ---- lot 5 : fins, retries, correspondance run -> production ----
+
+    /** Un run du type donné, démarré (RUNNING, tentative 1) par pod-a ; la production est retirée de aEvaluer. */
+    protected Prise enCours(MagasinExecutions m, JobType type) {
+        prets(m, type, 1);
+        Prise x = m.prendre(type, 1, 1, 0, "pod-a").get(0);
+        assertThat(m.demarrer(x.productionId(), x.runId(), x.jeton(), T0).issue()).isEqualTo(ResultatDemarrage.Issue.DEMARRE);
+        m.evaluee(x.productionId());
+        return x;
+    }
+
+    @Test
+    void terminerPasseDoneOkEtPoseLesChamps() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        assertThat(m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_OK, 0, "ok", T0.plusSeconds(5)))
+                .isEqualTo(ResultatTransition.FAITE);
+        EtatRun r = m.run(x.productionId(), x.runId()).orElseThrow();
+        assertThat(r.statut()).isEqualTo(RunStatus.DONE_OK);
+        assertThat(r.fin()).isEqualTo(T0.plusSeconds(5));
+        assertThat(r.code()).isZero();
+        assertThat(r.details()).isEqualTo("ok");
+        assertThat(m.evenements("0", 1000)).anyMatch(e -> e.runId() == x.runId() && e.statut() == RunStatus.DONE_OK);
+    }
+
+    @Test
+    void terminerSansTentativeConclutLeRunRunning() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        assertThat(m.terminer(x.productionId(), x.runId(), null, RunStatus.DONE_KO, 2, "ko", T0)).isEqualTo(ResultatTransition.FAITE);
+        assertThat(m.run(x.productionId(), x.runId()).orElseThrow().statut()).isEqualTo(RunStatus.DONE_KO);
+    }
+
+    @Test
+    void terminerUneTentativePerimeeEstPerdue() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        assertThat(m.terminer(x.productionId(), x.runId(), 2, RunStatus.DONE_OK, 0, null, T0)).isEqualTo(ResultatTransition.PERDUE);
+        assertThat(m.run(x.productionId(), x.runId()).orElseThrow().statut()).isEqualTo(RunStatus.RUNNING);
+    }
+
+    @Test
+    void terminerDeuxFoisLaMemeFinEstPerdueLaSeconde() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        assertThat(m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_OK, 0, null, T0)).isEqualTo(ResultatTransition.FAITE);
+        assertThat(m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_KO, 1, null, T0)).isEqualTo(ResultatTransition.PERDUE);
+        assertThat(m.run(x.productionId(), x.runId()).orElseThrow().statut()).isEqualTo(RunStatus.DONE_OK);
+    }
+
+    @Test
+    void terminerUnRunAbortedEstPerdu() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        m.transition(x.productionId(), x.runId(), RunStatus.RUNNING, RunStatus.ABORTED, Map.of());
+        assertThat(m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_OK, 0, null, T0)).isEqualTo(ResultatTransition.PERDUE);
+        assertThat(m.run(x.productionId(), x.runId()).orElseThrow().statut()).isEqualTo(RunStatus.ABORTED);
+    }
+
+    @Test
+    void terminerUnRunInconnuEstAbsent() {
+        assertThat(magasin().terminer(1, 2, 1, RunStatus.DONE_OK, 0, null, T0)).isEqualTo(ResultatTransition.ABSENTE);
+    }
+
+    @Test
+    void terminerRendLaPlaceK8s() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.K8S_JOB, 2);
+        List<Prise> deux = m.prendre(JobType.K8S_JOB, 10, 10, 2, "pod-a");
+        for (Prise x : deux) {
+            m.demarrer(x.productionId(), x.runId(), x.jeton(), T0);
+        }
+        assertThat(m.k8sEnCours()).isEqualTo(2);
+        m.terminer(deux.get(0).productionId(), deux.get(0).runId(), 1, RunStatus.DONE_OK, 0, null, T0);
+        assertThat(m.k8sEnCours()).isEqualTo(1);
+        m.terminer(deux.get(1).productionId(), deux.get(1).runId(), 1, RunStatus.DONE_KO, 1, null, T0);
+        assertThat(m.k8sEnCours()).isZero();
+        // une fin perdue ne rend rien
+        m.terminer(deux.get(1).productionId(), deux.get(1).runId(), 1, RunStatus.DONE_KO, 1, null, T0);
+        assertThat(m.k8sEnCours()).isZero();
+    }
+
+    @Test
+    void terminerReinscritLaProductionAEvaluer() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        assertThat(m.aEvaluer(T0, 100)).doesNotContain(x.productionId());
+        m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_OK, 0, null, T0);
+        assertThat(m.aEvaluer(T0, 100)).contains(x.productionId());
+    }
+
+    @Test
+    void terminerPerduNeReinscritPasLaProduction() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        m.terminer(x.productionId(), x.runId(), 7, RunStatus.DONE_OK, 0, null, T0);
+        assertThat(m.aEvaluer(T0, 100)).doesNotContain(x.productionId());
+    }
+
+    @Test
+    void terminerRefuseUnDetailsTropLong() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        assertThatThrownBy(() -> m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_OK, 0, "x".repeat(501), T0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> m.terminer(x.productionId(), x.runId(), 1, RunStatus.PENDING, 0, null, T0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void retryRemetLeRunPendingSansLeMettreEnFile() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        assertThat(m.planifierRetry(x.productionId(), x.runId(), 1, 3, "échec", T0, T0.plusSeconds(60)))
+                .isEqualTo(ResultatTransition.FAITE);
+        EtatRun r = m.run(x.productionId(), x.runId()).orElseThrow();
+        assertThat(r.statut()).isEqualTo(RunStatus.PENDING);
+        assertThat(r.tentative()).isEqualTo(1);
+        assertThat(r.code()).isEqualTo(3);
+        assertThat(m.enFile(JobType.SHELL)).isEmpty();
+        assertThat(m.aEvaluer(T0, 100)).doesNotContain(x.productionId());
+    }
+
+    @Test
+    void relancerRetriesNeRemetQuApresEcheance() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        m.planifierRetry(x.productionId(), x.runId(), 1, 3, null, T0, T0.plusSeconds(60));
+        assertThat(m.relancerRetries(T0.plusSeconds(59), 100)).isZero();
+        assertThat(m.enFile(JobType.SHELL)).isEmpty();
+        assertThat(m.relancerRetries(T0.plusSeconds(60), 100)).isEqualTo(1);
+        assertThat(m.enFile(JobType.SHELL)).containsExactly(x.runId());
+        assertThat(m.relancerRetries(T0.plusSeconds(120), 100)).isZero();
+        // le nouvel essai se prend et se démarre comme un premier : tentative 2
+        Prise y = m.prendre(JobType.SHELL, 1, 1, 0, "pod-b").get(0);
+        assertThat(m.demarrer(y.productionId(), y.runId(), y.jeton(), T0.plusSeconds(61)).issue())
+                .isEqualTo(ResultatDemarrage.Issue.DEMARRE);
+        assertThat(m.run(y.productionId(), y.runId()).orElseThrow().tentative()).isEqualTo(2);
+    }
+
+    @Test
+    void relancerRetriesIgnoreUnRunQuiNEstPlusPending() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        m.planifierRetry(x.productionId(), x.runId(), 1, 3, null, T0, T0.plusSeconds(60));
+        m.transition(x.productionId(), x.runId(), RunStatus.PENDING, RunStatus.ABORTED, Map.of());
+        assertThat(m.relancerRetries(T0.plusSeconds(60), 100)).isZero();
+        assertThat(m.enFile(JobType.SHELL)).isEmpty();
+    }
+
+    @Test
+    void retryPerimeEstPerdu() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.SHELL);
+        assertThat(m.planifierRetry(x.productionId(), x.runId(), 2, 3, null, T0, T0.plusSeconds(60)))
+                .isEqualTo(ResultatTransition.PERDUE);
+        assertThat(m.run(x.productionId(), x.runId()).orElseThrow().statut()).isEqualTo(RunStatus.RUNNING);
+    }
+
+    @Test
+    void retryRendLaPlaceK8s() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.K8S_JOB, 1);
+        Prise x = m.prendre(JobType.K8S_JOB, 1, 1, 5, "pod-a").get(0);
+        m.demarrer(x.productionId(), x.runId(), x.jeton(), T0);
+        m.planifierRetry(x.productionId(), x.runId(), 1, 1, null, T0, T0.plusSeconds(10));
+        assertThat(m.k8sEnCours()).isZero();
+    }
+
+    @Test
+    void correspondanceRunProductionSeulementPendantRunning() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 3);
+        List<Prise> prises = m.prendre(JobType.SHELL, 3, 3, 0, "pod-a");
+        Prise fin = prises.get(0);
+        Prise retry = prises.get(1);
+        Prise remise = prises.get(2);
+        assertThat(m.productionDuRun(fin.runId())).isEmpty();
+        for (Prise x : prises) {
+            m.demarrer(x.productionId(), x.runId(), x.jeton(), T0);
+            assertThat(m.productionDuRun(x.runId())).hasValue(x.productionId());
+        }
+        m.terminer(fin.productionId(), fin.runId(), 1, RunStatus.DONE_OK, 0, null, T0);
+        m.planifierRetry(retry.productionId(), retry.runId(), 1, 1, null, T0, T0.plusSeconds(1));
+        m.remettreEnFile(remise.productionId(), remise.runId(), "pod-a", T0);
+        for (Prise x : prises) {
+            assertThat(m.productionDuRun(x.runId())).isEmpty();
+        }
+    }
+
+    @Test
+    void referencerSiRunningSeulementRunning() {
+        MagasinExecutions m = magasin();
+        Prise x = enCours(m, JobType.K8S_JOB);
+        assertThat(m.referencerSiRunning(x.productionId(), x.runId(), "k8s-job:ns/job-1")).isTrue();
+        m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_OK, 0, null, T0);
+        assertThat(m.referencerSiRunning(x.productionId(), x.runId(), "k8s-job:ns/job-2")).isFalse();
+    }
+
     /** Magasin configuré pour ne jamais être acquitté par WAIT : rien ne démarre, le run revient en file. */
     protected void verifierNonAcquittement(MagasinExecutions m) {
         prets(m, JobType.SHELL, 1);

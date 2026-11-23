@@ -53,6 +53,10 @@ public class MagasinRedis implements MagasinExecutions {
     static final String A_EVALUER = PREFIXE + "aEvaluer";
     /** Runs K8S_JOB pris ou en cours (plafond global {@code scheduler.k8s.max-concurrent}). */
     static final String K8S_EN_COURS = PREFIXE + "k8s:enCours";
+    /** Correspondance run -> production des runs RUNNING. */
+    static final String RUN_PROD = PREFIXE + "runProd";
+    /** Échéances datées (score = instant ms) : pour l'instant les retries, {@code retry:<production>:<run>}. */
+    static final String ECHEANCES = PREFIXE + "echeances";
     /** Séquence des jetons de prise. */
     static final String SEQ_JETON = PREFIXE + "seq:jeton";
 
@@ -342,7 +346,7 @@ public class MagasinRedis implements MagasinExecutions {
 
     @Override
     public ResultatDemarrage demarrer(long productionId, long runId, String jeton, Instant maintenant) {
-        List<String> res = scripts.executerListe(redis(), "demarrer", new String[]{cleRun(productionId, runId), FLUX},
+        List<String> res = scripts.executerListe(redis(), "demarrer", new String[]{cleRun(productionId, runId), FLUX, RUN_PROD},
                 new String[]{jeton, String.valueOf(maintenant.toEpochMilli()), maintenant.toString(),
                         String.valueOf(productionId), String.valueOf(runId)});
         if (!"1".equals(res.get(0))) {
@@ -358,8 +362,53 @@ public class MagasinRedis implements MagasinExecutions {
 
     @Override
     public boolean remettreEnFile(long productionId, long runId, String instance, Instant maintenant) {
-        return scripts.executer(redis(), "remettre", new String[]{cleRun(productionId, runId), FLUX, K8S_EN_COURS},
+        return scripts.executer(redis(), "remettre", new String[]{cleRun(productionId, runId), FLUX, K8S_EN_COURS, RUN_PROD},
                 new String[]{instance, String.valueOf(productionId), String.valueOf(runId)}) == 1;
+    }
+
+    @Override
+    public ResultatTransition terminer(long productionId, long runId, Integer tentative, RunStatus cible, Integer code,
+                                       String details, Instant maintenant) {
+        if (cible != RunStatus.DONE_OK && cible != RunStatus.DONE_KO) {
+            throw new IllegalArgumentException("Statut de fin attendu (DONE_OK ou DONE_KO) : " + cible);
+        }
+        return finir(productionId, runId, tentative, cible, code, details, maintenant, "");
+    }
+
+    @Override
+    public ResultatTransition planifierRetry(long productionId, long runId, int tentative, Integer code, String details,
+                                             Instant maintenant, Instant prochainEssai) {
+        return finir(productionId, runId, tentative, RunStatus.PENDING, code, details, maintenant,
+                String.valueOf(prochainEssai.toEpochMilli()));
+    }
+
+    private ResultatTransition finir(long productionId, long runId, Integer tentative, RunStatus cible, Integer code,
+                                     String details, Instant maintenant, String prochainEssai) {
+        if (details != null && details.length() > EtatRun.DETAILS_MAX) {
+            throw new IllegalArgumentException("details dépasse " + EtatRun.DETAILS_MAX + " caractères");
+        }
+        long res = scripts.executer(redis(), "terminer",
+                new String[]{cleRun(productionId, runId), FLUX, K8S_EN_COURS, RUN_PROD, A_EVALUER, ECHEANCES},
+                new String[]{tentative == null ? "" : String.valueOf(tentative), cible.name(), texte(code), texte(details),
+                        maintenant.toString(), String.valueOf(productionId), String.valueOf(runId), prochainEssai});
+        return res < 0 ? ResultatTransition.ABSENTE : res == 0 ? ResultatTransition.PERDUE : ResultatTransition.FAITE;
+    }
+
+    @Override
+    public int relancerRetries(Instant maintenant, int n) {
+        return (int) scripts.executer(redis(), "relancer", new String[]{ECHEANCES},
+                new String[]{String.valueOf(maintenant.toEpochMilli()), String.valueOf(n)});
+    }
+
+    @Override
+    public OptionalLong productionDuRun(long runId) {
+        String v = redis().hget(RUN_PROD, String.valueOf(runId));
+        return v == null ? OptionalLong.empty() : OptionalLong.of(Long.parseLong(v));
+    }
+
+    @Override
+    public boolean referencerSiRunning(long productionId, long runId, String sortie) {
+        return scripts.executer(redis(), "referencer", new String[]{cleRun(productionId, runId)}, new String[]{sortie}) == 1;
     }
 
     @Override

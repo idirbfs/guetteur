@@ -82,6 +82,40 @@ public interface MagasinExecutions {
     /** Compteur global des runs K8S_JOB pris ou en cours (lecture). */
     int k8sEnCours();
 
+    /**
+     * Fin d'un run : CAS {@code RUNNING} (et, si {@code tentative} est non nul, sur CETTE tentative) vers {@code DONE_OK} ou
+     * {@code DONE_KO}, avec la fin, le code et les détails (déjà masqués, bornés à {@link EtatRun#DETAILS_MAX}). Rend la place
+     * K8S, retire la correspondance run -> production et la prise, réinscrit la production à évaluer (ses successeurs en
+     * dépendent) et publie l'événement. {@code PERDUE} si le run n'est plus {@code RUNNING} sur cette tentative (fin rejouée,
+     * tentative périmée, arrêt opérateur) : rien n'est alors modifié.
+     */
+    ResultatTransition terminer(long productionId, long runId, Integer tentative, RunStatus cible, Integer code, String details,
+                                Instant maintenant);
+
+    /**
+     * Échec suivi d'un nouvel essai : CAS {@code RUNNING} sur cette tentative vers {@code PENDING} avec {@code prochainEssai} et
+     * une échéance {@code retry:<production>:<run>} ; la tentative est conservée (le démarrage suivant l'incrémente). Le run
+     * n'est PAS mis en file : {@link #relancerRetries} le fait à l'échéance. Mêmes effets de bord que {@link #terminer}, sans
+     * réinscrire la production.
+     */
+    ResultatTransition planifierRetry(long productionId, long runId, int tentative, Integer code, String details,
+                                      Instant maintenant, Instant prochainEssai);
+
+    /**
+     * Remet dans leur file de prêts (à leur rang d'origine) les runs dont l'échéance de retry est atteinte, au plus {@code n}.
+     * Chaque échéance est retirée avant d'être traitée : une seule réplique la prend. Renvoie le nombre de runs remis.
+     */
+    int relancerRetries(Instant maintenant, int n);
+
+    /** Production d'un run {@code RUNNING} (la correspondance n'existe que pendant l'exécution) ; vide sinon. */
+    OptionalLong productionDuRun(long runId);
+
+    /**
+     * Enregistre la référence de sortie (ex. Job K8S créé ; jamais un contenu) d'un run encore {@code RUNNING}, sans changer son
+     * statut. Faux si le run n'est plus {@code RUNNING}.
+     */
+    boolean referencerSiRunning(long productionId, long runId, String sortie);
+
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
 
