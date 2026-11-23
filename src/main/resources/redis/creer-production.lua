@@ -5,7 +5,8 @@
 -- (topologie répliquée, pas Cluster : un script peut toucher des clés hors du hash tag de la production).
 -- KEYS[1] = clé d'unicité, KEYS[2] = hash prod, KEYS[3] = set des runs, KEYS[4] = zset actives,
 -- KEYS[5] = dernière occurrence (chaîne, date), KEYS[6] = set des productions actives de la chaîne,
--- KEYS[7..] = hash des runs (même ordre que ARGV)
+-- KEYS[7] = zset des productions à évaluer (score = date prévue, ms ; 0 si non anticipée),
+-- KEYS[8..] = hash des runs (même ordre que ARGV)
 -- ARGV[1] = score (date prévue, ms ; 0 si la production n'est pas anticipée), ARGV[2] = id de production, ARGV[3] = occurrence,
 -- ARGV[4] = nombre de champs de la production (paires),
 -- puis les paires champ/valeur de la production, puis pour chaque run : id, nombre de paires, paires.
@@ -18,7 +19,7 @@ for _ = 1, n do
   redis.call('HSET', KEYS[2], ARGV[i], ARGV[i + 1])
   i = i + 2
 end
-local k = 7
+local k = 8
 while i <= #ARGV do
   local runId = ARGV[i]
   local m = tonumber(ARGV[i + 1])
@@ -37,4 +38,5 @@ if (not derniere) or tonumber(derniere) < occ then
   redis.call('SET', KEYS[5], ARGV[3])
 end
 redis.call('SADD', KEYS[6], ARGV[2])
+redis.call('ZADD', KEYS[7], ARGV[1], ARGV[2])
 return tonumber(ARGV[2])

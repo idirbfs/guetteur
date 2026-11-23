@@ -30,8 +30,8 @@ class MagasinRedisTest extends ContratMagasinExecutions {
         if (client == null) {
             client = RedisClient.create(System.getProperty("test.redis.url"));
             connexionTest = client.connect();
-            connexionTest.sync().flushdb();
         }
+        connexionTest.sync().flushdb(); // chaque test part d'une base vide : les files de prêts sont globales
         if (dernier != null) {
             dernier.fermer();
         }

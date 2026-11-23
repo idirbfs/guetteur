@@ -47,6 +47,8 @@ public class MagasinRedis implements MagasinExecutions {
     static final String PREFIXE = "app0000:";
     static final String FLUX = PREFIXE + "evenements";
     static final String ACTIVES = PREFIXE + "actives";
+    /** Productions à évaluer (score = date prévue en ms, 0 si non anticipée) : inscrites à la création. */
+    static final String A_EVALUER = PREFIXE + "aEvaluer";
 
     /** Délai de connexion TCP (ms) ; le délai de commande se déduit de {@code wait-ms} (voir {@link #MARGE_COMMANDE_MS}). */
     static final int DELAI_CONNEXION_MS = 5000;
@@ -164,7 +166,7 @@ public class MagasinRedis implements MagasinExecutions {
         String unique = PREFIXE + "unique:" + p.chaineId() + ":" + p.date() + ":" + p.occurrence();
         {
             List<String> cles = new ArrayList<>(List.of(unique, clePro(p.id()), cleRuns(p.id()), ACTIVES,
-                    cleDerniere(p.chaineId(), p.date()), cleActives(p.chaineId())));
+                    cleDerniere(p.chaineId(), p.date()), cleActives(p.chaineId()), A_EVALUER));
             List<String> args = new ArrayList<>();
             args.add(p.prevueLe() == null ? "0" : String.valueOf(p.prevueLe().toEpochMilli()));
             args.add(String.valueOf(p.id()));
@@ -280,6 +282,33 @@ public class MagasinRedis implements MagasinExecutions {
         long res = scripts.executer(redis(), "transition-run",
                 new String[]{cleRun(productionId, runId), FLUX}, args.toArray(String[]::new));
         return res < 0 ? ResultatTransition.ABSENTE : res == 0 ? ResultatTransition.PERDUE : ResultatTransition.FAITE;
+    }
+
+    @Override
+    public boolean preparer(long productionId, long runId, long score, Instant maintenant) {
+        return scripts.executer(redis(), "preparer", new String[]{cleRun(productionId, runId), FLUX},
+                new String[]{String.valueOf(score), String.valueOf(maintenant.toEpochMilli()), String.valueOf(productionId),
+                        String.valueOf(runId)}) == 1;
+    }
+
+    @Override
+    public List<Long> aEvaluer(Instant maintenant, int n) {
+        return redis().zrangebyscore(A_EVALUER, Range.create(0, maintenant.toEpochMilli()), Limit.from(n))
+                .stream().map(Long::parseLong).toList();
+    }
+
+    @Override
+    public void evaluee(long productionId) {
+        redis().zrem(A_EVALUER, String.valueOf(productionId));
+    }
+
+    @Override
+    public List<Long> enFile(JobType type) {
+        return redis().zrange(cleFile(type), 0, -1).stream().map(m -> Long.parseLong(m.substring(m.indexOf(':') + 1))).toList();
+    }
+
+    static String cleFile(JobType type) {
+        return PREFIXE + "pret:" + type.name();
     }
 
     @Override

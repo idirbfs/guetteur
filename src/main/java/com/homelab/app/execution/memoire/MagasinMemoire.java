@@ -1,5 +1,6 @@
 package com.homelab.app.execution.memoire;
 
+import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
@@ -37,6 +38,21 @@ public class MagasinMemoire implements MagasinExecutions {
     private final Map<Long, Set<Long>> actives = new ConcurrentHashMap<>();
     private final Map<Long, ReentrantLock> verrous = new ConcurrentHashMap<>();
     private final List<Evenement> flux = new ArrayList<>();
+    /** Productions à évaluer : id -> date prévue (ms, 0 si non anticipée). */
+    private final Map<Long, Long> aEvaluer = new ConcurrentHashMap<>();
+    /** Files de prêts par type (score, puis ordre d'insertion). Verrou {@link #pret} avant tout verrou de production. */
+    private final Map<JobType, java.util.TreeSet<Entree>> files = new java.util.EnumMap<>(JobType.class);
+    private final Object pret = new Object();
+    private long ordre;
+
+    /** Entrée d'une file de prêts. */
+    private record Entree(long score, long ordre, long productionId, long runId) implements Comparable<Entree> {
+        @Override
+        public int compareTo(Entree o) {
+            int c = Long.compare(score, o.score);
+            return c != 0 ? c : Long.compare(ordre, o.ordre);
+        }
+    }
 
     private ReentrantLock verrou(long productionId) {
         return verrous.computeIfAbsent(productionId, id -> new ReentrantLock());
@@ -60,6 +76,7 @@ public class MagasinMemoire implements MagasinExecutions {
             productions.put(p.id(), p);
             dernieres.merge(p.chaineId() + ":" + p.date(), p.occurrence(), Math::max);
             actives.computeIfAbsent(p.chaineId(), c -> ConcurrentHashMap.newKeySet()).add(p.id());
+            aEvaluer.put(p.id(), p.prevueLe() == null ? 0L : p.prevueLe().toEpochMilli());
         } finally {
             v.unlock();
         }
@@ -123,9 +140,7 @@ public class MagasinMemoire implements MagasinExecutions {
                 return ResultatTransition.PERDUE;
             }
             parId.put(runId, appliquer(r, cible, champs));
-            synchronized (flux) {
-                flux.add(new Evenement((flux.size() + 1) + "-0", productionId, runId, cible));
-            }
+            publier(productionId, runId, cible);
             return ResultatTransition.FAITE;
         } finally {
             v.unlock();
@@ -144,6 +159,53 @@ public class MagasinMemoire implements MagasinExecutions {
 
     private static String vide(String s) {
         return s == null || s.isEmpty() ? null : s;
+    }
+
+    private void publier(long productionId, long runId, RunStatus statut) {
+        synchronized (flux) {
+            flux.add(new Evenement((flux.size() + 1) + "-0", productionId, runId, statut));
+        }
+    }
+
+    @Override
+    public boolean preparer(long productionId, long runId, long score, Instant maintenant) {
+        synchronized (pret) {
+            ReentrantLock v = verrou(productionId);
+            v.lock();
+            try {
+                Map<Long, EtatRun> parId = runs.get(productionId);
+                EtatRun r = parId == null ? null : parId.get(runId);
+                if (r == null || r.statut() != RunStatus.WAITING) {
+                    return false;
+                }
+                parId.put(runId, appliquer(r, RunStatus.PENDING, Map.of()));
+                files.computeIfAbsent(r.type(), t -> new java.util.TreeSet<>()).add(new Entree(score, ordre++, productionId, runId));
+                publier(productionId, runId, RunStatus.PENDING);
+                return true;
+            } finally {
+                v.unlock();
+            }
+        }
+    }
+
+    @Override
+    public List<Long> aEvaluer(Instant maintenant, int n) {
+        long limite = maintenant.toEpochMilli();
+        return aEvaluer.entrySet().stream().filter(e -> e.getValue() <= limite)
+                .sorted(Map.Entry.<Long, Long>comparingByValue().thenComparing(Map.Entry.comparingByKey()))
+                .limit(n).map(Map.Entry::getKey).toList();
+    }
+
+    @Override
+    public void evaluee(long productionId) {
+        aEvaluer.remove(productionId);
+    }
+
+    @Override
+    public List<Long> enFile(JobType type) {
+        synchronized (pret) {
+            return files.getOrDefault(type, new java.util.TreeSet<>()).stream().map(Entree::runId).toList();
+        }
     }
 
     @Override

@@ -1,7 +1,9 @@
 package com.homelab.app.execution;
 
+import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.RunStatus;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +42,21 @@ public interface MagasinExecutions {
 
     /** CAS atomique : statut attendu -> cible + champs ; publie un événement si FAITE. */
     ResultatTransition transition(long productionId, long runId, RunStatus attendu, RunStatus cible, Map<String, String> champs);
+
+    /**
+     * WAITING -> PENDING d'un run prêt et mise dans la file de prêts de son type, au rang {@code score} (le plus petit sort
+     * en premier). Pose l'instant de mise en file (début de l'attente du démarrage). Faux si le run n'est plus WAITING.
+     */
+    boolean preparer(long productionId, long runId, long score, Instant maintenant);
+
+    /** Productions à évaluer dont la date prévue est atteinte (score <= maintenant), au plus n ; inscrites à la création. */
+    List<Long> aEvaluer(Instant maintenant, int n);
+
+    /** Retire la production des productions à évaluer. */
+    void evaluee(long productionId);
+
+    /** Runs de la file de prêts du type, dans l'ordre de sortie (lecture : tests et diagnostic). */
+    List<Long> enFile(JobType type);
 
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);

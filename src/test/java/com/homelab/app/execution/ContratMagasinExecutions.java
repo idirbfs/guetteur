@@ -262,4 +262,79 @@ public abstract class ContratMagasinExecutions {
         assertThat(lu.motif()).isNull();
         assertThat(lu.instance()).isNull();
     }
+
+    // ---- lot 4 : files de prêts ----
+
+    private static final Instant T0 = Instant.parse("2026-11-23T10:00:00Z");
+
+    /** Production non anticipée dont les runs (type donné) sont créés WAITING. */
+    private long productionPrete(MagasinExecutions m, JobType type, int n, Instant prevueLe) {
+        long p = IDS.incrementAndGet();
+        long premier = IDS.addAndGet(10);
+        List<EtatRun> liste = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            liste.add(new EtatRun(premier + i, p, 10 + i, 20 + i, type, RunStatus.WAITING, 0, null, null, null, null, null,
+                    false, null));
+        }
+        m.creerProduction(new EtatProduction(p, p, LocalDate.of(2026, 11, 23), 0, ProductionStatus.PENDING, 3, prevueLe), liste);
+        return p;
+    }
+
+    @Test
+    void creationInscritLaProductionAEvaluer() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.SHELL, 1, null);
+        assertThat(m.aEvaluer(T0, 100)).contains(p);
+    }
+
+    @Test
+    void productionAnticipeeNEstAEvaluerQuApresPrevueLe() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.SHELL, 1, T0.plusSeconds(60));
+        assertThat(m.aEvaluer(T0, 100)).doesNotContain(p);
+        assertThat(m.aEvaluer(T0.plusSeconds(60), 100)).contains(p);
+    }
+
+    @Test
+    void evalueeRetireLaProduction() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.SHELL, 1, null);
+        m.evaluee(p);
+        assertThat(m.aEvaluer(T0, 100)).doesNotContain(p);
+    }
+
+    @Test
+    void preparerPasseEnPendingEtMetEnFile() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.HTTP, 1, null);
+        long r = m.runs(p).get(0).id();
+        assertThat(m.preparer(p, r, 42, T0)).isTrue();
+        assertThat(m.run(p, r).orElseThrow().statut()).isEqualTo(RunStatus.PENDING);
+        assertThat(m.enFile(JobType.HTTP)).containsExactly(r);
+        assertThat(m.evenements("0", 100)).anySatisfy(e -> {
+            assertThat(e.runId()).isEqualTo(r);
+            assertThat(e.statut()).isEqualTo(RunStatus.PENDING);
+        });
+    }
+
+    @Test
+    void preparerUnRunDejaPendingNeFaitRien() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.HTTP, 1, null);
+        long r = m.runs(p).get(0).id();
+        assertThat(m.preparer(p, r, 42, T0)).isTrue();
+        assertThat(m.preparer(p, r, 42, T0)).isFalse();
+        assertThat(m.enFile(JobType.HTTP)).containsExactly(r);
+    }
+
+    @Test
+    void fileTrieeParScore() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.SSH, 3, null);
+        List<EtatRun> r = m.runs(p);
+        m.preparer(p, r.get(0).id(), 5, T0);
+        m.preparer(p, r.get(1).id(), 1, T0);
+        m.preparer(p, r.get(2).id(), 3, T0);
+        assertThat(m.enFile(JobType.SSH)).containsExactly(r.get(1).id(), r.get(2).id(), r.get(0).id());
+    }
 }
