@@ -265,10 +265,10 @@ public abstract class ContratMagasinExecutions {
 
     // ---- lot 4 : files de prêts ----
 
-    private static final Instant T0 = Instant.parse("2026-11-23T10:00:00Z");
+    protected static final Instant T0 = Instant.parse("2026-11-23T10:00:00Z");
 
     /** Production non anticipée dont les runs (type donné) sont créés WAITING. */
-    private long productionPrete(MagasinExecutions m, JobType type, int n, Instant prevueLe) {
+    protected long productionPrete(MagasinExecutions m, JobType type, int n, Instant prevueLe) {
         long p = IDS.incrementAndGet();
         long premier = IDS.addAndGet(10);
         List<EtatRun> liste = new ArrayList<>();
@@ -341,7 +341,7 @@ public abstract class ContratMagasinExecutions {
     // ---- lot 4 : prise des runs ----
 
     /** Production de n runs prêts (PENDING en file) du type donné, scores 0..n-1 dans l'ordre des ids. */
-    private List<EtatRun> prets(MagasinExecutions m, JobType type, int n) {
+    protected List<EtatRun> prets(MagasinExecutions m, JobType type, int n) {
         long p = productionPrete(m, type, n, null);
         List<EtatRun> r = m.runs(p);
         for (int i = 0; i < n; i++) {
@@ -449,5 +449,102 @@ public abstract class ContratMagasinExecutions {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    // ---- lot 4 : démarrage et remise ----
+
+    @Test
+    void demarrerPasseRunningEtIncrementeLaTentative() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 1);
+        Prise x = m.prendre(JobType.SHELL, 1, 1, 0, "pod-a").get(0);
+        ResultatDemarrage res = m.demarrer(x.productionId(), x.runId(), x.jeton(), T0.plusMillis(250));
+        assertThat(res.issue()).isEqualTo(ResultatDemarrage.Issue.DEMARRE);
+        EtatRun r = m.run(x.productionId(), x.runId()).orElseThrow();
+        assertThat(r.statut()).isEqualTo(RunStatus.RUNNING);
+        assertThat(r.tentative()).isEqualTo(1);
+        assertThat(r.instance()).isEqualTo("pod-a");
+        assertThat(r.debut()).isEqualTo(T0.plusMillis(250));
+    }
+
+    @Test
+    void demarrerRefuseUnAutreJeton() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 1);
+        Prise x = m.prendre(JobType.SHELL, 1, 1, 0, "pod-a").get(0);
+        assertThat(m.demarrer(x.productionId(), x.runId(), "pod-b:999", T0).issue()).isEqualTo(ResultatDemarrage.Issue.PERDU);
+        EtatRun r = m.run(x.productionId(), x.runId()).orElseThrow();
+        assertThat(r.statut()).isEqualTo(RunStatus.PENDING);
+        assertThat(r.tentative()).isZero();
+    }
+
+    @Test
+    void demarrerUneSecondeFoisEstPerdu() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 1);
+        Prise x = m.prendre(JobType.SHELL, 1, 1, 0, "pod-a").get(0);
+        assertThat(m.demarrer(x.productionId(), x.runId(), x.jeton(), T0).issue()).isEqualTo(ResultatDemarrage.Issue.DEMARRE);
+        assertThat(m.demarrer(x.productionId(), x.runId(), x.jeton(), T0).issue()).isEqualTo(ResultatDemarrage.Issue.PERDU);
+        assertThat(m.run(x.productionId(), x.runId()).orElseThrow().tentative()).isEqualTo(1);
+    }
+
+    @Test
+    void demarrerCalculeLeRetardDepuisLaMiseEnFile() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 1);
+        Prise x = m.prendre(JobType.SHELL, 1, 1, 0, "pod-a").get(0);
+        assertThat(m.demarrer(x.productionId(), x.runId(), x.jeton(), T0.plusMillis(1500)).retardMs()).isEqualTo(1500);
+    }
+
+    @Test
+    void remettreEnFileRendLaTentativeEtLaFile() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 1);
+        Prise x = m.prendre(JobType.SHELL, 1, 1, 0, "pod-a").get(0);
+        m.demarrer(x.productionId(), x.runId(), x.jeton(), T0);
+        assertThat(m.remettreEnFile(x.productionId(), x.runId(), "pod-a", T0)).isTrue();
+        EtatRun r = m.run(x.productionId(), x.runId()).orElseThrow();
+        assertThat(r.statut()).isEqualTo(RunStatus.PENDING);
+        assertThat(r.tentative()).isZero();
+        assertThat(r.debut()).isNull();
+        assertThat(r.instance()).isNull();
+        assertThat(m.enFile(JobType.SHELL)).containsExactly(x.runId());
+    }
+
+    @Test
+    void remettreEnFileIgnoreUnRunPrisParUneAutreInstance() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 1);
+        Prise x = m.prendre(JobType.SHELL, 1, 1, 0, "pod-a").get(0);
+        m.demarrer(x.productionId(), x.runId(), x.jeton(), T0);
+        assertThat(m.remettreEnFile(x.productionId(), x.runId(), "pod-b", T0)).isFalse();
+        assertThat(m.run(x.productionId(), x.runId()).orElseThrow().statut()).isEqualTo(RunStatus.RUNNING);
+        assertThat(m.enFile(JobType.SHELL)).isEmpty();
+    }
+
+    @Test
+    void remettreEnFileRendLeCompteurK8sEtLaPlace() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.K8S_JOB, 5);
+        List<Prise> deux = m.prendre(JobType.K8S_JOB, 10, 10, 2, "pod-a");
+        assertThat(deux).hasSize(2);
+        Prise x = deux.get(0);
+        m.demarrer(x.productionId(), x.runId(), x.jeton(), T0);
+        assertThat(m.remettreEnFile(x.productionId(), x.runId(), "pod-a", T0)).isTrue();
+        assertThat(m.k8sEnCours()).isEqualTo(1);
+        assertThat(m.prendre(JobType.K8S_JOB, 10, 10, 2, "pod-a")).hasSize(1);
+    }
+
+    /** Magasin configuré pour ne jamais être acquitté par WAIT : rien ne démarre, le run revient en file. */
+    protected void verifierNonAcquittement(MagasinExecutions m) {
+        prets(m, JobType.SHELL, 1);
+        Prise x = m.prendre(JobType.SHELL, 1, 1, 0, "pod-a").get(0);
+        ResultatDemarrage res = m.demarrer(x.productionId(), x.runId(), x.jeton(), T0);
+        assertThat(res.issue()).isEqualTo(ResultatDemarrage.Issue.NON_ACQUITTE);
+        EtatRun r = m.run(x.productionId(), x.runId()).orElseThrow();
+        assertThat(r.statut()).isEqualTo(RunStatus.PENDING);
+        assertThat(r.tentative()).isZero();
+        assertThat(r.debut()).isNull();
+        assertThat(m.enFile(JobType.SHELL)).containsExactly(x.runId());
     }
 }

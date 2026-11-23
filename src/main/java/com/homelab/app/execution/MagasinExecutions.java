@@ -16,7 +16,7 @@ import java.util.Set;
 public interface MagasinExecutions {
 
     /** Champs que {@link #transition} accepte ; tout autre (secret, payload…) est refusé. */
-    Set<String> CHAMPS_AUTORISES = Set.of("tentative", "debut", "fin", "instance", "code", "motif");
+    Set<String> CHAMPS_AUTORISES = Set.of("tentative", "debut", "fin", "instance", "code", "motif", "retardMs");
 
     /**
      * Crée la production et ses runs, de façon idempotente. Renvoie {@code production.id()} si elle est créée, sinon l'id
@@ -65,6 +65,19 @@ public interface MagasinExecutions {
      * pris) ; 0 = aucune borne. Atomique : jamais le même run pour deux appelants.
      */
     List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance);
+
+    /**
+     * PENDING -> RUNNING d'un run pris (le jeton doit être celui de la prise) : tentative + 1, début = {@code maintenant},
+     * instance déduite du jeton, jeton consommé, retard = maintenant - mise en file (écrit dans le magasin seulement). Le
+     * démarrage doit ensuite être acquitté (WAIT) ; sinon le run est remis en file et rien ne doit être lancé.
+     */
+    ResultatDemarrage demarrer(long productionId, long runId, String jeton, Instant maintenant);
+
+    /**
+     * RUNNING -> PENDING d'un run de cette instance (tentative - 1, début et instance effacés), remis dans sa file à son
+     * rang d'origine, compteur K8S rendu. Faux si le run n'est plus RUNNING ou est à une autre instance.
+     */
+    boolean remettreEnFile(long productionId, long runId, String instance, Instant maintenant);
 
     /** Compteur global des runs K8S_JOB pris ou en cours (lecture). */
     int k8sEnCours();

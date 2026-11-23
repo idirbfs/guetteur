@@ -8,6 +8,7 @@ import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
+import com.homelab.app.execution.ResultatDemarrage;
 import com.homelab.app.execution.ResultatTransition;
 import com.homelab.app.scheduler.SchedulerProperties;
 import io.lettuce.core.ClientOptions;
@@ -61,6 +62,9 @@ public class MagasinRedis implements MagasinExecutions {
     static final int MARGE_COMMANDE_MS = 2000;
 
     private final RedisClient client;
+    /** Répliques qui doivent acquitter le démarrage (WAIT) et délai (ms) de ce WAIT. */
+    private final int waitReplicas;
+    private final int waitMs;
     /** Vrai si le magasin a créé le client (il le ferme alors à l'arrêt) ; faux pour un client prêté. */
     private final boolean possede;
     private final ScriptsLua scripts = new ScriptsLua();
@@ -68,7 +72,8 @@ public class MagasinRedis implements MagasinExecutions {
 
     @Autowired
     public MagasinRedis(SchedulerProperties proprietes) {
-        this(creerClient(proprietes.getMoteur()), true);
+        this(creerClient(proprietes.getMoteur()), true, proprietes.getMoteur().getWaitReplicas(),
+                proprietes.getMoteur().getWaitMs());
     }
 
     private static RedisClient creerClient(SchedulerProperties.Moteur m) {
@@ -79,14 +84,21 @@ public class MagasinRedis implements MagasinExecutions {
         return c;
     }
 
-    /** Client déjà configuré (tests). */
+    /** Client déjà configuré (tests), sans exigence de réplicas. */
     public MagasinRedis(RedisClient client) {
-        this(client, false);
+        this(client, false, 0, 0);
     }
 
-    private MagasinRedis(RedisClient client, boolean possede) {
+    /** Client déjà configuré (tests), avec les réglages de WAIT. */
+    public MagasinRedis(RedisClient client, int waitReplicas, int waitMs) {
+        this(client, false, waitReplicas, waitMs);
+    }
+
+    private MagasinRedis(RedisClient client, boolean possede, int waitReplicas, int waitMs) {
         this.client = client;
         this.possede = possede;
+        this.waitReplicas = waitReplicas;
+        this.waitMs = waitMs;
     }
 
     /** Ferme la connexion et, si le magasin possède le client, l'éteint. */
@@ -326,6 +338,28 @@ public class MagasinRedis implements MagasinExecutions {
             prises.add(new Prise(Long.parseLong(res.get(i)), Long.parseLong(res.get(i + 1)), res.get(i + 2)));
         }
         return prises;
+    }
+
+    @Override
+    public ResultatDemarrage demarrer(long productionId, long runId, String jeton, Instant maintenant) {
+        List<String> res = scripts.executerListe(redis(), "demarrer", new String[]{cleRun(productionId, runId), FLUX},
+                new String[]{jeton, String.valueOf(maintenant.toEpochMilli()), maintenant.toString(),
+                        String.valueOf(productionId), String.valueOf(runId)});
+        if (!"1".equals(res.get(0))) {
+            return new ResultatDemarrage(ResultatDemarrage.Issue.PERDU, 0);
+        }
+        // le démarrage n'est valable que si assez de répliques l'ont reçu : sinon rien n'est lancé
+        if (waitReplicas > 0 && redis().waitForReplication(waitReplicas, waitMs) < waitReplicas) {
+            remettreEnFile(productionId, runId, jeton.substring(0, jeton.lastIndexOf(':')), maintenant);
+            return new ResultatDemarrage(ResultatDemarrage.Issue.NON_ACQUITTE, 0);
+        }
+        return new ResultatDemarrage(ResultatDemarrage.Issue.DEMARRE, Long.parseLong(res.get(1)));
+    }
+
+    @Override
+    public boolean remettreEnFile(long productionId, long runId, String instance, Instant maintenant) {
+        return scripts.executer(redis(), "remettre", new String[]{cleRun(productionId, runId), FLUX, K8S_EN_COURS},
+                new String[]{instance, String.valueOf(productionId), String.valueOf(runId)}) == 1;
     }
 
     @Override

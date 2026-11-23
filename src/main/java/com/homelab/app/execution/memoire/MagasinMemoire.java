@@ -7,6 +7,7 @@ import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
+import com.homelab.app.execution.ResultatDemarrage;
 import com.homelab.app.execution.ResultatTransition;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -49,6 +50,14 @@ public class MagasinMemoire implements MagasinExecutions {
     private final java.util.concurrent.atomic.AtomicInteger k8sEnCours = new java.util.concurrent.atomic.AtomicInteger();
     /** Jeton de prise par "production:run". */
     private final Map<String, String> jetons = new ConcurrentHashMap<>();
+    /** Score de file et instant de mise en file (ms) par "production:run". */
+    private final Map<String, long[]> rangs = new ConcurrentHashMap<>();
+    private volatile boolean nonAcquitte;
+
+    /** Tests : le démarrage n'est jamais acquitté (comme un WAIT sans réplica). */
+    public void simulerNonAcquittement(boolean v) {
+        this.nonAcquitte = v;
+    }
 
     /** Entrée d'une file de prêts. */
     private record Entree(long score, long ordre, long productionId, long runId) implements Comparable<Entree> {
@@ -185,6 +194,7 @@ public class MagasinMemoire implements MagasinExecutions {
                 }
                 parId.put(runId, appliquer(r, RunStatus.PENDING, Map.of()));
                 files.computeIfAbsent(r.type(), t -> new java.util.TreeSet<>()).add(new Entree(score, ordre++, productionId, runId));
+                rangs.put(productionId + ":" + runId, new long[]{score, maintenant.toEpochMilli()});
                 publier(productionId, runId, RunStatus.PENDING);
                 return true;
             } finally {
@@ -245,6 +255,61 @@ public class MagasinMemoire implements MagasinExecutions {
             }
         }
         return prises;
+    }
+
+    @Override
+    public ResultatDemarrage demarrer(long productionId, long runId, String jeton, Instant maintenant) {
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            Map<Long, EtatRun> parId = runs.get(productionId);
+            EtatRun r = parId == null ? null : parId.get(runId);
+            String cle = productionId + ":" + runId;
+            if (r == null || r.statut() != RunStatus.PENDING || jeton == null || !jeton.equals(jetons.get(cle))) {
+                return new ResultatDemarrage(ResultatDemarrage.Issue.PERDU, 0);
+            }
+            jetons.remove(cle);
+            long[] rang = rangs.get(cle);
+            long retard = rang == null ? 0 : Math.max(0, maintenant.toEpochMilli() - rang[1]);
+            parId.put(runId, new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.RUNNING,
+                    r.tentative() + 1, maintenant, r.fin(), jeton.substring(0, jeton.lastIndexOf(':')), r.code(), r.motif(),
+                    r.sauteParOperateur(), r.details()));
+            publier(productionId, runId, RunStatus.RUNNING);
+            if (!nonAcquitte) {
+                return new ResultatDemarrage(ResultatDemarrage.Issue.DEMARRE, retard);
+            }
+        } finally {
+            v.unlock();
+        }
+        remettreEnFile(productionId, runId, jeton.substring(0, jeton.lastIndexOf(':')), maintenant);
+        return new ResultatDemarrage(ResultatDemarrage.Issue.NON_ACQUITTE, 0);
+    }
+
+    @Override
+    public boolean remettreEnFile(long productionId, long runId, String instance, Instant maintenant) {
+        synchronized (pret) {
+            ReentrantLock v = verrou(productionId);
+            v.lock();
+            try {
+                Map<Long, EtatRun> parId = runs.get(productionId);
+                EtatRun r = parId == null ? null : parId.get(runId);
+                if (r == null || r.statut() != RunStatus.RUNNING || instance == null || !instance.equals(r.instance())) {
+                    return false;
+                }
+                parId.put(runId, new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.PENDING,
+                        r.tentative() - 1, null, r.fin(), null, r.code(), r.motif(), r.sauteParOperateur(), r.details()));
+                long[] rang = rangs.get(productionId + ":" + runId);
+                files.computeIfAbsent(r.type(), t -> new java.util.TreeSet<>())
+                        .add(new Entree(rang == null ? 0 : rang[0], ordre++, productionId, runId));
+                if (r.type() == JobType.K8S_JOB) {
+                    k8sEnCours.updateAndGet(c -> Math.max(0, c - 1));
+                }
+                publier(productionId, runId, RunStatus.PENDING);
+                return true;
+            } finally {
+                v.unlock();
+            }
+        }
     }
 
     @Override

@@ -35,8 +35,24 @@ class MagasinRedisTest extends ContratMagasinExecutions {
         if (dernier != null) {
             dernier.fermer();
         }
-        dernier = new MagasinRedis(client);
+        dernier = new MagasinRedis(client, 0, 100);
         return dernier;
+    }
+
+    /** Aucune réplique n'acquitte (Redis d'essai seul) : WAIT 1 échoue, le run revient PENDING dans sa file. */
+    @Test
+    void waitSansReplicaEstNonAcquitte() {
+        magasin();
+        verifierNonAcquittement(new MagasinRedis(client, 1, 100));
+    }
+
+    /** Sans exigence de réplicas, le démarrage est acquitté. */
+    @Test
+    void waitSansExigenceEstAcquitte() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 1);
+        Prise x = m.prendre(JobType.SHELL, 1, 1, 0, "pod-a").get(0);
+        assertThat(m.demarrer(x.productionId(), x.runId(), x.jeton(), T0).issue()).isEqualTo(ResultatDemarrage.Issue.DEMARRE);
     }
 
     /** Après SCRIPT FLUSH, l'EVALSHA échoue en NOSCRIPT : le magasin recharge le script et réussit. */
