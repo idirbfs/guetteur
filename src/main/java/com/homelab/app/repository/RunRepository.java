@@ -242,6 +242,10 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @Query("select r.status from Run r where r.id = :id")
     RunStatus statutDe(@Param("id") Long id);
 
+    /** {@code [statut, instance, tentative]} d'un run : garde de lancement ({@code RunStateService.tentativeLancable}, #147). */
+    @Query("select r.status, r.instanceId, r.attempt from Run r where r.id = :id")
+    List<Object[]> gardeDeLancement(@Param("id") Long id);
+
     /**
      * Nombre de runs non terminés par job et statut (métriques de parallélisme) : sans jointure sur {@code job} (213 000 lignes
      * lues en entier toutes les 5 s par réplique à 200 000 jobs, #147) ; le type est résolu par l'appelant (cache).

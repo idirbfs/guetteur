@@ -682,16 +682,19 @@ public class RunStateService {
         if (runId == null) {
             return null;
         }
-        // lecture directe (pas d'entité en cache de session) : le statut vient d'être écrit par un autre thread
-        Run fresh = runRepository.findById(runId).orElse(null);
-        if (fresh == null || fresh.getStatus() != RunStatus.RUNNING) {
+        // lecture directe (pas d'entité en cache de session) : le statut vient d'être écrit par un autre thread. Trois colonnes
+        // seulement (#147 : la relecture de l'entité chargeait run + étape + chaîne + environnement + job + production)
+        List<Object[]> lignes = runRepository.gardeDeLancement(runId);
+        if (lignes.isEmpty() || lignes.get(0)[0] != RunStatus.RUNNING) {
             return null;
         }
+        String instanceDuRun = (String) lignes.get(0)[1];
+        Integer tentative = (Integer) lignes.get(0)[2];
         String instance = instance();
-        if (instance != null && fresh.getInstanceId() != null && !instance.equals(fresh.getInstanceId())) {
+        if (instance != null && instanceDuRun != null && !instance.equals(instanceDuRun)) {
             return null;
         }
-        return fresh.getAttempt() == null ? 0 : fresh.getAttempt();
+        return tentative == null ? 0 : tentative;
     }
 
     /**
