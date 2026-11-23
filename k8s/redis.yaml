@@ -1,0 +1,86 @@
+# Redis du moteur d'exécution (#148, #235), namespace app0000 : état des productions et runs actifs en mode
+# `scheduler.moteur.mode=redis`. Pas de mot de passe ici : réseau du namespace seulement ; pour en imposer un, créer le Secret
+# `app0000-redis-moteur` (clé `password`) HORS dépôt et ajouter `--requirepass` (jamais de mot de passe dans le dépôt).
+# AOF `everysec` : au plus 1 s de fins perdues sur coupure brutale, rejouées par l'archive et les échéances ; `noeviction` :
+# Redis refuse les écritures plutôt que de perdre un run.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-moteur
+  namespace: app0000
+spec:
+  serviceName: redis-moteur
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis-moteur
+  template:
+    metadata:
+      labels:
+        app: redis-moteur
+    spec:
+      # De préférence sur master, avec l'application et postgres : un aller-retour réseau en moins par commande.
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: PreferNoSchedule
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: ["master"]
+      containers:
+        - name: redis
+          image: redis:7.2.6
+          args:
+            - --appendonly
+            - "yes"
+            - --appendfsync
+            - everysec
+            - --save
+            - ""
+            - --maxmemory
+            - 3gb
+            - --maxmemory-policy
+            - noeviction
+            - --tcp-backlog
+            - "1024"
+          ports:
+            - containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: "1"
+              memory: 1Gi
+            limits:
+              memory: 4Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-moteur
+  namespace: app0000
+spec:
+  selector:
+    app: redis-moteur
+  ports:
+    - port: 6379
+      targetPort: 6379
