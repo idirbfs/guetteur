@@ -39,6 +39,35 @@ class MagasinRedisTest extends ContratMagasinExecutions {
         return dernier;
     }
 
+    @Override
+    protected void poserChamps(MagasinExecutions m, long productionId, Map<String, String> production,
+                               Map<Long, Map<String, String>> runs) {
+        if (!production.isEmpty()) {
+            connexionTest.sync().hset("app0000:{p" + productionId + "}:prod", production);
+        }
+        runs.forEach((id, champs) -> connexionTest.sync().hset("app0000:{p" + productionId + "}:run:" + id, champs));
+    }
+
+    /** Après la purge : aucune clé de la production, unique et dernière occurrence avec une expiration, sans fuite d'index. */
+    @Test
+    void purgeLaisseSeulementLesClesAExpiration() {
+        MagasinExecutions m = magasin();
+        long chaine = 9_100_000_000L + System.nanoTime() % 1_000_000;
+        long p = chaine + 1;
+        LocalDate jour = LocalDate.of(2026, 11, 23);
+        m.creerProduction(new EtatProduction(p, chaine, jour, 0, ProductionStatus.DONE_OK, 1, null),
+                List.of(new EtatRun(p + 1, p, 1, 1, JobType.SHELL, RunStatus.DONE_OK, 1, null, null, null, null, null, false, null)));
+        assertThat(m.purger(p, 3600)).isTrue();
+        var r = connexionTest.sync();
+        assertThat(r.keys("app0000:{p" + p + "}:*")).isEmpty();
+        assertThat(r.ttl("app0000:unique:" + chaine + ":" + jour + ":0")).isBetween(1L, 3600L);
+        assertThat(r.ttl("app0000:derniere:" + chaine + ":" + jour)).isBetween(1L, 3600L);
+        assertThat(r.zscore("app0000:actives", String.valueOf(p))).isNull();
+        assertThat(r.smembers("app0000:chaine:" + chaine + ":productions")).isEmpty();
+        assertThat(r.smembers("app0000:chaine:" + chaine + ":actives")).isEmpty();
+        assertThat(r.zscore("app0000:aEvaluer", String.valueOf(p))).isNull();
+    }
+
     /** Aucune réplique n'acquitte (Redis d'essai seul) : WAIT 1 échoue, le run revient PENDING dans sa file. */
     @Test
     void waitSansReplicaEstNonAcquitte() {
