@@ -100,6 +100,10 @@ public class RelaisFlux {
         if (!proprietes.isEnabled() || fil != null) {
             return;
         }
+        if (!"redis".equals(proprietes.getRelais())) {
+            log.warn("Mode moteur redis sans scheduler.realtime.relais=redis : les indices de conception (CHAIN_UPDATED)"
+                    + " et d'agent (AGENT_UPDATED) ne sont pas relayés entre répliques (plus d'outbox)");
+        }
         fil = new Thread(this::boucler, "temps-reel-flux");
         fil.setDaemon(true);
         fil.start();

@@ -75,6 +75,19 @@ class RelaisOutbox {
         this.instance = instance;
     }
 
+    /** Mode moteur redis : les événements viennent du stream ({@link RelaisFlux}), l'outbox ne sert plus à rien. */
+    private volatile boolean modeRedis;
+
+    @Autowired(required = false)
+    void setProprietesMoteur(com.homelab.app.scheduler.SchedulerProperties moteur) {
+        this.modeRedis = "redis".equals(moteur.getMoteur().getMode());
+    }
+
+    /** Vrai si l'outbox est utilisée : activée par le réglage et hors mode moteur redis. */
+    boolean actif() {
+        return proprietes.isOutboxEnabled() && !modeRedis;
+    }
+
     /** Abonnés internes et clients non navigateurs (facultatif : absent dans les tests unitaires). */
     @Autowired(required = false)
     void setAbonnes(Abonnes abonnes) {
@@ -96,7 +109,7 @@ class RelaisOutbox {
 
     /** Écrit un lot d'événements complets pour les autres répliques. Ne lève jamais. */
     void ecrire(List<EvenementTempsReel> evenements) {
-        if (!proprietes.isOutboxEnabled() || evenements.isEmpty()) {
+        if (!actif() || evenements.isEmpty()) {
             return;
         }
         try {
@@ -125,7 +138,7 @@ class RelaisOutbox {
      * Les identifiants des dernières lignes sont marqués vus (le recouvrement ne les rejoue pas).
      */
     synchronized void initialiser() {
-        if (filigrane != null || !proprietes.isOutboxEnabled()) {
+        if (filigrane != null || !actif()) {
             return;
         }
         try {
@@ -143,7 +156,7 @@ class RelaisOutbox {
 
     /** Lit les lignes des autres répliques et les pousse aux clients locaux. Ne lève jamais. */
     synchronized void lire() {
-        if (!proprietes.isOutboxEnabled()) {
+        if (!actif()) {
             metrics.lectureSautee("desactive");
             return;
         }
@@ -205,6 +218,9 @@ class RelaisOutbox {
 
     /** Supprime les lignes plus vieilles que la durée de conservation ; renvoie leur nombre (0 en cas d'échec). */
     int purger() {
+        if (!actif()) {
+            return 0;
+        }
         try {
             return jdbc.update("DELETE FROM realtime_event WHERE created_at < ?",
                     OffsetDateTime.ofInstant(clock.now().minusMillis(proprietes.getOutboxRetentionMs()), ZoneOffset.UTC));

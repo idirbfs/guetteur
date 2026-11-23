@@ -49,7 +49,7 @@ class PlanificateurTempsReel {
         long delaiMuetNanos = TimeUnit.MILLISECONDS.toNanos(3 * battementMs);
         planifier(concentrateur::battement, battementMs, battementMs);
         planifier(() -> concentrateur.balayer(clock.now(), delaiMuetNanos), 1000, 1000);
-        if (proprietes.isOutboxEnabled()) {
+        if (outbox.actif()) {
             planifier(outbox::lire, proprietes.getOutboxPollMs(), proprietes.getOutboxPollMs());
             planifier(outbox::purger, 60_000, 60_000);
         }
