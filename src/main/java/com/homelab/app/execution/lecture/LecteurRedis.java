@@ -35,9 +35,17 @@ public class LecteurRedis implements LecteurExecutions {
     private final ChainStepRepository etapes;
     private final JobRepository jobs;
     private final AgentRepository agents;
+    private final long cacheMs;
+    private volatile Instantane instantane;
+
+    /** Lecture d'ensemble du magasin : échantillons de durée par job et identifiants de toutes les productions. */
+    private record Instantane(long expireNs, Map<Long, List<EchantillonDuree>> parJob, Set<Long> productions) {
+    }
 
     public LecteurRedis(MagasinExecutions magasin, NomsDeConfiguration noms, ChainRepository chaines,
-                        ChainStepRepository etapes, JobRepository jobs, AgentRepository agents) {
+                        ChainStepRepository etapes, JobRepository jobs, AgentRepository agents,
+                        com.homelab.app.scheduler.SchedulerProperties proprietes) {
+        this.cacheMs = proprietes.getMoteur().getLectureCacheMs();
         this.magasin = magasin;
         this.noms = noms;
         this.chaines = chaines;
@@ -127,6 +135,42 @@ public class LecteurRedis implements LecteurExecutions {
             res.add(run);
         }
         return res;
+    }
+
+    private Instantane instantane() {
+        Instantane i = instantane;
+        long maintenant = System.nanoTime();
+        if (i != null && cacheMs > 0 && maintenant - i.expireNs() < 0) {
+            return i;
+        }
+        Map<Long, List<EchantillonDuree>> parJob = new HashMap<>();
+        Set<Long> ids = new java.util.HashSet<>();
+        for (ProductionLue p : magasin.lireProductions(Set.of())) {
+            ids.add(p.id());
+            for (ProductionLue.RunLu lu : p.runs()) {
+                RunVue r = RunVue.de(p.id(), lu);
+                if (r.statut() == com.homelab.app.domain.RunStatus.DONE_OK && !r.force() && r.debut() != null && r.fin() != null
+                        && r.fin().isAfter(r.debut())) {
+                    parJob.computeIfAbsent(r.jobId(), k -> new ArrayList<>())
+                            .add(new EchantillonDuree(r.id(), p.id(), r.debut(), r.fin()));
+                }
+            }
+        }
+        parJob.values().forEach(l -> l.sort(java.util.Comparator.comparing(EchantillonDuree::fin).reversed()
+                .thenComparing(java.util.Comparator.comparingLong(EchantillonDuree::runId).reversed())));
+        i = new Instantane(maintenant + cacheMs * 1_000_000L, parJob, Set.copyOf(ids));
+        instantane = i;
+        return i;
+    }
+
+    @Override
+    public List<EchantillonDuree> echantillonsDuree(long jobId) {
+        return instantane().parJob().getOrDefault(jobId, List.of());
+    }
+
+    @Override
+    public Set<Long> idsDesProductions() {
+        return instantane().productions();
     }
 
     @Override

@@ -34,6 +34,19 @@ public interface LecteurExecutions {
     /** Entités {@link Run} non persistées des runs de la production (par id), de même JSON que celles de postgres. */
     List<Run> entitesDesRuns(ProductionVue production);
 
+    /** Run terminé qui compte dans la durée prévue d'un job. */
+    record EchantillonDuree(long runId, long productionId, java.time.Instant debut, java.time.Instant fin) {
+    }
+
+    /**
+     * Runs DONE_OK du job, non forcés, de durée strictement positive, dans les productions du magasin (les plus récents d'abord) ;
+     * lecture d'ensemble gardée {@code scheduler.moteur.lecture-cache-ms} (pas d'index par job).
+     */
+    List<EchantillonDuree> echantillonsDuree(long jobId);
+
+    /** Identifiants de toutes les productions du magasin (elles masquent les mêmes lignes de l'archive) ; même cache. */
+    Set<Long> idsDesProductions();
+
     /** Noms de jobs (un par id existant). */
     Map<Long, String> nomsDesJobs(java.util.Collection<Long> ids);
 

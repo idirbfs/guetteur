@@ -41,6 +41,16 @@ public class LecteurPostgres implements LecteurExecutions {
     }
 
     @Override
+    public List<EchantillonDuree> echantillonsDuree(long jobId) {
+        return List.of();
+    }
+
+    @Override
+    public Set<Long> idsDesProductions() {
+        return Set.of();
+    }
+
+    @Override
     public Map<Long, String> nomsDesJobs(java.util.Collection<Long> ids) {
         return Map.of();
     }
