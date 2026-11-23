@@ -248,10 +248,15 @@ public class JeuDeParite {
 
     /** Retire du postgres les runs et productions du jeu : elles ne vivent plus que dans le magasin. */
     public void viderPostgres(Jeu j) {
-        for (Production p : j.productions) {
+        viderPostgres(j.productions);
+    }
+
+    /** Retire du postgres ces productions et leurs runs. */
+    public void viderPostgres(List<Production> aRetirer) {
+        for (Production p : aRetirer) {
             jdbc.update("delete from run where production_id = ?", p.getId());
         }
-        for (Production p : j.productions) {
+        for (Production p : aRetirer) {
             jdbc.update("delete from production where id = ?", p.getId());
         }
         em.clear();
