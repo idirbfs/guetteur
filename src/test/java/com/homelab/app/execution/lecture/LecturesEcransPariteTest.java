@@ -30,6 +30,7 @@ class LecturesEcransPariteTest {
     @Autowired PlanningService planning;
     @Autowired ExpectedDurationService duree;
     @Autowired LecteurExecutions lecteur;
+    @Autowired com.homelab.app.web.MonitoringController monitoring;
     @Autowired com.homelab.app.repository.RunRepository runRepository;
     @Autowired com.homelab.app.repository.JobRepository jobRepository;
     @Autowired com.homelab.app.repository.ProductionRepository productionRepository;
@@ -49,6 +50,30 @@ class LecturesEcransPariteTest {
         return json.valueToTree(compteurs.calculer(tout, true, JeuDeParite.D)).toString()
                 + json.valueToTree(planning.plan(7)).toString()
                 + j.jobs.values().stream().map(job -> duree.stats(job.getId()).toString()).toList();
+    }
+
+    private String ecransProductions(JeuDeParite.Jeu j) {
+        StringBuilder sb = new StringBuilder();
+        java.util.function.Function<Object, String> js = o -> json.valueToTree(o).toString();
+        sb.append(js.apply(monitoring.productions(null, j.a.getId(), null, null, null, null, null, null, null)));
+        sb.append(js.apply(monitoring.productions(JeuDeParite.D, null, null, null, null, null, null, null, null)));
+        sb.append(js.apply(monitoring.productions(null, null, 0, 3, null, null, null, j.env.getId(), null)));
+        sb.append(js.apply(monitoring.productions(null, null, 1, 3, null, null, null, j.env.getId(), null)));
+        sb.append(js.apply(monitoring.productions(null, null, 0, 10, com.homelab.app.domain.ProductionStatus.DONE_OK, null, null, null, "par-b")));
+        sb.append(js.apply(monitoring.summary(JeuDeParite.D)));
+        sb.append(js.apply(monitoring.summary(JeuDeParite.D.minusDays(1))));
+        j.productions.forEach(p -> sb.append(js.apply(monitoring.runs(p.getId()))));
+        return sb.toString();
+    }
+
+    @Test
+    void listesDeProductionsIdentiquesAPostgres() {
+        JeuDeParite.Jeu j = jeux.creerEnPostgres();
+        String attendu = ecransProductions(j);
+        jeux.verserDansLeMagasin(j);
+        assertThat(ecransProductions(j)).isEqualTo(attendu);
+        jeux.viderPostgres(j);
+        assertThat(ecransProductions(j)).isEqualTo(attendu);
     }
 
     @Test

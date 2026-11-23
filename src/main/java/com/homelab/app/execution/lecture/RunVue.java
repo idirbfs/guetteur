@@ -34,4 +34,9 @@ public record RunVue(long id, long productionId, long etapeId, long jobId, JobTy
     public Long dureeMs() {
         return debut != null && fin != null ? java.time.Duration.between(debut, fin).toMillis() : null;
     }
+
+    RunVue avecType(JobType t) {
+        return new RunVue(id, productionId, etapeId, jobId, t, statut, tentative, debut, fin, prochainEssai, code, instance, motif,
+                retardMs, agentId, force, sauteParOperateur, details, sortie, lancementId, remisLe, recuLe, finEnregistree, programmeLe);
+    }
 }

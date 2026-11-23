@@ -44,6 +44,11 @@ public class NomsDeConfiguration {
         return noms("select id, name from job where id in (", ids);
     }
 
+    /** Type courant des jobs (un par id demandé qui existe). */
+    public Map<Long, String> typesDesJobs(Collection<Long> ids) {
+        return noms("select id, type from job where id in (", ids);
+    }
+
     /** Nom des agents. */
     public Map<Long, String> agents(Collection<Long> ids) {
         return noms("select id, nom from agent where id in (", ids);

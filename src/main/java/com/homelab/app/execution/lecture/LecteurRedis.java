@@ -61,14 +61,20 @@ public class LecteurRedis implements LecteurExecutions {
 
     @Override
     public List<ProductionVue> productions(Set<Long> restriction) {
+        // ensemble vide = « toutes les productions » (c'est le sens voulu par les appelants : compteurs, planning, parallélisme)
         List<ProductionLue> lues = magasin.lireProductions(restriction);
         if (lues.isEmpty()) {
             return List.of();
         }
         Map<Long, NomsDeConfiguration.InfoChaine> infos = noms.chaines();
         List<ProductionVue> vues = new ArrayList<>(lues.size());
+        // type courant du job (le SQL filtre sur job.type, pas sur le type figé dans le run)
+        Set<Long> idsJobs = new java.util.HashSet<>();
+        lues.forEach(l -> l.runs().forEach(r -> idsJobs.add(Long.parseLong(r.champs().get("job")))));
+        Map<Long, String> types = idsJobs.isEmpty() ? Map.of() : noms.typesDesJobs(idsJobs);
         for (ProductionLue l : lues) {
-            vues.add(ProductionVue.de(l, infos.get(Long.parseLong(l.champs().get("chaine")))));
+            ProductionVue v = ProductionVue.de(l, infos.get(Long.parseLong(l.champs().get("chaine"))));
+            vues.add(v.avecTypes(types));
         }
         return vues;
     }

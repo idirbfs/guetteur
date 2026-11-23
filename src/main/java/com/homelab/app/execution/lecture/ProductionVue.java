@@ -26,4 +26,11 @@ public record ProductionVue(long id, long chaineId, String chaine, Long environn
                 Champs.texte(h.get("messageErreur")), Champs.longueOuNull(h.get("parentRun")),
                 Champs.instant(h.get("prevueLe")), lue.runs().stream().map(r -> RunVue.de(lue.id(), r)).toList());
     }
+
+    /** Copie dont les runs portent le type courant de leur job (un job disparu garde le type figé). */
+    ProductionVue avecTypes(Map<Long, String> types) {
+        List<RunVue> r = runs.stream().map(x -> types.containsKey(x.jobId()) ? x.avecType(com.homelab.app.domain.JobType.valueOf(types.get(x.jobId()))) : x).toList();
+        return new ProductionVue(id, chaineId, chaine, environnementId, environnementCode, date, occurrence, statut, debut, fin,
+                enErreur, messageErreur, parentRunId, prevueLe, r);
+    }
 }

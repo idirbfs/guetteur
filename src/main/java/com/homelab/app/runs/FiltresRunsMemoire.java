@@ -19,6 +19,9 @@ final class FiltresRunsMemoire {
 
     /** Droits : comme {@link FiltresRuns#restreindre} (portées {@code APP:<id>} de la chaîne ou {@code ENV:<code>}). */
     static boolean autorise(AppAuth.Acces acces, ProductionVue p) {
+        if (p.chaine() == null) {
+            return false; // chaîne supprimée : le SQL la cache (jointure interne sur chain)
+        }
         if (acces.tout()) {
             return true;
         }
