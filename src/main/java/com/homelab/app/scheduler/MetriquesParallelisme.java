@@ -3,6 +3,10 @@ package com.homelab.app.scheduler;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
+import com.homelab.app.execution.lecture.LecteurExecutions;
+import com.homelab.app.execution.lecture.LecteurPostgres;
+import com.homelab.app.execution.lecture.ProductionVue;
+import com.homelab.app.execution.lecture.RunVue;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.ProductionRepository;
 import com.homelab.app.repository.RunRepository;
@@ -44,9 +48,17 @@ public class MetriquesParallelisme {
     private final ProductionRepository productionRepository;
     private final MultiGauge runs;
     private final MultiGauge productions;
+    private final LecteurExecutions lecteur;
 
     public MetriquesParallelisme(MeterRegistry registry, RunRepository runRepository, JobRepository jobRepository,
                                  ProductionRepository productionRepository) {
+        this(registry, runRepository, jobRepository, productionRepository, new LecteurPostgres());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MetriquesParallelisme(MeterRegistry registry, RunRepository runRepository, JobRepository jobRepository,
+                                 ProductionRepository productionRepository, LecteurExecutions lecteur) {
+        this.lecteur = lecteur;
         this.runRepository = runRepository;
         this.jobRepository = jobRepository;
         this.productionRepository = productionRepository;
@@ -62,13 +74,31 @@ public class MetriquesParallelisme {
     public void rafraichir() {
         try {
             Map<JobType, Map<RunStatus, Long>> comptes = new EnumMap<>(JobType.class);
-            List<Object[]> parJob = runRepository.compterActifsParJobEtStatut(STATUTS_ACTIFS);
-            resoudreLesTypes(parJob);
-            for (Object[] ligne : parJob) {
-                JobType type = typesDesJobs.get((Long) ligne[0]);
-                if (type != null) {
-                    comptes.computeIfAbsent(type, t -> new EnumMap<>(RunStatus.class))
-                            .merge((RunStatus) ligne[1], (Long) ligne[2], Long::sum);
+            Map<ProductionStatus, Long> parStatut = new EnumMap<>(ProductionStatus.class);
+            if (lecteur.actif()) {
+                // mode redis : les runs et productions non terminés ne vivent que dans le magasin (un run est actif OU archivé)
+                for (ProductionVue p : lecteur.productions(java.util.Set.of())) {
+                    if (STATUTS_PRODUCTION.contains(p.statut())) {
+                        parStatut.merge(p.statut(), 1L, Long::sum);
+                    }
+                    for (RunVue r : p.runs()) {
+                        if (STATUTS_ACTIFS.contains(r.statut())) {
+                            comptes.computeIfAbsent(r.type(), t -> new EnumMap<>(RunStatus.class)).merge(r.statut(), 1L, Long::sum);
+                        }
+                    }
+                }
+            } else {
+                List<Object[]> parJob = runRepository.compterActifsParJobEtStatut(STATUTS_ACTIFS);
+                resoudreLesTypes(parJob);
+                for (Object[] ligne : parJob) {
+                    JobType type = typesDesJobs.get((Long) ligne[0]);
+                    if (type != null) {
+                        comptes.computeIfAbsent(type, t -> new EnumMap<>(RunStatus.class))
+                                .merge((RunStatus) ligne[1], (Long) ligne[2], Long::sum);
+                    }
+                }
+                for (Object[] ligne : productionRepository.compterParStatut(STATUTS_PRODUCTION)) {
+                    parStatut.put((ProductionStatus) ligne[0], (Long) ligne[1]);
                 }
             }
             List<MultiGauge.Row<?>> lignesRuns = new ArrayList<>();
@@ -80,10 +110,6 @@ public class MetriquesParallelisme {
             }
             runs.register(lignesRuns, true);
 
-            Map<ProductionStatus, Long> parStatut = new EnumMap<>(ProductionStatus.class);
-            for (Object[] ligne : productionRepository.compterParStatut(STATUTS_PRODUCTION)) {
-                parStatut.put((ProductionStatus) ligne[0], (Long) ligne[1]);
-            }
             List<MultiGauge.Row<?>> lignesProductions = new ArrayList<>();
             for (ProductionStatus statut : STATUTS_PRODUCTION) {
                 lignesProductions.add(MultiGauge.Row.of(Tags.of("statut", statut.name()), parStatut.getOrDefault(statut, 0L)));
