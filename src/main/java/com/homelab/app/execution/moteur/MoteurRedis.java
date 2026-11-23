@@ -5,10 +5,13 @@ import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.Run;
 import com.homelab.app.domain.RunStatus;
+import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
+import com.homelab.app.execution.RefRun;
+import com.homelab.app.execution.ResultatReservation;
 import com.homelab.app.execution.ResultatDemarrage;
 import com.homelab.app.execution.ResultatTransition;
 import com.homelab.app.scheduler.ClockService;
@@ -34,6 +37,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Moteur du mode redis : évalue les productions dues, met en file les runs prêts, prend ceux que les places permettent et
@@ -61,6 +65,11 @@ public class MoteurRedis {
     /** Délai (ms) avant de réévaluer une production dont l'évaluation a échoué (configuration illisible, base indisponible). */
     static final long REEVALUATION_APRES_ECHEC_MS = 5_000;
 
+    /** Période (ms) du balayage des jetons de ressources orphelins ou périmés. */
+    static final long BALAYAGE_RESSOURCES_MS = 5_000;
+    /** Retries à réserver, ressources libérées et attentes examinées au plus par cycle. */
+    private static final int RESSOURCES_PAR_CYCLE = 500;
+
     private final MagasinExecutions magasin;
     private final SourceConfiguration source;
     private final Map<JobType, RunExecutor> executeurs = new EnumMap<>(JobType.class);
@@ -69,6 +78,8 @@ public class MoteurRedis {
     private final SchedulerProperties proprietes;
     private final ClockService clock;
     private final String instance;
+    /** Dernier balayage des ressources (ms) : au plus un toutes les {@link #BALAYAGE_RESSOURCES_MS}. */
+    private final AtomicLong dernierBalayage = new AtomicLong();
 
     @Autowired
     public MoteurRedis(MagasinExecutions magasin, SourceConfiguration source, Collection<RunExecutor> executeurs,
@@ -101,6 +112,7 @@ public class MoteurRedis {
         if (reprises > 0) {
             log.warn("{} run(s) pris mais jamais démarrés remis en file (réplique morte ou lancement abandonné)", reprises);
         }
+        reserverEtEveiller(maintenant);
         evaluer();
         int lot = proprietes.getMoteur().getPriseLot();
         for (Map.Entry<JobType, RunExecutor> e : executeurs.entrySet()) {
@@ -123,6 +135,36 @@ public class MoteurRedis {
             } catch (RuntimeException ex) {
                 // les prises sans démarrage reviendront en file par la reprise des prises périmées
                 log.error("Lot de {} run(s) {} : démarrage en échec ({})", prises.size(), type, ex.toString());
+            }
+        }
+    }
+
+    /**
+     * Ressources : balayage périodique, réservation des retries échus, puis réveil des attentes des ressources dont des jetons
+     * ont été rendus. Une attente qui ne passe pas reste en place.
+     */
+    private void reserverEtEveiller(Instant maintenant) {
+        long dernier = dernierBalayage.get();
+        if (maintenant.toEpochMilli() - dernier >= BALAYAGE_RESSOURCES_MS && dernierBalayage.compareAndSet(dernier, maintenant.toEpochMilli())) {
+            int rendus = magasin.balayerRessources(maintenant);
+            if (rendus > 0) {
+                log.warn("{} run(s) ont rendu des jetons de ressources par le balayage (fin sans libération ou réservation périmée)", rendus);
+            }
+        }
+        for (RefRun ref : magasin.aReserver(RESSOURCES_PAR_CYCLE)) {
+            Optional<EtatRun> run = magasin.run(ref.productionId(), ref.runId());
+            if (run.isPresent() && run.get().statut() == RunStatus.PENDING) {
+                reserverPuisMettreEnFile(ref.productionId(), run.get(), null, maintenant, -1);
+            }
+        }
+        for (long ressource : magasin.ressourcesLiberees(RESSOURCES_PAR_CYCLE)) {
+            for (RefRun ref : magasin.enAttente(ressource, RESSOURCES_PAR_CYCLE)) {
+                Optional<EtatRun> run = magasin.run(ref.productionId(), ref.runId());
+                if (run.isEmpty() || run.get().statut() != RunStatus.PENDING) {
+                    magasin.retirerAttente(ressource, ref); // arrêté ou terminé depuis : plus rien à réveiller
+                    continue;
+                }
+                reserverPuisMettreEnFile(ref.productionId(), run.get(), null, maintenant, ressource);
             }
         }
     }
@@ -323,12 +365,57 @@ public class MoteurRedis {
         if (run.type() == JobType.AGENT) {
             return pendingSansFile(production, run, "agent : lot 13");
         }
-        if (source.aDesRessources(run.jobId())) {
-            return pendingSansFile(production, run, "ressources : lot 8");
-        }
         int priorite = Math.max(-PRIORITE_BORNE, Math.min(PRIORITE_BORNE, source.priorite(run.jobId())));
         long score = (PRIORITE_BORNE - priorite) * 1_000_000_000_000L + (maintenant.toEpochMilli() - ORIGINE_SCORE_MS);
+        if (source.aDesRessources(run.jobId())) {
+            return reserverPuisMettreEnFile(production.id(), run, score, maintenant, -1);
+        }
         return magasin.preparer(production.id(), run.id(), score, maintenant);
+    }
+
+    /**
+     * Réserve tous les jetons du run (tout ou rien) puis le met en file de prêts à son rang ({@code score} nul = rang mémorisé).
+     * Refus : le run reste PENDING, inscrit dans l'attente de la ressource qui manque, avec son motif. Si la transition vers la
+     * file est perdue (run arrêté entre les deux scripts), les jetons sont rendus. Un second essai suit l'inscription en
+     * attente : une ressource rendue entre le refus et l'inscription ne serait signalée à personne.
+     *
+     * @return vrai si le run est (ou reste) PENDING
+     */
+    private boolean reserverPuisMettreEnFile(long productionId, EtatRun run, Long score, Instant maintenant, long dejaSur) {
+        List<BesoinRessource> besoins = source.ressources(run.jobId());
+        long sur = dejaSur;
+        for (int essai = 0; essai < 3; essai++) {
+            ResultatReservation res = magasin.reserverRessources(productionId, run.id(), besoins, maintenant);
+            switch (res.etat()) {
+                case NON_ELIGIBLE -> {
+                    return false;
+                }
+                case RESERVEE -> {
+                    if (magasin.preparerReserve(productionId, run.id(), score, maintenant)) {
+                        return true;
+                    }
+                    magasin.libererRessources(productionId, run.id()); // compensation : le run a été arrêté entre-temps
+                    return false;
+                }
+                case REFUSEE -> {
+                    if (res.ressourceId() == sur) {
+                        return true; // déjà en attente de cette ressource
+                    }
+                    if (!magasin.mettreEnAttente(productionId, run.id(), res.ressourceId(), score, motifAttente(besoins, res))) {
+                        return false;
+                    }
+                    sur = res.ressourceId();
+                }
+            }
+        }
+        return true;
+    }
+
+    private static String motifAttente(List<BesoinRessource> besoins, ResultatReservation res) {
+        String nom = besoins.stream().filter(b -> b.ressourceId() == res.ressourceId()).map(BesoinRessource::nom)
+                .findFirst().orElse(String.valueOf(res.ressourceId()));
+        String motif = "en attente de la ressource " + nom + " (" + res.utilise() + "/" + res.capacite() + " utilisés)";
+        return motif.length() <= 255 ? motif : motif.substring(0, 255);
     }
 
     /** PENDING avec un motif, sans entrer dans une file : jamais pris, ne bloque pas la tête de file. */

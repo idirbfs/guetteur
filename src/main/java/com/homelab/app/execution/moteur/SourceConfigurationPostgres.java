@@ -3,8 +3,11 @@ package com.homelab.app.execution.moteur;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainStep;
 import com.homelab.app.domain.Job;
+import com.homelab.app.domain.JobRessource;
 import com.homelab.app.domain.Production;
+import com.homelab.app.domain.Ressource;
 import com.homelab.app.domain.Run;
+import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.repository.ChainDependencyRepository;
@@ -12,6 +15,7 @@ import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.JobRessourceRepository;
+import com.homelab.app.repository.RessourceRepository;
 import com.homelab.app.scheduler.ErreurApplication;
 import com.homelab.app.scheduler.VariableService;
 import com.homelab.app.scheduler.run.TemplateRenderer;
@@ -42,7 +46,7 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     private record Conception(int version, Map<Long, List<Prerequis>> parEtape) {
     }
 
-    private record ConfigJob(int priorite, boolean ressources, Fin fin, long lueLe) {
+    private record ConfigJob(int priorite, List<BesoinRessource> ressources, Fin fin, long lueLe) {
     }
 
     private final ChainDependencyRepository dependances;
@@ -50,6 +54,7 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     private final ChainStepRepository etapes;
     private final JobRepository jobs;
     private final JobRessourceRepository ressources;
+    private final RessourceRepository definitions;
     private final VariableService variables;
     private final Map<Long, Conception> conceptions = new ConcurrentHashMap<>();
     private final Map<Long, ConfigJob> configsJob = new ConcurrentHashMap<>();
@@ -57,12 +62,13 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
 
     public SourceConfigurationPostgres(ChainDependencyRepository dependances, ChainRepository chaines,
                                        ChainStepRepository etapes, JobRepository jobs, JobRessourceRepository ressources,
-                                       VariableService variables) {
+                                       RessourceRepository definitions, VariableService variables) {
         this.dependances = dependances;
         this.chaines = chaines;
         this.etapes = etapes;
         this.jobs = jobs;
         this.ressources = ressources;
+        this.definitions = definitions;
         this.variables = variables;
     }
 
@@ -100,7 +106,7 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
                     job.getRetryCount() == null ? 0 : job.getRetryCount(),
                     job.getRetryDelaySeconds() == null ? 60 : job.getRetryDelaySeconds(),
                     job.getPropagerErreur() == null || job.getPropagerErreur());
-            c = new ConfigJob(priorite == null ? 0 : priorite, ressources.existsByJobId(jobId), fin, maintenant);
+            c = new ConfigJob(priorite == null ? 0 : priorite, besoins(jobId), fin, maintenant);
             if (configsJob.size() > BORNE) {
                 configsJob.clear();
             }
@@ -115,8 +121,26 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     }
 
     @Override
-    public boolean aDesRessources(long jobId) {
+    public List<BesoinRessource> ressources(long jobId) {
         return configJob(jobId).ressources();
+    }
+
+    /** Besoins du job (par ressource croissante) avec capacité et TTL de chaque ressource. */
+    private List<BesoinRessource> besoins(long jobId) {
+        List<JobRessource> liens = ressources.findByJobIdOrderByRessourceId(jobId);
+        if (liens.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Ressource> parId = new HashMap<>();
+        definitions.findAllById(liens.stream().map(JobRessource::getRessourceId).toList()).forEach(r -> parId.put(r.getId(), r));
+        List<BesoinRessource> res = new ArrayList<>();
+        for (JobRessource l : liens) {
+            Ressource r = parId.get(l.getRessourceId());
+            if (r != null) {
+                res.add(new BesoinRessource(r.getId(), r.getName(), l.getQuantite(), r.getCapacite(), r.getTtlSecondes()));
+            }
+        }
+        return res;
     }
 
     @Override

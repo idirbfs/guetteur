@@ -61,13 +61,15 @@ class MoteurRedisTest {
     static class Source implements SourceConfiguration {
         final Map<Long, List<Prerequis>> prerequis = new HashMap<>();
         final Map<Long, Integer> priorites = new HashMap<>();
-        final Set<Long> ressources = new HashSet<>();
+        final Map<Long, List<com.homelab.app.execution.BesoinRessource>> ressources = new HashMap<>();
 
         @Override public List<Prerequis> prerequis(long chaineId, int version, long etapeId) {
             return prerequis.getOrDefault(etapeId, List.of());
         }
         @Override public int priorite(long jobId) { return priorites.getOrDefault(jobId, 0); }
-        @Override public boolean aDesRessources(long jobId) { return ressources.contains(jobId); }
+        @Override public List<com.homelab.app.execution.BesoinRessource> ressources(long jobId) {
+            return ressources.getOrDefault(jobId, List.of());
+        }
         final Map<Long, Fin> fins = new HashMap<>();
         final Map<Long, String> payloads = new HashMap<>();
         final Map<Long, String> messages = new HashMap<>();
@@ -294,16 +296,14 @@ class MoteurRedisTest {
     }
 
     @Test
-    void runAvecRessourcesNEstPasPris() {
+    void runAvecRessourceLibreEstPrisEtGardeSonJeton() {
         Executeur exec = new Executeur(JobType.SHELL);
         EtatRun r = run(0, JobType.SHELL, 0);
-        source.ressources.add(r.jobId());
-        long p = production(null, List.of(r));
+        source.ressources.put(r.jobId(), List.of(new com.homelab.app.execution.BesoinRessource(900_001L, "mutex", 1, 1, 3600)));
+        production(null, List.of(r));
         moteur("pod-a", exec).cycle();
-        assertThat(exec.lances).isEmpty();
-        assertThat(lu(p, r.id()).statut()).isEqualTo(RunStatus.PENDING);
-        assertThat(lu(p, r.id()).motif()).isEqualTo("ressources : lot 8");
-        assertThat(magasin.enFile(JobType.SHELL)).isEmpty();
+        assertThat(exec.lances).containsExactly(r.id());
+        assertThat(magasin.ressourceUtilisee(900_001L)).isEqualTo(1);
     }
 
     @Test

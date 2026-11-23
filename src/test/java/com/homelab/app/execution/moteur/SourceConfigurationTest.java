@@ -46,7 +46,7 @@ class SourceConfigurationTest {
                 new com.homelab.app.scheduler.run.DependanceLegere(1L, 20L, 11L, DependencyCondition.ON_SUCCESS, true)));
         SourceConfigurationPostgres s = new SourceConfigurationPostgres(depot, mock(ChainRepository.class),
                 mock(ChainStepRepository.class), mock(JobRepository.class), mock(JobRessourceRepository.class),
-                mock(com.homelab.app.scheduler.VariableService.class));
+                mock(com.homelab.app.repository.RessourceRepository.class), mock(com.homelab.app.scheduler.VariableService.class));
 
         assertThat(s.prerequis(1L, 3, 20L)).containsExactly(
                 new SourceConfiguration.Prerequis(10L, DependencyCondition.ON_FAILURE)); // le prérequis retiré est exclu
@@ -97,6 +97,9 @@ class SourceConfigurationTest {
         assertThat(source.priorite(avecRessource.getId())).isEqualTo(-3);
         assertThat(source.aDesRessources(simple.getId())).isFalse();
         assertThat(source.aDesRessources(avecRessource.getId())).isTrue();
+        assertThat(source.ressources(simple.getId())).isEmpty();
+        assertThat(source.ressources(avecRessource.getId())).containsExactly(
+                new com.homelab.app.execution.BesoinRessource(r.getId(), "mutex", 1, 1, r.getTtlSecondes()));
         assertThat(source.contexte(c.getId())).isEqualTo(new SourceConfiguration.Contexte(env.getCode(), c.getName()));
     }
 
