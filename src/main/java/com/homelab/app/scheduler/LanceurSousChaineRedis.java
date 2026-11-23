@@ -46,9 +46,12 @@ public class LanceurSousChaineRedis {
     private final ChainStepRepository etapes;
     private final GardeRedis garde;
     private final ClockService clock;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
 
     public LanceurSousChaineRedis(MagasinExecutions magasin, RegistreProductions registre, SousChaineService sousChaines,
-                                  ChainStepRepository etapes, GardeRedis garde, ClockService clock) {
+                                  ChainStepRepository etapes, GardeRedis garde, ClockService clock,
+                                  org.springframework.transaction.support.TransactionTemplate tx) {
+        this.tx = tx;
         this.magasin = magasin;
         this.registre = registre;
         this.sousChaines = sousChaines;
@@ -97,8 +100,9 @@ public class LanceurSousChaineRedis {
                 return new Resultat(Issue.ECHEC_DEFINITIF, null,
                         "La chaîne cible « " + chaineCible.getName() + " » n'a aucune étape active : rien à lancer");
             }
-            Production creee = registre.creerFille(chaineCible, date, run.getProduction().getId(), run.getId(),
-                    run.getChainStep().getId(), clock.now());
+            // transaction : la consommation des sauts prévus (postgres) accompagne la création dans le magasin
+            Production creee = tx.execute(st -> registre.creerFille(chaineCible, date, run.getProduction().getId(),
+                    run.getId(), run.getChainStep().getId(), clock.now()));
             filleId = creee.getId();
             message = "Production fille " + filleId + " créée (" + libelle + ")";
         } else {
