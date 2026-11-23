@@ -328,9 +328,34 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     @Override
     public List<EtatRun> runs(long productionId) {
         RedisCommands<String, String> r = redis();
-        Set<String> ids = r.smembers(cleRuns(productionId));
-        return ids.stream().map(Long::parseLong).sorted()
-                .map(id -> run(productionId, id)).flatMap(Optional::stream).toList();
+        List<Long> ids = r.smembers(cleRuns(productionId)).stream().map(Long::parseLong).sorted().toList();
+        if (ids.size() < 2) {
+            return ids.stream().map(id -> run(productionId, id)).flatMap(Optional::stream).toList();
+        }
+        // pipeline : toutes les lectures partent avant la première attente (un aller-retour réseau au lieu d'un par run)
+        io.lettuce.core.api.async.RedisAsyncCommands<String, String> asynchrone = connexionOuverte().async();
+        List<io.lettuce.core.RedisFuture<Map<String, String>>> lectures = new ArrayList<>(ids.size());
+        for (long id : ids) {
+            lectures.add(asynchrone.hgetall(cleRun(productionId, id)));
+        }
+        List<EtatRun> res = new ArrayList<>(ids.size());
+        for (int i = 0; i < ids.size(); i++) {
+            Map<String, String> h;
+            try {
+                h = lectures.get(i).toCompletableFuture().join();
+            } catch (java.util.concurrent.CompletionException e) {
+                throw e.getCause() instanceof RuntimeException cause ? cause : e;
+            }
+            if (!h.isEmpty()) {
+                res.add(lire(productionId, ids.get(i), h));
+            }
+        }
+        return res;
+    }
+
+    private StatefulRedisConnection<String, String> connexionOuverte() {
+        redis(); // (re)connecte au besoin
+        return connexion;
     }
 
     private static EtatRun lire(long productionId, long runId, Map<String, String> h) {
