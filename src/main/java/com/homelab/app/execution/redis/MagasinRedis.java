@@ -44,7 +44,7 @@ import java.util.Set;
  */
 @Component
 @ConditionalOnExpression("'${scheduler.moteur.mode:postgres}'=='redis' and '${scheduler.moteur.magasin:redis}'=='redis'")
-public class MagasinRedis implements MagasinExecutions {
+public class MagasinRedis implements MagasinExecutions, com.homelab.app.execution.MagasinAgents {
 
     static final String PREFIXE = "app0000:";
     static final String FLUX = PREFIXE + "evenements";
@@ -571,5 +571,149 @@ public class MagasinRedis implements MagasinExecutions {
         return redis().xrange(FLUX, Range.from(Range.Boundary.excluding(apres), Range.Boundary.unbounded()), Limit.from(n))
                 .stream().map(m -> new Evenement(m.getId(), Long.parseLong(m.getBody().get("production")),
                         Long.parseLong(m.getBody().get("run")), RunStatus.valueOf(m.getBody().get("statut")))).toList();
+    }
+
+    // ------------------------------------------------------------------ agents (lot 13)
+
+    static String cleFileAgent(long agentId) {
+        return cleFile(JobType.AGENT) + ":" + agentId;
+    }
+
+    static String cleEnCoursAgent(long agentId) {
+        return PREFIXE + "agent:" + agentId + ":enCours";
+    }
+
+    static String cleLancement(String lancementId) {
+        return PREFIXE + "lancement:" + lancementId;
+    }
+
+    private static RunRef ref(String membre) {
+        int i = membre.indexOf(':');
+        return new RunRef(Long.parseLong(membre.substring(0, i)), Long.parseLong(membre.substring(i + 1)));
+    }
+
+    @Override
+    public boolean preparerPourAgent(long productionId, long runId, long score, long agentId, Instant maintenant) {
+        return scripts.executer(redis(), "preparer-agent",
+                new String[]{cleRun(productionId, runId), FLUX, cleFileAgent(agentId)},
+                new String[]{String.valueOf(score), String.valueOf(maintenant.toEpochMilli()), String.valueOf(productionId),
+                        String.valueOf(runId), String.valueOf(agentId)}) == 1;
+    }
+
+    @Override
+    public List<RunRef> pretsPourAgent(long agentId, int n) {
+        return scripts.executerListe(redis(), "prets-agent", new String[]{cleFile(JobType.AGENT), cleFileAgent(agentId)},
+                new String[]{String.valueOf(n), String.valueOf(agentId)}).stream().map(MagasinRedis::ref).toList();
+    }
+
+    @Override
+    public List<RunRef> remettreAgentLot(long agentId, int runsMax, List<Remise> demandes, Instant maintenant) {
+        if (demandes.isEmpty()) {
+            return List.of();
+        }
+        // même principe que demarrerLot : script et WAIT sur la même connexion dédiée ; non acquitté = rien n'est remis
+        StatefulRedisConnection<String, String> c = emprunterDediee();
+        boolean sain = false;
+        try {
+            RedisCommands<String, String> cmd = c.sync();
+            List<String> args = new ArrayList<>(List.of(String.valueOf(agentId), String.valueOf(runsMax),
+                    String.valueOf(maintenant.toEpochMilli()), maintenant.toString(), String.valueOf(LANCEMENT_TTL_SECONDES)));
+            for (Remise d : demandes) {
+                args.add(String.valueOf(d.productionId()));
+                args.add(String.valueOf(d.runId()));
+                args.add(d.lancementId());
+            }
+            List<String> pris;
+            try {
+                pris = scripts.executerListe(cmd, "remettre-agent",
+                        new String[]{cleFile(JobType.AGENT), cleFileAgent(agentId), cleEnCoursAgent(agentId), FLUX, RUN_PROD},
+                        args.toArray(String[]::new));
+                boolean acquitte = pris.isEmpty() || waitReplicas <= 0 || cmd.waitForReplication(waitReplicas, waitMs) >= waitReplicas;
+                sain = true;
+                if (acquitte) {
+                    return pris.stream().map(MagasinRedis::ref).toList();
+                }
+            } catch (RuntimeException e) {
+                // réponse perdue : le script a pu remettre des runs qui ne seront pas envoyés, on les annule
+                annulerRemises(agentId, demandes);
+                throw e;
+            }
+            annulerRemises(agentId, demandes);
+            return List.of();
+        } finally {
+            rendreDediee(c, sain);
+        }
+    }
+
+    private void annulerRemises(long agentId, List<Remise> demandes) {
+        List<String> args = new ArrayList<>(List.of(String.valueOf(agentId)));
+        for (Remise d : demandes) {
+            args.add(String.valueOf(d.productionId()));
+            args.add(String.valueOf(d.runId()));
+            args.add(d.lancementId());
+        }
+        scripts.executer(redis(), "annuler-remise-agent",
+                new String[]{FLUX, cleFileAgent(agentId), cleEnCoursAgent(agentId), RUN_PROD}, args.toArray(String[]::new));
+    }
+
+    @Override
+    public int enCoursDeLAgent(long agentId) {
+        return (int) scripts.executer(redis(), "en-cours-agent", new String[]{cleEnCoursAgent(agentId)},
+                new String[]{String.valueOf(agentId)});
+    }
+
+    @Override
+    public int enAttenteDeLAgent(long agentId) {
+        return redis().zcard(cleFileAgent(agentId)).intValue();
+    }
+
+    @Override
+    public Optional<Lancement> lancement(long productionId, long runId) {
+        Map<String, String> h = redis().hgetall(cleRun(productionId, runId));
+        String id = vide(h.get("lancementId"));
+        if (id == null) {
+            return Optional.empty();
+        }
+        String recu = vide(h.get("recuLe"));
+        return Optional.of(new Lancement(id, Long.parseLong(h.get("agent")),
+                Instant.ofEpochMilli(Long.parseLong(h.get("remisLe"))), recu == null ? null : Instant.ofEpochMilli(Long.parseLong(recu))));
+    }
+
+    @Override
+    public Optional<RunRef> runDuLancement(String lancementId) {
+        String v = lancementId == null ? null : redis().get(cleLancement(lancementId));
+        return v == null ? Optional.empty() : Optional.of(ref(v));
+    }
+
+    @Override
+    public List<RunRef> remisSansRecu(long agentId, Instant avant) {
+        return scripts.executerListe(redis(), "sans-recu-agent", new String[]{cleEnCoursAgent(agentId)},
+                new String[]{String.valueOf(agentId), String.valueOf(avant.toEpochMilli())}).stream().map(MagasinRedis::ref)
+                .sorted(java.util.Comparator.comparingLong(RunRef::runId)).toList();
+    }
+
+    private boolean accuse(String lancementId, String... args) {
+        if (lancementId == null) {
+            return false;
+        }
+        String[] tous = new String[args.length + 1];
+        System.arraycopy(args, 0, tous, 0, args.length);
+        tous[args.length] = lancementId;
+        return scripts.executer(redis(), "accuse-agent", new String[]{cleLancement(lancementId)}, tous) == 1;
+    }
+
+    @Override
+    public boolean marquerRecu(long agentId, String lancementId, Instant maintenant) {
+        return accuse(lancementId, "recu", String.valueOf(agentId), String.valueOf(maintenant.toEpochMilli()), "");
+    }
+
+    @Override
+    public boolean marquerRenvoi(String lancementId, Instant avant, Instant maintenant) {
+        return accuse(lancementId, "renvoi", String.valueOf(avant.toEpochMilli()), String.valueOf(maintenant.toEpochMilli()), "");
+    }
+
+    @Override
+    public boolean demarrageAgent(String lancementId, Instant debut, String sortie) {
+        return accuse(lancementId, "demarrage", debut.toString(), sortie == null ? "0" : "1", sortie == null ? "" : sortie);
     }
 }
