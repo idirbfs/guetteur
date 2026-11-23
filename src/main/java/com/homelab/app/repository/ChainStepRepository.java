@@ -12,7 +12,11 @@ public interface ChainStepRepository extends JpaRepository<ChainStep, Long> {
 
     List<ChainStep> findByChainIdOrderByOrderHintAscNameAsc(Long chainId);
 
-    /** Étapes actives uniquement : les étapes retirées restent en base pour l'historique. */
+    /**
+     * Étapes actives uniquement : les étapes retirées restent en base pour l'historique. Chaîne et job chargés dans la même
+     * requête (#147 : sinon un SELECT du job par étape à chaque création de production, soit un par run créé).
+     */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"chain", "job"})
     List<ChainStep> findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(Long chainId);
 
     /** Chaînes distinctes ayant au moins une étape non retirée sur ce job. */

@@ -447,7 +447,10 @@ public class MetriquesSla {
     private final java.util.concurrent.ConcurrentLinkedQueue<Object[]> finsAMesurer = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final java.util.concurrent.atomic.AtomicInteger nbFinsAMesurer = new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicBoolean mesureFinsPlanifiee = new java.util.concurrent.atomic.AtomicBoolean();
-    /** Durée prévue par job (moyenne des derniers succès), gardée 60 s : une requête par job et par minute, pas par fin. */
+    /**
+     * Durée prévue par job (moyenne des 10 derniers succès), gardée 15 min : un job cyclique tourne toutes les 1 à 4 min, une
+     * durée de 60 s ne servait presque jamais (932 000 lectures en 30 min à 200 000 jobs). Borne : 300 000 jobs.
+     */
     private final Map<Long, Object[]> dureesPrevues = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
@@ -534,11 +537,11 @@ public class MetriquesSla {
         if (entree != null && maintenant < (Long) entree[1]) {
             return (Long) entree[0];
         }
-        if (dureesPrevues.size() > 100_000) {
+        if (dureesPrevues.size() > 300_000) {
             dureesPrevues.clear();
         }
         Long prevue = expectedDuration.expectedSeconds(jobId).orElse(null);
-        dureesPrevues.put(jobId, new Object[]{prevue, maintenant + TimeUnit.SECONDS.toNanos(60)});
+        dureesPrevues.put(jobId, new Object[]{prevue, maintenant + TimeUnit.MINUTES.toNanos(15)});
         return prevue;
     }
 
