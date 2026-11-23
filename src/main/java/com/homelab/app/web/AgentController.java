@@ -38,6 +38,18 @@ import java.util.Map;
 @RequestMapping({"/api/v1/agents", "/api/agents"})
 public class AgentController {
 
+    /** Runs AGENT du magasin (mode redis seulement) : ajoutés aux compteurs de la table run. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.execution.moteur.GardeAgentsRedis redis;
+
+    private long enCoursRedis(Long id) {
+        return redis == null ? 0 : redis.enCours(id);
+    }
+
+    private long enAttenteRedis(Long id) {
+        return redis == null ? 0 : redis.enAttente(id);
+    }
+
     /** Nombre de runs terminés rendus dans le détail d'un agent. */
     static final int RUNS_RECENTS = 20;
     private static final List<RunStatus> TERMINES = List.of(RunStatus.DONE_OK, RunStatus.DONE_KO, RunStatus.ABORTED);
@@ -122,7 +134,7 @@ public class AgentController {
             return repository.findAll().stream()
                     .sorted(java.util.Comparator.comparing(Agent::getNom, String.CASE_INSENSITIVE_ORDER))
                     .map(a -> new AgentChoix(a.getId(), a.getNom(), service.etat(a, service.plusHauteVersion(),
-                            runRepository.compterRunningDeLAgent(a.getId())), a.isSuspendu()))
+                            runRepository.compterRunningDeLAgent(a.getId()) + enCoursRedis(a.getId())), a.isSuspendu()))
                     .toList();
         }
         String plusHaute = service.plusHauteVersion();
@@ -131,8 +143,8 @@ public class AgentController {
         Map<Long, Long> enAttente = compter(runRepository.compterPendingParAgent());
         return repository.findAll().stream()
                 .sorted(java.util.Comparator.comparing(Agent::getNom, String.CASE_INSENSITIVE_ORDER))
-                .map(a -> vue(a, plusHaute, disponible, enCours.getOrDefault(a.getId(), 0L),
-                        enAttente.getOrDefault(a.getId(), 0L)))
+                .map(a -> vue(a, plusHaute, disponible, enCours.getOrDefault(a.getId(), 0L) + enCoursRedis(a.getId()),
+                        enAttente.getOrDefault(a.getId(), 0L) + enAttenteRedis(a.getId())))
                 .toList();
     }
 
@@ -206,8 +218,8 @@ public class AgentController {
 
     /** Vue d'un agent isolé : compteurs lus pour lui seul. */
     private AgentView vue(Agent a) {
-        return vue(a, service.plusHauteVersion(), versionPaquetRecente(), runRepository.compterRunningDeLAgent(a.getId()),
-                runRepository.compterPendingDeLAgent(a.getId()));
+        return vue(a, service.plusHauteVersion(), versionPaquetRecente(), runRepository.compterRunningDeLAgent(a.getId()) + enCoursRedis(a.getId()),
+                runRepository.compterPendingDeLAgent(a.getId()) + enAttenteRedis(a.getId()));
     }
 
     private String versionPaquetRecente() {
