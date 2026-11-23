@@ -19,7 +19,7 @@ spec:
     spec:
       # Postgres de préférence seul sur worker-2 : sur master il partage le CPU avec la réplique leader de l'app
       # et les builds Kaniko (nœud à 85-97 % à 200 000 jobs, #148). Préférence seulement : volume Longhorn, le pod
-      # peut démarrer ailleurs si worker-2 est indisponible.
+      # peut démarrer ailleurs si worker-2 est indisponible. Requête CPU à 1 : worker-2 a ~1,4 cœur non réservé.
       affinity:
         nodeAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -82,7 +82,7 @@ spec:
             periodSeconds: 30
           resources:
             requests:
-              cpu: "2"
+              cpu: "1"
               memory: 3Gi
             limits:
               cpu: "5"
