@@ -3,11 +3,15 @@ package com.homelab.app.execution.redis;
 import com.homelab.app.domain.JobType;
 import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
+import com.homelab.app.execution.ActionProduction;
+import com.homelab.app.execution.ActionRun;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.Evenement;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
+import com.homelab.app.execution.ProductionArchivee;
+import com.homelab.app.execution.ResultatAction;
 import com.homelab.app.execution.ResultatDemarrage;
 import com.homelab.app.execution.ResultatTransition;
 import com.homelab.app.scheduler.SchedulerProperties;
@@ -571,5 +575,117 @@ public class MagasinRedis implements MagasinExecutions {
         return redis().xrange(FLUX, Range.from(Range.Boundary.excluding(apres), Range.Boundary.unbounded()), Limit.from(n))
                 .stream().map(m -> new Evenement(m.getId(), Long.parseLong(m.getBody().get("production")),
                         Long.parseLong(m.getBody().get("run")), RunStatus.valueOf(m.getBody().get("statut")))).toList();
+    }
+
+    // ---- Actions opérateur (lot 12) ----
+
+    private String[] clesOperateur(long productionId) {
+        return new String[]{clePro(productionId), cleRuns(productionId), FLUX, K8S_EN_COURS, RUN_PROD, A_EVALUER, ECHEANCES,
+                PRISES, ACTIVES, ARCHIVE};
+    }
+
+    private static ResultatAction resultat(List<String> r) {
+        return new ResultatAction(ResultatAction.Code.valueOf(r.get(0)),
+                r.get(1).isEmpty() ? null : RunStatus.valueOf(r.get(1)),
+                r.get(2).isEmpty() ? null : ProductionStatus.valueOf(r.get(2)), Integer.parseInt(r.get(3)));
+    }
+
+    @Override
+    public ResultatAction agirSurRun(long productionId, long runId, ActionRun action, RunStatus cible, String trace,
+                                     Instant maintenant) {
+        if (action == ActionRun.DEFINIR && cible != RunStatus.DONE_OK && cible != RunStatus.DONE_KO
+                && cible != RunStatus.RUNNING && cible != RunStatus.WAITING) {
+            throw new IllegalArgumentException("Statut non modifiable : " + cible);
+        }
+        return resultat(scripts.executerListe(redis(), "operateur", clesOperateur(productionId),
+                new String[]{"RUN", action.name(), cible == null ? "" : cible.name(), texte(trace), maintenant.toString(),
+                        String.valueOf(maintenant.toEpochMilli()), String.valueOf(productionId), String.valueOf(runId)}));
+    }
+
+    @Override
+    public ResultatAction agirSurProduction(long productionId, ActionProduction action, String trace, Instant maintenant,
+                                            int versionChaine, List<EtatRun> nouveauxRuns) {
+        List<String> args = new ArrayList<>(List.of("PRODUCTION", action.name(), "", texte(trace), maintenant.toString(),
+                String.valueOf(maintenant.toEpochMilli()), String.valueOf(productionId), String.valueOf(versionChaine),
+                String.valueOf(nouveauxRuns.size())));
+        for (EtatRun n : nouveauxRuns) {
+            args.addAll(List.of(String.valueOf(n.id()), String.valueOf(n.etapeId()), String.valueOf(n.jobId()), n.type().name()));
+        }
+        return resultat(scripts.executerListe(redis(), "operateur", clesOperateur(productionId), args.toArray(String[]::new)));
+    }
+
+    @Override
+    public OptionalLong localiserRun(long runId) {
+        long p = scripts.executer(redis(), "localiser-run", new String[]{RUN_PROD, ACTIVES, ARCHIVE},
+                new String[]{String.valueOf(runId)});
+        return p == 0 ? OptionalLong.empty() : OptionalLong.of(p);
+    }
+
+    @Override
+    public boolean recharger(ProductionArchivee a) {
+        EtatProduction p = a.production();
+        List<String> cles = new ArrayList<>(List.of(PREFIXE + "unique:" + p.chaineId() + ":" + p.date() + ":" + p.occurrence(),
+                clePro(p.id()), cleRuns(p.id()), cleDerniere(p.chaineId(), p.date())));
+        List<String> args = new ArrayList<>(List.of(String.valueOf(p.id()), String.valueOf(p.occurrence())));
+        Map<String, String> champs = new LinkedHashMap<>();
+        champs.put("chaine", String.valueOf(p.chaineId()));
+        champs.put("date", p.date().toString());
+        champs.put("occurrence", String.valueOf(p.occurrence()));
+        champs.put("statut", p.statut().name());
+        champs.put("prevueLe", texte(p.prevueLe()));
+        champs.put("versionChaine", String.valueOf(p.versionChaine()));
+        champs.put("epoch", "1");
+        if (a.enErreur()) {
+            champs.put("enErreur", "1");
+            champs.put("messageErreur", texte(a.messageErreur()));
+        }
+        args.add(String.valueOf(champs.size()));
+        champs.forEach((k, v) -> {
+            args.add(k);
+            args.add(v);
+        });
+        for (EtatRun e : a.runs()) {
+            cles.add(cleRun(p.id(), e.id()));
+            Map<String, String> c = new LinkedHashMap<>();
+            c.put("etape", String.valueOf(e.etapeId()));
+            c.put("job", String.valueOf(e.jobId()));
+            c.put("type", e.type().name());
+            c.put("statut", e.statut().name());
+            c.put("tentative", String.valueOf(e.tentative()));
+            c.put("debut", texte(e.debut()));
+            c.put("fin", texte(e.fin()));
+            c.put("instance", texte(e.instance()));
+            c.put("code", texte(e.code()));
+            c.put("motif", texte(e.motif()));
+            c.put("saute", e.sauteParOperateur() ? "1" : "0");
+            c.put("details", texte(e.details()));
+            if (a.forces().contains(e.id())) {
+                c.put("force", "1");
+            }
+            args.add(String.valueOf(e.id()));
+            args.add(String.valueOf(c.size()));
+            c.forEach((k, v) -> {
+                args.add(k);
+                args.add(v);
+            });
+        }
+        return scripts.executer(redis(), "recharger", cles.toArray(String[]::new), args.toArray(String[]::new)) == 1;
+    }
+
+    @Override
+    public boolean retirerRechargee(long productionId) {
+        return scripts.executer(redis(), "retirer-rechargee", new String[]{clePro(productionId), cleRuns(productionId)},
+                new String[]{String.valueOf(productionId)}) == 1;
+    }
+
+    @Override
+    public boolean estForce(long productionId, long runId) {
+        return "1".equals(redis().hget(cleRun(productionId, runId), "force"));
+    }
+
+    @Override
+    public int epoch(long productionId) {
+        String v = redis().hget(clePro(productionId), "epoch");
+        return v == null ? 0 : Integer.parseInt(v);
     }
 }
