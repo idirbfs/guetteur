@@ -15,4 +15,11 @@ class MagasinMemoireTest extends ContratMagasinExecutions {
         m.simulerNonAcquittement(true);
         verifierNonAcquittement(m);
     }
+
+    @Test
+    void nonAcquittementDeLotSimule() {
+        MagasinMemoire m = new MagasinMemoire();
+        m.simulerNonAcquittement(true);
+        verifierNonAcquittementDeLot(m);
+    }
 }

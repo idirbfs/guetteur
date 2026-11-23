@@ -273,7 +273,15 @@ public class MagasinMemoire implements MagasinExecutions {
     }
 
     @Override
-    public ResultatDemarrage demarrer(long productionId, long runId, String jeton, Instant maintenant) {
+    public List<ResultatDemarrage> demarrerLot(List<Prise> prises, Instant maintenant) {
+        List<ResultatDemarrage> res = new ArrayList<>(prises.size());
+        for (Prise p : prises) {
+            res.add(demarrerUn(p.productionId(), p.runId(), p.jeton(), maintenant));
+        }
+        return res;
+    }
+
+    private ResultatDemarrage demarrerUn(long productionId, long runId, String jeton, Instant maintenant) {
         ReentrantLock v = verrou(productionId);
         v.lock();
         try {

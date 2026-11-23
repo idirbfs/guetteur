@@ -104,7 +104,16 @@ public interface MagasinExecutions {
      * instance déduite du jeton, jeton consommé, retard = maintenant - mise en file (écrit dans le magasin seulement). Le
      * démarrage doit ensuite être acquitté (WAIT) ; sinon le run est remis en file et rien ne doit être lancé.
      */
-    ResultatDemarrage demarrer(long productionId, long runId, String jeton, Instant maintenant);
+    default ResultatDemarrage demarrer(long productionId, long runId, String jeton, Instant maintenant) {
+        return demarrerLot(List.of(new Prise(productionId, runId, jeton)), maintenant).get(0);
+    }
+
+    /**
+     * Démarre un lot de runs pris ({@link #demarrer} pour chacun) et fait acquitter le lot en UNE attente de réplication :
+     * si elle échoue, tous les runs démarrés par ce lot sont remis en file ({@code NON_ACQUITTE}) et rien ne doit être lancé.
+     * Un résultat par prise, dans l'ordre. Une prise {@code PERDU} (jeton ou statut différent) n'entre pas dans l'attente.
+     */
+    List<ResultatDemarrage> demarrerLot(List<Prise> prises, Instant maintenant);
 
     /**
      * RUNNING -> PENDING d'un run de cette instance (tentative - 1, début et instance effacés), remis dans sa file à son

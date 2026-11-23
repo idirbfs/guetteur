@@ -46,6 +46,62 @@ class MagasinRedisTest extends ContratMagasinExecutions {
         verifierNonAcquittement(new MagasinRedis(client, 1, 100));
     }
 
+    /** Aucune réplique n'acquitte : un seul WAIT pour le lot, et tout le lot revient en file. */
+    @Test
+    void waitDUnLotSansReplicaRemetToutLeLot() {
+        magasin();
+        verifierNonAcquittementDeLot(new MagasinRedis(client, 1, 100));
+    }
+
+    /** Le WAIT d'un démarrage ne bloque pas la connexion partagée : une lecture concurrente répond sans l'attendre. */
+    @Test
+    void waitNeBloquePasLaConnexionPartagee() throws Exception {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.SHELL, 1, null);
+        m.preparer(p, m.runs(p).get(0).id(), 1, T0);
+        MagasinRedis attente = new MagasinRedis(client, 1, 1500);
+        Prise x = attente.prendre(JobType.SHELL, 1, 1, 0, "pod-a").get(0);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<ResultatDemarrage> demarrage = pool.submit(
+                    () -> attente.demarrer(x.productionId(), x.runId(), x.jeton(), T0));
+            Thread.sleep(300); // le WAIT (1,5 s sans réplica) est en cours sur sa connexion dédiée
+            long debut = System.nanoTime();
+            attente.production(p);
+            long ms = (System.nanoTime() - debut) / 1_000_000;
+            assertThat(ms).isLessThan(500);
+            assertThat(demarrage.get().issue()).isEqualTo(ResultatDemarrage.Issue.NON_ACQUITTE);
+        } finally {
+            pool.shutdownNow();
+            attente.fermer();
+        }
+    }
+
+    /** Plus de lots simultanés que de connexions dédiées : tous aboutissent (les connexions sont rendues). */
+    @Test
+    void demarragesConcurrentsSurPeuDeConnexionsAboutissent() throws Exception {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 16);
+        MagasinRedis moteur = new MagasinRedis(client, 0, 100, 2);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            List<java.util.concurrent.Future<List<ResultatDemarrage>>> fs = new java.util.ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                List<Prise> deux = moteur.prendre(JobType.SHELL, 2, 2, 0, "pod-" + i);
+                fs.add(pool.submit(() -> moteur.demarrerLot(deux, T0)));
+            }
+            int demarres = 0;
+            for (java.util.concurrent.Future<List<ResultatDemarrage>> f : fs) {
+                demarres += (int) f.get(10, java.util.concurrent.TimeUnit.SECONDS).stream()
+                        .filter(r -> r.issue() == ResultatDemarrage.Issue.DEMARRE).count();
+            }
+            assertThat(demarres).isEqualTo(16);
+        } finally {
+            pool.shutdownNow();
+            moteur.fermer();
+        }
+    }
+
     /** Sans exigence de réplicas, le démarrage est acquitté. */
     @Test
     void waitSansExigenceEstAcquitte() {

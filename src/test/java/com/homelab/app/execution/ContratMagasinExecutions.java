@@ -856,6 +856,48 @@ public abstract class ContratMagasinExecutions {
         assertThat(m.prendre(JobType.K8S_JOB, 10, 10, 2, "pod-a", T0.plusSeconds(61))).hasSize(2);
     }
 
+    // ---- lot 5 : démarrage par lot ----
+
+    @Test
+    void demarrerLotRenvoieUnResultatParPriseDansLOrdre() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 4);
+        List<Prise> prises = m.prendre(JobType.SHELL, 4, 4, 0, "pod-a");
+        List<ResultatDemarrage> res = m.demarrerLot(prises, T0.plusMillis(100));
+        assertThat(res).hasSize(4).allSatisfy(r -> assertThat(r.issue()).isEqualTo(ResultatDemarrage.Issue.DEMARRE));
+        for (Prise x : prises) {
+            assertThat(m.run(x.productionId(), x.runId()).orElseThrow().statut()).isEqualTo(RunStatus.RUNNING);
+        }
+        assertThat(m.demarrerLot(List.of(), T0)).isEmpty();
+    }
+
+    @Test
+    void demarrerLotUnePriseEnConflitEstPerdue() {
+        MagasinExecutions m = magasin();
+        prets(m, JobType.SHELL, 3);
+        List<Prise> prises = m.prendre(JobType.SHELL, 3, 3, 0, "pod-a");
+        List<Prise> lot = List.of(prises.get(0), new Prise(prises.get(1).productionId(), prises.get(1).runId(), "pod-b:999"),
+                prises.get(2));
+        List<ResultatDemarrage> res = m.demarrerLot(lot, T0);
+        assertThat(res.stream().map(ResultatDemarrage::issue)).containsExactly(ResultatDemarrage.Issue.DEMARRE,
+                ResultatDemarrage.Issue.PERDU, ResultatDemarrage.Issue.DEMARRE);
+        assertThat(m.run(prises.get(1).productionId(), prises.get(1).runId()).orElseThrow().statut()).isEqualTo(RunStatus.PENDING);
+    }
+
+    /** Magasin configuré pour ne jamais être acquitté : tout le lot revient en file, rien ne démarre. */
+    protected void verifierNonAcquittementDeLot(MagasinExecutions m) {
+        prets(m, JobType.SHELL, 3);
+        List<Prise> prises = m.prendre(JobType.SHELL, 3, 3, 0, "pod-a");
+        List<ResultatDemarrage> res = m.demarrerLot(prises, T0);
+        assertThat(res).hasSize(3).allSatisfy(r -> assertThat(r.issue()).isEqualTo(ResultatDemarrage.Issue.NON_ACQUITTE));
+        for (Prise x : prises) {
+            EtatRun r = m.run(x.productionId(), x.runId()).orElseThrow();
+            assertThat(r.statut()).isEqualTo(RunStatus.PENDING);
+            assertThat(r.tentative()).isZero();
+        }
+        assertThat(m.enFile(JobType.SHELL)).hasSize(3);
+    }
+
     /** Magasin configuré pour ne jamais être acquitté par WAIT : rien ne démarre, le run revient en file. */
     protected void verifierNonAcquittement(MagasinExecutions m) {
         prets(m, JobType.SHELL, 1);

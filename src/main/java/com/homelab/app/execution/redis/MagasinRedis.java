@@ -64,6 +64,8 @@ public class MagasinRedis implements MagasinExecutions {
     /** Séquence des jetons de prise. */
     static final String SEQ_JETON = PREFIXE + "seq:jeton";
 
+    /** Connexions dédiées au démarrage par défaut (constructeurs de test). */
+    static final int DEFAUT_CONNEXIONS = 4;
     /** Délai de connexion TCP (ms) ; le délai de commande se déduit de {@code wait-ms} (voir {@link #MARGE_COMMANDE_MS}). */
     static final int DELAI_CONNEXION_MS = 5000;
     /** Marge (ms) ajoutée à {@code wait-ms} pour borner une commande : un WAIT complet doit pouvoir aboutir. */
@@ -76,12 +78,17 @@ public class MagasinRedis implements MagasinExecutions {
     /** Vrai si le magasin a créé le client (il le ferme alors à l'arrêt) ; faux pour un client prêté. */
     private final boolean possede;
     private final ScriptsLua scripts = new ScriptsLua();
+    /** Connexions dédiées au démarrage (script + WAIT sur la même connexion) : au plus {@code wait-connexions} à la fois. */
+    private final java.util.concurrent.Semaphore permisDediees;
+    private final java.util.concurrent.ConcurrentLinkedQueue<StatefulRedisConnection<String, String>> dediees =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private volatile boolean fermee;
     private volatile StatefulRedisConnection<String, String> connexion;
 
     @Autowired
     public MagasinRedis(SchedulerProperties proprietes) {
         this(creerClient(proprietes.getMoteur()), true, proprietes.getMoteur().getWaitReplicas(),
-                proprietes.getMoteur().getWaitMs());
+                proprietes.getMoteur().getWaitMs(), proprietes.getMoteur().getWaitConnexions());
     }
 
     private static RedisClient creerClient(SchedulerProperties.Moteur m) {
@@ -94,15 +101,21 @@ public class MagasinRedis implements MagasinExecutions {
 
     /** Client déjà configuré (tests), sans exigence de réplicas. */
     public MagasinRedis(RedisClient client) {
-        this(client, false, 0, 0);
+        this(client, false, 0, 0, DEFAUT_CONNEXIONS);
     }
 
     /** Client déjà configuré (tests), avec les réglages de WAIT. */
     public MagasinRedis(RedisClient client, int waitReplicas, int waitMs) {
-        this(client, false, waitReplicas, waitMs);
+        this(client, false, waitReplicas, waitMs, DEFAUT_CONNEXIONS);
     }
 
-    private MagasinRedis(RedisClient client, boolean possede, int waitReplicas, int waitMs) {
+    /** Client déjà configuré (tests), avec les réglages de WAIT et le nombre de connexions dédiées au démarrage. */
+    public MagasinRedis(RedisClient client, int waitReplicas, int waitMs, int connexionsDediees) {
+        this(client, false, waitReplicas, waitMs, connexionsDediees);
+    }
+
+    private MagasinRedis(RedisClient client, boolean possede, int waitReplicas, int waitMs, int connexionsDediees) {
+        this.permisDediees = new java.util.concurrent.Semaphore(Math.max(1, connexionsDediees));
         this.client = client;
         this.possede = possede;
         this.waitReplicas = waitReplicas;
@@ -112,6 +125,11 @@ public class MagasinRedis implements MagasinExecutions {
     /** Ferme la connexion et, si le magasin possède le client, l'éteint. */
     @PreDestroy
     public void fermer() {
+        fermee = true;
+        StatefulRedisConnection<String, String> d;
+        while ((d = dediees.poll()) != null) {
+            d.close();
+        }
         StatefulRedisConnection<String, String> c = connexion;
         connexion = null;
         if (c != null) {
@@ -350,19 +368,93 @@ public class MagasinRedis implements MagasinExecutions {
     }
 
     @Override
-    public ResultatDemarrage demarrer(long productionId, long runId, String jeton, Instant maintenant) {
-        List<String> res = scripts.executerListe(redis(), "demarrer", new String[]{cleRun(productionId, runId), FLUX, RUN_PROD, PRISES},
-                new String[]{jeton, String.valueOf(maintenant.toEpochMilli()), maintenant.toString(),
-                        String.valueOf(productionId), String.valueOf(runId)});
-        if (!"1".equals(res.get(0))) {
-            return new ResultatDemarrage(ResultatDemarrage.Issue.PERDU, 0);
+    public List<ResultatDemarrage> demarrerLot(List<Prise> prises, Instant maintenant) {
+        if (prises.isEmpty()) {
+            return List.of();
         }
-        // le démarrage n'est valable que si assez de répliques l'ont reçu : sinon rien n'est lancé
-        if (waitReplicas > 0 && redis().waitForReplication(waitReplicas, waitMs) < waitReplicas) {
-            remettreEnFile(productionId, runId, jeton.substring(0, jeton.lastIndexOf(':')), maintenant);
-            return new ResultatDemarrage(ResultatDemarrage.Issue.NON_ACQUITTE, 0);
+        // WAIT ne couvre que les écritures de SA connexion : le script et le WAIT partent de la même connexion dédiée, qui
+        // n'est jamais la connexion partagée (le WAIT la bloquerait pour tous les autres appels)
+        List<ResultatDemarrage> res = new ArrayList<>(prises.size());
+        List<Prise> demarres = new ArrayList<>();
+        StatefulRedisConnection<String, String> c = emprunterDediee();
+        boolean sain = false;
+        try {
+            RedisCommands<String, String> cmd = c.sync();
+            for (Prise p : prises) {
+                List<String> r = scripts.executerListe(cmd, "demarrer",
+                        new String[]{cleRun(p.productionId(), p.runId()), FLUX, RUN_PROD, PRISES},
+                        new String[]{p.jeton(), String.valueOf(maintenant.toEpochMilli()), maintenant.toString(),
+                                String.valueOf(p.productionId()), String.valueOf(p.runId())});
+                if ("1".equals(r.get(0))) {
+                    demarres.add(p);
+                    res.add(new ResultatDemarrage(ResultatDemarrage.Issue.DEMARRE, Long.parseLong(r.get(1))));
+                } else {
+                    res.add(new ResultatDemarrage(ResultatDemarrage.Issue.PERDU, 0));
+                }
+            }
+            // le démarrage n'est valable que si assez de répliques l'ont reçu : sinon rien n'est lancé
+            boolean acquitte = demarres.isEmpty() || waitReplicas <= 0
+                    || cmd.waitForReplication(waitReplicas, waitMs) >= waitReplicas;
+            sain = true;
+            if (!acquitte) {
+                remettreLesDemarres(demarres, maintenant);
+                for (int i = 0; i < res.size(); i++) {
+                    if (res.get(i).issue() == ResultatDemarrage.Issue.DEMARRE) {
+                        res.set(i, new ResultatDemarrage(ResultatDemarrage.Issue.NON_ACQUITTE, 0));
+                    }
+                }
+            }
+            return res;
+        } catch (RuntimeException e) {
+            // erreur au milieu du lot : les runs déjà démarrés ne seront pas lancés, ils reviennent en file si possible
+            try {
+                remettreLesDemarres(demarres, maintenant);
+            } catch (RuntimeException ignore) {
+                // la reprise des runs RUNNING sans exécution traitera le reste
+            }
+            throw e;
+        } finally {
+            rendreDediee(c, sain);
         }
-        return new ResultatDemarrage(ResultatDemarrage.Issue.DEMARRE, Long.parseLong(res.get(1)));
+    }
+
+    private void remettreLesDemarres(List<Prise> demarres, Instant maintenant) {
+        for (Prise p : demarres) {
+            remettreEnFile(p.productionId(), p.runId(), p.jeton().substring(0, p.jeton().lastIndexOf(':')), maintenant);
+        }
+    }
+
+    /** Emprunte une connexion dédiée au démarrage ; au plus {@code wait-connexions} à la fois, les autres attendent. */
+    private StatefulRedisConnection<String, String> emprunterDediee() {
+        try {
+            permisDediees.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrompu pendant l'attente d'une connexion Redis de démarrage", e);
+        }
+        try {
+            StatefulRedisConnection<String, String> c = dediees.poll();
+            while (c != null && !c.isOpen()) {
+                c = dediees.poll();
+            }
+            return c != null ? c : client.connect();
+        } catch (RuntimeException e) {
+            permisDediees.release();
+            throw e;
+        }
+    }
+
+    /** Rend la connexion si elle est saine ; sinon (erreur, connexion fermée) elle est fermée et non réutilisée. */
+    private void rendreDediee(StatefulRedisConnection<String, String> c, boolean sain) {
+        try {
+            if (sain && c.isOpen() && !fermee) {
+                dediees.offer(c);
+            } else {
+                c.close();
+            }
+        } finally {
+            permisDediees.release();
+        }
     }
 
     @Override

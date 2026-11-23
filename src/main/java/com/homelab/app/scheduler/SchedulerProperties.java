@@ -1144,6 +1144,8 @@ public class SchedulerProperties {
         private int priseLot = 50;
         /** Âge (ms) à partir duquel un run pris mais jamais démarré est remis dans sa file (réplique morte entre prise et démarrage). */
         private long prisePerimeeMs = 30_000;
+        /** Connexions Redis dédiées au démarrage (script + WAIT sur la même connexion), au plus autant de lots à la fois. */
+        private int waitConnexions = 4;
 
         public String getMode() { return mode; }
         public void setMode(String v) { this.mode = v == null ? "postgres" : v; }
@@ -1175,6 +1177,8 @@ public class SchedulerProperties {
         public void setPriseLot(int v) { this.priseLot = Math.max(1, v); }
         public long getPrisePerimeeMs() { return prisePerimeeMs; }
         public void setPrisePerimeeMs(long v) { this.prisePerimeeMs = Math.max(1000, v); }
+        public int getWaitConnexions() { return waitConnexions; }
+        public void setWaitConnexions(int v) { this.waitConnexions = Math.max(1, v); }
     }
 
     private final Metriques metriques = new Metriques();
