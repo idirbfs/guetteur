@@ -633,6 +633,16 @@ public class MagasinRedis implements MagasinExecutions {
         return rendus;
     }
 
+    @Override
+    public void reinscrireAReserver(RefRun run) {
+        redis().zadd(A_RESERVER, 0, run.productionId() + ":" + run.runId());
+    }
+
+    @Override
+    public void signalerRessource(long ressourceId) {
+        redis().sadd(RESSOURCES_LIBEREES, String.valueOf(ressourceId));
+    }
+
     static String cleAttente(long ressourceId) {
         return PREFIXE + "attenteRessource:" + ressourceId;
     }

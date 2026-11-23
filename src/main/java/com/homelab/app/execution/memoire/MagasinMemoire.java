@@ -854,4 +854,18 @@ public class MagasinMemoire implements MagasinExecutions {
         }
         return 1;
     }
+
+    @Override
+    public void reinscrireAReserver(RefRun run) {
+        synchronized (ressources) {
+            aReserver.add(run);
+        }
+    }
+
+    @Override
+    public void signalerRessource(long ressourceId) {
+        synchronized (ressources) {
+            liberees.add(ressourceId);
+        }
+    }
 }

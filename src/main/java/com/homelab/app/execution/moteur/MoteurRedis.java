@@ -146,26 +146,44 @@ public class MoteurRedis {
     private void reserverEtEveiller(Instant maintenant) {
         long dernier = dernierBalayage.get();
         if (maintenant.toEpochMilli() - dernier >= BALAYAGE_RESSOURCES_MS && dernierBalayage.compareAndSet(dernier, maintenant.toEpochMilli())) {
-            int rendus = magasin.balayerRessources(maintenant);
-            if (rendus > 0) {
-                log.warn("{} run(s) ont rendu des jetons de ressources par le balayage (fin sans libération ou réservation périmée)", rendus);
+            try {
+                int rendus = magasin.balayerRessources(maintenant);
+                if (rendus > 0) {
+                    log.warn("{} run(s) ont rendu des jetons de ressources par le balayage (fin sans libération ou réservation périmée)", rendus);
+                }
+            } catch (RuntimeException e) {
+                log.error("Balayage des ressources en échec ({})", e.toString());
             }
         }
         for (RefRun ref : magasin.aReserver(RESSOURCES_PAR_CYCLE)) {
-            Optional<EtatRun> run = magasin.run(ref.productionId(), ref.runId());
-            if (run.isPresent() && run.get().statut() == RunStatus.PENDING) {
-                reserverPuisMettreEnFile(ref.productionId(), run.get(), null, maintenant, -1);
+            try {
+                Optional<EtatRun> run = magasin.run(ref.productionId(), ref.runId());
+                if (run.isPresent() && run.get().statut() == RunStatus.PENDING) {
+                    reserverPuisMettreEnFile(ref.productionId(), run.get(), null, maintenant, -1);
+                }
+            } catch (RuntimeException e) {
+                magasin.reinscrireAReserver(ref); // jamais perdu : repris au cycle suivant
+                log.error("Run {} : réservation des ressources en échec ({})", ref.runId(), e.toString());
             }
         }
         for (long ressource : magasin.ressourcesLiberees(RESSOURCES_PAR_CYCLE)) {
-            for (RefRun ref : magasin.enAttente(ressource, RESSOURCES_PAR_CYCLE)) {
-                Optional<EtatRun> run = magasin.run(ref.productionId(), ref.runId());
-                if (run.isEmpty() || run.get().statut() != RunStatus.PENDING) {
-                    magasin.retirerAttente(ressource, ref); // arrêté ou terminé depuis : plus rien à réveiller
-                    continue;
-                }
-                reserverPuisMettreEnFile(ref.productionId(), run.get(), null, maintenant, ressource);
+            try {
+                eveiller(ressource, maintenant);
+            } catch (RuntimeException e) {
+                magasin.signalerRessource(ressource); // réveil jamais perdu
+                log.error("Ressource {} : réveil des attentes en échec ({})", ressource, e.toString());
             }
+        }
+    }
+
+    private void eveiller(long ressource, Instant maintenant) {
+        for (RefRun ref : magasin.enAttente(ressource, RESSOURCES_PAR_CYCLE)) {
+            Optional<EtatRun> run = magasin.run(ref.productionId(), ref.runId());
+            if (run.isEmpty() || run.get().statut() != RunStatus.PENDING) {
+                magasin.retirerAttente(ressource, ref); // arrêté ou terminé depuis : plus rien à réveiller
+                continue;
+            }
+            reserverPuisMettreEnFile(ref.productionId(), run.get(), null, maintenant, ressource);
         }
     }
 
@@ -394,8 +412,15 @@ public class MoteurRedis {
                     if (magasin.preparerReserve(productionId, run.id(), score, maintenant)) {
                         return true;
                     }
-                    magasin.libererRessources(productionId, run.id()); // compensation : le run a été arrêté entre-temps
-                    return false;
+                    // compensation seulement si le run a été arrêté entre les deux scripts : sur une réplique concurrente il peut
+                    // déjà être en file ou lancé avec ces mêmes jetons (la réservation est idempotente)
+                    Optional<EtatRun> apres = magasin.run(productionId, run.id());
+                    RunStatus st = apres.map(EtatRun::statut).orElse(null);
+                    if (st == null || st == RunStatus.DONE_OK || st == RunStatus.DONE_KO || st == RunStatus.SKIPPED
+                            || st == RunStatus.ABORTED) {
+                        magasin.libererRessources(productionId, run.id());
+                    }
+                    return st == RunStatus.PENDING || st == RunStatus.RUNNING;
                 }
                 case REFUSEE -> {
                     if (res.ressourceId() == sur) {

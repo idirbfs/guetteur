@@ -209,6 +209,12 @@ public interface MagasinExecutions {
      */
     int balayerRessources(Instant maintenant);
 
+    /** Remet un run dans les retries à réserver (reprise après un échec de traitement). */
+    void reinscrireAReserver(RefRun run);
+
+    /** Signale de nouveau une ressource libérée (ses attentes seront réévaluées). */
+    void signalerRessource(long ressourceId);
+
     /** Quantité utilisée d'une ressource (lecture : tests et diagnostic). */
     int ressourceUtilisee(long ressourceId);
 
