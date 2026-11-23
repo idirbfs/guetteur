@@ -1146,6 +1146,8 @@ public class SchedulerProperties {
         private long prisePerimeeMs = 30_000;
         /** Connexions Redis dédiées au démarrage (script + WAIT sur la même connexion), au plus autant de lots à la fois. */
         private int waitConnexions = 4;
+        /** Période (ms) du balayage des runs orphelins (instances sans battement) et des échéances de suivi des runs. */
+        private long orphelinsMs = 10_000;
 
         public String getMode() { return mode; }
         public void setMode(String v) { this.mode = v == null ? "postgres" : v; }
@@ -1179,6 +1181,8 @@ public class SchedulerProperties {
         public void setPrisePerimeeMs(long v) { this.prisePerimeeMs = Math.max(1000, v); }
         public int getWaitConnexions() { return waitConnexions; }
         public void setWaitConnexions(int v) { this.waitConnexions = Math.max(1, v); }
+        public long getOrphelinsMs() { return orphelinsMs; }
+        public void setOrphelinsMs(long v) { this.orphelinsMs = Math.max(100, v); }
     }
 
     private final Metriques metriques = new Metriques();
