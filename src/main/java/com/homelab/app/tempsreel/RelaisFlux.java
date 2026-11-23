@@ -101,8 +101,8 @@ public class RelaisFlux {
             return;
         }
         if (!"redis".equals(proprietes.getRelais())) {
-            log.warn("Mode moteur redis sans scheduler.realtime.relais=redis : les indices de conception (CHAIN_UPDATED)"
-                    + " et d'agent (AGENT_UPDATED) ne sont pas relayés entre répliques (plus d'outbox)");
+            log.warn("Mode moteur redis sans scheduler.realtime.relais=redis : les indices de production, de conception"
+                    + " (CHAIN_UPDATED) et d'agent (AGENT_UPDATED) émis hors du stream ne sont pas relayés entre répliques (plus d'outbox)");
         }
         fil = new Thread(this::boucler, "temps-reel-flux");
         fil.setDaemon(true);
@@ -145,6 +145,9 @@ public class RelaisFlux {
                 }
             } while (lus.size() >= lot);
         } catch (RuntimeException e) {
+            if (arret) {
+                return; // interruption à l'arrêt : pas une panne
+            }
             metrics.perte(TempsReelMetrics.FLUX);
             log.warn("Lecture du flux d'événements temps réel en échec ({})", e.getClass().getSimpleName());
         }

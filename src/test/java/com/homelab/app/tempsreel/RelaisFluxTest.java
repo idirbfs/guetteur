@@ -145,18 +145,50 @@ class RelaisFluxTest {
     @Test
     void uneErreurDuMagasinNeFaitPasAvancerLeCurseur() {
         magasin.injecterEvenement(new Evenement("x", 7, 9, RunStatus.RUNNING, 42, "PROD"));
-        MagasinExecutions casse = (MagasinExecutions) java.lang.reflect.Proxy.newProxyInstance(
+        AtomicBoolean panne = new AtomicBoolean(true);
+        MagasinExecutions intermittent = (MagasinExecutions) java.lang.reflect.Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[]{MagasinExecutions.class}, (p, m, a) -> {
-                    throw new IllegalStateException("redis coupé");
+                    if (panne.get() && m.getName().equals("evenements")) {
+                        throw new IllegalStateException("redis coupé");
+                    }
+                    try {
+                        return m.invoke(magasin, a);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
                 });
-        RelaisFlux fragile = new RelaisFlux(casse, c -> "E", diffuses::add, clients::get, proprietes,
+        List<EvenementTempsReel> locaux = new ArrayList<>();
+        RelaisFlux fragile = new RelaisFlux(intermittent, c -> "E", locaux::add, clients::get, proprietes,
                 new TempsReelMetrics(registre), new ClockService(Clock.fixed(T0, ZoneOffset.UTC),
                 new com.homelab.app.scheduler.SchedulerProperties()));
-        fragile.cycle(); // ne lève pas
+        fragile.cycle(); // curseur posé sur la fin : l'événement ci-dessus est antérieur
+        magasin.injecterEvenement(new Evenement("x", 7, 10, RunStatus.DONE_OK, 42, "PROD"));
+        fragile.cycle(); // panne : ne lève pas
         assertThat(registre.get("scheduler_realtime_events_lost_total").tag("raison", "flux").counter().count())
                 .isEqualTo(1.0);
-        relais.cycle();
-        assertThat(diffuses).hasSize(1); // le relais sain, lui, lit normalement
+        assertThat(locaux).isEmpty();
+        panne.set(false);
+        fragile.cycle();
+        assertThat(locaux).extracting(EvenementTempsReel::runId).containsExactly(10L); // rejoué, une seule fois
+    }
+
+    @Test
+    void unIdentifiantDeFluxRealisteDonneLHorodatage() {
+        MagasinExecutions realiste = (MagasinExecutions) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{MagasinExecutions.class}, (p, m, a) -> switch (m.getName()) {
+                    case "finDuFlux" -> "0-0";
+                    case "evenements" -> a[0].equals("0-0")
+                            ? List.of(new Evenement("1795000000000-3", 7, 9, RunStatus.RUNNING, 42, "PROD")) : List.of();
+                    default -> throw new UnsupportedOperationException(m.getName());
+                });
+        List<EvenementTempsReel> locaux = new ArrayList<>();
+        RelaisFlux r = new RelaisFlux(realiste, c -> "E", locaux::add, clients::get, proprietes,
+                new TempsReelMetrics(registre), new ClockService(Clock.fixed(T0, ZoneOffset.UTC),
+                new com.homelab.app.scheduler.SchedulerProperties()));
+        r.cycle();
+        r.cycle();
+        assertThat(locaux).hasSize(1);
+        assertThat(locaux.get(0).ts()).isEqualTo(Instant.ofEpochMilli(1795000000000L));
     }
 
     @Test

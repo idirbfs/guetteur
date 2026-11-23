@@ -55,4 +55,26 @@ class OutboxAbsenteEnModeRedisTest extends AbstractTempsReelTest {
             client.fermer();
         }
     }
+
+    @Test
+    void sansRelaisRedisLesIndicesNonRelayesSontComptesCommePerdus() {
+        double avant = pertesOutbox();
+        dansUneTransaction(() -> publicateur.publier(EvenementTempsReel.chaine(idUnique(), "APP")));
+        long fin = System.currentTimeMillis() + 5000;
+        while (pertesOutbox() <= avant && System.currentTimeMillis() < fin) {
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        assertThat(pertesOutbox()).isGreaterThan(avant);
+    }
+
+    @Autowired io.micrometer.core.instrument.MeterRegistry registre;
+
+    private double pertesOutbox() {
+        return registre.get("scheduler_realtime_events_lost_total").tag("raison", "outbox").counter().count();
+    }
 }

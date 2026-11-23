@@ -109,6 +109,11 @@ class RelaisOutbox {
 
     /** Écrit un lot d'événements complets pour les autres répliques. Ne lève jamais. */
     void ecrire(List<EvenementTempsReel> evenements) {
+        if (modeRedis && proprietes.isOutboxEnabled() && !evenements.isEmpty()) {
+            // repli impossible : relais Redis absent ou en panne, les indices ne partent pas vers les autres répliques
+            metrics.pertes(TempsReelMetrics.OUTBOX, evenements.size());
+            return;
+        }
         if (!actif() || evenements.isEmpty()) {
             return;
         }
@@ -218,9 +223,6 @@ class RelaisOutbox {
 
     /** Supprime les lignes plus vieilles que la durée de conservation ; renvoie leur nombre (0 en cas d'échec). */
     int purger() {
-        if (!actif()) {
-            return 0;
-        }
         try {
             return jdbc.update("DELETE FROM realtime_event WHERE created_at < ?",
                     OffsetDateTime.ofInstant(clock.now().minusMillis(proprietes.getOutboxRetentionMs()), ZoneOffset.UTC));

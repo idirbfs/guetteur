@@ -55,6 +55,16 @@ class MagasinRedisTest extends ContratMagasinExecutions {
         assertThat(m.finDuFlux()).isEqualTo(lus.get(1).id());
     }
 
+    /** Une entrée illisible du flux est ignorée sans bloquer les suivantes. */
+    @Test
+    void entreeIllisibleDuFluxIgnoree() {
+        MagasinExecutions m = magasin();
+        connexionTest.sync().xadd("app0000:evenements", Map.of("production", "7", "statut", "INCONNU"));
+        connexionTest.sync().xadd("app0000:evenements", Map.of("statut", "RUNNING"));
+        connexionTest.sync().xadd("app0000:evenements", Map.of("production", "7", "run", "9", "statut", "RUNNING"));
+        assertThat(m.evenements("0", 10)).extracting(Evenement::runId).containsExactly(9L);
+    }
+
     /** Aucune réplique n'acquitte (Redis d'essai seul) : WAIT 1 échoue, le run revient PENDING dans sa file. */
     @Test
     void waitSansReplicaEstNonAcquitte() {

@@ -375,13 +375,19 @@ public class MagasinRedis implements MagasinExecutions {
 
     @Override
     public List<Evenement> evenements(String apres, int n) {
-        return redis().xrange(FLUX, Range.from(Range.Boundary.excluding(apres), Range.Boundary.unbounded()), Limit.from(n))
-                .stream().map(m -> {
-                    Map<String, String> c = m.getBody();
-                    return new Evenement(m.getId(), Long.parseLong(c.get("production")),
-                            Long.parseLong(c.getOrDefault("run", "0")), RunStatus.valueOf(c.get("statut")),
-                            Long.parseLong(c.getOrDefault("chaine", "0")), c.get("env"));
-                }).toList();
+        List<Evenement> lus = new ArrayList<>();
+        for (StreamMessage<String, String> m : redis().xrange(FLUX,
+                Range.from(Range.Boundary.excluding(apres), Range.Boundary.unbounded()), Limit.from(n))) {
+            try {
+                Map<String, String> c = m.getBody();
+                lus.add(new Evenement(m.getId(), Long.parseLong(c.get("production")),
+                        Long.parseLong(c.getOrDefault("run", "0")), RunStatus.valueOf(c.get("statut")),
+                        Long.parseLong(c.getOrDefault("chaine", "0")), c.get("env")));
+            } catch (RuntimeException e) {
+                // entrée illisible (champ absent, statut inconnu) : ignorée, elle ne doit pas bloquer les suivantes
+            }
+        }
+        return lus;
     }
 
     @Override
