@@ -36,6 +36,7 @@ class SourceConfigurationTest {
     @Autowired JobRessourceRepository jobRessources;
     @Autowired RessourceRepository ressources;
     @Autowired RunRepository runs;
+    @Autowired VariableRepository variables;
 
     @Test
     void prerequisCachesParVersion() {
@@ -44,7 +45,8 @@ class SourceConfigurationTest {
                 new com.homelab.app.scheduler.run.DependanceLegere(1L, 20L, 10L, DependencyCondition.ON_FAILURE, false),
                 new com.homelab.app.scheduler.run.DependanceLegere(1L, 20L, 11L, DependencyCondition.ON_SUCCESS, true)));
         SourceConfigurationPostgres s = new SourceConfigurationPostgres(depot, mock(ChainRepository.class),
-                mock(ChainStepRepository.class), mock(JobRepository.class), mock(JobRessourceRepository.class));
+                mock(ChainStepRepository.class), mock(JobRepository.class), mock(JobRessourceRepository.class),
+                mock(com.homelab.app.scheduler.VariableService.class));
 
         assertThat(s.prerequis(1L, 3, 20L)).containsExactly(
                 new SourceConfiguration.Prerequis(10L, DependencyCondition.ON_FAILURE)); // le prérequis retiré est exclu
@@ -126,5 +128,77 @@ class SourceConfigurationTest {
         assertThat(run.getProduction().getId()).isEqualTo(p.id());
         assertThat(run.getProduction().getChain().getId()).isEqualTo(c.getId());
         assertThat(run.getProduction().getChain().getEnvironmentCode()).isEqualTo(env.getCode());
+    }
+
+    @Test
+    void finDuJob() {
+        Chain c = chaine(environnement());
+        Job defaut = job(c, "defaut", 0);
+        Job retry = job(c, "retry", 0);
+        retry.setRetryCount(2);
+        retry.setRetryDelaySeconds(5);
+        retry.setPropagerErreur(false);
+        retry = jobs.save(retry);
+
+        assertThat(source.fin(defaut.getId())).isEqualTo(new SourceConfiguration.Fin(0, 60, true));
+        assertThat(source.fin(retry.getId())).isEqualTo(new SourceConfiguration.Fin(2, 5, false));
+        assertThat(source.fin(-1)).isEqualTo(new SourceConfiguration.Fin(0, 60, true)); // job inconnu
+    }
+
+    @Test
+    void payloadDUnePorte() {
+        Chain c = chaine(environnement());
+        Job porte = job(c, "porte", 0);
+        porte.setType(JobType.GATE);
+        porte.setTaskPayload("{\"operateur\":\"ET\"}");
+        porte = jobs.save(porte);
+        assertThat(source.payload(porte.getId())).isEqualTo("{\"operateur\":\"ET\"}");
+        assertThat(source.payload(-1)).isNull();
+    }
+
+    private Variable variable(Chain c, String nom, String valeur, boolean secret) {
+        Variable v = new Variable();
+        v.setScope(VariableScope.CHAIN);
+        v.setScopeId(c.getId());
+        v.setName(nom);
+        v.setValue(valeur);
+        v.setSecret(secret);
+        return variables.save(v);
+    }
+
+    private String message(Chain c, Job j, String payload) {
+        j.setTaskPayload(payload);
+        j = jobs.save(j);
+        EtatProduction p = new EtatProduction(1_000_000_000_600L, c.getId(), LocalDate.of(2026, 11, 23), 0,
+                ProductionStatus.PENDING, 1, null);
+        EtatRun e = new EtatRun(1_000_000_000_601L, p.id(), 0, j.getId(), JobType.ERREUR_APPLICATION, RunStatus.WAITING, 0,
+                null, null, null, null, null, false, null);
+        return source.messageErreur(p, e);
+    }
+
+    @Test
+    void messageErreurRenduEtMasque() {
+        Chain c = chaine(environnement());
+        variable(c, "CLIENT", "ACME", false);
+        variable(c, "LONG", "A".repeat(100), false);
+        variable(c, "TOKEN", "s3cr3t-valeur", true);
+        Job j = job(c, "erreur", 0);
+        j.setType(JobType.ERREUR_APPLICATION);
+
+        assertThat(message(c, j, "{\"message\":\"échec chez {{CLIENT}} le {{DATE_PRODUCTION}}\"}"))
+                .isEqualTo("échec chez ACME le 2026-11-23");
+        assertThat(message(c, j, "{\"message\":\"jeton {{TOKEN}} refusé\"}")).isEqualTo("jeton *** refusé");
+        assertThat(message(c, j, "{\"message\":\"" + "x".repeat(450) + "{{LONG}}\"}")).hasSize(500);
+    }
+
+    @Test
+    void messageErreurRefusePayloadIllisibleOuVariableInconnue() {
+        Chain c = chaine(environnement());
+        Job j = job(c, "erreur", 0);
+        j.setType(JobType.ERREUR_APPLICATION);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> message(c, j, "pas du json"))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> message(c, j, "{\"message\":\"{{INCONNUE}}\"}"))
+                .isInstanceOf(com.homelab.app.scheduler.run.UnknownVariableException.class);
     }
 }

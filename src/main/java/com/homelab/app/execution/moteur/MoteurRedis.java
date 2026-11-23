@@ -222,7 +222,6 @@ public class MoteurRedis {
         if (res.issue() != ResultatDemarrage.Issue.DEMARRE) {
             return; // jeton ou statut différent : un autre a la main
         }
-        garde.memoriser(prise.runId(), prise.productionId());
         EtatRun etat;
         try {
             etat = magasin.run(prise.productionId(), prise.runId()).orElseThrow();

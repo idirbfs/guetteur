@@ -12,6 +12,9 @@ import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.JobRessourceRepository;
+import com.homelab.app.scheduler.ErreurApplication;
+import com.homelab.app.scheduler.VariableService;
+import com.homelab.app.scheduler.run.TemplateRenderer;
 import com.homelab.app.scheduler.run.DependanceLegere;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -39,7 +42,7 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     private record Conception(int version, Map<Long, List<Prerequis>> parEtape) {
     }
 
-    private record ConfigJob(int priorite, boolean ressources, long lueLe) {
+    private record ConfigJob(int priorite, boolean ressources, Fin fin, long lueLe) {
     }
 
     private final ChainDependencyRepository dependances;
@@ -47,17 +50,20 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     private final ChainStepRepository etapes;
     private final JobRepository jobs;
     private final JobRessourceRepository ressources;
+    private final VariableService variables;
     private final Map<Long, Conception> conceptions = new ConcurrentHashMap<>();
     private final Map<Long, ConfigJob> configsJob = new ConcurrentHashMap<>();
     private final Map<Long, Contexte> contextes = new ConcurrentHashMap<>();
 
     public SourceConfigurationPostgres(ChainDependencyRepository dependances, ChainRepository chaines,
-                                       ChainStepRepository etapes, JobRepository jobs, JobRessourceRepository ressources) {
+                                       ChainStepRepository etapes, JobRepository jobs, JobRessourceRepository ressources,
+                                       VariableService variables) {
         this.dependances = dependances;
         this.chaines = chaines;
         this.etapes = etapes;
         this.jobs = jobs;
         this.ressources = ressources;
+        this.variables = variables;
     }
 
     @Override
@@ -88,8 +94,13 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
         long maintenant = System.currentTimeMillis();
         ConfigJob c = configsJob.get(jobId);
         if (c == null || maintenant - c.lueLe() > VALIDITE_MS) {
-            Integer priorite = jobs.findById(jobId).map(Job::getPriorite).orElse(0);
-            c = new ConfigJob(priorite == null ? 0 : priorite, ressources.existsByJobId(jobId), maintenant);
+            Job job = jobs.findById(jobId).orElse(null);
+            Integer priorite = job == null ? null : job.getPriorite();
+            Fin fin = job == null ? new Fin(0, 60, true) : new Fin(
+                    job.getRetryCount() == null ? 0 : job.getRetryCount(),
+                    job.getRetryDelaySeconds() == null ? 60 : job.getRetryDelaySeconds(),
+                    job.getPropagerErreur() == null || job.getPropagerErreur());
+            c = new ConfigJob(priorite == null ? 0 : priorite, ressources.existsByJobId(jobId), fin, maintenant);
             if (configsJob.size() > BORNE) {
                 configsJob.clear();
             }
@@ -126,11 +137,36 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     }
 
     @Override
+    public Fin fin(long jobId) {
+        return configJob(jobId).fin();
+    }
+
+    @Override
+    public String payload(long jobId) {
+        return jobs.findById(jobId).map(Job::getTaskPayload).orElse(null);
+    }
+
+    @Override
+    public String messageErreur(EtatProduction production, EtatRun etat) {
+        Run run = construire(production, etat, false);
+        String brut = ErreurApplication.lireMessage(run.getJob().getTaskPayload());
+        String rendu = new TemplateRenderer().renderTexte(brut, variables.resolve(run));
+        for (String secret : variables.secretValues(run)) {
+            rendu = rendu.replace(secret, "***");
+        }
+        return ErreurApplication.borner(rendu);
+    }
+
+    @Override
     public Run construireRun(EtatProduction production, EtatRun etat) {
+        return construire(production, etat, true);
+    }
+
+    private Run construire(EtatProduction production, EtatRun etat, boolean avecEtape) {
         Chain chain = chaines.findById(production.chaineId()).orElseThrow(
                 () -> new IllegalStateException("Chaîne " + production.chaineId() + " introuvable"));
-        ChainStep etape = etapes.findById(etat.etapeId()).orElseThrow(
-                () -> new IllegalStateException("Étape " + etat.etapeId() + " introuvable"));
+        ChainStep etape = avecEtape ? etapes.findById(etat.etapeId()).orElseThrow(
+                () -> new IllegalStateException("Étape " + etat.etapeId() + " introuvable")) : null;
         Job job = jobs.findById(etat.jobId()).orElseThrow(
                 () -> new IllegalStateException("Job " + etat.jobId() + " introuvable"));
         Production p = new Production();

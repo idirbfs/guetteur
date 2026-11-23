@@ -68,6 +68,18 @@ class MoteurRedisTest {
         }
         @Override public int priorite(long jobId) { return priorites.getOrDefault(jobId, 0); }
         @Override public boolean aDesRessources(long jobId) { return ressources.contains(jobId); }
+        final Map<Long, Fin> fins = new HashMap<>();
+        final Map<Long, String> payloads = new HashMap<>();
+        final Map<Long, String> messages = new HashMap<>();
+        @Override public Fin fin(long jobId) { return fins.getOrDefault(jobId, new Fin(0, 60, true)); }
+        @Override public String payload(long jobId) { return payloads.get(jobId); }
+        @Override public String messageErreur(EtatProduction p, EtatRun r) {
+            String m = messages.get(r.jobId());
+            if (m == null) {
+                throw new IllegalArgumentException("payload illisible");
+            }
+            return m;
+        }
         @Override public Contexte contexte(long chaineId) { return new Contexte("ENV", "chaine"); }
         @Override public Run construireRun(EtatProduction p, EtatRun r) {
             Run run = new Run();
@@ -116,7 +128,7 @@ class MoteurRedisTest {
     private MoteurRedis moteur(String instance, Executeur... executeurs) {
         LeaseService lease = mock(LeaseService.class);
         when(lease.instanceId()).thenReturn(instance);
-        GardeRedis garde = new GardeRedis(magasin, lease, clock, new SimpleMeterRegistry());
+        GardeRedis garde = new GardeRedis(magasin, lease, clock, new SimpleMeterRegistry(), source, metrics);
         return new MoteurRedis(magasin, source, List.of(executeurs), garde, sla, metrics, props, clock, instance);
     }
 

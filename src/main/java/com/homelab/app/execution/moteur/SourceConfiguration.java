@@ -22,6 +22,10 @@ public interface SourceConfiguration {
     record Contexte(String environnement, String chaine) {
     }
 
+    /** Ce qu'une fin de run lit du job : retries, délai entre deux essais (s) et propagation de l'échec à la production. */
+    record Fin(int retries, int delaiSecondes, boolean propagerErreur) {
+    }
+
     /** Prérequis de l'étape dans la conception de la chaîne à cette version (gardés en cache par (chaîne, version)). */
     List<Prerequis> prerequis(long chaineId, int version, long etapeId);
 
@@ -39,4 +43,22 @@ public interface SourceConfiguration {
      * {@code attempt = tentative - 1} (comme l'entité lue avant le CAS en mode postgres). Jamais sauvegardée.
      */
     Run construireRun(EtatProduction production, EtatRun run);
+
+    /** Retries, délai de relance et propagation d'erreur du job ({@code 0 / 60 s / vrai} si le job est inconnu). */
+    Fin fin(long jobId);
+
+    /**
+     * Payload du job (porte logique : opérateur). Lu pour décider, jamais copié dans le magasin ; {@code null} si le job est
+     * inconnu.
+     */
+    String payload(long jobId);
+
+    /**
+     * Message d'un job ERREUR_APPLICATION : payload lu, variables rendues, valeurs secrètes masquées, borné à la limite de la
+     * colonne. Le résultat peut être écrit dans le magasin (aucun secret).
+     *
+     * @throws IllegalArgumentException payload illisible
+     * @throws com.homelab.app.scheduler.run.UnknownVariableException variable inconnue
+     */
+    String messageErreur(EtatProduction production, EtatRun run);
 }

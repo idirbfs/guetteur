@@ -550,6 +550,9 @@ public class RunStateService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean referencerSiRunning(Long runId, String outputRef) {
+        if (gardeRedis != null) {
+            return gardeRedis.referencer(runId, outputRef);
+        }
         return runRepository.updateOutputRefIfRunning(runId, truncate(outputRef, 32768)) == 1;
     }
 
@@ -557,7 +560,7 @@ public class RunStateService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markTerminal(Run run, RunStatus finalStatus, Integer exitCode, String outputRef, String details) {
         if (gardeRedis != null) {
-            gardeRedis.finNonTraitee("markTerminal", run == null ? null : run.getId());
+            gardeRedis.terminer(run == null ? null : run.getId(), null, finalStatus, exitCode, details);
             return;
         }
         Optional<Run> freshOpt = runRepository.findById(run.getId());
@@ -622,8 +625,7 @@ public class RunStateService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public java.util.Set<Long> terminerLot(List<FinDeRun> fins) {
         if (gardeRedis != null) {
-            fins.forEach(f -> gardeRedis.finNonTraitee("terminerLot", f.run() == null ? null : f.run().getId()));
-            return new java.util.LinkedHashSet<>();
+            return gardeRedis.terminerLot(fins);
         }
         verifierFencing();
         // ordre de verrou commun (ids croissants) : deux lots de fins concurrents (fil fins-par-lot et passe) s'interbloquaient (#165)
@@ -668,7 +670,7 @@ public class RunStateService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleFailure(Run run, Integer exitCode, String details) {
         if (gardeRedis != null) {
-            gardeRedis.finNonTraitee("handleFailure", run == null ? null : run.getId());
+            gardeRedis.echouer(run == null ? null : run.getId(), null, exitCode, details);
             return;
         }
         echouer(run, exitCode, details, null);
@@ -731,7 +733,7 @@ public class RunStateService {
     public void markTerminalTentative(Run run, int tentative, RunStatus finalStatus, Integer exitCode, String outputRef,
                                       String details) {
         if (gardeRedis != null) {
-            gardeRedis.finNonTraitee("markTerminalTentative", run == null ? null : run.getId());
+            gardeRedis.terminer(run == null ? null : run.getId(), tentative, finalStatus, exitCode, details);
             return;
         }
         if (tentativePerimee(run.getId(), tentative)) {
@@ -744,7 +746,7 @@ public class RunStateService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleFailureTentative(Run run, int tentative, Integer exitCode, String details) {
         if (gardeRedis != null) {
-            gardeRedis.finNonTraitee("handleFailureTentative", run == null ? null : run.getId());
+            gardeRedis.echouer(run == null ? null : run.getId(), tentative, exitCode, details);
             return;
         }
         if (tentativePerimee(run.getId(), tentative)) {
