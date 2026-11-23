@@ -227,6 +227,9 @@ public class MoteurRedis {
         }
         if (magasin.cloturer(production.id(), ProductionStatus.SKIPPED, maintenant)) {
             log.info("Production {} sautée : un lien vers une autre application n'est pas satisfait", production.id());
+            if (conclusion != null) {
+                conclusion.conclure(production.id());
+            }
         }
     }
 
