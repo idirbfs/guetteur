@@ -347,7 +347,8 @@ public class MagasinRedis implements MagasinExecutions {
 
     @Override
     public void reinscrire(long productionId, Instant a) {
-        redis().zadd(A_EVALUER, a.toEpochMilli(), String.valueOf(productionId));
+        // LT : ne repousse jamais une évaluation déjà plus proche (une fin concurrente l'a inscrite à 0)
+        redis().zadd(A_EVALUER, io.lettuce.core.ZAddArgs.Builder.lt(), a.toEpochMilli(), String.valueOf(productionId));
     }
 
     @Override
@@ -413,7 +414,9 @@ public class MagasinRedis implements MagasinExecutions {
         } catch (RuntimeException e) {
             // erreur au milieu du lot : les runs déjà démarrés ne seront pas lancés, ils reviennent en file si possible
             try {
-                remettreLesDemarres(demarres, maintenant);
+                // toutes les prises du lot, pas seulement celles dont la réponse a été lue : un script dont la réponse est
+                // perdue a pu démarrer son run (remettre.lua ne touche qu'un run RUNNING de cette instance)
+                remettreLesDemarres(prises, maintenant);
             } catch (RuntimeException ignore) {
                 // la reprise des runs RUNNING sans exécution traitera le reste
             }

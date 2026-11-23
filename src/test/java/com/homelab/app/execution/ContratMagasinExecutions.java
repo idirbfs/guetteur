@@ -912,6 +912,14 @@ public abstract class ContratMagasinExecutions {
     }
 
     @Test
+    void reinscrireNeRepousseJamaisUneEvaluationPlusProche() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.SHELL, 1, null); // à évaluer dès maintenant (score 0)
+        m.reinscrire(p, T0.plusSeconds(50));
+        assertThat(m.aEvaluer(T0, 1000)).contains(p);
+    }
+
+    @Test
     void transitionPeutPoserLesDetailsBornes() {
         MagasinExecutions m = magasin();
         long p = productionPrete(m, JobType.SHELL, 1, null);

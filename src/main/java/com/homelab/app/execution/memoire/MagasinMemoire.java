@@ -233,7 +233,7 @@ public class MagasinMemoire implements MagasinExecutions {
 
     @Override
     public void reinscrire(long productionId, Instant a) {
-        aEvaluer.put(productionId, a.toEpochMilli());
+        aEvaluer.merge(productionId, a.toEpochMilli(), Math::min);
     }
 
     @Override
