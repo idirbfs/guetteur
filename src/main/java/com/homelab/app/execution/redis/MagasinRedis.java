@@ -57,6 +57,10 @@ public class MagasinRedis implements MagasinExecutions {
     static final String RUN_PROD = PREFIXE + "runProd";
     /** Échéances datées (score = instant ms) : pour l'instant les retries, {@code retry:<production>:<run>}. */
     static final String ECHEANCES = PREFIXE + "echeances";
+    /** Prises en attente de démarrage (score = instant de prise ms, membre {@code <production>:<run>}). */
+    static final String PRISES = PREFIXE + "prises";
+    /** Productions clôturées à archiver (consommé par l'archiveur, lot 9). */
+    static final String ARCHIVE = PREFIXE + "archive";
     /** Séquence des jetons de prise. */
     static final String SEQ_JETON = PREFIXE + "seq:jeton";
 
@@ -329,14 +333,15 @@ public class MagasinRedis implements MagasinExecutions {
     }
 
     @Override
-    public List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance) {
+    public List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance, Instant maintenant) {
         int n = Math.min(max, placesLibres);
         if (n <= 0) {
             return List.of();
         }
         boolean k8s = type == JobType.K8S_JOB;
-        List<String> res = scripts.executerListe(redis(), "prendre", new String[]{cleFile(type), K8S_EN_COURS, SEQ_JETON},
-                new String[]{String.valueOf(n), k8s ? "1" : "0", String.valueOf(k8s ? limiteGlobale : 0), instance});
+        List<String> res = scripts.executerListe(redis(), "prendre", new String[]{cleFile(type), K8S_EN_COURS, SEQ_JETON, PRISES},
+                new String[]{String.valueOf(n), k8s ? "1" : "0", String.valueOf(k8s ? limiteGlobale : 0), instance,
+                        String.valueOf(maintenant.toEpochMilli())});
         List<Prise> prises = new ArrayList<>();
         for (int i = 0; i + 2 < res.size(); i += 3) {
             prises.add(new Prise(Long.parseLong(res.get(i)), Long.parseLong(res.get(i + 1)), res.get(i + 2)));
@@ -346,7 +351,7 @@ public class MagasinRedis implements MagasinExecutions {
 
     @Override
     public ResultatDemarrage demarrer(long productionId, long runId, String jeton, Instant maintenant) {
-        List<String> res = scripts.executerListe(redis(), "demarrer", new String[]{cleRun(productionId, runId), FLUX, RUN_PROD},
+        List<String> res = scripts.executerListe(redis(), "demarrer", new String[]{cleRun(productionId, runId), FLUX, RUN_PROD, PRISES},
                 new String[]{jeton, String.valueOf(maintenant.toEpochMilli()), maintenant.toString(),
                         String.valueOf(productionId), String.valueOf(runId)});
         if (!"1".equals(res.get(0))) {
@@ -409,6 +414,46 @@ public class MagasinRedis implements MagasinExecutions {
     @Override
     public boolean referencerSiRunning(long productionId, long runId, String sortie) {
         return scripts.executer(redis(), "referencer", new String[]{cleRun(productionId, runId)}, new String[]{sortie}) == 1;
+    }
+
+    @Override
+    public int reprendrePrisesPerimees(Instant maintenant, long delaiMs, int n) {
+        return (int) scripts.executer(redis(), "reprendre", new String[]{PRISES, K8S_EN_COURS},
+                new String[]{String.valueOf(maintenant.toEpochMilli() - delaiMs), String.valueOf(n)});
+    }
+
+    @Override
+    public boolean cloturer(long productionId, ProductionStatus cible, Instant maintenant) {
+        if (cible != ProductionStatus.DONE_OK && cible != ProductionStatus.DONE_KO) {
+            throw new IllegalArgumentException("Statut de clôture attendu (DONE_OK ou DONE_KO) : " + cible);
+        }
+        return scripts.executer(redis(), "cloturer", new String[]{clePro(productionId), cleRuns(productionId), ACTIVES, A_EVALUER, ARCHIVE},
+                new String[]{cible.name(), maintenant.toString(), String.valueOf(productionId)}) == 1;
+    }
+
+    @Override
+    public boolean marquerEnErreur(long productionId, String message) {
+        if (message != null && message.length() > MESSAGE_ERREUR_MAX) {
+            throw new IllegalArgumentException("message dépasse " + MESSAGE_ERREUR_MAX + " caractères");
+        }
+        return scripts.executer(redis(), "erreur-production", new String[]{clePro(productionId)},
+                new String[]{texte(message)}) == 1;
+    }
+
+    @Override
+    public boolean enErreur(long productionId) {
+        return "1".equals(redis().hget(clePro(productionId), "enErreur"));
+    }
+
+    @Override
+    public Optional<String> messageErreur(long productionId) {
+        return Optional.ofNullable(vide(redis().hget(clePro(productionId), "messageErreur")));
+    }
+
+    @Override
+    public List<Long> aArchiver() {
+        return redis().xrange(ARCHIVE, Range.create("-", "+")).stream()
+                .map(m -> Long.parseLong(m.getBody().get("production"))).toList();
     }
 
     @Override

@@ -1,6 +1,7 @@
 package com.homelab.app.execution;
 
 import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
 
 import java.time.Instant;
@@ -64,7 +65,39 @@ public interface MagasinExecutions {
      * reste PENDING. Pour {@code K8S_JOB}, {@code limiteGlobale} > 0 borne les runs en cours (compteur global, incrémenté par run
      * pris) ; 0 = aucune borne. Atomique : jamais le même run pour deux appelants.
      */
-    List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance);
+    default List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance) {
+        return prendre(type, max, placesLibres, limiteGlobale, instance, Instant.now());
+    }
+
+    /**
+     * Comme {@link #prendre(JobType, int, int, int, String)}, en inscrivant chaque prise à l'instant {@code maintenant} : une
+     * prise qui n'aboutit pas à un démarrage est reprise par {@link #reprendrePrisesPerimees}.
+     */
+    List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance, Instant maintenant);
+
+    /**
+     * Remet dans leur file de prêts (à leur rang d'origine) les runs {@code PENDING} qui portent encore un jeton de prise posé
+     * il y a au moins {@code delaiMs} (réplique morte entre la prise et le démarrage, lancement abandonné). Le jeton est retiré :
+     * l'ancien porteur ne peut plus démarrer le run. Compteur K8S rendu. Au plus {@code n} prises examinées.
+     */
+    int reprendrePrisesPerimees(Instant maintenant, long delaiMs, int n);
+
+    /**
+     * Clôture : la production passe à {@code cible} ({@code DONE_OK} ou {@code DONE_KO}), est retirée des actives, des actives de
+     * sa chaîne et des productions à évaluer, et ajoutée au flux d'archivage. Refusée (faux) si un run est encore
+     * {@code WAITING}, {@code PENDING}, {@code RUNNING} ou {@code HELD} au moment du script, ou si la production est déjà close.
+     */
+    boolean cloturer(long productionId, ProductionStatus cible, Instant maintenant);
+
+    /** Marque la production en erreur (job ERREUR_APPLICATION) ; le premier message est conservé. Faux si déjà marquée ou inconnue. */
+    boolean marquerEnErreur(long productionId, String message);
+
+    boolean enErreur(long productionId);
+
+    Optional<String> messageErreur(long productionId);
+
+    /** Productions clôturées à archiver, dans l'ordre du flux (lecture : tests et archiveur). */
+    List<Long> aArchiver();
 
     /**
      * PENDING -> RUNNING d'un run pris (le jeton doit être celui de la prise) : tentative + 1, début = {@code maintenant},
@@ -118,6 +151,9 @@ public interface MagasinExecutions {
 
     /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
     List<Evenement> evenements(String apres, int n);
+
+    /** Longueur maximale du message d'erreur d'application. */
+    int MESSAGE_ERREUR_MAX = 500;
 
     /** Refuse un {@code details} trop long (écrit seulement à la création). */
     static void verifierDetails(List<EtatRun> runs) {

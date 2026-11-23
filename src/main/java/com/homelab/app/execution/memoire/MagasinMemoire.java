@@ -1,6 +1,7 @@
 package com.homelab.app.execution.memoire;
 
 import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.ProductionStatus;
 import com.homelab.app.domain.RunStatus;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
@@ -57,6 +58,12 @@ public class MagasinMemoire implements MagasinExecutions {
     /** Échéances de retry : (instant ms, ordre, production, run), plus petit instant d'abord. */
     private final java.util.concurrent.ConcurrentSkipListSet<Entree> retries = new java.util.concurrent.ConcurrentSkipListSet<>();
     private final java.util.concurrent.atomic.AtomicLong ordreRetry = new java.util.concurrent.atomic.AtomicLong();
+    /** Instant de prise (ms) des runs pris et pas encore démarrés, par "production:run". */
+    private final Map<String, Long> instantsDePrise = new ConcurrentHashMap<>();
+    /** Messages d'erreur d'application par production (le premier est conservé). */
+    private final Map<Long, String> erreurs = new ConcurrentHashMap<>();
+    /** Productions clôturées, dans l'ordre. */
+    private final List<Long> archive = java.util.Collections.synchronizedList(new ArrayList<>());
     /** Références de sortie par "production:run". */
     private final Map<String, String> sorties = new ConcurrentHashMap<>();
     private volatile boolean nonAcquitte;
@@ -231,7 +238,7 @@ public class MagasinMemoire implements MagasinExecutions {
     }
 
     @Override
-    public List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance) {
+    public List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance, Instant maintenant) {
         int n = Math.min(max, placesLibres);
         boolean k8s = type == JobType.K8S_JOB;
         List<Prise> prises = new ArrayList<>();
@@ -252,6 +259,7 @@ public class MagasinMemoire implements MagasinExecutions {
                     }
                     String jeton = instance + ":" + sequenceJeton.incrementAndGet();
                     jetons.put(e.productionId() + ":" + e.runId(), jeton);
+                    instantsDePrise.put(e.productionId() + ":" + e.runId(), maintenant.toEpochMilli());
                     prises.add(new Prise(e.productionId(), e.runId(), jeton));
                 } finally {
                     v.unlock();
@@ -276,6 +284,11 @@ public class MagasinMemoire implements MagasinExecutions {
                 return new ResultatDemarrage(ResultatDemarrage.Issue.PERDU, 0);
             }
             jetons.remove(cle);
+            instantsDePrise.remove(cle);
+            productions.computeIfPresent(productionId, (id, p) -> p.statut() == ProductionStatus.PENDING
+                    ? new EtatProduction(p.id(), p.chaineId(), p.date(), p.occurrence(), ProductionStatus.RUNNING,
+                            p.versionChaine(), p.prevueLe())
+                    : p);
             long[] rang = rangs.get(cle);
             long retard = rang == null ? 0 : Math.max(0, maintenant.toEpochMilli() - rang[1]);
             parId.put(runId, new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), RunStatus.RUNNING,
@@ -445,6 +458,107 @@ public class MagasinMemoire implements MagasinExecutions {
             return true;
         } finally {
             v.unlock();
+        }
+    }
+
+    @Override
+    public int reprendrePrisesPerimees(Instant maintenant, long delaiMs, int n) {
+        long seuil = maintenant.toEpochMilli() - delaiMs;
+        int remis = 0;
+        synchronized (pret) {
+            List<String> perimees = instantsDePrise.entrySet().stream().filter(e -> e.getValue() <= seuil)
+                    .sorted(Map.Entry.comparingByValue()).limit(n).map(Map.Entry::getKey).toList();
+            for (String cle : perimees) {
+                instantsDePrise.remove(cle);
+                long productionId = Long.parseLong(cle.substring(0, cle.indexOf(':')));
+                long runId = Long.parseLong(cle.substring(cle.indexOf(':') + 1));
+                ReentrantLock v = verrou(productionId);
+                v.lock();
+                try {
+                    Map<Long, EtatRun> parId = runs.get(productionId);
+                    EtatRun r = parId == null ? null : parId.get(runId);
+                    if (r == null || r.statut() != RunStatus.PENDING || jetons.remove(cle) == null) {
+                        continue;
+                    }
+                    long[] rang = rangs.get(cle);
+                    files.computeIfAbsent(r.type(), t -> new java.util.TreeSet<>())
+                            .add(new Entree(rang == null ? 0 : rang[0], ordre++, productionId, runId));
+                    if (r.type() == JobType.K8S_JOB) {
+                        k8sEnCours.updateAndGet(c -> Math.max(0, c - 1));
+                    }
+                    remis++;
+                } finally {
+                    v.unlock();
+                }
+            }
+        }
+        return remis;
+    }
+
+    @Override
+    public boolean cloturer(long productionId, ProductionStatus cible, Instant maintenant) {
+        verifierCloture(cible);
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            EtatProduction p = productions.get(productionId);
+            if (p == null || (p.statut() != ProductionStatus.PENDING && p.statut() != ProductionStatus.RUNNING)) {
+                return false;
+            }
+            for (EtatRun r : runs.getOrDefault(productionId, Map.of()).values()) {
+                if (r.statut() == RunStatus.WAITING || r.statut() == RunStatus.PENDING || r.statut() == RunStatus.RUNNING
+                        || r.statut() == RunStatus.HELD) {
+                    return false;
+                }
+            }
+            productions.put(productionId, new EtatProduction(p.id(), p.chaineId(), p.date(), p.occurrence(), cible,
+                    p.versionChaine(), p.prevueLe()));
+            Set<Long> actives = this.actives.get(p.chaineId());
+            if (actives != null) {
+                actives.remove(productionId);
+            }
+            aEvaluer.remove(productionId);
+            archive.add(productionId);
+            return true;
+        } finally {
+            v.unlock();
+        }
+    }
+
+    private static void verifierCloture(ProductionStatus cible) {
+        if (cible != ProductionStatus.DONE_OK && cible != ProductionStatus.DONE_KO) {
+            throw new IllegalArgumentException("Statut de clôture attendu (DONE_OK ou DONE_KO) : " + cible);
+        }
+    }
+
+    @Override
+    public boolean marquerEnErreur(long productionId, String message) {
+        if (message != null && message.length() > MESSAGE_ERREUR_MAX) {
+            throw new IllegalArgumentException("message dépasse " + MESSAGE_ERREUR_MAX + " caractères");
+        }
+        ReentrantLock v = verrou(productionId);
+        v.lock();
+        try {
+            return productions.containsKey(productionId) && erreurs.putIfAbsent(productionId, message == null ? "" : message) == null;
+        } finally {
+            v.unlock();
+        }
+    }
+
+    @Override
+    public boolean enErreur(long productionId) {
+        return erreurs.containsKey(productionId);
+    }
+
+    @Override
+    public Optional<String> messageErreur(long productionId) {
+        return Optional.ofNullable(erreurs.get(productionId)).filter(m -> !m.isEmpty());
+    }
+
+    @Override
+    public List<Long> aArchiver() {
+        synchronized (archive) {
+            return List.copyOf(archive);
         }
     }
 

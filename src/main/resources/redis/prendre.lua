@@ -1,8 +1,9 @@
 -- Prise de runs prêts dans la file de leur type, par n'importe quelle réplique, atomiquement : un run n'est retiré que par
 -- un seul appelant. Saute (et retire) les entrées périmées (run absent ou plus PENDING), pose un jeton unique, statut inchangé.
--- KEYS[1] = file de prêts du type, KEYS[2] = compteur global K8S, KEYS[3] = séquence des jetons
+-- KEYS[1] = file de prêts du type, KEYS[2] = compteur global K8S, KEYS[3] = séquence des jetons,
+-- KEYS[4] = zset des prises en attente de démarrage (score = instant de prise ms)
 -- ARGV[1] = nombre maximal (min du lot et des places), ARGV[2] = 1 si type K8S_JOB, ARGV[3] = limite globale K8S (0 = aucune),
--- ARGV[4] = instance
+-- ARGV[4] = instance, ARGV[5] = maintenant (ms)
 -- Retour : liste à plat production, run, jeton (par run pris).
 local n = tonumber(ARGV[1])
 local k8s = ARGV[2] == '1'
@@ -28,6 +29,7 @@ while pris < n do
   if redis.call('HGET', cle, 'statut') == 'PENDING' then
     local jeton = ARGV[4] .. ':' .. redis.call('INCR', KEYS[3])
     redis.call('HSET', cle, 'jeton', jeton)
+    redis.call('ZADD', KEYS[4], ARGV[5], e[1])
     res[#res + 1] = prod
     res[#res + 1] = run
     res[#res + 1] = jeton

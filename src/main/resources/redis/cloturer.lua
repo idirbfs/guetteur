@@ -1,0 +1,23 @@
+-- Clôture d'une production : DONE_OK / DONE_KO seulement si plus aucun run n'est WAITING, PENDING, RUNNING ni HELD (lus dans
+-- le script : un run remis en attente par un opérateur empêche la clôture) et si la production n'est pas déjà close.
+-- Retirée des actives, des actives de sa chaîne et des productions à évaluer ; ajoutée au flux d'archivage.
+-- KEYS[1] = hash de la production, KEYS[2] = set des runs, KEYS[3] = zset des productions actives,
+-- KEYS[4] = zset des productions à évaluer, KEYS[5] = flux d'archivage
+-- ARGV[1] = statut cible, ARGV[2] = fin (ISO-8601), ARGV[3] = id de production
+-- Retour : 1 si close, 0 sinon.
+local statut = redis.call('HGET', KEYS[1], 'statut')
+if statut ~= 'PENDING' and statut ~= 'RUNNING' then
+  return 0
+end
+for _, id in ipairs(redis.call('SMEMBERS', KEYS[2])) do
+  local st = redis.call('HGET', 'app0000:{p' .. ARGV[3] .. '}:run:' .. id, 'statut')
+  if st == 'WAITING' or st == 'PENDING' or st == 'RUNNING' or st == 'HELD' then
+    return 0
+  end
+end
+redis.call('HSET', KEYS[1], 'statut', ARGV[1], 'fin', ARGV[2])
+redis.call('SREM', 'app0000:chaine:' .. redis.call('HGET', KEYS[1], 'chaine') .. ':actives', ARGV[3])
+redis.call('ZREM', KEYS[3], ARGV[3])
+redis.call('ZREM', KEYS[4], ARGV[3])
+redis.call('XADD', KEYS[5], '*', 'production', ARGV[3])
+return 1
