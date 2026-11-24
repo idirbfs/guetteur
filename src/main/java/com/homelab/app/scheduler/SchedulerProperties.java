@@ -1145,11 +1145,11 @@ public class SchedulerProperties {
         /** Durée (s) pendant laquelle les clés d'unicité et de dernière occurrence d'une production archivée sont gardées. */
         private long archiveGardeS = 172800;
         /** Pause (ms) entre deux cycles de la boucle de consommation d'une réplique (évaluation, prise, démarrage). */
-        private int priseMs = 100;
+        private int priseMs = 10;
         /** Runs pris au plus par type et par cycle. */
-        private int priseLot = 50;
+        private int priseLot = 200;
         /** Fils qui évaluent en parallèle les productions dues d'un cycle (une évaluation = quelques allers-retours Redis). */
-        private int evaluationThreads = 8;
+        private int evaluationThreads = 32;
         /** Âge (ms) à partir duquel un run pris mais jamais démarré est remis dans sa file (réplique morte entre prise et démarrage). */
         private long prisePerimeeMs = 30_000;
         /** Connexions Redis dédiées au démarrage (script + WAIT sur la même connexion), au plus autant de lots à la fois. */
