@@ -75,18 +75,14 @@ public class MetriquesParallelisme {
         try {
             Map<JobType, Map<RunStatus, Long>> comptes = new EnumMap<>(JobType.class);
             Map<ProductionStatus, Long> parStatut = new EnumMap<>(ProductionStatus.class);
+            long runsEnCoursTous = -1;
             if (lecteur.actif()) {
-                // mode redis : les runs et productions non terminés ne vivent que dans le magasin (un run est actif OU archivé)
-                for (ProductionVue p : lecteur.productions(java.util.Set.of())) {
-                    if (STATUTS_PRODUCTION.contains(p.statut())) {
-                        parStatut.merge(p.statut(), 1L, Long::sum);
-                    }
-                    for (RunVue r : p.runs()) {
-                        if (STATUTS_ACTIFS.contains(r.statut())) {
-                            comptes.computeIfAbsent(r.type(), t -> new EnumMap<>(RunStatus.class)).merge(r.statut(), 1L, Long::sum);
-                        }
-                    }
-                }
+                // mode redis : compteurs O(1) du magasin (jamais de parcours des productions : à 14 000 productions actives il
+                // bloquait Redis une seconde par lecture). RUNNING toutes natures confondues sous type=TOUS ; WAITING non suivi.
+                LecteurExecutions.Comptes c = lecteur.comptes().orElseThrow();
+                c.enFile().forEach((t, n) -> comptes.computeIfAbsent(t, k -> new EnumMap<>(RunStatus.class)).put(RunStatus.PENDING, n));
+                runsEnCoursTous = c.enCours();
+                parStatut.put(ProductionStatus.RUNNING, c.productionsActives());
             } else {
                 List<Object[]> parJob = runRepository.compterActifsParJobEtStatut(STATUTS_ACTIFS);
                 resoudreLesTypes(parJob);
@@ -107,6 +103,9 @@ public class MetriquesParallelisme {
                     long n = comptes.getOrDefault(type, Map.of()).getOrDefault(statut, 0L);
                     lignesRuns.add(MultiGauge.Row.of(Tags.of("type", type.name(), "statut", statut.name()), n));
                 }
+            }
+            if (runsEnCoursTous >= 0) {
+                lignesRuns.add(MultiGauge.Row.of(Tags.of("type", "TOUS", "statut", RunStatus.RUNNING.name()), runsEnCoursTous));
             }
             runs.register(lignesRuns, true);
 

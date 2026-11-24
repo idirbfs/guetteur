@@ -22,6 +22,15 @@ public interface LecteurExecutions {
     /** Vrai si l'état d'exécution vit dans le magasin (mode {@code redis}). */
     boolean actif();
 
+    /** Compteurs d'exécution lus en O(1) (jamais un parcours des productions) ; vide en mode {@code postgres}. */
+    default Optional<Comptes> comptes() {
+        return Optional.empty();
+    }
+
+    /** Runs prêts par type, runs {@code RUNNING} (tous types) et productions actives. */
+    record Comptes(Map<com.homelab.app.domain.JobType, Long> enFile, long enCours, long productionsActives) {
+    }
+
     /** Productions du magasin avec leurs runs, triées par id ; {@code chaines} non vide restreint à ces chaînes. */
     List<ProductionVue> productions(Set<Long> chaines);
 

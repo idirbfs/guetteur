@@ -915,6 +915,25 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
         return fin != null && fin > maintenant.toEpochMilli();
     }
 
+    @Override
+    public java.util.Map<JobType, Long> enFile() {
+        java.util.Map<JobType, Long> res = new java.util.EnumMap<>(JobType.class);
+        synchronized (pret) {
+            files.forEach((t, f) -> res.put(t, (long) f.size()));
+        }
+        return res;
+    }
+
+    @Override
+    public long enCoursTotal() {
+        return runs.values().stream().flatMap(m -> m.values().stream()).filter(r -> r.statut() == RunStatus.RUNNING).count();
+    }
+
+    @Override
+    public long productionsActives() {
+        return actives.values().stream().mapToLong(Set::size).sum();
+    }
+
     /** L'index se déduit de l'état des runs : toujours exact, aucun membre périmé. */
     @Override
     public List<String> instancesAvecRunsEnCours() {
