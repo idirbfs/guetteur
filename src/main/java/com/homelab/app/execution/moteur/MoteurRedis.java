@@ -61,6 +61,8 @@ public class MoteurRedis {
     static final int PRIORITE_BORNE = 1000;
     /** Productions évaluées au plus par cycle. */
     private static final int PRODUCTIONS_PAR_CYCLE = 500;
+    /** Prises successives par type dans un cycle tant que la file est pleine (vague de runs prêts). */
+    private static final int TOURS_PAR_CYCLE = 8;
     /** Échéances de retry et prises périmées traitées au plus par cycle. */
     private static final int ECHEANCES_PAR_CYCLE = 500;
     /** Délai (ms) avant de réévaluer une production dont l'évaluation a échoué (configuration illisible, base indisponible). */
@@ -148,21 +150,28 @@ public class MoteurRedis {
             if (type == JobType.AGENT) {
                 continue; // remis par RemiseDesRuns (file de l'agent), pas pris par le moteur
             }
-            int places = e.getValue().placesLibres();
-            if (places <= 0) {
-                continue;
-            }
             int limite = type == JobType.K8S_JOB ? proprietes.getK8s().getMaxConcurrent() : 0;
-            List<Prise> prises = magasin.prendre(type, lot, places, limite, instance, clock.now());
-            if (prises.isEmpty()) {
-                continue;
-            }
-            metrics.moteurPrises(type.name(), prises.size());
-            try {
-                lancerLot(e.getValue(), prises);
-            } catch (RuntimeException ex) {
-                // les prises sans démarrage reviendront en file par la reprise des prises périmées
-                log.error("Lot de {} run(s) {} : démarrage en échec ({})", prises.size(), type, ex.toString());
+            // une vague de runs prêts (déclencheurs alignés) se vide par tours successifs, sans repasser par l'évaluation ni la pause
+            for (int tour = 0; tour < TOURS_PAR_CYCLE; tour++) {
+                int places = e.getValue().placesLibres();
+                if (places <= 0) {
+                    break;
+                }
+                List<Prise> prises = magasin.prendre(type, lot, places, limite, instance, clock.now());
+                if (prises.isEmpty()) {
+                    break;
+                }
+                metrics.moteurPrises(type.name(), prises.size());
+                try {
+                    lancerLot(e.getValue(), prises);
+                } catch (RuntimeException ex) {
+                    // les prises sans démarrage reviendront en file par la reprise des prises périmées
+                    log.error("Lot de {} run(s) {} : démarrage en échec ({})", prises.size(), type, ex.toString());
+                    break;
+                }
+                if (prises.size() < Math.min(lot, places)) {
+                    break; // file vidée
+                }
             }
         }
     }

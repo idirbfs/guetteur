@@ -49,6 +49,12 @@ spec:
             - noeviction
             - --tcp-backlog
             - "1024"
+            # Entrées-sorties réseau sur 4 fils (l'exécution des commandes reste sur un seul) : à ~130 000 ops/s le fil unique
+            # passait l'essentiel de son temps dans les appels système (essai de charge du 2026-11-25).
+            - --io-threads
+            - "4"
+            - --io-threads-do-reads
+            - "yes"
           ports:
             - containerPort: 6379
           readinessProbe:
