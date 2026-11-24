@@ -598,20 +598,68 @@ public class MoteurRedis {
             throw e;
         }
         suivreLesDemarres(prises, resultats);
-        for (int i = 0; i < prises.size(); i++) {
-            Prise prise = prises.get(i);
-            ResultatDemarrage res = resultats.get(i);
+        int fils = Math.min(proprietes.getMoteur().getLancementThreads(), prises.size());
+        if (fils <= 1) {
+            for (int i = 0; i < prises.size(); i++) {
+                lancerUne(executeur, prises.get(i), resultats.get(i));
+            }
+            return;
+        }
+        // chaque lancement relit chaîne, étape et job (trois lectures postgres) : en série elles bornaient le moteur à ~400 runs/s
+        java.util.concurrent.atomic.AtomicInteger suivant = new java.util.concurrent.atomic.AtomicInteger();
+        List<java.util.concurrent.Future<?>> travaux = new ArrayList<>(fils);
+        for (int i = 0; i < fils; i++) {
+            travaux.add(poolLancement().submit(() -> {
+                int k;
+                while ((k = suivant.getAndIncrement()) < prises.size()) {
+                    lancerUne(executeur, prises.get(k), resultats.get(k));
+                }
+            }));
+        }
+        for (java.util.concurrent.Future<?> t : travaux) {
             try {
-                if (res.issue() == ResultatDemarrage.Issue.NON_ACQUITTE) {
-                    metrics.moteurNonAcquitte();
-                    log.warn("Run {} : démarrage non acquitté (WAIT), remis en file, rien n'est lancé", prise.runId());
-                } else if (res.issue() == ResultatDemarrage.Issue.DEMARRE) {
-                    lancer(executeur, prise, res);
-                } // PERDU : jeton ou statut différent, un autre a la main
-            } catch (RuntimeException ex) {
-                log.error("Run {} : lancement en échec ({})", prise.runId(), ex.toString());
+                t.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (java.util.concurrent.ExecutionException e) {
+                log.error("Lancement parallèle en échec ({})", e.getCause().toString());
             }
         }
+    }
+
+    private void lancerUne(RunExecutor executeur, Prise prise, ResultatDemarrage res) {
+        try {
+            if (res.issue() == ResultatDemarrage.Issue.NON_ACQUITTE) {
+                metrics.moteurNonAcquitte();
+                log.warn("Run {} : démarrage non acquitté (WAIT), remis en file, rien n'est lancé", prise.runId());
+            } else if (res.issue() == ResultatDemarrage.Issue.DEMARRE) {
+                lancer(executeur, prise, res);
+            } // PERDU : jeton ou statut différent, un autre a la main
+        } catch (RuntimeException ex) {
+            log.error("Run {} : lancement en échec ({})", prise.runId(), ex.toString());
+        }
+    }
+
+    private volatile java.util.concurrent.ExecutorService poolLancement;
+
+    private java.util.concurrent.ExecutorService poolLancement() {
+        java.util.concurrent.ExecutorService p = poolLancement;
+        if (p == null) {
+            synchronized (this) {
+                p = poolLancement;
+                if (p == null) {
+                    java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+                    p = java.util.concurrent.Executors.newFixedThreadPool(proprietes.getMoteur().getLancementThreads(), r -> {
+                        Thread t = new Thread(r, "moteur-lancement-" + n.incrementAndGet());
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    poolLancement = p;
+                }
+            }
+        }
+        return p;
     }
 
     /** Inscrit l'échéance de perte des runs démarrés du lot (un seul appel au magasin) ; sans effet sur le lancement en cas d'échec. */
