@@ -119,6 +119,14 @@ public class SchedulerMetrics {
                 .tags("type", type).register(registry).increment(nombre);
     }
 
+    /** Durée d'une phase du cycle du moteur Redis (entretien, évaluation, prise, total) : où part le temps d'un cycle. */
+    public void moteurCycle(String phase, long nanos) {
+        io.micrometer.core.instrument.Timer.builder("scheduler_moteur_cycle_seconds")
+                .description("Durée des phases du cycle du moteur Redis")
+                .publishPercentileHistogram().tags("phase", phase).register(registry)
+                .record(nanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+    }
+
     /** Démarrage non acquitté par WAIT : le run est revenu PENDING dans sa file, rien n'a été lancé. */
     public void moteurNonAcquitte() {
         Counter.builder("scheduler_moteur_non_acquittes_total")

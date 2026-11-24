@@ -17,4 +17,24 @@ spec:
   endpoints:
     - port: http
       path: /actuator/prometheus
-      interval: 30s
+      # 10 s : à 30 s, les vagues de runs prêts (quelques secondes) disparaissaient des courbes
+      interval: 10s
+---
+# Métriques de Redis (exporter en sidecar de redis-moteur-0)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: redis-moteur
+  namespace: app0000
+  labels:
+    release: monitoring
+spec:
+  namespaceSelector:
+    matchNames:
+      - app0000
+  selector:
+    matchLabels:
+      app: redis-moteur
+  endpoints:
+    - port: metrics
+      interval: 10s

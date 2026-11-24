@@ -130,6 +130,7 @@ public class MoteurRedis {
      * prise, démarrage par lot et lancement.
      */
     public void cycle() {
+        long debut = System.nanoTime();
         if (entretien != null) {
             entretien.entretenir();
         }
@@ -140,7 +141,10 @@ public class MoteurRedis {
             log.warn("{} run(s) pris mais jamais démarrés remis en file (réplique morte ou lancement abandonné)", reprises);
         }
         reserverEtEveiller(maintenant);
+        long avantEvaluation = System.nanoTime();
         evaluer();
+        long apresEvaluation = System.nanoTime();
+        metrics.moteurCycle("evaluation", apresEvaluation - avantEvaluation);
         if (conclusion != null) {
             conclusion.rejouer();
         }
@@ -174,6 +178,9 @@ public class MoteurRedis {
                 }
             }
         }
+        long fin = System.nanoTime();
+        metrics.moteurCycle("prise", fin - apresEvaluation);
+        metrics.moteurCycle("total", fin - debut);
     }
 
     /**
