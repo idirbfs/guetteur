@@ -54,25 +54,11 @@ public class ExpectedDurationService {
     }
 
     /**
-     * Mode redis : échantillons de l'archive (écartés si la production est dans le magasin, qui l'emporte) et du magasin
-     * (runs terminés pas encore archivés), les plus récents d'abord (date de fin, puis id), au plus la fenêtre.
+     * Mode redis : échantillons de l'archive seule. Lire aussi ceux du magasin imposait un parcours de toutes les productions
+     * actives à chaque fin de run (une seconde de Redis bloqué par lecture à 14 000 productions) ; un run n'y compte qu'une
+     * fois archivé.
      */
     private List<Double> dureesAvecLeMagasin(Long jobId) {
-        List<LecteurExecutions.EchantillonDuree> magasin = lecteur.echantillonsDuree(jobId);
-        java.util.Set<Long> masquees = lecteur.idsDesProductions();
-        record Echantillon(long runId, java.time.Instant debut, java.time.Instant fin) {
-        }
-        List<Echantillon> tous = new java.util.ArrayList<>();
-        for (RunRepository.BornesDe b : runRepository.findRecentBornesDe(jobId,
-                PageRequest.of(0, reglages.getFenetre() + magasin.size()))) {
-            if (!masquees.contains(b.productionId())) {
-                tous.add(new Echantillon(b.runId(), b.startedAt(), b.endedAt()));
-            }
-        }
-        magasin.forEach(e -> tous.add(new Echantillon(e.runId(), e.debut(), e.fin())));
-        tous.sort(java.util.Comparator.comparing(Echantillon::fin).reversed()
-                .thenComparing(java.util.Comparator.comparingLong(Echantillon::runId).reversed()));
-        return tous.stream().limit(reglages.getFenetre())
-                .map(e -> java.time.Duration.between(e.debut(), e.fin()).toMillis() / 1000.0).toList();
+        return runRepository.findRecentDurationsSeconds(jobId, PageRequest.of(0, reglages.getFenetre()));
     }
 }

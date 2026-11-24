@@ -796,6 +796,31 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     }
 
     @Override
+    public java.util.Map<JobType, Long> enFile() {
+        java.util.Map<JobType, Long> res = new java.util.EnumMap<>(JobType.class);
+        for (JobType t : JobType.values()) {
+            if (t != JobType.AGENT) {
+                res.put(t, redis().zcard(cleFile(t)));
+            }
+        }
+        return res;
+    }
+
+    @Override
+    public long enCoursTotal() {
+        long total = 0;
+        for (String instance : instancesAvecRunsEnCours()) {
+            total += redis().scard(EN_COURS + instance);
+        }
+        return total;
+    }
+
+    @Override
+    public long productionsActives() {
+        return redis().zcard(ACTIVES);
+    }
+
+    @Override
     public List<RefRun> runsEnCours(String instance) {
         List<RefRun> res = new ArrayList<>();
         for (String m : redis().smembers(EN_COURS + instance)) {

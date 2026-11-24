@@ -60,6 +60,11 @@ public class LecteurRedis implements LecteurExecutions {
     }
 
     @Override
+    public Optional<Comptes> comptes() {
+        return Optional.of(new Comptes(magasin.enFile(), magasin.enCoursTotal(), magasin.productionsActives()));
+    }
+
+    @Override
     public List<ProductionVue> productions(Set<Long> restriction) {
         // ensemble vide = « toutes les productions » (c'est le sens voulu par les appelants : compteurs, planning, parallélisme)
         List<ProductionLue> lues = magasin.lireProductions(restriction);

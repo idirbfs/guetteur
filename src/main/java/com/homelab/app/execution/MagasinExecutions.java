@@ -414,4 +414,13 @@ public interface MagasinExecutions {
             }
         }
     }
+
+    /** Runs prêts en file par type (hors AGENT, remis par file d'agent) : lecture O(types), sans parcourir les productions. */
+    java.util.Map<JobType, Long> enFile();
+
+    /** Runs {@code RUNNING} de toutes les instances (taille des index d'instance) : lecture O(instances). */
+    long enCoursTotal();
+
+    /** Productions actives (non terminées) : lecture O(1). */
+    long productionsActives();
 }
