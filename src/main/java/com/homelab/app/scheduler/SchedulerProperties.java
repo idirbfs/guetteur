@@ -1148,6 +1148,8 @@ public class SchedulerProperties {
         private int priseMs = 100;
         /** Runs pris au plus par type et par cycle. */
         private int priseLot = 50;
+        /** Fils qui évaluent en parallèle les productions dues d'un cycle (une évaluation = quelques allers-retours Redis). */
+        private int evaluationThreads = 8;
         /** Âge (ms) à partir duquel un run pris mais jamais démarré est remis dans sa file (réplique morte entre prise et démarrage). */
         private long prisePerimeeMs = 30_000;
         /** Connexions Redis dédiées au démarrage (script + WAIT sur la même connexion), au plus autant de lots à la fois. */
@@ -1195,6 +1197,8 @@ public class SchedulerProperties {
         public void setArchiveGardeS(long v) { this.archiveGardeS = Math.max(0, v); }
         public int getPriseMs() { return priseMs; }
         public void setPriseMs(int v) { this.priseMs = Math.max(1, v); }
+        public int getEvaluationThreads() { return evaluationThreads; }
+        public void setEvaluationThreads(int v) { this.evaluationThreads = Math.max(1, v); }
         public int getPriseLot() { return priseLot; }
         public void setPriseLot(int v) { this.priseLot = Math.max(1, v); }
         public long getPrisePerimeeMs() { return prisePerimeeMs; }

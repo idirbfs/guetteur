@@ -223,22 +223,76 @@ public class MoteurRedis {
      */
     public int evaluer() {
         Instant maintenant = clock.now();
-        int prepares = 0;
-        for (long id : magasin.aEvaluer(maintenant, PRODUCTIONS_PAR_CYCLE)) {
-            magasin.evaluee(id);
+        List<Long> dues = magasin.aEvaluer(maintenant, PRODUCTIONS_PAR_CYCLE);
+        int fils = Math.min(proprietes.getMoteur().getEvaluationThreads(), dues.size());
+        if (fils <= 1) {
+            int prepares = 0;
+            for (long id : dues) {
+                prepares += evaluerSure(id, maintenant);
+            }
+            return prepares;
+        }
+        // productions indépendantes : évaluées en parallèle (chacune a été retirée des productions à évaluer avant sa lecture)
+        java.util.concurrent.atomic.AtomicInteger prepares = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger suivante = new java.util.concurrent.atomic.AtomicInteger();
+        List<java.util.concurrent.Future<?>> travaux = new ArrayList<>(fils);
+        for (int i = 0; i < fils; i++) {
+            travaux.add(poolEvaluation(fils).submit(() -> {
+                int k;
+                while ((k = suivante.getAndIncrement()) < dues.size()) {
+                    prepares.addAndGet(evaluerSure(dues.get(k), maintenant));
+                }
+            }));
+        }
+        for (java.util.concurrent.Future<?> t : travaux) {
             try {
-                prepares += evaluerProduction(id, maintenant);
-            } catch (RuntimeException e) {
-                log.error("Production {} : évaluation en échec ({}), reprise dans {} s", id, e.toString(),
-                        REEVALUATION_APRES_ECHEC_MS / 1000);
-                try {
-                    magasin.reinscrire(id, maintenant.plusMillis(REEVALUATION_APRES_ECHEC_MS));
-                } catch (RuntimeException ignore) {
-                    // magasin injoignable : les fins ou l'échéance suivante la réinscriront
+                t.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (java.util.concurrent.ExecutionException e) {
+                log.error("Évaluation parallèle en échec ({})", e.getCause().toString());
+            }
+        }
+        return prepares.get();
+    }
+
+    private volatile java.util.concurrent.ExecutorService poolEvaluation;
+
+    private java.util.concurrent.ExecutorService poolEvaluation(int fils) {
+        java.util.concurrent.ExecutorService p = poolEvaluation;
+        if (p == null) {
+            synchronized (this) {
+                p = poolEvaluation;
+                if (p == null) {
+                    java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+                    p = java.util.concurrent.Executors.newFixedThreadPool(proprietes.getMoteur().getEvaluationThreads(), r -> {
+                        Thread t = new Thread(r, "moteur-evaluation-" + n.incrementAndGet());
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    poolEvaluation = p;
                 }
             }
         }
-        return prepares;
+        return p;
+    }
+
+    /** Évalue une production ; en cas d'erreur elle est réinscrite quelques secondes plus tard. */
+    private int evaluerSure(long id, Instant maintenant) {
+        try {
+            magasin.evaluee(id);
+            return evaluerProduction(id, maintenant);
+        } catch (RuntimeException e) {
+            log.error("Production {} : évaluation en échec ({}), reprise dans {} s", id, e.toString(),
+                    REEVALUATION_APRES_ECHEC_MS / 1000);
+            try {
+                magasin.reinscrire(id, maintenant.plusMillis(REEVALUATION_APRES_ECHEC_MS));
+            } catch (RuntimeException ignore) {
+                // magasin injoignable : les fins ou l'échéance suivante la réinscriront
+            }
+            return 0;
+        }
     }
 
     /**
