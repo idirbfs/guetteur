@@ -1330,6 +1330,7 @@ public abstract class ContratMagasinExecutions {
     void runDemarreEstDansLIndexDeSonInstance() {
         MagasinExecutions m = magasin();
         Prise x = enCours(m, JobType.SHELL); // instance pod-a
+        m.battreInstance("pod-a", 60, Instant.now()); // le registre des instances se remplit au battement
         assertThat(m.instancesAvecRunsEnCours()).contains("pod-a");
         assertThat(m.runsEnCours("pod-a")).containsExactly(new RefRun(x.productionId(), x.runId()));
         assertThat(m.runsEnCours("pod-b")).isEmpty();

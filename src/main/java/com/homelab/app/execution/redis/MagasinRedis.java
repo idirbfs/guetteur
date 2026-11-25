@@ -73,6 +73,8 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     static final String ECHEANCES_RUNS = PREFIXE + "echeances:runs";
     /** Vie d'une réplique : {@code app0000:instance:<nom>}, chaîne avec TTL (battement). */
     static final String INSTANCE = PREFIXE + "instance:";
+    /** Répliques qui ont battu : évite un SCAN du keyspace entier pour retrouver les index {@code enCours:*} (1 M de clés : ~0,5 s de Redis par balayage). */
+    static final String INSTANCES = PREFIXE + "instances";
     /** Runs RUNNING d'une instance : {@code app0000:enCours:<instance>}, ensemble de {@code <production>:<run>}. */
     static final String EN_COURS = PREFIXE + "enCours:";
     static final String VERROU = PREFIXE + "verrou:";
@@ -775,6 +777,7 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     @Override
     public void battreInstance(String instance, int ttlS, Instant maintenant) {
         redis().setex(INSTANCE + instance, ttlS, "1");
+        redis().sadd(INSTANCES, instance);
     }
 
     @Override
@@ -785,14 +788,14 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     @Override
     public List<String> instancesAvecRunsEnCours() {
         List<String> res = new ArrayList<>();
-        io.lettuce.core.KeyScanCursor<String> curseur = redis().scan(io.lettuce.core.ScanArgs.Builder.matches(EN_COURS + "*").limit(200));
-        while (true) {
-            curseur.getKeys().forEach(k -> res.add(k.substring(EN_COURS.length())));
-            if (curseur.isFinished()) {
-                return res.stream().distinct().toList();
+        for (String i : redis().smembers(INSTANCES)) {
+            if (redis().scard(EN_COURS + i) > 0) {
+                res.add(i);
+            } else if (redis().exists(INSTANCE + i) == 0) {
+                redis().srem(INSTANCES, i); // réplique morte sans run en cours : plus rien à réconcilier
             }
-            curseur = redis().scan(curseur, io.lettuce.core.ScanArgs.Builder.matches(EN_COURS + "*").limit(200));
         }
+        return res;
     }
 
     @Override

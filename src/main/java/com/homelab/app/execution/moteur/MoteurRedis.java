@@ -61,6 +61,8 @@ public class MoteurRedis {
     static final int PRIORITE_BORNE = 1000;
     /** Productions évaluées au plus par cycle. */
     private static final int PRODUCTIONS_PAR_CYCLE = 500;
+    /** Prises successives par type dans un cycle tant que la file est pleine (vague de runs prêts). */
+    private static final int TOURS_PAR_CYCLE = 8;
     /** Échéances de retry et prises périmées traitées au plus par cycle. */
     private static final int ECHEANCES_PAR_CYCLE = 500;
     /** Délai (ms) avant de réévaluer une production dont l'évaluation a échoué (configuration illisible, base indisponible). */
@@ -128,6 +130,7 @@ public class MoteurRedis {
      * prise, démarrage par lot et lancement.
      */
     public void cycle() {
+        long debut = System.nanoTime();
         if (entretien != null) {
             entretien.entretenir();
         }
@@ -138,7 +141,10 @@ public class MoteurRedis {
             log.warn("{} run(s) pris mais jamais démarrés remis en file (réplique morte ou lancement abandonné)", reprises);
         }
         reserverEtEveiller(maintenant);
+        long avantEvaluation = System.nanoTime();
         evaluer();
+        long apresEvaluation = System.nanoTime();
+        metrics.moteurCycle("evaluation", apresEvaluation - avantEvaluation);
         if (conclusion != null) {
             conclusion.rejouer();
         }
@@ -148,23 +154,33 @@ public class MoteurRedis {
             if (type == JobType.AGENT) {
                 continue; // remis par RemiseDesRuns (file de l'agent), pas pris par le moteur
             }
-            int places = e.getValue().placesLibres();
-            if (places <= 0) {
-                continue;
-            }
             int limite = type == JobType.K8S_JOB ? proprietes.getK8s().getMaxConcurrent() : 0;
-            List<Prise> prises = magasin.prendre(type, lot, places, limite, instance, clock.now());
-            if (prises.isEmpty()) {
-                continue;
-            }
-            metrics.moteurPrises(type.name(), prises.size());
-            try {
-                lancerLot(e.getValue(), prises);
-            } catch (RuntimeException ex) {
-                // les prises sans démarrage reviendront en file par la reprise des prises périmées
-                log.error("Lot de {} run(s) {} : démarrage en échec ({})", prises.size(), type, ex.toString());
+            // une vague de runs prêts (déclencheurs alignés) se vide par tours successifs, sans repasser par l'évaluation ni la pause
+            for (int tour = 0; tour < TOURS_PAR_CYCLE; tour++) {
+                int places = e.getValue().placesLibres();
+                if (places <= 0) {
+                    break;
+                }
+                List<Prise> prises = magasin.prendre(type, lot, places, limite, instance, clock.now());
+                if (prises.isEmpty()) {
+                    break;
+                }
+                metrics.moteurPrises(type.name(), prises.size());
+                try {
+                    lancerLot(e.getValue(), prises);
+                } catch (RuntimeException ex) {
+                    // les prises sans démarrage reviendront en file par la reprise des prises périmées
+                    log.error("Lot de {} run(s) {} : démarrage en échec ({})", prises.size(), type, ex.toString());
+                    break;
+                }
+                if (prises.size() < Math.min(lot, places)) {
+                    break; // file vidée
+                }
             }
         }
+        long fin = System.nanoTime();
+        metrics.moteurCycle("prise", fin - apresEvaluation);
+        metrics.moteurCycle("total", fin - debut);
     }
 
     /**
@@ -598,20 +614,70 @@ public class MoteurRedis {
             throw e;
         }
         suivreLesDemarres(prises, resultats);
-        for (int i = 0; i < prises.size(); i++) {
-            Prise prise = prises.get(i);
-            ResultatDemarrage res = resultats.get(i);
+        // SUB_CHAIN en série : deux étapes d'un même lot peuvent viser la même fille (création ou adoption concurrente de la même
+        // production, test deuxEtapesVisantLaMemeFilleLaPartagent) ; les autres types n'ont aucun état partagé entre runs
+        int fils = executeur.type() == JobType.SUB_CHAIN ? 1 : Math.min(proprietes.getMoteur().getLancementThreads(), prises.size());
+        if (fils <= 1) {
+            for (int i = 0; i < prises.size(); i++) {
+                lancerUne(executeur, prises.get(i), resultats.get(i));
+            }
+            return;
+        }
+        // chaque lancement relit chaîne, étape et job (trois lectures postgres) : en série elles bornaient le moteur à ~400 runs/s
+        java.util.concurrent.atomic.AtomicInteger suivant = new java.util.concurrent.atomic.AtomicInteger();
+        List<java.util.concurrent.Future<?>> travaux = new ArrayList<>(fils);
+        for (int i = 0; i < fils; i++) {
+            travaux.add(poolLancement().submit(() -> {
+                int k;
+                while ((k = suivant.getAndIncrement()) < prises.size()) {
+                    lancerUne(executeur, prises.get(k), resultats.get(k));
+                }
+            }));
+        }
+        for (java.util.concurrent.Future<?> t : travaux) {
             try {
-                if (res.issue() == ResultatDemarrage.Issue.NON_ACQUITTE) {
-                    metrics.moteurNonAcquitte();
-                    log.warn("Run {} : démarrage non acquitté (WAIT), remis en file, rien n'est lancé", prise.runId());
-                } else if (res.issue() == ResultatDemarrage.Issue.DEMARRE) {
-                    lancer(executeur, prise, res);
-                } // PERDU : jeton ou statut différent, un autre a la main
-            } catch (RuntimeException ex) {
-                log.error("Run {} : lancement en échec ({})", prise.runId(), ex.toString());
+                t.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (java.util.concurrent.ExecutionException e) {
+                log.error("Lancement parallèle en échec ({})", e.getCause().toString());
             }
         }
+    }
+
+    private void lancerUne(RunExecutor executeur, Prise prise, ResultatDemarrage res) {
+        try {
+            if (res.issue() == ResultatDemarrage.Issue.NON_ACQUITTE) {
+                metrics.moteurNonAcquitte();
+                log.warn("Run {} : démarrage non acquitté (WAIT), remis en file, rien n'est lancé", prise.runId());
+            } else if (res.issue() == ResultatDemarrage.Issue.DEMARRE) {
+                lancer(executeur, prise, res);
+            } // PERDU : jeton ou statut différent, un autre a la main
+        } catch (RuntimeException ex) {
+            log.error("Run {} : lancement en échec ({})", prise.runId(), ex.toString());
+        }
+    }
+
+    private volatile java.util.concurrent.ExecutorService poolLancement;
+
+    private java.util.concurrent.ExecutorService poolLancement() {
+        java.util.concurrent.ExecutorService p = poolLancement;
+        if (p == null) {
+            synchronized (this) {
+                p = poolLancement;
+                if (p == null) {
+                    java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+                    p = java.util.concurrent.Executors.newFixedThreadPool(proprietes.getMoteur().getLancementThreads(), r -> {
+                        Thread t = new Thread(r, "moteur-lancement-" + n.incrementAndGet());
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    poolLancement = p;
+                }
+            }
+        }
+        return p;
     }
 
     /** Inscrit l'échéance de perte des runs démarrés du lot (un seul appel au magasin) ; sans effet sur le lancement en cas d'échec. */
