@@ -95,6 +95,8 @@ public class SchedulerProperties {
     private int grapheCacheMaxChaines = 20000;
     /** Attente maximale (ms) pour regrouper les fins de runs des fils d'exécution en une transaction (#159). 0 = une par fin. */
     private long finsRegroupementMs = 10;
+    /** Fils qui écrivent les fins de runs par lot (un seul plafonnait à ~200 fins/s par réplique en mode redis). */
+    private int finsThreads = 4;
 
     private final K8s k8s = new K8s();
 
@@ -187,9 +189,16 @@ public class SchedulerProperties {
     public static class Simulation {
         /** Active les jobs SIMULE (exécuteur et création) ; jamais en production. */
         private boolean enabled = false;
+        /**
+         * Fils des minuteurs de fin des jobs SIMULE (mode poll). Un seul fil concluait tous les runs d'une réplique (3 lectures
+         * Redis + 1 lecture postgres chacun) : plafond de ~800 fins/s sur 4 répliques, quelle que soit la demande.
+         */
+        private int minuteurs = 8;
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public int getMinuteurs() { return minuteurs; }
+        public void setMinuteurs(int v) { this.minuteurs = Math.max(1, v); }
     }
 
     public Secrets getSecrets() {
@@ -916,6 +925,14 @@ public class SchedulerProperties {
         this.grapheCacheMaxChaines = grapheCacheMaxChaines;
     }
 
+    public int getFinsThreads() {
+        return finsThreads;
+    }
+
+    public void setFinsThreads(int finsThreads) {
+        this.finsThreads = Math.max(1, finsThreads);
+    }
+
     public long getFinsRegroupementMs() {
         return finsRegroupementMs;
     }
@@ -1150,6 +1167,8 @@ public class SchedulerProperties {
         private int priseLot = 200;
         /** Fils qui évaluent en parallèle les productions dues d'un cycle (une évaluation = quelques allers-retours Redis). */
         private int evaluationThreads = 32;
+        /** Vrai : l'évaluation des productions tourne dans sa propre boucle, en parallèle de la prise et du lancement des runs. */
+        private boolean evaluationSeparee = true;
         /** Fils qui lancent en parallèle les runs d'un lot pris (chaque lancement relit chaîne, étape et job dans postgres). */
         private int lancementThreads = 16;
         /** Âge (ms) à partir duquel un run pris mais jamais démarré est remis dans sa file (réplique morte entre prise et démarrage). */
@@ -1163,7 +1182,11 @@ public class SchedulerProperties {
          * par job, sans index) : 0 = jamais de cache. Les écrans de liste ne l'utilisent pas.
          */
         private int lectureCacheMs = 1000;
+        /** Validité (ms) des compteurs d'exploitation calculés depuis le magasin (un parcours de toutes les productions actives). */
+        private int compteursCacheMs = 15000;
 
+        public int getCompteursCacheMs() { return compteursCacheMs; }
+        public void setCompteursCacheMs(int v) { this.compteursCacheMs = Math.max(0, v); }
         public int getLectureCacheMs() { return lectureCacheMs; }
         public void setLectureCacheMs(int v) { this.lectureCacheMs = Math.max(0, v); }
 
@@ -1199,6 +1222,8 @@ public class SchedulerProperties {
         public void setArchiveGardeS(long v) { this.archiveGardeS = Math.max(0, v); }
         public int getPriseMs() { return priseMs; }
         public void setPriseMs(int v) { this.priseMs = Math.max(1, v); }
+        public boolean isEvaluationSeparee() { return evaluationSeparee; }
+        public void setEvaluationSeparee(boolean v) { this.evaluationSeparee = v; }
         public int getEvaluationThreads() { return evaluationThreads; }
         public void setEvaluationThreads(int v) { this.evaluationThreads = Math.max(1, v); }
         public int getLancementThreads() { return lancementThreads; }
@@ -1227,7 +1252,14 @@ public class SchedulerProperties {
         private long retardMaxMs = 3_600_000;
         /** Mesures en attente de calcul (un thread dédié) ; file pleine = mesure ignorée. */
         private int slaFile = 256;
+        /**
+         * Valeurs distinctes de l'étiquette {@code chaine} gardées par les métriques {@code scheduler_*} ; au-delà, les chaînes
+         * suivantes sont comptées sous {@code chaine="autres"} (à 10 000 chaînes : 52 Mo par scrape, Prometheus tué par manque de mémoire).
+         */
+        private int chainesMax = 200;
 
+        public int getChainesMax() { return chainesMax; }
+        public void setChainesMax(int v) { this.chainesMax = Math.max(1, v); }
         public long getSlaDemarrageMs() { return slaDemarrageMs; }
         public void setSlaDemarrageMs(long v) { this.slaDemarrageMs = Math.max(0, v); }
         public long getRetardMaxMs() { return retardMaxMs; }

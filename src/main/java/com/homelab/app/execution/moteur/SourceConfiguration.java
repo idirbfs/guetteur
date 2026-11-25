@@ -32,6 +32,13 @@ public interface SourceConfiguration {
     /** Prérequis de l'étape dans la conception de la chaîne à cette version (gardés en cache par (chaîne, version)). */
     List<Prerequis> prerequis(long chaineId, int version, long etapeId);
 
+    /**
+     * Précharge, en quelques requêtes groupées, ce que le lancement d'un lot de runs relira un par un (chaînes, étapes, jobs avec leurs
+     * ressources) : sans cela chaque run coûtait cinq lectures postgres en série sur le fil du moteur.
+     */
+    default void preparerLot(java.util.Collection<Long> chaines, java.util.Collection<Long> etapes, java.util.Collection<Long> jobs) {
+    }
+
     /** Priorité du job (plus haute = prise en premier) ; 0 si inconnu. */
     int priorite(long jobId);
 

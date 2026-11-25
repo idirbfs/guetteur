@@ -24,6 +24,7 @@ public class BoucleMoteur {
     private final EntretienMoteur entretien;
     private volatile boolean actif;
     private Thread fil;
+    private Thread filEvaluation;
 
     public BoucleMoteur(MoteurRedis moteur, SchedulerProperties proprietes, EntretienMoteur entretien) {
         this.entretien = entretien;
@@ -38,12 +39,21 @@ public class BoucleMoteur {
         fil = new Thread(this::boucler, "moteur-redis");
         fil.setDaemon(true);
         fil.start();
+        if (proprietes.getMoteur().isEvaluationSeparee()) {
+            filEvaluation = new Thread(this::boucleEvaluation, "moteur-redis-evaluation");
+            filEvaluation.setDaemon(true);
+            filEvaluation.start();
+        }
     }
 
     private void boucler() {
         while (actif) {
             try {
-                moteur.cycle();
+                if (proprietes.getMoteur().isEvaluationSeparee()) {
+                    moteur.cycleSansEvaluation();
+                } else {
+                    moteur.cycle();
+                }
             } catch (RuntimeException e) {
                 log.error("Cycle du moteur Redis en échec : {}", e.toString());
             }
@@ -56,6 +66,32 @@ public class BoucleMoteur {
         }
     }
 
+    /**
+     * Évaluation des productions dues dans son propre fil : une fin de run était évaluée au plus tôt au cycle suivant, derrière
+     * les prises et lancements du cycle (2,7 s à 800 fins/s) ; débit plafonné par le nombre de productions évaluées par cycle.
+     */
+    private void boucleEvaluation() {
+        while (actif) {
+            try {
+                moteur.cycleEvaluation();
+                if (moteur.dernieresDues() == 0) {
+                    Thread.sleep(proprietes.getMoteur().getPriseMs());
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (RuntimeException e) {
+                log.error("Boucle d'évaluation du moteur Redis en échec : {}", e.toString());
+                try {
+                    Thread.sleep(proprietes.getMoteur().getPriseMs());
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
     @PreDestroy
     void arreter() throws InterruptedException {
         actif = false;
@@ -63,6 +99,10 @@ public class BoucleMoteur {
         if (fil != null) {
             fil.interrupt();
             fil.join(5000);
+        }
+        if (filEvaluation != null) {
+            filEvaluation.interrupt();
+            filEvaluation.join(5000);
         }
     }
 }

@@ -27,5 +27,26 @@ Jeu : ~2 300 déclencheurs CYCLIC (60–300 s), jobs SIMULE de 30 s ± 10 s, 2 %
 - Défauts de performance trouvés par la mesure : `lire-productions.lua` (toutes les productions actives, ~1 s de Redis bloqué par lecture) appelé à chaque fin de run (durée prévue) et toutes les 5 s (métriques) ; `SCAN` du keyspace pour retrouver les index `enCours:*` ; lancement des runs en série (3 lectures postgres par run).
 - Les durées prévues (mode redis) ne lisent plus que l'archive ; les métriques `scheduler_runs_en_cours` ne donnent plus que PENDING par type et RUNNING sous `type=TOUS`.
 
+## Nuit du 2026-11-25 : pousser le moteur jusqu'à sa limite (jeu doublé deux fois, 9 117 déclencheurs CYCLIC)
+Jeu : 4 583 -> 9 117 déclencheurs cycliques (CH7 à CH10), 4 répliques, ~80 000 à 138 000 runs en vol. Les goulots se sont succédé :
+
+| # | Goulot (preuve) | Correctif | Effet |
+|---|---|---|---|
+| 1 | `GET /exploitation/compteurs` (écran du front) relisait toutes les productions actives à chaque appel : 10 threads HTTP sur `lire-productions.lua`, cycle du moteur 13 s, débit /5 | compteurs gardés 15 s, un calcul à la fois (`scheduler.moteur.compteurs-cache-ms`) | Redis libéré |
+| 2 | Cardinalité : étiquette `chaine` sur 10 000 chaînes = 52 Mo de métriques par scrape, Prometheus `OOMKilled` en boucle | plafond `scheduler.metriques.chaines-max` (200, puis `chaine="autres"`) : 2,8 Mo | métriques de retour |
+| 3 | Fil du moteur 41 % dans `configJob`/`besoins` (2 requêtes postgres par run démarré), 3 lectures par run dans `construire` | préchargement groupé (`SourceConfiguration.preparerLot`) | CPU postgres 2,7 -> 1,4 cœur |
+| 4 | Cycle de 2,7 s : évaluation (500 productions max) puis prises en série | évaluation dans sa propre boucle (`scheduler.moteur.evaluation-separee`) | cycle 0,2 s, file `aEvaluer` ~0, p99 0,4 s |
+| 5 | Un seul minuteur par réplique pour conclure les runs simulés | `scheduler.simulation.minuteurs` (8) | |
+| 6 | Un seul fil `fins-par-lot` par réplique (100 % occupé, 4 allers-retours Redis par fin) : ~800 fins/s | `scheduler.fins-threads` (4) | |
+| 7 | **Thread unique de Redis** : 205 commandes et 1,33 ms d'exécution par fin de run, soit ≤ 750 fins/s (45 000/min) ; 135 000 ops/s | — (voir ci-dessous) | plafond actuel |
+
+Mesures de plateau : 41 000 – 49 000 fins/min avec 120 000 – 138 000 runs en vol (p99 de démarrage 0,4 – 0,7 s hors vagues), soit environ 2,4 à 3,5 fois la référence `postgres` (13 000 – 19 000) et 3 fois plus de runs en vol qu'au départ.
+
+**Plafond : le thread de Redis.** Les scripts Lua (`EVALSHA`, 7,8 par fin) pèsent 74 % du temps d'exécution, surtout la relecture des ~50 runs de la production à chaque évaluation (`lire-productions.lua`, 128 `HGETALL` par fin). Les I/O threads (`--io-threads 4`) restent inactifs (0,00 cœur) : Redis ne les active qu'avec au moins 8 clients en écriture simultanée. Pour dépasser ~45 000 fins/min :
+1. **Évaluation incrémentale** : n'évaluer que les successeurs du run terminé (lire leurs prérequis seulement) et tenir un compteur de runs non terminés dans la production ; vise 5 à 10 fois moins de lectures par fin.
+2. **Répartition sur plusieurs Redis** : clés de production déjà en hash tags `{p<id>}` ; les files globales (`prets`, `aEvaluer`, `actives`, `echeances`, `prises`, `enCours:*`, `runProd`) devraient devenir par shard.
+
+Incidents de la nuit (infra de test) : Prometheus tué par manque de mémoire (cardinalité, rejeu du WAL ; limite portée à 12 Gi temporairement) ; volume Redis en erreur d'E/S (`MISCONF`, master surchargé : pod recréé) ; pod évincé pour manque de mémoire sur le master (répliques réparties master / worker-2) ; registre Nexus plein puis agrandi.
+
 ## Suite
 Générer un jeu plus dense (`seed_simule.py generer … --duree-ms --cycle-min --cycle-max`) pour saturer le moteur et chercher le plafond réel.

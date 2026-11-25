@@ -60,7 +60,7 @@ public class MoteurRedis {
     static final long ORIGINE_SCORE_MS = Instant.parse("2026-01-01T00:00:00Z").toEpochMilli();
     static final int PRIORITE_BORNE = 1000;
     /** Productions évaluées au plus par cycle. */
-    private static final int PRODUCTIONS_PAR_CYCLE = 500;
+    private static final int PRODUCTIONS_PAR_CYCLE = 1000;
     /** Prises successives par type dans un cycle tant que la file est pleine (vague de runs prêts). */
     private static final int TOURS_PAR_CYCLE = 8;
     /** Échéances de retry et prises périmées traitées au plus par cycle. */
@@ -131,6 +131,30 @@ public class MoteurRedis {
      */
     public void cycle() {
         long debut = System.nanoTime();
+        entretenir();
+        evaluerEtConclure();
+        prendreEtLancer(debut);
+    }
+
+    /** Cycle sans évaluation : celle-ci tourne dans sa propre boucle ({@link #cycleEvaluation()}). */
+    public void cycleSansEvaluation() {
+        entretenir();
+        prendreEtLancer(System.nanoTime());
+    }
+
+    /** Une passe d'évaluation des productions dues, enchaînée sans pause par {@link BoucleMoteur} tant qu'il en reste. */
+    public void cycleEvaluation() {
+        evaluerEtConclure();
+    }
+
+    /** Productions dues vues par la dernière évaluation (0 = la boucle d'évaluation peut dormir). */
+    public int dernieresDues() {
+        return dernieresDues;
+    }
+
+    private volatile int dernieresDues;
+
+    private void entretenir() {
         if (entretien != null) {
             entretien.entretenir();
         }
@@ -141,13 +165,19 @@ public class MoteurRedis {
             log.warn("{} run(s) pris mais jamais démarrés remis en file (réplique morte ou lancement abandonné)", reprises);
         }
         reserverEtEveiller(maintenant);
+    }
+
+    private void evaluerEtConclure() {
         long avantEvaluation = System.nanoTime();
         evaluer();
-        long apresEvaluation = System.nanoTime();
-        metrics.moteurCycle("evaluation", apresEvaluation - avantEvaluation);
+        metrics.moteurCycle("evaluation", System.nanoTime() - avantEvaluation);
         if (conclusion != null) {
             conclusion.rejouer();
         }
+    }
+
+    private void prendreEtLancer(long debut) {
+        long apresEvaluation = System.nanoTime();
         int lot = proprietes.getMoteur().getPriseLot();
         for (Map.Entry<JobType, RunExecutor> e : executeurs.entrySet()) {
             JobType type = e.getKey();
@@ -240,6 +270,7 @@ public class MoteurRedis {
     public int evaluer() {
         Instant maintenant = clock.now();
         List<Long> dues = magasin.aEvaluer(maintenant, PRODUCTIONS_PAR_CYCLE);
+        dernieresDues = dues.size();
         int fils = Math.min(proprietes.getMoteur().getEvaluationThreads(), dues.size());
         if (fils <= 1) {
             int prepares = 0;
@@ -682,16 +713,29 @@ public class MoteurRedis {
 
     /** Inscrit l'échéance de perte des runs démarrés du lot (un seul appel au magasin) ; sans effet sur le lancement en cas d'échec. */
     private void suivreLesDemarres(List<Prise> prises, List<ResultatDemarrage> resultats) {
-        if (entretien == null) {
-            return;
-        }
+        List<EtatRun> demarres = new ArrayList<>();
         try {
-            List<EtatRun> demarres = new ArrayList<>();
             for (int i = 0; i < prises.size(); i++) {
                 if (resultats.get(i).issue() == ResultatDemarrage.Issue.DEMARRE) {
                     magasin.run(prises.get(i).productionId(), prises.get(i).runId()).ifPresent(demarres::add);
                 }
             }
+            if (demarres.isEmpty()) {
+                return;
+            }
+            // chaînes, étapes, jobs et ressources du lot : quelques requêtes groupées au lieu de cinq lectures par run
+            java.util.Set<Long> chaines = new java.util.HashSet<>();
+            for (long production : demarres.stream().map(EtatRun::productionId).distinct().toList()) {
+                magasin.production(production).ifPresent(p -> chaines.add(p.chaineId()));
+            }
+            source.preparerLot(chaines, demarres.stream().map(EtatRun::etapeId).toList(), demarres.stream().map(EtatRun::jobId).toList());
+        } catch (RuntimeException e) {
+            log.warn("Préchargement du lot en échec ({}) : lectures run par run", e.toString());
+        }
+        if (entretien == null) {
+            return;
+        }
+        try {
             entretien.suivre(demarres);
         } catch (RuntimeException e) {
             log.error("Échéances de suivi du lot non inscrites ({}) : le balayage des orphelins reste le filet", e.toString());

@@ -33,7 +33,7 @@ public class FileDeFins {
     private final long regroupementMs;
     private final int lot;
     private final LinkedBlockingQueue<RunStateService.FinDeRun> file = new LinkedBlockingQueue<>();
-    private final Thread fil;
+    private final Thread[] fils;
     private volatile boolean ouvert = true;
 
     public FileDeFins(RunStateService runState, SchedulerProperties properties) {
@@ -41,11 +41,17 @@ public class FileDeFins {
         this.regroupementMs = Math.max(0, properties.getFinsRegroupementMs());
         this.lot = Math.max(1, properties.getDemarrageLot());
         if (regroupementMs > 0) {
-            fil = new Thread(this::boucle, "fins-par-lot");
-            fil.setDaemon(true);
-            fil.start();
+            // plusieurs fils : un seul fil par réplique écrivait les fins (3 à 4 allers-retours Redis par run, ~200 fins/s) et plafonnait
+            // le débit à ~800 fins/s sur 4 répliques
+            int n = Math.max(1, properties.getFinsThreads());
+            fils = new Thread[n];
+            for (int i = 0; i < n; i++) {
+                fils[i] = new Thread(this::boucle, "fins-par-lot-" + (i + 1));
+                fils[i].setDaemon(true);
+                fils[i].start();
+            }
         } else {
-            fil = null;
+            fils = null;
         }
     }
 
@@ -55,7 +61,7 @@ public class FileDeFins {
      * @return faux si la file est désactivée ou fermée : l'appelant écrit la fin lui-même
      */
     public boolean deposer(RunStateService.FinDeRun fin) {
-        if (fil == null || !ouvert) {
+        if (fils == null || !ouvert) {
             return false;
         }
         file.add(fin);
@@ -116,11 +122,13 @@ public class FileDeFins {
     @PreDestroy
     public void fermer() {
         ouvert = false;
-        if (fil != null) {
-            try {
-                fil.join(TimeUnit.SECONDS.toMillis(30));
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+        if (fils != null) {
+            for (Thread fil : fils) {
+                try {
+                    fil.join(TimeUnit.SECONDS.toMillis(30));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
             }
         }
         List<RunStateService.FinDeRun> reste = new ArrayList<>();
