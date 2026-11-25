@@ -57,6 +57,7 @@ import java.util.Set;
  */
 @Component
 @ConditionalOnExpression("'${scheduler.moteur.mode:postgres}'=='redis' and '${scheduler.moteur.magasin:redis}'=='redis'")
+@org.springframework.context.annotation.Conditional(com.homelab.app.execution.shard.ConditionNombreDeShards.UnSeul.class)
 public class MagasinRedis implements MagasinExecutions, com.homelab.app.execution.MagasinAgents {
 
     static final String PREFIXE = "app0000:";

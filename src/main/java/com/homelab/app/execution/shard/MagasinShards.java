@@ -1,0 +1,683 @@
+package com.homelab.app.execution.shard;
+
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.RunStatus;
+import com.homelab.app.execution.ActionProduction;
+import com.homelab.app.execution.ActionRun;
+import com.homelab.app.execution.Attendant;
+import com.homelab.app.execution.BesoinRessource;
+import com.homelab.app.execution.DemandeArchivage;
+import com.homelab.app.execution.Echeance;
+import com.homelab.app.execution.EtatProduction;
+import com.homelab.app.execution.EtatRun;
+import com.homelab.app.execution.Evenement;
+import com.homelab.app.execution.MagasinExecutions;
+import com.homelab.app.execution.Prise;
+import com.homelab.app.execution.ProductionArchivable;
+import com.homelab.app.execution.ProductionArchivee;
+import com.homelab.app.execution.ProductionLue;
+import com.homelab.app.execution.RefRun;
+import com.homelab.app.execution.ResultatAction;
+import com.homelab.app.execution.ResultatDemarrage;
+import com.homelab.app.execution.ResultatReservation;
+import com.homelab.app.execution.ResultatTransition;
+import com.homelab.app.execution.Topologie;
+import com.homelab.app.execution.redis.MagasinRedis;
+import jakarta.annotation.PreDestroy;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
+
+/**
+ * Façade du moteur Redis sur plusieurs instances (shards). Chaque méthode est de l'une de ces classes :
+ * <ul>
+ *   <li>par identifiant de production (les identifiants de runs et de productions portent leur shard : {@code shardDe}) ;
+ *   quand une méthode reçoit une production et un run, le routage suit la production ;</li>
+ *   <li>par chaîne ({@code shardDeChaine}) ;</li>
+ *   <li>balayage de tous les shards en tourniquet (le shard par lequel on commence change à chaque appel : aucun shard
+ *   n'est privé de service quand la limite est atteinte avant la fin du tour) ;</li>
+ *   <li>sur tous les shards (agrégation).</li>
+ * </ul>
+ * Ressources, dépendantes et flux d'événements ne sont pas encore répartis : ils refusent N &gt; 1 (tâches 5, 6 et 7).
+ * Avec un seul shard le moteur n'utilise pas cette façade (le {@link MagasinRedis} unique est le bean).
+ */
+public class MagasinShards implements MagasinExecutions {
+
+    private static final String RESSOURCES = "ressources/liens : tâches 6 et 7";
+    private static final String CURSEURS = "curseurs par shard : tâche 5";
+
+    private final ShardRouter router;
+    private final List<MagasinRedis> magasins;
+    private final int coordinateur;
+    private final AtomicInteger rotation = new AtomicInteger();
+
+    public MagasinShards(ShardRouter router, List<MagasinRedis> magasins, int coordinateur) {
+        if (magasins.size() != router.shards()) {
+            throw new IllegalArgumentException("Le routeur compte " + router.shards() + " shard(s) pour " + magasins.size()
+                    + " instance(s) Redis.");
+        }
+        if (coordinateur < 0 || coordinateur >= magasins.size()) {
+            throw new IllegalArgumentException("Coordinateur hors de la liste des instances : " + coordinateur);
+        }
+        this.router = router;
+        this.magasins = List.copyOf(magasins);
+        this.coordinateur = coordinateur;
+    }
+
+    @Override
+    public int nombreDeShards() {
+        return magasins.size();
+    }
+
+    @Override
+    public MagasinExecutions pourShard(int shard) {
+        return magasins.get(shard);
+    }
+
+    /** Agents : pas encore répartis (tâche 8), l'instance coordinatrice les porte seule. */
+    com.homelab.app.execution.MagasinAgents coordinateurAgents() {
+        MagasinRedis cible = magasins.get(coordinateur);
+        // un mandataire : le bean ne doit pas être aussi un MagasinExecutions (injection ambiguë)
+        return (com.homelab.app.execution.MagasinAgents) java.lang.reflect.Proxy.newProxyInstance(
+                com.homelab.app.execution.MagasinAgents.class.getClassLoader(),
+                new Class<?>[]{com.homelab.app.execution.MagasinAgents.class}, (proxy, methode, args) -> {
+                    try {
+                        return methode.invoke(cible, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+    }
+
+    /** Ferme toutes les instances. */
+    @PreDestroy
+    public void fermer() {
+        magasins.forEach(MagasinRedis::fermer);
+    }
+
+    // ---- routage
+
+    private MagasinRedis deId(long id) {
+        return magasins.get(router.shardDe(id));
+    }
+
+    private MagasinRedis deChaine(long chaineId) {
+        return magasins.get(router.shardDeChaine(chaineId));
+    }
+
+    /** Ordre de visite des shards pour un balayage équitable : départ tournant. */
+    private int depart() {
+        return Math.floorMod(rotation.getAndIncrement(), magasins.size());
+    }
+
+    /** Balayage équitable : au plus {@code max} éléments, chaque shard recevant le reliquat de la limite. */
+    private <T> List<T> balayer(int max, BiFunction<MagasinRedis, Integer, List<T>> lecture) {
+        List<T> res = new ArrayList<>();
+        int depart = depart();
+        for (int k = 0; k < magasins.size() && res.size() < max; k++) {
+            res.addAll(lecture.apply(magasins.get((depart + k) % magasins.size()), max - res.size()));
+        }
+        return res;
+    }
+
+    private int balayerCompte(int max, BiFunction<MagasinRedis, Integer, Integer> action) {
+        int total = 0;
+        int depart = depart();
+        for (int k = 0; k < magasins.size() && total < max; k++) {
+            total += action.apply(magasins.get((depart + k) % magasins.size()), max - total);
+        }
+        return total;
+    }
+
+    private long somme(java.util.function.ToLongFunction<MagasinRedis> f) {
+        long t = 0;
+        for (MagasinRedis m : magasins) {
+            t += f.applyAsLong(m);
+        }
+        return t;
+    }
+
+    // ---- par chaîne
+
+    @Override
+    public long creerProduction(EtatProduction production, List<EtatRun> runs) {
+        return deChaine(production.chaineId()).creerProduction(production, runs);
+    }
+
+    @Override
+    public long creerProduction(EtatProduction production, List<EtatRun> runs, Map<Long, Topologie> topologie) {
+        return deChaine(production.chaineId()).creerProduction(production, runs, topologie);
+    }
+
+    @Override
+    public OptionalInt derniereOccurrence(long chaineId, LocalDate date) {
+        return deChaine(chaineId).derniereOccurrence(chaineId, date);
+    }
+
+    @Override
+    public OptionalLong idProduction(long chaineId, LocalDate date, int occurrence) {
+        return deChaine(chaineId).idProduction(chaineId, date, occurrence);
+    }
+
+    @Override
+    public boolean chaineActive(long chaineId) {
+        return deChaine(chaineId).chaineActive(chaineId);
+    }
+
+    @Override
+    public List<EtatProduction> productionsDeLaChaine(long chaineId) {
+        return deChaine(chaineId).productionsDeLaChaine(chaineId);
+    }
+
+    @Override
+    public int supprimerProductionsDeLaChaine(long chaineId) {
+        return deChaine(chaineId).supprimerProductionsDeLaChaine(chaineId);
+    }
+
+    @Override
+    public List<ProductionLue> lireProductions(Set<Long> chaines) {
+        Map<Integer, Set<Long>> parShard = new TreeMap<>();
+        for (long c : chaines) {
+            parShard.computeIfAbsent(router.shardDeChaine(c), k -> new LinkedHashSet<>()).add(c);
+        }
+        List<ProductionLue> res = new ArrayList<>();
+        parShard.forEach((shard, cs) -> res.addAll(magasins.get(shard).lireProductions(cs)));
+        return res;
+    }
+
+    // ---- par identifiant
+
+    @Override
+    public Optional<EtatProduction> production(long productionId) {
+        return deId(productionId).production(productionId);
+    }
+
+    @Override
+    public Optional<EtatRun> run(long productionId, long runId) {
+        return deId(productionId).run(productionId, runId);
+    }
+
+    @Override
+    public List<Optional<EtatRun>> runsDe(List<RefRun> refs) {
+        List<Optional<EtatRun>> res = new ArrayList<>(java.util.Collections.nCopies(refs.size(), Optional.empty()));
+        Map<Integer, List<Integer>> parShard = new TreeMap<>();
+        for (int i = 0; i < refs.size(); i++) {
+            parShard.computeIfAbsent(router.shardDe(refs.get(i).productionId()), k -> new ArrayList<>()).add(i);
+        }
+        parShard.forEach((shard, indices) -> {
+            List<Optional<EtatRun>> lus = magasins.get(shard).runsDe(indices.stream().map(refs::get).toList());
+            for (int j = 0; j < indices.size(); j++) {
+                res.set(indices.get(j), lus.get(j));
+            }
+        });
+        return res;
+    }
+
+    @Override
+    public List<Optional<EtatProduction>> productionsDe(List<Long> ids) {
+        List<Optional<EtatProduction>> res = new ArrayList<>(java.util.Collections.nCopies(ids.size(), Optional.empty()));
+        Map<Integer, List<Integer>> parShard = new TreeMap<>();
+        for (int i = 0; i < ids.size(); i++) {
+            parShard.computeIfAbsent(router.shardDe(ids.get(i)), k -> new ArrayList<>()).add(i);
+        }
+        parShard.forEach((shard, indices) -> {
+            List<Optional<EtatProduction>> lus = magasins.get(shard).productionsDe(indices.stream().map(ids::get).toList());
+            for (int j = 0; j < indices.size(); j++) {
+                res.set(indices.get(j), lus.get(j));
+            }
+        });
+        return res;
+    }
+
+    @Override
+    public List<EtatRun> runs(long productionId) {
+        return deId(productionId).runs(productionId);
+    }
+
+    @Override
+    public List<EtatRun> runsPourEvaluation(long productionId) {
+        return deId(productionId).runsPourEvaluation(productionId);
+    }
+
+    @Override
+    public ResultatTransition transition(long productionId, long runId, RunStatus attendu, RunStatus cible,
+                                         Map<String, String> champs) {
+        return deId(productionId).transition(productionId, runId, attendu, cible, champs);
+    }
+
+    @Override
+    public boolean preparer(long productionId, long runId, long score, Instant maintenant) {
+        return deId(productionId).preparer(productionId, runId, score, maintenant);
+    }
+
+    @Override
+    public void evaluee(long productionId) {
+        deId(productionId).evaluee(productionId);
+    }
+
+    @Override
+    public void reinscrire(long productionId, Instant a) {
+        deId(productionId).reinscrire(productionId, a);
+    }
+
+    @Override
+    public boolean cloturer(long productionId, ProductionStatus cible, Instant maintenant) {
+        return deId(productionId).cloturer(productionId, cible, maintenant);
+    }
+
+    @Override
+    public boolean marquerEnErreur(long productionId, String message) {
+        return deId(productionId).marquerEnErreur(productionId, message);
+    }
+
+    @Override
+    public boolean enErreur(long productionId) {
+        return deId(productionId).enErreur(productionId);
+    }
+
+    @Override
+    public Optional<String> messageErreur(long productionId) {
+        return deId(productionId).messageErreur(productionId);
+    }
+
+    @Override
+    public List<ResultatDemarrage> demarrerLot(List<Prise> prises, Instant maintenant) {
+        ResultatDemarrage[] res = new ResultatDemarrage[prises.size()];
+        Map<Integer, List<Integer>> parShard = new TreeMap<>();
+        for (int i = 0; i < prises.size(); i++) {
+            parShard.computeIfAbsent(router.shardDe(prises.get(i).productionId()), k -> new ArrayList<>()).add(i);
+        }
+        parShard.forEach((shard, indices) -> {
+            List<ResultatDemarrage> r = magasins.get(shard).demarrerLot(indices.stream().map(prises::get).toList(), maintenant);
+            for (int j = 0; j < indices.size(); j++) {
+                res[indices.get(j)] = r.get(j);
+            }
+        });
+        return List.of(res);
+    }
+
+    @Override
+    public boolean remettreEnFile(long productionId, long runId, String instance, Instant maintenant) {
+        return deId(productionId).remettreEnFile(productionId, runId, instance, maintenant);
+    }
+
+    @Override
+    public ResultatTransition terminer(long productionId, long runId, Integer tentative, RunStatus cible, Integer code,
+                                       String details, Instant maintenant) {
+        return deId(productionId).terminer(productionId, runId, tentative, cible, code, details, maintenant);
+    }
+
+    @Override
+    public ResultatTransition planifierRetry(long productionId, long runId, int tentative, Integer code, String details,
+                                             Instant maintenant, Instant prochainEssai) {
+        return deId(productionId).planifierRetry(productionId, runId, tentative, code, details, maintenant, prochainEssai);
+    }
+
+    /** Le shard du run se déduit de son identifiant : un seul shard est interrogé. */
+    @Override
+    public OptionalLong productionDuRun(long runId) {
+        return deId(runId).productionDuRun(runId);
+    }
+
+    @Override
+    public OptionalLong localiserRun(long runId) {
+        return deId(runId).localiserRun(runId);
+    }
+
+    @Override
+    public boolean referencerSiRunning(long productionId, long runId, String sortie) {
+        return deId(productionId).referencerSiRunning(productionId, runId, sortie);
+    }
+
+    @Override
+    public Optional<String> sortie(long productionId, long runId) {
+        return deId(productionId).sortie(productionId, runId);
+    }
+
+    @Override
+    public boolean reouvrirProduction(long productionId, Instant maintenant) {
+        return deId(productionId).reouvrirProduction(productionId, maintenant);
+    }
+
+    @Override
+    public Optional<ProductionLue> lireProduction(long productionId) {
+        return deId(productionId).lireProduction(productionId);
+    }
+
+    @Override
+    public ResultatAction agirSurRun(long productionId, long runId, ActionRun action, RunStatus cible, String trace,
+                                     Instant maintenant) {
+        return deId(productionId).agirSurRun(productionId, runId, action, cible, trace, maintenant);
+    }
+
+    @Override
+    public ResultatAction agirSurProduction(long productionId, ActionProduction action, String trace, Instant maintenant,
+                                            int versionChaine, List<EtatRun> nouveauxRuns) {
+        return deId(productionId).agirSurProduction(productionId, action, trace, maintenant, versionChaine, nouveauxRuns);
+    }
+
+    @Override
+    public boolean estForce(long productionId, long runId) {
+        return deId(productionId).estForce(productionId, runId);
+    }
+
+    @Override
+    public int epoch(long productionId) {
+        return deId(productionId).epoch(productionId);
+    }
+
+    // ---- sous-chaînes : le shard de la FILLE (le parent est conclu par GardeRedis avec ses propres identifiants)
+
+    @Override
+    public boolean attendreFille(long filleId, Attendant attendant) {
+        return deId(filleId).attendreFille(filleId, attendant);
+    }
+
+    @Override
+    public List<Attendant> attendants(long filleId) {
+        return deId(filleId).attendants(filleId);
+    }
+
+    @Override
+    public void retirerAttendant(long filleId, Attendant attendant) {
+        deId(filleId).retirerAttendant(filleId, attendant);
+    }
+
+    @Override
+    public List<Long> fillesAConclure(int n) {
+        return balayer(n, (m, reste) -> m.fillesAConclure(reste));
+    }
+
+    // ---- archivage
+
+    @Override
+    public void demanderArchivage(long productionId) {
+        deId(productionId).demanderArchivage(productionId);
+    }
+
+    @Override
+    public Optional<ProductionArchivable> lireArchivable(long productionId) {
+        return deId(productionId).lireArchivable(productionId);
+    }
+
+    @Override
+    public boolean purger(long productionId, long gardeUniciteS) {
+        return deId(productionId).purger(productionId, gardeUniciteS);
+    }
+
+    @Override
+    public boolean recharger(ProductionArchivee archivee) {
+        return deId(archivee.production().id()).recharger(archivee);
+    }
+
+    @Override
+    public boolean retirerRechargee(long productionId) {
+        return deId(productionId).retirerRechargee(productionId);
+    }
+
+    @Override
+    public List<Long> aArchiver() {
+        List<Long> res = new ArrayList<>();
+        magasins.forEach(m -> res.addAll(m.aArchiver()));
+        return res;
+    }
+
+    @Override
+    public List<DemandeArchivage> aArchiver(String consommateur, int n, long reclamerApresMs) {
+        return balayer(n, (m, reste) -> m.aArchiver(consommateur, reste, reclamerApresMs));
+    }
+
+    /** L'identifiant d'entrée ne dit pas de quel flux il vient : l'acquittement d'un identifiant inconnu est sans effet. */
+    @Override
+    public void acquitterArchivage(String entreeId) {
+        magasins.forEach(m -> m.acquitterArchivage(entreeId));
+    }
+
+    @Override
+    public long archivesEnAttente() {
+        return somme(MagasinRedis::archivesEnAttente);
+    }
+
+    // ---- balayage de tous les shards
+
+    @Override
+    public List<Long> aEvaluer(Instant maintenant, int n) {
+        return balayer(n, (m, reste) -> m.aEvaluer(maintenant, reste));
+    }
+
+    @Override
+    public List<Long> enFile(JobType type) {
+        List<Long> res = new ArrayList<>();
+        magasins.forEach(m -> res.addAll(m.enFile(type)));
+        return res;
+    }
+
+    @Override
+    public Map<JobType, Long> enFile() {
+        Map<JobType, Long> res = new HashMap<>();
+        magasins.forEach(m -> m.enFile().forEach((t, v) -> res.merge(t, v, Long::sum)));
+        return res;
+    }
+
+    /**
+     * Prend sur chaque shard à tour de rôle jusqu'à {@code max} runs. Le plafond global (quota K8S) est réparti à parts
+     * égales : chaque shard reçoit {@code ceil(limiteGlobale / N)}, de sorte que le total reste borné par la limite
+     * arrondie au multiple de N supérieur.
+     */
+    @Override
+    public List<Prise> prendre(JobType type, int max, int placesLibres, int limiteGlobale, String instance, Instant maintenant) {
+        int n = Math.min(max, placesLibres);
+        List<Prise> res = new ArrayList<>();
+        if (n <= 0) {
+            return res;
+        }
+        int parShard = limiteGlobale > 0 ? (limiteGlobale + magasins.size() - 1) / magasins.size() : limiteGlobale;
+        int depart = depart();
+        for (int k = 0; k < magasins.size() && res.size() < n; k++) {
+            int reste = n - res.size();
+            res.addAll(magasins.get((depart + k) % magasins.size()).prendre(type, reste, reste, parShard, instance, maintenant));
+        }
+        return res;
+    }
+
+    @Override
+    public int reprendrePrisesPerimees(Instant maintenant, long delaiMs, int n) {
+        return balayerCompte(n, (m, reste) -> m.reprendrePrisesPerimees(maintenant, delaiMs, reste));
+    }
+
+    @Override
+    public int relancerRetries(Instant maintenant, int n) {
+        return balayerCompte(n, (m, reste) -> m.relancerRetries(maintenant, reste));
+    }
+
+    @Override
+    public int k8sEnCours() {
+        int t = 0;
+        for (MagasinRedis m : magasins) {
+            t += m.k8sEnCours();
+        }
+        return t;
+    }
+
+    @Override
+    public long enCoursTotal() {
+        return somme(MagasinRedis::enCoursTotal);
+    }
+
+    @Override
+    public long productionsActives() {
+        return somme(MagasinRedis::productionsActives);
+    }
+
+    /** Une échéance suit la production qu'elle désigne ; un membre illisible va au coordinateur. */
+    @Override
+    public void programmerEcheances(Map<String, Instant> echeances) {
+        Map<Integer, Map<String, Instant>> parShard = new TreeMap<>();
+        echeances.forEach((membre, quand) -> {
+            Echeance e = Echeance.lire(membre);
+            int shard = e == null ? coordinateur : router.shardDe(e.production());
+            parShard.computeIfAbsent(shard, k -> new HashMap<>()).put(membre, quand);
+        });
+        parShard.forEach((shard, lot) -> magasins.get(shard).programmerEcheances(lot));
+    }
+
+    @Override
+    public List<String> retirerEcheancesDues(Instant maintenant, int n) {
+        return balayer(n, (m, reste) -> m.retirerEcheancesDues(maintenant, reste));
+    }
+
+    @Override
+    public List<String> echeancesProgrammees() {
+        List<String> res = new ArrayList<>();
+        magasins.forEach(m -> res.addAll(m.echeancesProgrammees()));
+        return res;
+    }
+
+    // ---- sur tous les shards
+
+    @Override
+    public void battreInstance(String instance, int ttlS, Instant maintenant) {
+        magasins.forEach(m -> m.battreInstance(instance, ttlS, maintenant));
+    }
+
+    @Override
+    public boolean instanceVivante(String instance, Instant maintenant) {
+        for (MagasinRedis m : magasins) {
+            if (m.instanceVivante(instance, maintenant)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public List<String> instancesAvecRunsEnCours() {
+        Set<String> res = new LinkedHashSet<>();
+        magasins.forEach(m -> res.addAll(m.instancesAvecRunsEnCours()));
+        return new ArrayList<>(res);
+    }
+
+    @Override
+    public List<RefRun> runsEnCours(String instance) {
+        List<RefRun> res = new ArrayList<>();
+        magasins.forEach(m -> res.addAll(m.runsEnCours(instance)));
+        return res;
+    }
+
+    @Override
+    public void retirerDeLIndex(String instance, RefRun ref) {
+        deId(ref.productionId()).retirerDeLIndex(instance, ref);
+    }
+
+    @Override
+    public boolean prendreVerrou(String nom, String detenteur, long ttlMs) {
+        return magasins.get(coordinateur).prendreVerrou(nom, detenteur, ttlMs);
+    }
+
+    @Override
+    public void rendreVerrou(String nom, String detenteur) {
+        magasins.get(coordinateur).rendreVerrou(nom, detenteur);
+    }
+
+    // ---- flux d'événements : un curseur par shard (tâche 5)
+
+    @Override
+    public List<Evenement> evenements(String apres, int n) {
+        throw new UnsupportedOperationException(CURSEURS);
+    }
+
+    @Override
+    public String finDuFlux() {
+        throw new UnsupportedOperationException(CURSEURS);
+    }
+
+    // ---- ressources et dépendantes : tâches 6 et 7
+
+    @Override
+    public ResultatReservation reserverRessources(long productionId, long runId, List<BesoinRessource> besoins, Instant maintenant) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public int libererRessources(long productionId, long runId) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public boolean mettreEnAttente(long productionId, long runId, long ressourceId, Long score, String motif) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public boolean preparerReserve(long productionId, long runId, Long score, Instant maintenant) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public List<RefRun> enAttente(long ressourceId, int n) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public void retirerAttente(long ressourceId, RefRun run) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public List<RefRun> aReserver(int n) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public List<Long> ressourcesLiberees(int n) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public int balayerRessources(Instant maintenant) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public void reinscrireAReserver(RefRun run) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public void signalerRessource(long ressourceId) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public int ressourceUtilisee(long ressourceId) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public void inscrireDependante(long productionId, long chaineSourceId, LocalDate date) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public void retirerDependante(long productionId, long chaineSourceId, LocalDate date) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+
+    @Override
+    public Set<Long> dependantes(long chaineSourceId, LocalDate date) {
+        throw new UnsupportedOperationException(RESSOURCES);
+    }
+}

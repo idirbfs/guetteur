@@ -45,8 +45,13 @@ public class InstancesRedis {
                 }
                 String hote = e.substring(0, deuxPoints);
                 int port = entier(e.substring(deuxPoints + 1), brut.trim());
+                String nom = hote + ":" + port + "/" + base;
+                if (noms.contains(nom)) {
+                    magasins.forEach(MagasinRedis::fermer);
+                    throw new IllegalStateException("scheduler.moteur.redis-hotes : l'instance « " + nom + " » est listée deux fois.");
+                }
                 magasins.add(new MagasinRedis(proprietes, hote, port, base));
-                noms.add(hote + ":" + port + "/" + base);
+                noms.add(nom);
             }
         }
         this.coordinateur = m.getRedisCoordinateur();

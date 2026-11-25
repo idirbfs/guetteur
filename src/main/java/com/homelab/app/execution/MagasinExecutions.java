@@ -16,6 +16,16 @@ import java.util.Set;
 /** Port du stockage de l'état d'exécution (productions et runs actifs) : implémentations Redis et mémoire. */
 public interface MagasinExecutions {
 
+    /** Nombre de shards (instances Redis) derrière ce magasin ; 1 pour un magasin unique. */
+    default int nombreDeShards() {
+        return 1;
+    }
+
+    /** Magasin du shard {@code shard} (boucles par shard) ; un magasin unique se renvoie lui-même. */
+    default MagasinExecutions pourShard(int shard) {
+        return this;
+    }
+
     /** Champs que {@link #transition} accepte ; tout autre (secret, payload…) est refusé. */
     Set<String> CHAMPS_AUTORISES = Set.of("tentative", "debut", "fin", "instance", "code", "motif", "retardMs", "details");
 
