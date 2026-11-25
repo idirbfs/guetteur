@@ -34,14 +34,12 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Configuration lue dans postgres (chaînes, étapes, dépendances, jobs) : lectures seules. Les prérequis sont gardés en
  * cache par (chaîne, version) : une publication change la version, donc la conception est relue. Priorité et ressources
- * d'un job sont gardées {@link #VALIDITE_MS} (un job modifié est pris en compte au plus tard après ce délai).
+ * d'un job sont gardées {@code scheduler.moteur.config-validite-ms} (un job modifié est pris en compte au plus tard après ce délai).
  */
 @Component
 @ConditionalOnProperty(name = "scheduler.moteur.mode", havingValue = "redis")
 public class SourceConfigurationPostgres implements SourceConfiguration {
 
-    /** Durée de validité (ms) de la priorité et des ressources d'un job en cache. */
-    static final long VALIDITE_MS = 30_000;
     /** Borne des caches : au-delà, ils sont vidés (relus à la demande). */
     private static final int BORNE = 100_000;
 
@@ -172,7 +170,7 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
         if (jobsManquants.isEmpty()) {
             return;
         }
-        if (jobsLus.size() > BORNE) {
+        if (jobsLus.size() > borneConfigs) {
             jobsLus.clear();
         }
         if (configsJob.size() > borneConfigs) {
@@ -201,8 +199,8 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
         }
     }
 
-    private static boolean perimee(Entite<?> e, long maintenant) {
-        return e == null || maintenant - e.lueLe() > VALIDITE_MS;
+    private boolean perimee(Entite<?> e, long maintenant) {
+        return e == null || maintenant - e.lueLe() > validiteConfigMs;
     }
 
     @Override
