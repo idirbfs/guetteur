@@ -644,13 +644,40 @@ public class MoteurRedis {
             }
             throw e;
         }
-        suivreLesDemarres(prises, resultats);
+        // runs et productions du lot lus en deux appels (au lieu d'un aller-retour par run, en série, sur le fil du moteur)
+        List<Integer> demarres = new ArrayList<>();
+        for (int i = 0; i < prises.size(); i++) {
+            if (resultats.get(i).issue() == ResultatDemarrage.Issue.DEMARRE) {
+                demarres.add(i);
+            }
+        }
+        Map<Long, EtatRun> etats = new HashMap<>();
+        Map<Long, EtatProduction> productions = new HashMap<>();
+        try {
+            List<Optional<EtatRun>> lus = magasin.runsDe(demarres.stream()
+                    .map(i -> new RefRun(prises.get(i).productionId(), prises.get(i).runId())).toList());
+            for (int k = 0; k < demarres.size(); k++) {
+                int i = demarres.get(k);
+                lus.get(k).ifPresent(e -> etats.put(prises.get(i).runId(), e));
+            }
+            List<Long> ids = demarres.stream().map(i -> prises.get(i).productionId()).distinct().toList();
+            List<Optional<EtatProduction>> lues = magasin.productionsDe(ids);
+            for (int k = 0; k < ids.size(); k++) {
+                final long id = ids.get(k);
+                lues.get(k).ifPresent(p -> productions.put(id, p));
+            }
+        } catch (RuntimeException e) {
+            log.warn("Lecture groupée du lot en échec ({}) : lectures run par run", e.toString());
+            etats.clear();
+            productions.clear();
+        }
+        suivreLesDemarres(prises, resultats, etats, productions);
         // SUB_CHAIN en série : deux étapes d'un même lot peuvent viser la même fille (création ou adoption concurrente de la même
         // production, test deuxEtapesVisantLaMemeFilleLaPartagent) ; les autres types n'ont aucun état partagé entre runs
         int fils = executeur.type() == JobType.SUB_CHAIN ? 1 : Math.min(proprietes.getMoteur().getLancementThreads(), prises.size());
         if (fils <= 1) {
             for (int i = 0; i < prises.size(); i++) {
-                lancerUne(executeur, prises.get(i), resultats.get(i));
+                lancerUne(executeur, prises.get(i), resultats.get(i), etats, productions);
             }
             return;
         }
@@ -661,7 +688,7 @@ public class MoteurRedis {
             travaux.add(poolLancement().submit(() -> {
                 int k;
                 while ((k = suivant.getAndIncrement()) < prises.size()) {
-                    lancerUne(executeur, prises.get(k), resultats.get(k));
+                    lancerUne(executeur, prises.get(k), resultats.get(k), etats, productions);
                 }
             }));
         }
@@ -677,13 +704,14 @@ public class MoteurRedis {
         }
     }
 
-    private void lancerUne(RunExecutor executeur, Prise prise, ResultatDemarrage res) {
+    private void lancerUne(RunExecutor executeur, Prise prise, ResultatDemarrage res, Map<Long, EtatRun> etats,
+                           Map<Long, EtatProduction> productions) {
         try {
             if (res.issue() == ResultatDemarrage.Issue.NON_ACQUITTE) {
                 metrics.moteurNonAcquitte();
                 log.warn("Run {} : démarrage non acquitté (WAIT), remis en file, rien n'est lancé", prise.runId());
             } else if (res.issue() == ResultatDemarrage.Issue.DEMARRE) {
-                lancer(executeur, prise, res);
+                lancer(executeur, prise, res, etats.get(prise.runId()), productions.get(prise.productionId()));
             } // PERDU : jeton ou statut différent, un autre a la main
         } catch (RuntimeException ex) {
             log.error("Run {} : lancement en échec ({})", prise.runId(), ex.toString());
@@ -712,12 +740,18 @@ public class MoteurRedis {
     }
 
     /** Inscrit l'échéance de perte des runs démarrés du lot (un seul appel au magasin) ; sans effet sur le lancement en cas d'échec. */
-    private void suivreLesDemarres(List<Prise> prises, List<ResultatDemarrage> resultats) {
+    private void suivreLesDemarres(List<Prise> prises, List<ResultatDemarrage> resultats, Map<Long, EtatRun> etats,
+                                   Map<Long, EtatProduction> productions) {
         List<EtatRun> demarres = new ArrayList<>();
         try {
             for (int i = 0; i < prises.size(); i++) {
                 if (resultats.get(i).issue() == ResultatDemarrage.Issue.DEMARRE) {
-                    magasin.run(prises.get(i).productionId(), prises.get(i).runId()).ifPresent(demarres::add);
+                    EtatRun lu = etats.get(prises.get(i).runId());
+                    if (lu != null) {
+                        demarres.add(lu);
+                    } else {
+                        magasin.run(prises.get(i).productionId(), prises.get(i).runId()).ifPresent(demarres::add);
+                    }
                 }
             }
             if (demarres.isEmpty()) {
@@ -726,7 +760,12 @@ public class MoteurRedis {
             // chaînes, étapes, jobs et ressources du lot : quelques requêtes groupées au lieu de cinq lectures par run
             java.util.Set<Long> chaines = new java.util.HashSet<>();
             for (long production : demarres.stream().map(EtatRun::productionId).distinct().toList()) {
-                magasin.production(production).ifPresent(p -> chaines.add(p.chaineId()));
+                EtatProduction lue = productions.get(production);
+                if (lue != null) {
+                    chaines.add(lue.chaineId());
+                } else {
+                    magasin.production(production).ifPresent(p -> chaines.add(p.chaineId()));
+                }
             }
             source.preparerLot(chaines, demarres.stream().map(EtatRun::etapeId).toList(), demarres.stream().map(EtatRun::jobId).toList());
         } catch (RuntimeException e) {
@@ -743,11 +782,11 @@ public class MoteurRedis {
     }
 
     /** Lance un run dont le démarrage est acquitté. */
-    private void lancer(RunExecutor executeur, Prise prise, ResultatDemarrage res) {
-        Optional<EtatProduction> production = magasin.production(prise.productionId());
+    private void lancer(RunExecutor executeur, Prise prise, ResultatDemarrage res, EtatRun etatLu, EtatProduction productionLue) {
+        Optional<EtatProduction> production = productionLue != null ? Optional.of(productionLue) : magasin.production(prise.productionId());
         EtatRun etat;
         try {
-            etat = magasin.run(prise.productionId(), prise.runId()).orElseThrow();
+            etat = etatLu != null ? etatLu : magasin.run(prise.productionId(), prise.runId()).orElseThrow();
             Run run = source.construireRun(production.orElseThrow(), etat);
             RunStateService.annoncerPreDemarre(prise.runId());
             executeur.dispatch(run);

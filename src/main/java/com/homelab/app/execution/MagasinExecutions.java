@@ -55,6 +55,24 @@ public interface MagasinExecutions {
 
     Optional<EtatRun> run(long productionId, long runId);
 
+    /** Lit plusieurs runs d'un coup (un aller-retour pour le lot) ; même ordre que {@code refs}, vide si le run n'existe pas. */
+    default List<Optional<EtatRun>> runsDe(List<RefRun> refs) {
+        List<Optional<EtatRun>> res = new java.util.ArrayList<>(refs.size());
+        for (RefRun r : refs) {
+            res.add(run(r.productionId(), r.runId()));
+        }
+        return res;
+    }
+
+    /** Lit plusieurs productions d'un coup ; même ordre que {@code ids}, vide si la production n'existe pas. */
+    default List<Optional<EtatProduction>> productionsDe(List<Long> ids) {
+        List<Optional<EtatProduction>> res = new java.util.ArrayList<>(ids.size());
+        for (long id : ids) {
+            res.add(production(id));
+        }
+        return res;
+    }
+
     List<EtatRun> runs(long productionId);
 
     /** CAS atomique : statut attendu -> cible + champs ; publie un événement si FAITE. */

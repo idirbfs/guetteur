@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -309,6 +310,22 @@ public abstract class ContratMagasinExecutions {
         }
         m.creerProduction(new EtatProduction(p, p, LocalDate.of(2026, 11, 23), 0, ProductionStatus.PENDING, 3, prevueLe), liste);
         return p;
+    }
+
+    @Test
+    void runsDeEtProductionsDeLisentEnLotDansLOrdreDemande() {
+        MagasinExecutions m = magasin();
+        long p = productionPrete(m, JobType.SHELL, 2, null);
+        List<EtatRun> r = m.runs(p);
+        List<Optional<EtatRun>> lus = m.runsDe(List.of(new RefRun(p, r.get(1).id()), new RefRun(p, 987654321L), new RefRun(p, r.get(0).id())));
+        assertThat(lus).hasSize(3);
+        assertThat(lus.get(0)).contains(r.get(1));
+        assertThat(lus.get(1)).isEmpty();
+        assertThat(lus.get(2)).contains(r.get(0));
+        List<Optional<EtatProduction>> ps = m.productionsDe(List.of(p, 424242L));
+        assertThat(ps.get(0).map(EtatProduction::id)).contains(p);
+        assertThat(ps.get(1)).isEmpty();
+        assertThat(m.runsDe(List.of())).isEmpty();
     }
 
     @Test

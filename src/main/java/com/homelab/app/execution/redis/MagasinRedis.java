@@ -326,7 +326,10 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
 
     @Override
     public Optional<EtatProduction> production(long productionId) {
-        Map<String, String> h = redis().hgetall(clePro(productionId));
+        return etatProduction(productionId, redis().hgetall(clePro(productionId)));
+    }
+
+    private static Optional<EtatProduction> etatProduction(long productionId, Map<String, String> h) {
         if (h.isEmpty()) {
             return Optional.empty();
         }
@@ -334,6 +337,39 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
                 Integer.parseInt(h.get("occurrence")), ProductionStatus.valueOf(h.get("statut")),
                 Integer.parseInt(h.get("versionChaine")), instant(h.get("prevueLe")), entier(h.get("parentRun")),
                 entier(h.get("parentProd")), entier(h.get("parentEtape"))));
+    }
+
+    /** Un HGETALL par clé en un seul script (lots de 500) : le moteur lisait chaque run démarré par un aller-retour. */
+    private List<Map<String, String>> lireHashes(List<String> cles) {
+        List<Map<String, String>> res = new ArrayList<>(cles.size());
+        for (int i = 0; i < cles.size(); i += 500) {
+            List<String> part = cles.subList(i, Math.min(cles.size(), i + 500));
+            for (Object o : scripts.executerBrut(redis(), "lire-hashes", part.toArray(String[]::new), new String[0])) {
+                res.add(paires((List<?>) o));
+            }
+        }
+        return res;
+    }
+
+    @Override
+    public List<Optional<EtatRun>> runsDe(List<RefRun> refs) {
+        List<Map<String, String>> lus = lireHashes(refs.stream().map(r -> cleRun(r.productionId(), r.runId())).toList());
+        List<Optional<EtatRun>> res = new ArrayList<>(refs.size());
+        for (int i = 0; i < refs.size(); i++) {
+            Map<String, String> h = lus.get(i);
+            res.add(h.isEmpty() ? Optional.empty() : Optional.of(lire(refs.get(i).productionId(), refs.get(i).runId(), h)));
+        }
+        return res;
+    }
+
+    @Override
+    public List<Optional<EtatProduction>> productionsDe(List<Long> ids) {
+        List<Map<String, String>> lus = lireHashes(ids.stream().map(MagasinRedis::clePro).toList());
+        List<Optional<EtatProduction>> res = new ArrayList<>(ids.size());
+        for (int i = 0; i < ids.size(); i++) {
+            res.add(etatProduction(ids.get(i), lus.get(i)));
+        }
+        return res;
     }
 
     @Override
