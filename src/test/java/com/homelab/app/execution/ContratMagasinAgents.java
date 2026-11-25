@@ -44,18 +44,37 @@ public abstract class ContratMagasinAgents {
         return courant;
     }
 
+    /**
+     * Identifiant d'une nouvelle production (et de sa chaîne), suivi de {@code n} identifiants de runs espacés de
+     * {@link #pasIds()} : une façade à plusieurs shards les veut congrus.
+     */
+    protected long nouvelleProduction(int n) {
+        long p = IDS.incrementAndGet();
+        IDS.addAndGet((long) (n + 1) * pasIds());
+        return p;
+    }
+
+    /** Faux pour une façade dont le flux d'événements n'est pas lisible d'un bloc (curseurs par shard, couverts ailleurs). */
+    protected boolean fluxDisponible() {
+        return true;
+    }
+
+    protected int pasIds() {
+        return 1;
+    }
+
     private MagasinExecutions m() {
         return (MagasinExecutions) agents();
     }
 
     /** Production à {@code n} runs AGENT prêts pour l'agent (PENDING, dans sa file) ; renvoie [production, run1, run2, ...]. */
     private long[] prets(long agentId, int n) {
-        long p = IDS.incrementAndGet();
+        long p = nouvelleProduction(n);
         List<EtatRun> runs = new ArrayList<>();
         long[] ids = new long[n + 1];
         ids[0] = p;
         for (int i = 0; i < n; i++) {
-            long r = IDS.incrementAndGet();
+            long r = p + (long) (i + 1) * pasIds();
             ids[i + 1] = r;
             runs.add(new EtatRun(r, p, 10 + i, 20 + i, JobType.AGENT, RunStatus.WAITING, 0, null, null, null, null, null,
                     false, null));
@@ -121,7 +140,9 @@ public abstract class ContratMagasinAgents {
         assertThat(agents().runDuLancement(r.lancementId())).contains(new RefRun(ids[0], ids[1]));
         assertThat(agents().enCoursDeLAgent(agent)).isEqualTo(1);
         assertThat(agents().pretsPourAgent(agent, 10)).isEmpty();
-        assertThat(m().evenements("0", 1000)).anyMatch(e -> e.runId() == ids[1] && e.statut() == RunStatus.RUNNING);
+        if (fluxDisponible()) {
+            assertThat(m().evenements("0", 1000)).anyMatch(e -> e.runId() == ids[1] && e.statut() == RunStatus.RUNNING);
+        }
     }
 
     @Test
@@ -267,9 +288,9 @@ public abstract class ContratMagasinAgents {
     protected void verifierNonAcquittementAgent(MagasinAgents magasin) {
         MagasinExecutions mx = (MagasinExecutions) magasin;
         long agent = IDS.incrementAndGet();
-        long p = IDS.incrementAndGet();
-        long r1 = IDS.incrementAndGet();
-        long r2 = IDS.incrementAndGet();
+        long p = nouvelleProduction(2);
+        long r1 = p + pasIds();
+        long r2 = p + 2L * pasIds();
         mx.creerProduction(new EtatProduction(p, p, LocalDate.of(2026, 11, 23), 0, ProductionStatus.PENDING, 1, null),
                 List.of(new EtatRun(r1, p, 1, 2, JobType.AGENT, RunStatus.WAITING, 0, null, null, null, null, null, false, null),
                         new EtatRun(r2, p, 2, 3, JobType.AGENT, RunStatus.WAITING, 0, null, null, null, null, null, false, null)));

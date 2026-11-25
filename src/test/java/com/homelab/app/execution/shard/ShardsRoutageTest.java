@@ -337,7 +337,7 @@ class ShardsRoutageTest {
     }
 
     @Test
-    void plusieursInstancesUtilisentLaFacadeEtRefusentLesAgents() {
+    void plusieursInstancesUtilisentLaFacadeEtAcceptentLesAgents() {
         SchedulerProperties p = new SchedulerProperties();
         String hotes = "localhost:" + redisPort() + "/15,localhost:" + redisPort() + "/14";
         p.getMoteur().setRedisHotes(hotes);
@@ -353,7 +353,7 @@ class ShardsRoutageTest {
                     assertThat(ctx.getBeansOfType(MagasinExecutions.class)).hasSize(1);
                     assertThat(ctx.getBean(MagasinExecutions.class)).isExactlyInstanceOf(MagasinShards.class);
                     assertThat(ctx.getBean(MagasinExecutions.class).nombreDeShards()).isEqualTo(2);
-                    assertThat(ctx.getBean(MagasinAgents.class)).isNotInstanceOf(MagasinExecutions.class);
+                    assertThat(ctx.getBean(MagasinAgents.class)).isSameAs(ctx.getBean(MagasinExecutions.class));
                 });
         cx15.sync().flushdb();
         cx14.sync().flushdb();
@@ -365,8 +365,9 @@ class ShardsRoutageTest {
                 .withBean(JdbcTemplate.class, () -> avecAgent)
                 .withPropertyValues("scheduler.moteur.mode=redis", "scheduler.moteur.redis-hotes=" + hotes)
                 .run(ctx -> {
-                    assertThat(ctx).hasFailed();
-                    assertThat(ctx.getStartupFailure()).hasMessageContaining("3 job(s) de type AGENT existent");
+                    // des jobs AGENT n'empêchent plus le démarrage (agents répartis par shard)
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx.getBean(MagasinAgents.class)).isInstanceOf(MagasinShards.class);
                 });
         cx15.sync().flushdb();
         cx14.sync().flushdb();

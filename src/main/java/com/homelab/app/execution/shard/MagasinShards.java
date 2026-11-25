@@ -12,6 +12,7 @@ import com.homelab.app.execution.Echeance;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.Evenement;
+import com.homelab.app.execution.MagasinAgents;
 import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.Prise;
 import com.homelab.app.execution.ProductionArchivable;
@@ -53,9 +54,12 @@ import java.util.function.BiFunction;
  * </ul>
  * Les jetons de ressources vivent sur le coordinateur, le run et son attente sur son shard. Dépendantes et flux d'événements
  * ne sont pas encore répartis : ils refusent N &gt; 1 (tâches 5 et 7).
+ * Agents ({@link MagasinAgents}, spec §5.7) : ce qui vise un run ou une production suit le shard de la production ; ce qui
+ * vise un AGENT (sa file, son ensemble « en cours ») est un balayage de tous les shards, car un agent reçoit les runs de tous
+ * les shards ; un {@code lancementId} est cherché shard par shard (l'index n'existe que sur le shard du run).
  * Avec un seul shard le moteur n'utilise pas cette façade (le {@link MagasinRedis} unique est le bean).
  */
-public class MagasinShards implements MagasinExecutions {
+public class MagasinShards implements MagasinExecutions, MagasinAgents {
 
     private static final String CURSEURS = "curseurs par shard : tâche 5";
 
@@ -92,21 +96,6 @@ public class MagasinShards implements MagasinExecutions {
     @Override
     public MagasinExecutions pourShard(int shard) {
         return magasins.get(shard);
-    }
-
-    /** Agents : pas encore répartis (tâche 8), l'instance coordinatrice les porte seule. */
-    com.homelab.app.execution.MagasinAgents coordinateurAgents() {
-        MagasinRedis cible = magasins.get(coordinateur);
-        // un mandataire : le bean ne doit pas être aussi un MagasinExecutions (injection ambiguë)
-        return (com.homelab.app.execution.MagasinAgents) java.lang.reflect.Proxy.newProxyInstance(
-                com.homelab.app.execution.MagasinAgents.class.getClassLoader(),
-                new Class<?>[]{com.homelab.app.execution.MagasinAgents.class}, (proxy, methode, args) -> {
-                    try {
-                        return methode.invoke(cible, args);
-                    } catch (java.lang.reflect.InvocationTargetException e) {
-                        throw e.getCause();
-                    }
-                });
     }
 
     /** Ferme toutes les instances. */
@@ -779,5 +768,177 @@ public class MagasinShards implements MagasinExecutions {
     @Override
     public Set<Long> dependantes(long chaineSourceId, LocalDate date) {
         return deChaine(chaineSourceId).dependantes(chaineSourceId, date);
+    }
+
+    // ---- agents (spec §5.7)
+
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(MagasinShards.class);
+
+    /** Par production : file de l'agent sur le shard du run. */
+    @Override
+    public boolean preparerPourAgent(long productionId, long runId, long score, long agentId, Instant maintenant) {
+        return deId(productionId).preparerPourAgent(productionId, runId, score, agentId, maintenant);
+    }
+
+    /**
+     * Balayage : file de l'agent de chaque shard, entrelacée en tourniquet (au plus {@code n}). L'ordre de priorité est celui
+     * de chaque shard ; entre shards les rangs se suivent à tour de rôle (le départ tourne, aucun shard n'est privilégié).
+     */
+    @Override
+    public List<RefRun> pretsPourAgent(long agentId, int n) {
+        int depart = depart();
+        List<List<RefRun>> parShard = new ArrayList<>();
+        for (int k = 0; k < magasins.size(); k++) {
+            parShard.add(magasins.get((depart + k) % magasins.size()).pretsPourAgent(agentId, n));
+        }
+        List<RefRun> res = new ArrayList<>();
+        for (int rang = 0; res.size() < n; rang++) {
+            boolean pris = false;
+            for (List<RefRun> l : parShard) {
+                if (rang < l.size() && res.size() < n) {
+                    res.add(l.get(rang));
+                    pris = true;
+                }
+            }
+            if (!pris) {
+                break;
+            }
+        }
+        return res;
+    }
+
+    /**
+     * Les demandes sont groupées par shard de production (ordre conservé) ; chaque shard remet son lot dans UN script
+     * atomique. {@code runsMax} reste global : la place restante est calculée sur tous les shards (les runs déjà en cours
+     * ailleurs sont déduits), puis chaque lot reçoit {@code enCoursLocal + placeRestante}. Le verrou de ligne de l'agent
+     * (postgres) sérialise les remises d'un même agent : pas de dépassement concurrent. Un shard dont le lot n'est pas
+     * acquitté (ou en erreur : il annule alors son propre lot) ne remet rien et n'empêche pas les autres ; un lot déjà
+     * acquitté est rendu même si un autre shard échoue (un LANCER sans RECU serait de toute façon renvoyé).
+     */
+    @Override
+    public List<RefRun> remettreAgentLot(long agentId, int runsMax, List<Remise> demandes, Instant maintenant) {
+        if (demandes.isEmpty()) {
+            return List.of();
+        }
+        Map<Integer, List<Remise>> parShard = new TreeMap<>();
+        for (Remise d : demandes) {
+            parShard.computeIfAbsent(router.shardDe(d.productionId()), x -> new ArrayList<>()).add(d);
+        }
+        int[] enCours = new int[magasins.size()];
+        int total = 0;
+        for (int i = 0; i < magasins.size(); i++) {
+            enCours[i] = magasins.get(i).enCoursDeLAgent(agentId);
+            total += enCours[i];
+        }
+        int reste = runsMax - total;
+        Set<RefRun> remis = new LinkedHashSet<>();
+        RuntimeException echec = null;
+        for (Map.Entry<Integer, List<Remise>> e : parShard.entrySet()) {
+            if (reste <= 0) {
+                break;
+            }
+            int shard = e.getKey();
+            try {
+                List<RefRun> pris = magasins.get(shard).remettreAgentLot(agentId, enCours[shard] + reste, e.getValue(), maintenant);
+                remis.addAll(pris);
+                reste -= pris.size();
+            } catch (RuntimeException ex) {
+                LOG.warn("Remise à l'agent {} : échec sur le shard {} ({})", agentId, shard, ex.getClass().getSimpleName());
+                echec = ex;
+            }
+        }
+        if (echec != null && remis.isEmpty()) {
+            throw echec;
+        }
+        List<RefRun> res = new ArrayList<>();
+        for (Remise d : demandes) {
+            RefRun ref = new RefRun(d.productionId(), d.runId());
+            if (remis.contains(ref)) {
+                res.add(ref);
+            }
+        }
+        return res;
+    }
+
+    /** Somme sur les shards (l'ensemble « en cours » de l'agent existe sur chacun). */
+    @Override
+    public int enCoursDeLAgent(long agentId) {
+        int total = 0;
+        for (MagasinRedis m : magasins) {
+            total += m.enCoursDeLAgent(agentId);
+        }
+        return total;
+    }
+
+    /** Somme sur les shards. */
+    @Override
+    public int enAttenteDeLAgent(long agentId) {
+        int total = 0;
+        for (MagasinRedis m : magasins) {
+            total += m.enAttenteDeLAgent(agentId);
+        }
+        return total;
+    }
+
+    @Override
+    public Optional<Lancement> lancement(long productionId, long runId) {
+        return deId(productionId).lancement(productionId, runId);
+    }
+
+    /** Un {@code lancementId} ne porte pas son shard : tous les shards sont interrogés, la première réponse non vide gagne. */
+    @Override
+    public Optional<RefRun> runDuLancement(String lancementId) {
+        for (MagasinRedis m : magasins) {
+            Optional<RefRun> r = m.runDuLancement(lancementId);
+            if (r.isPresent()) {
+                return r;
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Union des shards, triée par run comme sur un shard seul. */
+    @Override
+    public List<RefRun> remisSansRecu(long agentId, Instant avant) {
+        List<RefRun> res = new ArrayList<>();
+        for (MagasinRedis m : magasins) {
+            res.addAll(m.remisSansRecu(agentId, avant));
+        }
+        res.sort(java.util.Comparator.comparingLong(RefRun::runId));
+        return res;
+    }
+
+    /**
+     * Accusés par {@code lancementId} : l'index n'existe que sur le shard du run, les autres répondent faux sans rien toucher ;
+     * le premier vrai arrête la recherche (un seul appelant gagne, comme sur un shard seul).
+     */
+    @Override
+    public boolean marquerRecu(long agentId, String lancementId, Instant maintenant) {
+        for (MagasinRedis m : magasins) {
+            if (m.marquerRecu(agentId, lancementId, maintenant)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public boolean marquerRenvoi(String lancementId, Instant avant, Instant maintenant) {
+        for (MagasinRedis m : magasins) {
+            if (m.marquerRenvoi(lancementId, avant, maintenant)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public boolean demarrageAgent(String lancementId, Instant debut, String sortie) {
+        for (MagasinRedis m : magasins) {
+            if (m.demarrageAgent(lancementId, debut, sortie)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

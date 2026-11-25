@@ -1,7 +1,5 @@
 package com.homelab.app.execution.shard;
 
-import com.homelab.app.execution.MagasinAgents;
-import com.homelab.app.execution.MagasinExecutions;
 import com.homelab.app.execution.redis.MagasinRedis;
 import com.homelab.app.scheduler.SchedulerProperties;
 import org.springframework.beans.factory.SmartInitializingSingleton;
@@ -10,7 +8,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
  * Routeur de shards du moteur Redis (actif seulement en mode redis) et câblage du magasin : avec un seul shard le
@@ -52,30 +49,5 @@ public class ConfigurationShards {
             }
             throw e;
         }
-    }
-
-    /**
-     * Les agents ne sont pas encore répartis (tâche 8) : avec plusieurs shards la remise passe par l'instance
-     * coordinatrice seule, et le démarrage est refusé s'il existe des jobs AGENT.
-     */
-    @Bean
-    @ConditionalOnExpression(MAGASIN_REDIS)
-    @Conditional(ConditionNombreDeShards.Plusieurs.class)
-    public MagasinAgents magasinAgentsDuCoordinateur(MagasinShards magasin) {
-        return magasin.coordinateurAgents();
-    }
-
-    @Bean
-    @ConditionalOnExpression(MAGASIN_REDIS)
-    @Conditional(ConditionNombreDeShards.Plusieurs.class)
-    public SmartInitializingSingleton refusAgentsAvecPlusieursShards(JdbcTemplate jdbc) {
-        return () -> {
-            Integer agents = jdbc.queryForObject("select count(*) from job where type = 'AGENT'", Integer.class);
-            if (agents != null && agents > 0) {
-                throw new IllegalStateException("Démarrage refusé : " + agents + " job(s) de type AGENT existent et "
-                        + "scheduler.moteur.redis-hotes compte plusieurs shards ; les agents ne sont pas encore pris en "
-                        + "charge avec plusieurs shards (revenir à un seul shard ou supprimer ces jobs).");
-            }
-        };
     }
 }
