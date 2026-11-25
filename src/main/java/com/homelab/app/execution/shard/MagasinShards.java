@@ -154,12 +154,32 @@ public class MagasinShards implements MagasinExecutions {
 
     @Override
     public long creerProduction(EtatProduction production, List<EtatRun> runs) {
+        verifierCoherence(production, runs);
         return deChaine(production.chaineId()).creerProduction(production, runs);
     }
 
     @Override
     public long creerProduction(EtatProduction production, List<EtatRun> runs, Map<Long, Topologie> topologie) {
+        verifierCoherence(production, runs);
         return deChaine(production.chaineId()).creerProduction(production, runs, topologie);
+    }
+
+    /**
+     * Invariant des identifiants porteurs du shard : la production s'écrit sur le shard de sa chaîne et se relit par son
+     * identifiant ; les runs suivent la production. Une violation écrirait sur un shard et lirait sur l'autre.
+     */
+    private void verifierCoherence(EtatProduction production, List<EtatRun> runs) {
+        int shard = router.shardDeChaine(production.chaineId());
+        if (router.shardDe(production.id()) != shard) {
+            throw new IllegalArgumentException("Production " + production.id() + " : son identifiant désigne le shard "
+                    + router.shardDe(production.id()) + " mais sa chaîne " + production.chaineId() + " est sur le shard " + shard);
+        }
+        for (EtatRun r : runs) {
+            if (router.shardDe(r.id()) != shard) {
+                throw new IllegalArgumentException("Run " + r.id() + " : son identifiant désigne le shard " + router.shardDe(r.id())
+                        + " mais sa production " + production.id() + " est sur le shard " + shard);
+            }
+        }
     }
 
     @Override
@@ -192,6 +212,7 @@ public class MagasinShards implements MagasinExecutions {
         if (chaines.isEmpty()) { // ensemble vide = toutes les chaînes : tous les shards
             List<ProductionLue> toutes = new ArrayList<>();
             magasins.forEach(m -> toutes.addAll(m.lireProductions(chaines)));
+            toutes.sort(java.util.Comparator.comparingLong(ProductionLue::id));
             return toutes;
         }
         Map<Integer, Set<Long>> parShard = new TreeMap<>();
@@ -200,6 +221,7 @@ public class MagasinShards implements MagasinExecutions {
         }
         List<ProductionLue> res = new ArrayList<>();
         parShard.forEach((shard, cs) -> res.addAll(magasins.get(shard).lireProductions(cs)));
+        res.sort(java.util.Comparator.comparingLong(ProductionLue::id)); // ordre stable : par identifiant de production
         return res;
     }
 
@@ -440,15 +462,37 @@ public class MagasinShards implements MagasinExecutions {
         return res;
     }
 
+    /**
+     * Les identifiants d'entrée du flux d'archive sont propres à chaque shard (deux shards peuvent produire le même) :
+     * la façade les rend préfixés par le shard (« shard:id ») pour que l'acquittement retrouve son propriétaire. Les
+     * consommateurs par shard ({@link #pourShard}) gardent les identifiants bruts.
+     */
     @Override
     public List<DemandeArchivage> aArchiver(String consommateur, int n, long reclamerApresMs) {
-        return balayer(n, (m, reste) -> m.aArchiver(consommateur, reste, reclamerApresMs));
+        List<DemandeArchivage> res = new ArrayList<>();
+        int depart = depart();
+        for (int k = 0; k < magasins.size() && res.size() < n; k++) {
+            int shard = (depart + k) % magasins.size();
+            for (DemandeArchivage d : magasins.get(shard).aArchiver(consommateur, n - res.size(), reclamerApresMs)) {
+                res.add(new DemandeArchivage(shard + ":" + d.id(), d.productionId()));
+            }
+        }
+        return res;
     }
 
-    /** L'identifiant d'entrée ne dit pas de quel flux il vient : l'acquittement d'un identifiant inconnu est sans effet. */
     @Override
     public void acquitterArchivage(String entreeId) {
-        magasins.forEach(m -> m.acquitterArchivage(entreeId));
+        int deuxPoints = entreeId == null ? -1 : entreeId.indexOf(':');
+        int shard;
+        try {
+            shard = Integer.parseInt(entreeId.substring(0, deuxPoints));
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("Identifiant d'entrée d'archive sans shard (« shard:id » attendu) : " + entreeId);
+        }
+        if (shard < 0 || shard >= magasins.size()) {
+            throw new IllegalArgumentException("Identifiant d'entrée d'archive d'un shard inexistant : " + entreeId);
+        }
+        magasins.get(shard).acquitterArchivage(entreeId.substring(deuxPoints + 1));
     }
 
     @Override
@@ -553,6 +597,7 @@ public class MagasinShards implements MagasinExecutions {
 
     // ---- sur tous les shards
 
+    // échec partiel possible (un shard injoignable) : le battement est rejoué au cycle suivant, TTL court
     @Override
     public void battreInstance(String instance, int ttlS, Instant maintenant) {
         magasins.forEach(m -> m.battreInstance(instance, ttlS, maintenant));

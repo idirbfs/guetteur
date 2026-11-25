@@ -40,9 +40,6 @@ class MagasinShardsTest extends ContratMagasinExecutions {
             "preparerPasseEnPendingEtMetEnFile", "terminerPasseDoneOkEtPoseLesChamps");
     private static final Set<String> TACHE_7 = Set.of("inscrireDependanteEstIdempotenteEtLisible", "retirerDependante",
             "clotureReinscritLesDependantesDeLaMemeDate", "clotureRefuseeNeReinscritPasLesDependantes");
-    /** Chaînes écrites en dur ou identifiants de runs consécutifs : le routage réel est vérifié par ShardsRoutageTest. */
-    private static final Set<String> IDENTIFIANTS_EN_DUR = Set.of("lireProductionsFiltreParChaine", "lireProductionsLitPlusDUnPaquet", "lireProductionsVoitLesTransitions",
-            "correspondanceRunProductionSeulementPendantRunning");
 
     /** Quota K8S divisé par shard (ceil(limite / N)) : le contrat à un seul magasin suppose la limite entière sur un shard. */
     private static final Set<String> QUOTA_K8S = Set.of("limiteGlobaleK8sRespectee", "priseK8sReprisRendLeCompteur",
@@ -54,7 +51,6 @@ class MagasinShardsTest extends ContratMagasinExecutions {
         Assumptions.assumeFalse(TACHE_5.contains(nom), "flux d'événements : curseurs par shard, tâche 5");
         Assumptions.assumeFalse(TACHE_7.contains(nom), "dépendantes : tâche 7");
         Assumptions.assumeFalse(QUOTA_K8S.contains(nom), "quota K8S réparti par shard : couvert par ShardsRoutageTest.quotaK8sDiviseParShard");
-        Assumptions.assumeFalse(IDENTIFIANTS_EN_DUR.contains(nom), "identifiants en dur : routage couvert par ShardsRoutageTest");
     }
 
     private static boolean surLeShard(long id, int shard) {
@@ -68,6 +64,12 @@ class MagasinShardsTest extends ContratMagasinExecutions {
             id = IDS.incrementAndGet();
         } while (!surLeShard(id, shardDuTest));
         return id;
+    }
+
+    /** Identifiants des runs d'une production : même résidu que la production (pas = nombre de shards). */
+    @Override
+    protected int pasIds() {
+        return ROUTEUR.shards();
     }
 
     @Override

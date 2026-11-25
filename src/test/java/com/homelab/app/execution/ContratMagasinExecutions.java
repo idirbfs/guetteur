@@ -33,6 +33,11 @@ public abstract class ContratMagasinExecutions {
         return IDS.incrementAndGet();
     }
 
+    /** Écart entre les identifiants des runs d'une même production (1 ; N pour un magasin à N shards). */
+    protected int pasIds() {
+        return 1;
+    }
+
     /** Début d'un bloc de dix identifiants (runs d'une production). */
     protected long prochainBloc() {
         return IDS.addAndGet(10);
@@ -43,10 +48,10 @@ public abstract class ContratMagasinExecutions {
                 Instant.parse("2026-11-23T10:00:00Z"));
     }
 
-    private static List<EtatRun> runs(long productionId, long premierId, int n) {
+    private List<EtatRun> runs(long productionId, long premierId, int n) {
         List<EtatRun> liste = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            liste.add(new EtatRun(premierId + i, productionId, 10 + i, 20 + i, JobType.SHELL, RunStatus.WAITING, 0,
+            liste.add(new EtatRun(premierId + (long) i * pasIds(), productionId, 10 + i, 20 + i, JobType.SHELL, RunStatus.WAITING, 0,
                     null, null, null, null, null, false, null));
         }
         return liste;
@@ -104,8 +109,9 @@ public abstract class ContratMagasinExecutions {
 
     @Test
     void creationRenvoieLIdCree() {
+        MagasinExecutions m = magasin();
         long p = prochainId();
-        assertThat(magasin().creerProduction(production(p, prochainId(), 0), runs(p, prochainBloc(), 1))).isEqualTo(p);
+        assertThat(m.creerProduction(production(p, p, 0), runs(p, prochainBloc(), 1))).isEqualTo(p);
     }
 
     @Test
@@ -315,7 +321,7 @@ public abstract class ContratMagasinExecutions {
         long premier = prochainBloc();
         List<EtatRun> liste = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            liste.add(new EtatRun(premier + i, p, 10 + i, 20 + i, type, RunStatus.WAITING, 0, null, null, null, null, null,
+            liste.add(new EtatRun(premier + (long) i * pasIds(), p, 10 + i, 20 + i, type, RunStatus.WAITING, 0, null, null, null, null, null,
                     false, null));
         }
         m.creerProduction(new EtatProduction(p, p, LocalDate.of(2026, 11, 23), 0, ProductionStatus.PENDING, 3, prevueLe), liste);
@@ -1204,20 +1210,20 @@ public abstract class ContratMagasinExecutions {
         List<EtatRun> liste = new ArrayList<>();
         RunStatus[] statuts = {RunStatus.DONE_OK, RunStatus.DONE_KO, RunStatus.ABORTED, RunStatus.SKIPPED};
         for (int i = 0; i < statuts.length; i++) {
-            liste.add(new EtatRun(r0 + i, p, 10 + i, 20 + i, JobType.SHELL, RunStatus.WAITING, 0, null, null, null, null, null,
+            liste.add(new EtatRun(r0 + (long) i * pasIds(), p, 10 + i, 20 + i, JobType.SHELL, RunStatus.WAITING, 0, null, null, null, null, null,
                     false, null));
         }
         m.creerProduction(production(p, p, 0), liste);
         // amène chaque run à son statut par le chemin normal (le saut opérateur ne naît qu'à la création : run créé SKIPPED)
         for (int i = 0; i < 4; i++) {
             RunStatus cible = statuts[i];
-            assertThat(m.transition(p, r0 + i, RunStatus.WAITING, cible, Map.of("fin", T0.toString(), "details", "d" + i, "code", "7")))
+            assertThat(m.transition(p, r0 + (long) i * pasIds(), RunStatus.WAITING, cible, Map.of("fin", T0.toString(), "details", "d" + i, "code", "7")))
                     .isEqualTo(ResultatTransition.FAITE);
         }
         long saut = prochainId();
         m.creerProduction(new EtatProduction(saut, saut, JOUR, 0, ProductionStatus.PENDING, 3, null),
-                List.of(new EtatRun(r0 + 100, saut, 1, 1, JobType.SHELL, RunStatus.SKIPPED, 0, null, T0, null, null, null, true, "sauté"),
-                        new EtatRun(r0 + 101, saut, 2, 2, JobType.SHELL, RunStatus.DONE_KO, 1, T0, T0, "pod-a", 1, null, false, "ko")));
+                List.of(new EtatRun(r0 + 100L * pasIds(), saut, 1, 1, JobType.SHELL, RunStatus.SKIPPED, 0, null, T0, null, null, null, true, "sauté"),
+                        new EtatRun(r0 + 101L * pasIds(), saut, 2, 2, JobType.SHELL, RunStatus.DONE_KO, 1, T0, T0, "pod-a", 1, null, false, "ko")));
         assertThat(m.cloturer(p, ProductionStatus.DONE_KO, T0)).isTrue();
         assertThat(m.cloturer(saut, ProductionStatus.DONE_KO, T0)).isTrue();
         m.marquerEnErreur(p, "boum");
@@ -1228,7 +1234,7 @@ public abstract class ContratMagasinExecutions {
         assertThat(m.enErreur(p)).isFalse();
         assertThat(m.run(p, r0).orElseThrow().statut()).isEqualTo(RunStatus.DONE_OK);
         for (int i = 1; i < 4; i++) {
-            EtatRun r = m.run(p, r0 + i).orElseThrow();
+            EtatRun r = m.run(p, r0 + (long) i * pasIds()).orElseThrow();
             assertThat(r.statut()).as("run " + i).isEqualTo(RunStatus.WAITING);
             assertThat(r.tentative()).isZero();
             assertThat(r.fin()).isNull();
@@ -1241,9 +1247,9 @@ public abstract class ContratMagasinExecutions {
 
         // le saut opérateur est conservé
         assertThat(m.reouvrirProduction(saut, T0)).isTrue();
-        assertThat(m.run(saut, r0 + 100).orElseThrow().statut()).isEqualTo(RunStatus.SKIPPED);
-        assertThat(m.run(saut, r0 + 100).orElseThrow().sauteParOperateur()).isTrue();
-        assertThat(m.run(saut, r0 + 101).orElseThrow().statut()).isEqualTo(RunStatus.WAITING);
+        assertThat(m.run(saut, r0 + 100L * pasIds()).orElseThrow().statut()).isEqualTo(RunStatus.SKIPPED);
+        assertThat(m.run(saut, r0 + 100L * pasIds()).orElseThrow().sauteParOperateur()).isTrue();
+        assertThat(m.run(saut, r0 + 101L * pasIds()).orElseThrow().statut()).isEqualTo(RunStatus.WAITING);
     }
 
     @Test
@@ -1431,7 +1437,7 @@ public abstract class ContratMagasinExecutions {
         long premier = prochainBloc();
         List<EtatRun> liste = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            liste.add(new EtatRun(premier + i, p, 10 + i, 20 + i, JobType.SHELL, RunStatus.DONE_OK, 1,
+            liste.add(new EtatRun(premier + (long) i * pasIds(), p, 10 + i, 20 + i, JobType.SHELL, RunStatus.DONE_OK, 1,
                     Instant.parse("2026-11-23T10:00:00Z"), Instant.parse("2026-11-23T10:00:05Z"), "pod-a", 0, null, false, null));
         }
         m.creerProduction(new EtatProduction(p, chaine, JOUR, occurrence, ProductionStatus.DONE_OK, 3, null), liste);
@@ -1586,14 +1592,15 @@ public abstract class ContratMagasinExecutions {
         MagasinExecutions m = magasin();
         long p = prochainId();
         long r = prochainBloc();
-        m.creerProduction(production(p, 77, 2), runs(p, r, 2));
+        long chaine = prochainId();
+        m.creerProduction(production(p, chaine, 2), runs(p, r, 2));
         List<ProductionLue> lues = m.lireProductions(java.util.Set.of());
         assertThat(lues).hasSize(1);
         ProductionLue l = lues.get(0);
         assertThat(l.id()).isEqualTo(p);
-        assertThat(l.champs()).containsEntry("chaine", "77").containsEntry("date", "2026-11-23")
+        assertThat(l.champs()).containsEntry("chaine", String.valueOf(chaine)).containsEntry("date", "2026-11-23")
                 .containsEntry("occurrence", "2").containsEntry("statut", "PENDING").containsEntry("versionChaine", "3");
-        assertThat(l.runs()).extracting(ProductionLue.RunLu::id).containsExactly(r, r + 1);
+        assertThat(l.runs()).extracting(ProductionLue.RunLu::id).containsExactly(r, r + pasIds());
         assertThat(l.runs().get(0).champs()).containsEntry("statut", "WAITING").containsEntry("type", "SHELL")
                 .containsEntry("etape", "10").containsEntry("job", "20").containsEntry("tentative", "0");
         assertThat(l.runs().get(1).champs()).containsEntry("etape", "11").containsEntry("job", "21");
@@ -1604,11 +1611,14 @@ public abstract class ContratMagasinExecutions {
         MagasinExecutions m = magasin();
         long a = prochainId();
         long b = prochainId();
-        m.creerProduction(production(a, 501, 0), runs(a, prochainBloc(), 1));
-        m.creerProduction(production(b, 502, 0), runs(b, prochainBloc(), 1));
-        assertThat(m.lireProductions(java.util.Set.of(502L))).extracting(ProductionLue::id).containsExactly(b);
-        assertThat(m.lireProductions(java.util.Set.of(501L, 502L))).extracting(ProductionLue::id).containsExactlyInAnyOrder(a, b);
-        assertThat(m.lireProductions(java.util.Set.of(999L))).isEmpty();
+        long ca = prochainId();
+        long cb = prochainId();
+        long cInconnue = prochainId();
+        m.creerProduction(production(a, ca, 0), runs(a, prochainBloc(), 1));
+        m.creerProduction(production(b, cb, 0), runs(b, prochainBloc(), 1));
+        assertThat(m.lireProductions(java.util.Set.of(cb))).extracting(ProductionLue::id).containsExactly(b);
+        assertThat(m.lireProductions(java.util.Set.of(ca, cb))).extracting(ProductionLue::id).containsExactlyInAnyOrder(a, b);
+        assertThat(m.lireProductions(java.util.Set.of(cInconnue))).isEmpty();
         assertThat(m.lireProductions(java.util.Set.of())).hasSize(2);
     }
 
@@ -1617,7 +1627,7 @@ public abstract class ContratMagasinExecutions {
         MagasinExecutions m = magasin();
         long p = prochainId();
         long r = prochainBloc();
-        m.creerProduction(production(p, 601, 0), runs(p, r, 1));
+        m.creerProduction(production(p, prochainId(), 0), runs(p, r, 1));
         m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of());
         m.transition(p, r, RunStatus.PENDING, RunStatus.RUNNING, Map.of("tentative", "1", "debut", "2026-11-23T10:00:00Z",
                 "instance", "pod-a", "retardMs", "42"));
@@ -1634,11 +1644,12 @@ public abstract class ContratMagasinExecutions {
     @Test
     void lireProductionsLitPlusDUnPaquet() {
         MagasinExecutions m = magasin();
+        long[] chaines = {prochainId(), prochainId(), prochainId()};
         for (int i = 0; i < 250; i++) {
             long p = prochainId();
-            m.creerProduction(production(p, 700 + (i % 3), i / 3), runs(p, prochainBloc(), 2));
+            m.creerProduction(production(p, chaines[i % 3], i / 3), runs(p, prochainBloc(), 2));
         }
         assertThat(m.lireProductions(java.util.Set.of())).hasSize(250);
-        assertThat(m.lireProductions(java.util.Set.of(700L))).hasSize(84);
+        assertThat(m.lireProductions(java.util.Set.of(chaines[0]))).hasSize(84);
     }
 }

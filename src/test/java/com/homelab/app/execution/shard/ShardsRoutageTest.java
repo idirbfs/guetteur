@@ -245,6 +245,57 @@ class ShardsRoutageTest {
     }
 
     @Test
+    void lireProductionsParChaineGroupeParShard() {
+        long[] a = creer(0, JobType.SHELL, 1);
+        long[] b = creer(1, JobType.SHELL, 1);
+        // chaîne = production dans creer() : une chaîne par shard
+        assertThat(m.lireProductions(java.util.Set.of(a[0])).stream().map(com.homelab.app.execution.ProductionLue::id)).containsExactly(a[0]);
+        assertThat(m.lireProductions(java.util.Set.of(b[0])).stream().map(com.homelab.app.execution.ProductionLue::id)).containsExactly(b[0]);
+        assertThat(m.lireProductions(java.util.Set.of(a[0], b[0])).stream().map(com.homelab.app.execution.ProductionLue::id))
+                .containsExactlyInAnyOrder(a[0], b[0]).isSorted();
+        assertThat(m.lireProductions(java.util.Set.of(idSur(0)))).isEmpty();
+    }
+
+    @Test
+    void creationRefuseUneProductionOuUnRunSurLeMauvaisShard() {
+        long p = idSur(0);
+        long chaineAilleurs = idSur(1);
+        assertThatThrownBy(() -> m.creerProduction(new EtatProduction(p, chaineAilleurs, JOUR, 0, ProductionStatus.PENDING, 1, null), List.of()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("chaîne");
+        long runAilleurs = idSur(1);
+        EtatRun r = new EtatRun(runAilleurs, p, 1, 1, JobType.SHELL, RunStatus.WAITING, 0, null, null, null, null, null, false, null);
+        assertThatThrownBy(() -> m.creerProduction(new EtatProduction(p, p, JOUR, 0, ProductionStatus.PENDING, 1, null), List.of(r),
+                Map.of())).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Run");
+        assertThat(m.production(p)).isEmpty();
+    }
+
+    @Test
+    void acquittementDArchiveRouteVersLeShardProprietaire() {
+        long[] a = creer(0, JobType.SHELL, 1);
+        long[] b = creer(1, JobType.SHELL, 1);
+        m.demanderArchivage(a[0]);
+        m.demanderArchivage(b[0]);
+        List<com.homelab.app.execution.DemandeArchivage> demandes = m.aArchiver("c1", 10, 60_000);
+        assertThat(demandes).hasSize(2);
+        for (var d : demandes) {
+            int shard = ROUTEUR.shardDe(d.productionId());
+            assertThat(d.id()).startsWith(shard + ":");
+        }
+        org.mockito.Mockito.clearInvocations(spies);
+        var d1 = demandes.stream().filter(d -> ROUTEUR.shardDe(d.productionId()) == 1).findFirst().orElseThrow();
+        m.acquitterArchivage(d1.id());
+        String brut = d1.id().substring(2);
+        verify(spies[1]).acquitterArchivage(brut);
+        verify(spies[0], never()).acquitterArchivage(org.mockito.ArgumentMatchers.anyString());
+        assertThatThrownBy(() -> m.acquitterArchivage("1700000000000-0")).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("sans shard");
+        assertThatThrownBy(() -> m.acquitterArchivage("7:1-0")).isInstanceOf(IllegalArgumentException.class);
+        // un consommateur par shard garde les identifiants bruts
+        assertThat(m.pourShard(1).aArchiver("c2", 10, 0)).extracting(com.homelab.app.execution.DemandeArchivage::id)
+                .noneMatch(id -> id.contains(":"));
+    }
+
+    @Test
     void ressourcesEtDependantesRefusentPlusieursShards() {
         assertThatThrownBy(() -> m.dependantes(1, JOUR)).isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> m.reserverRessources(1, 1, List.of(), T0)).isInstanceOf(UnsupportedOperationException.class);

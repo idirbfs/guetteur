@@ -14,10 +14,19 @@ public class InstancesRedis {
 
     private final List<MagasinRedis> magasins = new ArrayList<>();
     private final List<String> noms = new ArrayList<>();
-    private final int coordinateur;
-    private final int shards;
+    private int coordinateur;
+    private int shards;
 
     public InstancesRedis(SchedulerProperties proprietes) {
+        try {
+            construire(proprietes);
+        } catch (RuntimeException e) {
+            magasins.forEach(MagasinRedis::fermer); // rien ne fuit si une entrée ou le coordinateur est invalide
+            throw e;
+        }
+    }
+
+    private void construire(SchedulerProperties proprietes) {
         SchedulerProperties.Moteur m = proprietes.getMoteur();
         this.shards = m.shards();
         if (m.getRedisHotes().isBlank()) {
@@ -47,7 +56,6 @@ public class InstancesRedis {
                 int port = entier(e.substring(deuxPoints + 1), brut.trim());
                 String nom = hote + ":" + port + "/" + base;
                 if (noms.contains(nom)) {
-                    magasins.forEach(MagasinRedis::fermer);
                     throw new IllegalStateException("scheduler.moteur.redis-hotes : l'instance « " + nom + " » est listée deux fois.");
                 }
                 magasins.add(new MagasinRedis(proprietes, hote, port, base));

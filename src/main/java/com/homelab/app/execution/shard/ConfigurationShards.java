@@ -41,12 +41,15 @@ public class ConfigurationShards {
     @ConditionalOnExpression(MAGASIN_REDIS)
     @Conditional(ConditionNombreDeShards.Plusieurs.class)
     public MagasinShards magasinShards(SchedulerProperties p, ShardRouter router) {
-        InstancesRedis instances = new InstancesRedis(p);
+        InstancesRedis instances = null;
         try {
+            instances = new InstancesRedis(p);
             instances.verifier();
             return new MagasinShards(router, instances.magasins(), p.getMoteur().getRedisCoordinateur());
         } catch (RuntimeException e) {
-            instances.fermer();
+            if (instances != null) {
+                instances.fermer();
+            }
             throw e;
         }
     }
