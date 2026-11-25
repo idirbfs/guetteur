@@ -242,20 +242,36 @@ class MagasinRedisTest extends ContratMagasinExecutions {
     }
 
     @Test
-    void finDuDernierMaillonReinscritLaProductionPourLaCloture() {
+    void finDuDernierRunReinscritLaProductionPourLaCloture() {
         MagasinExecutions m = magasin();
         long p = losange(m, true, 1011, 1012, 1013, 1014);
+        for (long id : new long[]{1011, 1012, 1013}) {
+            connexionTest.sync().hset("app0000:{p" + p + "}:run:" + id, "statut", "DONE_OK");
+        }
         passerRunning(p, 1014);
         m.terminer(p, 1014, null, RunStatus.DONE_OK, 0, null, T);
         assertThat(m.aEvaluer(T, 100)).contains(p);
     }
 
     @Test
-    void finDuneAutreBrancheSansSuccesseurEnAttenteReinscritLaProduction() {
+    void finDuneFeuilleNeReinscritPasLaProductionTantQuUnRunNEstPasTermine() {
+        MagasinExecutions m = magasin();
+        long p = losange(m, true, 1015, 1016, 1017, 1018);
+        connexionTest.sync().hset("app0000:{p" + p + "}:run:1015", "statut", "DONE_OK");
+        connexionTest.sync().hset("app0000:{p" + p + "}:run:1016", "statut", "DONE_OK");
+        passerRunning(p, 1017, 1018); // D (feuille) se termine pendant que C tourne encore : la clôture n'est pas possible
+        m.terminer(p, 1018, null, RunStatus.DONE_OK, 0, null, T);
+        assertThat(m.aEvaluer(T, 100)).doesNotContain(p);
+    }
+
+    @Test
+    void finDuneBrancheDontLeSuccesseurEstSauteReinscritLaProductionSeulementPourLaCloture() {
         MagasinExecutions m = magasin();
         long p = losange(m, true, 1021, 1022, 1023, 1024);
-        // C a été sauté par l'opérateur pendant que A tourne : la fin de A ne débloque personne mais peut clore la production
+        // C et D ont été sautés par l'opérateur ; B est déjà terminé : la fin de A (seul run restant) clôt la production
         connexionTest.sync().hset("app0000:{p" + p + "}:run:1023", "statut", "SKIPPED");
+        connexionTest.sync().hset("app0000:{p" + p + "}:run:1024", "statut", "SKIPPED");
+        connexionTest.sync().hset("app0000:{p" + p + "}:run:1022", "statut", "DONE_OK");
         passerRunning(p, 1021);
         m.terminer(p, 1021, null, RunStatus.DONE_OK, 0, null, T);
         assertThat(m.aEvaluer(T, 100)).contains(p);

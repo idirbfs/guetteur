@@ -12,14 +12,29 @@
 -- ARGV[8] = prochain essai (ms, retry seulement)
 -- Retour : -1 run absent, 0 CAS perdu (plus RUNNING, ou autre tentative), 1 fait.
 
--- Vrai si la fin de ce run peut faire avancer la production. Faux seulement si un successeur attend encore et qu'aucun
--- successeur en attente n'a tous ses prérequis terminés : l'évaluation ne trouverait rien à faire. Run créé sans topologie
--- (champ absent), prérequis introuvable, ou aucun successeur en attente (dernier maillon, successeurs déjà sautés) :
--- vrai, comme avant. Mêmes états « non terminés » que MoteurRedis.satisfactions.
+-- Vrai si tous les runs de la production sont terminés : seul cas où la fin d'un run sans successeur à débloquer change quelque
+-- chose (la clôture). S'arrête au premier run non terminé.
+local function tous_termines()
+  local base = 'app0000:{p' .. ARGV[6] .. '}:run:'
+  for _, rid in ipairs(redis.call('SMEMBERS', 'app0000:{p' .. ARGV[6] .. '}:runs')) do
+    local st = redis.call('HGET', base .. rid, 'statut')
+    if st == 'WAITING' or st == 'PENDING' or st == 'RUNNING' or st == 'HELD' then
+      return false
+    end
+  end
+  return true
+end
+
+-- Vrai si la fin de ce run peut faire avancer la production : un successeur en attente a tous ses prérequis terminés, ou la
+-- production peut se clore. Run créé sans topologie (champ absent) ou prérequis introuvable : vrai, comme avant. Mêmes états
+-- « non terminés » que MoteurRedis.satisfactions.
 local function evaluer_si_utile()
   local suc = redis.call('HGET', KEYS[1], 'suc')
-  if not suc or suc == '' then
+  if not suc then
     return true
+  end
+  if suc == '' then
+    return tous_termines()
   end
   local base = 'app0000:{p' .. ARGV[6] .. '}:run:'
   local enAttente = false
@@ -46,7 +61,10 @@ local function evaluer_si_utile()
       end
     end
   end
-  return not enAttente
+  if enAttente then
+    return false
+  end
+  return tous_termines() -- successeurs déjà terminés (sautés) : seule la clôture reste possible
 end
 
 if redis.call('EXISTS', KEYS[1]) == 0 then
