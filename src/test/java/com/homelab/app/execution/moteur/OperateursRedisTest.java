@@ -20,7 +20,17 @@ import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.EnvironmentRepository;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.repository.RunRepository;
+import com.homelab.app.execution.ArchiveProductions;
+import com.homelab.app.execution.BlocsIdentifiants;
+import com.homelab.app.scheduler.AuditService;
+import com.homelab.app.scheduler.ClockService;
+import com.homelab.app.scheduler.SchedulerMetrics;
+import com.homelab.app.scheduler.run.RunExecutor;
+import com.homelab.app.tempsreel.PublicateurTempsReel;
+import com.homelab.app.execution.shard.ShardRouter;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -56,6 +66,14 @@ class OperateursRedisTest {
     @Autowired JobRepository jobs;
     @Autowired RunRepository runs;
     @Autowired AuditLogRepository audits;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
+    @Autowired ArchiveProductions archive;
+    @Autowired SourceConfiguration source;
+    @Autowired AuditService auditService;
+    @Autowired ClockService clock;
+    @Autowired PublicateurTempsReel temps;
+    @Autowired SchedulerMetrics metrics;
+    @Autowired java.util.Collection<RunExecutor> executeurs;
 
     /** Chaîne A -> B (ON_SUCCESS) et une production dans le magasin. */
     private class Jeu {
@@ -228,5 +246,28 @@ class OperateursRedisTest {
     void runEtProductionInconnusDonnent404() throws Exception {
         mvc.perform(post("/api/v1/runs/{id}/hold", 987_654_321L)).andExpect(status().isNotFound());
         mvc.perform(post("/api/v1/productions/{id}/resume", 987_654_321L)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void relancerSurTroisShardsDonneAuNouveauRunLeShardDeSaProduction() throws Exception {
+        org.springframework.transaction.support.TransactionTemplate tx =
+                new org.springframework.transaction.support.TransactionTemplate(transactions);
+        ShardRouter router = new ShardRouter(3);
+        JdbcTemplate faux = Mockito.mock(JdbcTemplate.class);
+        AtomicLong bloc = new AtomicLong(0);
+        Mockito.when(faux.queryForObject(Mockito.anyString(), Mockito.eq(Long.class)))
+                .thenAnswer(x -> bloc.getAndAdd(BlocsIdentifiants.TAILLE_BLOC));
+        OperateursRedis operateurs = new OperateursRedis(magasin, archive, source, chaines, etapes, auditService, clock,
+                temps, new BlocsIdentifiants(faux), metrics, executeurs, router);
+        java.util.Set<Integer> residus = new java.util.HashSet<>();
+        for (int n = 0; n < 6; n++) {
+            Jeu j = new Jeu("OPR-SH" + n, ProductionStatus.DONE_OK, RunStatus.DONE_OK, RunStatus.DONE_OK);
+            ChainStep c = j.etape("c");
+            tx.execute(st -> operateurs.relancer(j.p, "test"));
+            EtatRun nouveau = magasin.runs(j.p).stream().filter(r -> r.etapeId() == c.getId()).findFirst().orElseThrow();
+            assertThat(nouveau.id() % 3).isEqualTo(router.shardDe(j.p));
+            residus.add(router.shardDe(j.p));
+        }
+        assertThat(residus).as("productions de plusieurs shards").hasSizeGreaterThan(1);
     }
 }

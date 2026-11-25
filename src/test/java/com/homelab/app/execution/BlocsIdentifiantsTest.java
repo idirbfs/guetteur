@@ -18,6 +18,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 class BlocsIdentifiantsTest {
@@ -160,5 +161,15 @@ class BlocsIdentifiantsTest {
         long premier = blocs.prochainRun();
         assertThat(blocs.prochainRun()).isEqualTo(premier + 1);
         assertThat(blocs.prochainRun(0, 1)).isEqualTo(premier + 2);
+    }
+
+    @Test
+    void argumentsInvalidesRefuses() {
+        BlocsIdentifiants blocs = new BlocsIdentifiants(sequenceSimulee(0));
+        assertThatThrownBy(() -> blocs.prochainRun(3, 3)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> blocs.prochainRun(-1, 3)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> blocs.prochaineProduction(0, 0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> blocs.prochainRun(0, (int) BlocsIdentifiants.TAILLE_BLOC + 1))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

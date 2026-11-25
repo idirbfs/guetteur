@@ -360,7 +360,8 @@ public class OperateursRedis {
             List<EtatRun> nouveaux = new ArrayList<>();
             for (ChainStep etape : etapes.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(ctx.chaine().getId())) {
                 if (!avecRun.contains(etape.getId())) {
-                    nouveaux.add(new EtatRun(blocs.prochainRun(router.shardDe(productionId), router.shards()), productionId, etape.getId(), etape.getJob().getId(),
+                    long idRun = blocs.prochainRun(router.shardDe(productionId), router.shards());
+                    nouveaux.add(new EtatRun(idRun, productionId, etape.getId(), etape.getJob().getId(),
                             etape.getJob().getType(), RunStatus.WAITING, 0, null, null, null, null, null, false, null));
                     log.info("Run créé pour la nouvelle étape {} (production {})", etape.getName(), productionId);
                 }

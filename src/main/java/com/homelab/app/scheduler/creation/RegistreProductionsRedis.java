@@ -154,7 +154,8 @@ public class RegistreProductionsRedis implements RegistreProductions {
                 fin = now;
                 details = "sauté par l'opérateur (saut prévu pour le " + productionDate + ")";
             }
-            runs.add(new EtatRun(blocs.prochainRun(router.shardDe(idProduction), router.shards()), idProduction, step.getId(), step.getJob().getId(),
+            long idRun = blocs.prochainRun(router.shardDe(idProduction), router.shards());
+            runs.add(new EtatRun(idRun, idProduction, step.getId(), step.getJob().getId(),
                     step.getJob().getType(), statut, 0, null, fin, null, null, null, saute, details));
             etapes.add(step);
         }

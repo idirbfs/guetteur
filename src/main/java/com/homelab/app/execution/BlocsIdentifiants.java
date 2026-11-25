@@ -46,7 +46,7 @@ public class BlocsIdentifiants {
     }
 
     private Source source(String sequence, int shard, int shards) {
-        if (shards < 1 || shard < 0 || shard >= shards) {
+        if (shards < 1 || shards > TAILLE_BLOC || shard < 0 || shard >= shards) {
             throw new IllegalArgumentException("Shard invalide : " + shard + "/" + shards);
         }
         return sources.computeIfAbsent(sequence + ":" + shard + "/" + shards, k -> new Source(sequence, shard, shards));
