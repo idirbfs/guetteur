@@ -48,6 +48,9 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     private record Conception(int version, Map<Long, List<Prerequis>> parEtape) {
     }
 
+    private record Entite<T>(T valeur, long lueLe) {
+    }
+
     private record ConfigJob(int priorite, List<BesoinRessource> ressources, Fin fin, Integer timeout, long lueLe) {
     }
 
@@ -63,6 +66,9 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     private final Map<Long, Conception> conceptions = new ConcurrentHashMap<>();
     private final Map<Long, ConfigJob> configsJob = new ConcurrentHashMap<>();
     private final Map<Long, Contexte> contextes = new ConcurrentHashMap<>();
+    private final Map<Long, Entite<Chain>> chainesLues = new ConcurrentHashMap<>();
+    private final Map<Long, Entite<ChainStep>> etapesLues = new ConcurrentHashMap<>();
+    private final Map<Long, Entite<Job>> jobsLus = new ConcurrentHashMap<>();
 
     public SourceConfigurationPostgres(ChainDependencyRepository dependances, ChainRepository chaines,
                                        ChainStepRepository etapes, JobRepository jobs, JobRessourceRepository ressources,
@@ -108,19 +114,78 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
         ConfigJob c = configsJob.get(jobId);
         if (c == null || maintenant - c.lueLe() > VALIDITE_MS) {
             Job job = jobs.findById(jobId).orElse(null);
-            Integer priorite = job == null ? null : job.getPriorite();
-            Fin fin = job == null ? new Fin(0, 60, true) : new Fin(
-                    job.getRetryCount() == null ? 0 : job.getRetryCount(),
-                    job.getRetryDelaySeconds() == null ? 60 : job.getRetryDelaySeconds(),
-                    job.getPropagerErreur() == null || job.getPropagerErreur());
-            c = new ConfigJob(priorite == null ? 0 : priorite, besoins(jobId), fin,
-                    job == null ? null : job.getTimeoutSeconds(), maintenant);
+            c = configDe(job, job == null ? List.of() : besoins(jobId), maintenant);
             if (configsJob.size() > BORNE) {
                 configsJob.clear();
             }
             configsJob.put(jobId, c);
         }
         return c;
+    }
+
+    private static ConfigJob configDe(Job job, List<BesoinRessource> besoins, long maintenant) {
+        Integer priorite = job == null ? null : job.getPriorite();
+        Fin fin = job == null ? new Fin(0, 60, true) : new Fin(
+                job.getRetryCount() == null ? 0 : job.getRetryCount(),
+                job.getRetryDelaySeconds() == null ? 60 : job.getRetryDelaySeconds(),
+                job.getPropagerErreur() == null || job.getPropagerErreur());
+        return new ConfigJob(priorite == null ? 0 : priorite, besoins, fin, job == null ? null : job.getTimeoutSeconds(), maintenant);
+    }
+
+    @Override
+    public void preparerLot(java.util.Collection<Long> idsChaines, java.util.Collection<Long> idsEtapes, java.util.Collection<Long> idsJobs) {
+        long maintenant = System.currentTimeMillis();
+        List<Long> chainesManquantes = idsChaines.stream().distinct()
+                .filter(id -> perimee(chainesLues.get(id), maintenant)).toList();
+        if (!chainesManquantes.isEmpty()) {
+            if (chainesLues.size() > BORNE) {
+                chainesLues.clear();
+            }
+            chaines.findAllById(chainesManquantes).forEach(c -> chainesLues.put(c.getId(), new Entite<>(c, maintenant)));
+        }
+        List<Long> etapesManquantes = idsEtapes.stream().distinct()
+                .filter(id -> perimee(etapesLues.get(id), maintenant)).toList();
+        if (!etapesManquantes.isEmpty()) {
+            if (etapesLues.size() > BORNE) {
+                etapesLues.clear();
+            }
+            etapes.findAllById(etapesManquantes).forEach(e -> etapesLues.put(e.getId(), new Entite<>(e, maintenant)));
+        }
+        List<Long> jobsManquants = idsJobs.stream().distinct().filter(id -> perimee(jobsLus.get(id), maintenant)).toList();
+        if (jobsManquants.isEmpty()) {
+            return;
+        }
+        if (jobsLus.size() > BORNE) {
+            jobsLus.clear();
+        }
+        if (configsJob.size() > BORNE) {
+            configsJob.clear();
+        }
+        // ressources de tous les jobs du lot en une requête, définitions des ressources en une autre
+        Map<Long, List<JobRessource>> liensParJob = new HashMap<>();
+        for (JobRessource l : ressources.findByJobIdInOrderByJobIdAscRessourceIdAsc(jobsManquants)) {
+            liensParJob.computeIfAbsent(l.getJobId(), k -> new ArrayList<>()).add(l);
+        }
+        Map<Long, Ressource> definitionsParId = new HashMap<>();
+        if (!liensParJob.isEmpty()) {
+            definitions.findAllById(liensParJob.values().stream().flatMap(List::stream).map(JobRessource::getRessourceId)
+                    .distinct().toList()).forEach(r -> definitionsParId.put(r.getId(), r));
+        }
+        for (Job job : jobs.findAllById(jobsManquants)) {
+            List<BesoinRessource> besoins = new ArrayList<>();
+            for (JobRessource l : liensParJob.getOrDefault(job.getId(), List.of())) {
+                Ressource r = definitionsParId.get(l.getRessourceId());
+                if (r != null) {
+                    besoins.add(new BesoinRessource(r.getId(), r.getName(), l.getQuantite(), r.getCapacite(), r.getTtlSecondes()));
+                }
+            }
+            jobsLus.put(job.getId(), new Entite<>(job, maintenant));
+            configsJob.put(job.getId(), configDe(job, besoins, maintenant));
+        }
+    }
+
+    private static boolean perimee(Entite<?> e, long maintenant) {
+        return e == null || maintenant - e.lueLe() > VALIDITE_MS;
     }
 
     @Override
@@ -200,11 +265,15 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     }
 
     private Run construire(EtatProduction production, EtatRun etat, boolean avecEtape) {
-        Chain chain = chaines.findById(production.chaineId()).orElseThrow(
+        long maintenant = System.currentTimeMillis();
+        Entite<Chain> ec = chainesLues.get(production.chaineId());
+        Chain chain = ec != null && !perimee(ec, maintenant) ? ec.valeur() : chaines.findById(production.chaineId()).orElseThrow(
                 () -> new IllegalStateException("Chaîne " + production.chaineId() + " introuvable"));
-        ChainStep etape = avecEtape ? etapes.findById(etat.etapeId()).orElseThrow(
-                () -> new IllegalStateException("Étape " + etat.etapeId() + " introuvable")) : null;
-        Job job = jobs.findById(etat.jobId()).orElseThrow(
+        Entite<ChainStep> ee = avecEtape ? etapesLues.get(etat.etapeId()) : null;
+        ChainStep etape = !avecEtape ? null : ee != null && !perimee(ee, maintenant) ? ee.valeur()
+                : etapes.findById(etat.etapeId()).orElseThrow(() -> new IllegalStateException("Étape " + etat.etapeId() + " introuvable"));
+        Entite<Job> ej = jobsLus.get(etat.jobId());
+        Job job = ej != null && !perimee(ej, maintenant) ? ej.valeur() : jobs.findById(etat.jobId()).orElseThrow(
                 () -> new IllegalStateException("Job " + etat.jobId() + " introuvable"));
         Production p = new Production();
         p.setId(production.id());

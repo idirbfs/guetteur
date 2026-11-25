@@ -682,16 +682,29 @@ public class MoteurRedis {
 
     /** Inscrit l'échéance de perte des runs démarrés du lot (un seul appel au magasin) ; sans effet sur le lancement en cas d'échec. */
     private void suivreLesDemarres(List<Prise> prises, List<ResultatDemarrage> resultats) {
-        if (entretien == null) {
-            return;
-        }
+        List<EtatRun> demarres = new ArrayList<>();
         try {
-            List<EtatRun> demarres = new ArrayList<>();
             for (int i = 0; i < prises.size(); i++) {
                 if (resultats.get(i).issue() == ResultatDemarrage.Issue.DEMARRE) {
                     magasin.run(prises.get(i).productionId(), prises.get(i).runId()).ifPresent(demarres::add);
                 }
             }
+            if (demarres.isEmpty()) {
+                return;
+            }
+            // chaînes, étapes, jobs et ressources du lot : quelques requêtes groupées au lieu de cinq lectures par run
+            java.util.Set<Long> chaines = new java.util.HashSet<>();
+            for (long production : demarres.stream().map(EtatRun::productionId).distinct().toList()) {
+                magasin.production(production).ifPresent(p -> chaines.add(p.chaineId()));
+            }
+            source.preparerLot(chaines, demarres.stream().map(EtatRun::etapeId).toList(), demarres.stream().map(EtatRun::jobId).toList());
+        } catch (RuntimeException e) {
+            log.warn("Préchargement du lot en échec ({}) : lectures run par run", e.toString());
+        }
+        if (entretien == null) {
+            return;
+        }
+        try {
             entretien.suivre(demarres);
         } catch (RuntimeException e) {
             log.error("Échéances de suivi du lot non inscrites ({}) : le balayage des orphelins reste le filet", e.toString());
