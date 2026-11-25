@@ -100,7 +100,7 @@ class MetriquesSlaTest {
 
     private Timer retard(Contexte c, String origine, String position) {
         return registry.find("scheduler_run_retard_demarrage")
-                .tags("environnement", c.app().getCode(), "chaine", c.chain().getName(), "type", "SHELL",
+                .tags("environnement", c.app().getCode(), "type", "SHELL",
                         "origine", origine, "position", position)
                 .timer();
     }
