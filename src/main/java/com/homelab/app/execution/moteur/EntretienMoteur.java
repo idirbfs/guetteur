@@ -138,7 +138,12 @@ public class EntretienMoteur {
     void assurerBattement() {
         Instant dernier = dernierBattement;
         if (dernier == null || Duration.between(dernier, clock.now()).toMillis() >= proprietes.getMoteur().getInstanceTtlS() * 1000L / 3) {
-            battre();
+            try {
+                battre();
+            } catch (RuntimeException e) {
+                // battement partiel ou en échec : rejoué au cycle suivant, jamais bloquant pour la prise des shards sains
+                log.warn("Battement d'instance en échec ({}), rejoué au cycle suivant", e.toString());
+            }
         }
     }
 

@@ -596,7 +596,21 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
     // échec partiel possible (un shard injoignable) : le battement est rejoué au cycle suivant, TTL court
     @Override
     public void battreInstance(String instance, int ttlS, Instant maintenant) {
-        magasins.forEach(m -> m.battreInstance(instance, ttlS, maintenant));
+        RuntimeException premiere = null;
+        for (MagasinRedis m : magasins) { // un shard en panne n'empêche jamais le battement des autres (clé de vie jamais expirée à tort)
+            try {
+                m.battreInstance(instance, ttlS, maintenant);
+            } catch (RuntimeException e) {
+                if (premiere == null) {
+                    premiere = e;
+                } else {
+                    premiere.addSuppressed(e);
+                }
+            }
+        }
+        if (premiere != null) {
+            throw premiere;
+        }
     }
 
     @Override

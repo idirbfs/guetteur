@@ -349,7 +349,13 @@ public class MoteurRedis {
      * version est lue AVANT le traitement et n'est retenue qu'après : une libération pendant le traitement est vue au cycle suivant.
      */
     private void eveillerParVersion(int shard, MagasinExecutions m, Instant maintenant) {
-        long version = magasin.versionLiberations();
+        long version;
+        try {
+            version = magasin.versionLiberations();
+        } catch (RuntimeException e) { // coordinateur injoignable : ni prise ni lancement des autres ressources ne s'arrêtent
+            log.error("Shard {} : version de libération illisible ({}), réveil repris au cycle suivant", shard, e.toString());
+            return;
+        }
         // Secours : une libération peut tomber entre un refus de réservation et l'inscription en attente, après que ce shard a
         // retenu la version ; le run attendrait alors la libération suivante. Les attentes sont donc AUSSI ré-essayées au moins
         // toutes les BALAYAGE_RESSOURCES_MS, version inchangée (choisi plutôt qu'une relecture de version après chaque
