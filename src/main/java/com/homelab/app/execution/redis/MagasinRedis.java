@@ -13,6 +13,7 @@ import com.homelab.app.execution.ResultatAction;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.BesoinRessource;
 import com.homelab.app.execution.EtatRun;
+import com.homelab.app.execution.Topologie;
 import com.homelab.app.execution.RefRun;
 import com.homelab.app.execution.ResultatReservation;
 import com.homelab.app.execution.Evenement;
@@ -226,12 +227,21 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         return PREFIXE + "chaine:" + chaine + ":actives";
     }
 
+    private static String joindre(List<Long> ids) {
+        return ids.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+    }
+
     private static String texte(Object o) {
         return o == null ? "" : o.toString();
     }
 
     @Override
     public long creerProduction(EtatProduction p, List<EtatRun> runs) {
+        return creerProduction(p, runs, Map.of());
+    }
+
+    @Override
+    public long creerProduction(EtatProduction p, List<EtatRun> runs, Map<Long, Topologie> topologie) {
         MagasinExecutions.verifierDetails(runs);
         RedisCommands<String, String> r = redis();
         String unique = PREFIXE + "unique:" + p.chaineId() + ":" + p.date() + ":" + p.occurrence();
@@ -274,6 +284,11 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
                 c.put("motif", texte(e.motif()));
                 c.put("saute", e.sauteParOperateur() ? "1" : "0");
                 c.put("details", texte(e.details()));
+                Topologie t = topologie.get(e.id());
+                if (t != null) { // lus par terminer.lua : voir la réinscription conditionnelle de la production
+                    c.put("pre", joindre(t.precedents()));
+                    c.put("suc", joindre(t.suivants()));
+                }
                 args.add(String.valueOf(e.id()));
                 args.add(String.valueOf(c.size()));
                 c.forEach((k, v) -> {
@@ -342,6 +357,24 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
             if (!h.isEmpty()) {
                 runs.add(lire(productionId, Long.parseLong(String.valueOf(run.get(0))), h));
             }
+        }
+        runs.sort(java.util.Comparator.comparingLong(EtatRun::id));
+        return runs;
+    }
+
+    @Override
+    public List<EtatRun> runsPourEvaluation(long productionId) {
+        List<Object> res = scripts.executerBrut(redis(), "lire-runs-evaluation", new String[0], new String[]{String.valueOf(productionId)});
+        List<EtatRun> runs = new ArrayList<>(res.size());
+        for (Object o : res) {
+            List<?> l = (List<?>) o; // {id, etape, job, type, statut, tentative, saute}
+            if (l.get(1) == null || l.get(4) == null) {
+                continue; // run disparu entre la liste et la lecture
+            }
+            runs.add(new EtatRun(Long.parseLong(String.valueOf(l.get(0))), productionId, Long.parseLong(String.valueOf(l.get(1))),
+                    Long.parseLong(String.valueOf(l.get(2))), JobType.valueOf(String.valueOf(l.get(3))),
+                    RunStatus.valueOf(String.valueOf(l.get(4))), Integer.parseInt(String.valueOf(l.get(5))),
+                    null, null, null, null, null, "1".equals(String.valueOf(l.get(6))), null));
         }
         runs.sort(java.util.Comparator.comparingLong(EtatRun::id));
         return runs;
@@ -553,7 +586,7 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
             throw new IllegalArgumentException("details dépasse " + EtatRun.DETAILS_MAX + " caractères");
         }
         long res = scripts.executer(redis(), "terminer",
-                new String[]{cleRun(productionId, runId), FLUX, K8S_EN_COURS, RUN_PROD, A_EVALUER, ECHEANCES},
+                new String[]{cleRun(productionId, runId), FLUX, K8S_EN_COURS, RUN_PROD, A_EVALUER, ECHEANCES, ECHEANCES_RUNS},
                 new String[]{tentative == null ? "" : String.valueOf(tentative), cible.name(), texte(code), texte(details),
                         maintenant.toString(), String.valueOf(productionId), String.valueOf(runId), prochainEssai});
         if (res == 1) {

@@ -442,6 +442,9 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
             parId.put(runId, new EtatRun(r.id(), r.productionId(), r.etapeId(), r.jobId(), r.type(), cible, r.tentative(),
                     r.debut(), maintenant, r.instance(), code, r.motif(), r.sauteParOperateur(), vide(details)));
             sortirDeRunning(r);
+            synchronized (echeancesSuivi) { // comme terminer.lua : l'échéance de suivi de la tentative qui se termine est retirée
+                echeancesSuivi.remove(com.homelab.app.execution.Echeance.timeout(productionId, runId, r.tentative()));
+            }
             libererRessources(productionId, runId);
             aEvaluer.put(productionId, 0L);
             publier(productionId, runId, cible);

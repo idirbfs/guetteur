@@ -362,7 +362,7 @@ public class MoteurRedis {
             }
             case SATISFAITE -> { }
         }
-        List<EtatRun> runs = magasin.runs(id);
+        List<EtatRun> runs = magasin.runsPourEvaluation(id);
         Map<Long, EtatRun> parEtape = new HashMap<>();
         runs.forEach(r -> parEtape.put(r.etapeId(), r));
         int prepares = 0;

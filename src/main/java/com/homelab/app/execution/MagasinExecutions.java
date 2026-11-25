@@ -26,6 +26,22 @@ public interface MagasinExecutions {
      */
     long creerProduction(EtatProduction production, List<EtatRun> runs);
 
+    /**
+     * Comme {@link #creerProduction(EtatProduction, List)} avec la place de chaque run dans le graphe (clé : id du run). Un run
+     * sans topologie est toujours évalué à sa fin ; l'implémentation par défaut l'ignore.
+     */
+    default long creerProduction(EtatProduction production, List<EtatRun> runs, java.util.Map<Long, Topologie> topologie) {
+        return creerProduction(production, runs);
+    }
+
+    /**
+     * Runs d'une production pour l'évaluation : seuls les champs que l'évaluation lit (étape, job, type, statut, tentative, saut
+     * de l'opérateur) sont renseignés ; les autres sont nuls. Beaucoup moins de données lues que {@link #runs}.
+     */
+    default List<EtatRun> runsPourEvaluation(long productionId) {
+        return runs(productionId);
+    }
+
     /** Plus grande occurrence créée pour (chaîne, date) ; vide si aucune. */
     OptionalInt derniereOccurrence(long chaineId, LocalDate date);
 
