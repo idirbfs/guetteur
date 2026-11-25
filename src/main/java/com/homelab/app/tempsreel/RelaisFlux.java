@@ -25,7 +25,7 @@ import java.util.function.Function;
 /**
  * Source des indices {@code RUN_UPDATED} et {@code PRODUCTION_UPDATED} en mode moteur {@code redis} : remplace l'outbox
  * {@code realtime_event} et la résolution SQL du contexte. Chaque réplique lit TOUT le stream {@code app0000:evenements}
- * (pas de groupe de consommateurs : elle sert ses propres clients) et diffuse à ses sessions et à ses abonnés internes.
+ * de CHAQUE shard, avec un curseur par shard (pas de groupe de consommateurs : elle sert ses propres clients) et diffuse à ses sessions et à ses abonnés internes.
  *
  * <p><b>Contexte</b> : un événement porte {@code chaine} et {@code env} s'ils sont connus de l'écrivain ; sinon la chaîne
  * est lue sur la production (cache borné) et l'environnement vient de la source de configuration (déjà en cache). Chaîne

@@ -365,7 +365,10 @@ public interface MagasinExecutions {
     /** Lecture d'une production et de ses runs (comme {@link #lireProductions}) ; vide si elle n'est pas dans le magasin. */
     Optional<ProductionLue> lireProduction(long productionId);
 
-    /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
+    /**
+     * Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. Avec plusieurs shards la façade
+     * refuse : les curseurs sont par shard, on lit {@code pourShard(i).evenements(...)}.
+     */
     List<Evenement> evenements(String apres, int n);
 
     // ---- Actions opérateur (lot 12) ----

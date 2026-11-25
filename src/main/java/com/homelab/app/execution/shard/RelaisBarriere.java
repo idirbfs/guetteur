@@ -18,14 +18,19 @@ import java.util.function.Supplier;
 public class RelaisBarriere {
 
     private static final Logger LOG = LoggerFactory.getLogger(RelaisBarriere.class);
-    private static final int LOT = 200;
-
     private final MagasinShards magasin;
     private final Supplier<Instant> maintenant;
+    private final int lot;
 
+    /** Lot par défaut ({@code scheduler.moteur.relais-barriere-lot}). */
     public RelaisBarriere(MagasinShards magasin, Supplier<Instant> maintenant) {
+        this(magasin, maintenant, 200);
+    }
+
+    public RelaisBarriere(MagasinShards magasin, Supplier<Instant> maintenant, int lot) {
         this.magasin = magasin;
         this.maintenant = maintenant;
+        this.lot = Math.max(1, lot);
     }
 
     /** Livre les notifications de tous les shards ; renvoie le nombre livré. */
@@ -41,7 +46,7 @@ public class RelaisBarriere {
     public int cycle(int shard) {
         MagasinRedis source = (MagasinRedis) magasin.pourShard(shard);
         int livrees = 0;
-        for (Map.Entry<Long, Long> n : source.notificationsAvecCompteur(LOT).entrySet()) {
+        for (Map.Entry<Long, Long> n : source.notificationsAvecCompteur(lot).entrySet()) {
             long productionId = n.getKey();
             try {
                 magasin.reinscrire(productionId, maintenant.get());

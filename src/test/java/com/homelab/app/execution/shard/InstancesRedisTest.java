@@ -129,4 +129,34 @@ class InstancesRedisTest {
             c.shutdown();
         }
     }
+
+    /** Un seul shard décrit par redis-hotes (redis-hote vide) : l'entrée est honorée par le magasin historique. */
+    @Test
+    void uneSeuleEntreeDeRedisHotesEstHonoreeSansRedisHote() {
+        SchedulerProperties p = new SchedulerProperties();
+        p.getMoteur().setRedisHote("");
+        p.getMoteur().setRedisHotes("localhost:1/3");
+        MagasinRedis m = new MagasinRedis(p); // ne lève plus « exige redis-hote » ; la connexion est paresseuse
+        try {
+            assertThat(p.getMoteur().shards()).isEqualTo(1);
+            assertThatThrownBy(m::ping).isNotInstanceOf(IllegalArgumentException.class);
+        } finally {
+            m.fermer();
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "test.redis.url", matches = ".+")
+    void uneSeuleEntreeDeRedisHotesJointLeRedisIndique() {
+        java.net.URI u = java.net.URI.create(System.getProperty("test.redis.url"));
+        SchedulerProperties p = new SchedulerProperties();
+        p.getMoteur().setRedisHote("");
+        p.getMoteur().setRedisHotes(u.getHost() + ":" + u.getPort() + u.getPath());
+        MagasinRedis m = new MagasinRedis(p);
+        try {
+            m.ping();
+        } finally {
+            m.fermer();
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package com.homelab.app.execution.shard;
 
+import com.homelab.app.execution.redis.EntreeRedis;
 import com.homelab.app.execution.redis.MagasinRedis;
 import com.homelab.app.scheduler.SchedulerProperties;
 import java.util.ArrayList;
@@ -41,20 +42,11 @@ public class InstancesRedis {
                 if (brut.isBlank()) {
                     continue;
                 }
-                String e = brut.trim();
-                int base = m.getRedisBase();
-                int barre = e.indexOf('/');
-                if (barre >= 0) {
-                    base = entier(e.substring(barre + 1), e);
-                    e = e.substring(0, barre);
-                }
-                int deuxPoints = e.lastIndexOf(':');
-                if (deuxPoints <= 0) {
-                    throw new IllegalStateException("scheduler.moteur.redis-hotes : entrée « " + brut.trim() + " » invalide (hote:port[/base] attendu).");
-                }
-                String hote = e.substring(0, deuxPoints);
-                int port = entier(e.substring(deuxPoints + 1), brut.trim());
-                String nom = hote + ":" + port + "/" + base;
+                EntreeRedis entree = EntreeRedis.lire(brut, m.getRedisBase());
+                String hote = entree.hote();
+                int port = entree.port();
+                int base = entree.base();
+                String nom = entree.nom();
                 if (noms.contains(nom)) {
                     throw new IllegalStateException("scheduler.moteur.redis-hotes : l'instance « " + nom + " » est listée deux fois.");
                 }
@@ -66,14 +58,6 @@ public class InstancesRedis {
         if (coordinateur < 0 || coordinateur >= magasins.size()) {
             throw new IllegalStateException("scheduler.moteur.redis-coordinateur=" + coordinateur
                     + " hors de la liste des instances (0 à " + (magasins.size() - 1) + ").");
-        }
-    }
-
-    private static int entier(String v, String entree) {
-        try {
-            return Integer.parseInt(v.trim());
-        } catch (NumberFormatException ex) {
-            throw new IllegalStateException("scheduler.moteur.redis-hotes : entrée « " + entree + " » invalide (hote:port[/base] attendu).");
         }
     }
 

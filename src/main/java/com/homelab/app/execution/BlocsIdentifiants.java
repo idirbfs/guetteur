@@ -23,17 +23,23 @@ public class BlocsIdentifiants {
     /** Une source de blocs par (type, shard, nombre de shards). */
     private final Map<String, Source> sources = new ConcurrentHashMap<>();
 
+    /** Sources du cas sans sharding (0 sur 1), sans construction de clé ni recherche dans la table à chaque identifiant. */
+    private final Source sourceRun1;
+    private final Source sourceProduction1;
+
     public BlocsIdentifiants(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        this.sourceRun1 = source("run_id_bloc", 0, 1);
+        this.sourceProduction1 = source("production_id_bloc", 0, 1);
     }
 
     /** Identifiant consécutif (un seul shard). */
     public long prochainRun() {
-        return prochainRun(0, 1);
+        return sourceRun1.suivant();
     }
 
     public long prochaineProduction() {
-        return prochaineProduction(0, 1);
+        return sourceProduction1.suivant();
     }
 
     /** Identifiant de run congru à {@code shard} modulo {@code shards}, jamais rendu deux fois. */

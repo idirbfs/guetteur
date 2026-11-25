@@ -323,8 +323,8 @@ class ShardsRoutageTest {
                     assertThat(ctx).doesNotHaveBean(MagasinShards.class);
                     assertThat(ctx.getBean(MagasinExecutions.class).nombreDeShards()).isEqualTo(1);
                 });
-        // le Redis est marqué « 1 shard » : un démarrage à deux shards est refusé
-        assertThat(cx15.sync().get("app0000:shards")).isEqualTo("1");
+        // le Redis est marqué « 1 shard » (position, coordinateur, hachage) : un démarrage à deux shards est refusé
+        assertThat(cx15.sync().get("app0000:shards")).isEqualTo("shard=0/1;coord=0;hash=splitmix64-v1");
         SchedulerProperties deux = new SchedulerProperties();
         deux.getMoteur().setRedisHotes("localhost:" + redisPort() + "/15,localhost:" + redisPort() + "/14");
         new ApplicationContextRunner()
@@ -336,17 +336,15 @@ class ShardsRoutageTest {
                 .run(ctx -> assertThat(ctx).hasFailed());
     }
 
+    /** Plusieurs instances : la façade est l'unique MagasinExecutions et sert aussi les agents (aucune sonde JDBC au démarrage). */
     @Test
     void plusieursInstancesUtilisentLaFacadeEtAcceptentLesAgents() {
         SchedulerProperties p = new SchedulerProperties();
         String hotes = "localhost:" + redisPort() + "/15,localhost:" + redisPort() + "/14";
         p.getMoteur().setRedisHotes(hotes);
-        JdbcTemplate sansAgent = mock(JdbcTemplate.class);
-        when(sansAgent.queryForObject("select count(*) from job where type = 'AGENT'", Integer.class)).thenReturn(0);
         new ApplicationContextRunner()
                 .withUserConfiguration(ConfigurationShards.class, MagasinRedis.class)
                 .withBean(SchedulerProperties.class, () -> p)
-                .withBean(JdbcTemplate.class, () -> sansAgent)
                 .withPropertyValues("scheduler.moteur.mode=redis", "scheduler.moteur.redis-hotes=" + hotes)
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
@@ -354,20 +352,6 @@ class ShardsRoutageTest {
                     assertThat(ctx.getBean(MagasinExecutions.class)).isExactlyInstanceOf(MagasinShards.class);
                     assertThat(ctx.getBean(MagasinExecutions.class).nombreDeShards()).isEqualTo(2);
                     assertThat(ctx.getBean(MagasinAgents.class)).isSameAs(ctx.getBean(MagasinExecutions.class));
-                });
-        cx15.sync().flushdb();
-        cx14.sync().flushdb();
-        JdbcTemplate avecAgent = mock(JdbcTemplate.class);
-        when(avecAgent.queryForObject("select count(*) from job where type = 'AGENT'", Integer.class)).thenReturn(3);
-        new ApplicationContextRunner()
-                .withUserConfiguration(ConfigurationShards.class, MagasinRedis.class)
-                .withBean(SchedulerProperties.class, () -> p)
-                .withBean(JdbcTemplate.class, () -> avecAgent)
-                .withPropertyValues("scheduler.moteur.mode=redis", "scheduler.moteur.redis-hotes=" + hotes)
-                .run(ctx -> {
-                    // des jobs AGENT n'empêchent plus le démarrage (agents répartis par shard)
-                    assertThat(ctx).hasNotFailed();
-                    assertThat(ctx.getBean(MagasinAgents.class)).isInstanceOf(MagasinShards.class);
                 });
         cx15.sync().flushdb();
         cx14.sync().flushdb();

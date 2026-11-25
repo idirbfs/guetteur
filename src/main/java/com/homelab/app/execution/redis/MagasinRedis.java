@@ -118,14 +118,16 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     @Autowired
     public MagasinRedis(SchedulerProperties proprietes) {
         this(creerClient(proprietes.getMoteur()), true, proprietes.getMoteur().getWaitReplicas(),
-                proprietes.getMoteur().getWaitMs(), proprietes.getMoteur().getWaitConnexions());
+                proprietes.getMoteur().getWaitMs(), proprietes.getMoteur().getWaitConnexions(),
+                proprietes.getMoteur().getBalayageRessourcesPlafond(), proprietes.getMoteur().getReexamenJetonsMs());
     }
 
     /** Magasin d'un shard : {@code hote:port} et base propres à l'instance (le reste vient de la configuration du moteur). */
     public MagasinRedis(SchedulerProperties proprietes, String hote, int port, int base) {
         this(creerClient(proprietes.getMoteur(), uriHote(proprietes.getMoteur(), hote, port, base)), true,
                 proprietes.getMoteur().getWaitReplicas(), proprietes.getMoteur().getWaitMs(),
-                proprietes.getMoteur().getWaitConnexions());
+                proprietes.getMoteur().getWaitConnexions(), proprietes.getMoteur().getBalayageRessourcesPlafond(),
+                proprietes.getMoteur().getReexamenJetonsMs());
     }
 
     private static RedisClient creerClient(SchedulerProperties.Moteur m) {
@@ -156,6 +158,13 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     }
 
     private MagasinRedis(RedisClient client, boolean possede, int waitReplicas, int waitMs, int connexionsDediees) {
+        this(client, possede, waitReplicas, waitMs, connexionsDediees, PLAFOND_BALAYAGE_DEFAUT, REEXAMEN_JETONS_DEFAUT_MS);
+    }
+
+    private MagasinRedis(RedisClient client, boolean possede, int waitReplicas, int waitMs, int connexionsDediees,
+                         int plafondBalayage, long reexamenMs) {
+        this.plafondBalayage = plafondBalayage;
+        this.reexamenMs = reexamenMs;
         this.permisDediees = new java.util.concurrent.Semaphore(Math.max(1, connexionsDediees));
         this.client = client;
         this.possede = possede;
@@ -195,8 +204,13 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
             b.withSentinelMasterId(m.getRedisMaitre());
         } else if (!m.getRedisHote().isBlank()) {
             b = RedisURI.builder().withHost(m.getRedisHote()).withPort(m.getRedisPort());
+        } else if (m.shards() == 1 && !m.getRedisHotes().isBlank()) {
+            // un seul shard décrit par redis-hotes (hote:port[/base]) : l'entrée est honorée comme redis-hote
+            String unique = java.util.Arrays.stream(m.getRedisHotes().split(",")).filter(h -> !h.isBlank()).findFirst().orElseThrow();
+            EntreeRedis e = EntreeRedis.lire(unique, m.getRedisBase());
+            return uriHote(m, e.hote(), e.port(), e.base());
         } else {
-            throw new IllegalStateException("scheduler.moteur.mode=redis exige scheduler.moteur.redis-hote ou redis-sentinelles");
+            throw new IllegalStateException("scheduler.moteur.mode=redis exige scheduler.moteur.redis-hote, redis-hotes ou redis-sentinelles");
         }
         b.withDatabase(m.getRedisBase()).withTimeout(Duration.ofMillis((long) m.getWaitMs() + MARGE_COMMANDE_MS));
         if (!m.getRedisMotDePasse().isEmpty()) {
@@ -1137,9 +1151,12 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     /** Nombre de shards (1 sans sharding) : transmis à la clôture pour router les dépendantes d'un autre shard vers le relais. */
     private volatile int nombreDeShards = 1;
     /** Plafond d'entrées examinées par balayage et par shard (le reste est repris au balayage suivant). */
-    private volatile int plafondBalayage = 500;
+    private volatile int plafondBalayage;
+    /** Valeurs par défaut (celles de {@code scheduler.moteur.*}) pour les magasins construits sans propriétés (tests). */
+    private static final int PLAFOND_BALAYAGE_DEFAUT = 500;
+    private static final long REEXAMEN_JETONS_DEFAUT_MS = 60_000;
     /** Délai maximal avant le prochain examen d'un run qui garde ses jetons (ms). */
-    static final long REEXAMEN_MS = 60_000;
+    private final long reexamenMs;
 
     /** Appelé par la façade des shards : ce magasin, le shard {@code monShard}, délègue ses jetons au coordinateur. */
     public void relierCoordinateur(MagasinRedis coordinateur, int monShard, java.util.function.LongToIntFunction shardDeProduction) {
@@ -1281,8 +1298,8 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
                     new String[]{"decider", pr[0], pr[1], String.valueOf(maintenant.toEpochMilli()), index.get("a"),
                             index.get("ttl")});
             if (code == 0) {
-                // garde ses jetons : prochain examen au plus tard à l'expiration de sa réservation, sinon dans REEXAMEN_MS
-                long prochain = maintenant.toEpochMilli() + REEXAMEN_MS;
+                // garde ses jetons : prochain examen au plus tard à l'expiration de sa réservation, sinon dans reexamenMs
+                long prochain = maintenant.toEpochMilli() + reexamenMs;
                 long expiration = acquis + Long.parseLong(index.get("ttl")) + 1;
                 if (expiration > maintenant.toEpochMilli()) {
                     prochain = Math.min(prochain, expiration);

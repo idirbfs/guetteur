@@ -52,8 +52,9 @@ import java.util.function.BiFunction;
  *   n'est privé de service quand la limite est atteinte avant la fin du tour) ;</li>
  *   <li>sur tous les shards (agrégation).</li>
  * </ul>
- * Les jetons de ressources vivent sur le coordinateur, le run et son attente sur son shard. Dépendantes et flux d'événements
- * ne sont pas encore répartis : ils refusent N &gt; 1 (tâches 5 et 7).
+ * Les jetons de ressources vivent sur le coordinateur, le run et son attente sur son shard. Les dépendantes (barrière des liens)
+ * sont inscrites sur le shard de la chaîne source et notifiées entre shards par le relais {@link RelaisBarriere} ; le flux
+ * d'événements a un curseur par shard.
  * Agents ({@link MagasinAgents}, spec §5.7) : ce qui vise un run ou une production suit le shard de la production ; ce qui
  * vise un AGENT (sa file, son ensemble « en cours ») est un balayage de tous les shards, car un agent reçoit les runs de tous
  * les shards ; un {@code lancementId} est cherché shard par shard (l'index n'existe que sur le shard du run).
@@ -61,7 +62,7 @@ import java.util.function.BiFunction;
  */
 public class MagasinShards implements MagasinExecutions, MagasinAgents {
 
-    private static final String CURSEURS = "curseurs par shard : tâche 5";
+    private static final String CURSEURS = "curseurs par shard";
 
     private final ShardRouter router;
     private final List<MagasinRedis> magasins;
@@ -652,7 +653,7 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
         magasins.get(coordinateur).rendreVerrou(nom, detenteur);
     }
 
-    // ---- flux d'événements : un curseur par shard (tâche 5)
+    // ---- flux d'événements : un curseur par shard
 
     @Override
     public List<Evenement> evenements(String apres, int n) {
@@ -767,7 +768,7 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
         return coordinateur().ressourceUtilisee(ressourceId);
     }
 
-    // ---- dépendantes : tâche 7
+    // ---- dépendantes (index sur le shard de la chaîne source ; notification entre shards par RelaisBarriere)
 
     @Override
     public void inscrireDependante(long productionId, long chaineSourceId, LocalDate date) {

@@ -68,8 +68,6 @@ public class MoteurRedis {
     /** Délai (ms) avant de réévaluer une production dont l'évaluation a échoué (configuration illisible, base indisponible). */
     static final long REEVALUATION_APRES_ECHEC_MS = 5_000;
 
-    /** Période (ms) du balayage des jetons de ressources orphelins ou périmés. */
-    static final long BALAYAGE_RESSOURCES_MS = 5_000;
     /** Retries à réserver, ressources libérées et attentes examinées au plus par cycle. */
     private static final int RESSOURCES_PAR_CYCLE = 500;
 
@@ -83,7 +81,7 @@ public class MoteurRedis {
     private final String instance;
     /** Battement, orphelins, échéances et remises échouées ; {@code null} sans entretien (tests du moteur seul). */
     private final EntretienMoteur entretien;
-    /** Dernier balayage des ressources (ms) : au plus un toutes les {@link #BALAYAGE_RESSOURCES_MS}. */
+    /** Dernier balayage des ressources (ms) : au plus un toutes les {@code scheduler.moteur.secours-ressources-ms}. */
     private final java.util.concurrent.atomic.AtomicLongArray derniersBalayages;
     private final BarriereLiens barriere;
     private ConclusionSousChaines conclusion;
@@ -246,7 +244,13 @@ public class MoteurRedis {
             try {
                 relais(shards).cycle(shard); // barrière des liens entre shards : notifications sortantes de ce shard
             } catch (RuntimeException e) {
-                // le relais ne bloque jamais l'évaluation ; les notifications restent en base
+                // le relais ne bloque jamais l'évaluation ; les notifications restent en base (journal limité à une fois par minute)
+                long maintenantMs = System.currentTimeMillis();
+                long dernier = dernierAvertissementRelais.get();
+                if (maintenantMs - dernier >= 60_000 && dernierAvertissementRelais.compareAndSet(dernier, maintenantMs)) {
+                    log.warn("Relais de la barrière des liens (shard {}) en échec, notifications reprises au cycle suivant : {}",
+                            shard, e.toString());
+                }
             }
         }
         long avantEvaluation = System.nanoTime();
@@ -308,7 +312,7 @@ public class MoteurRedis {
     private void reserverEtEveiller(int shard, Instant maintenant) {
         MagasinExecutions m = deShard(shard);
         long dernier = derniersBalayages.get(shard);
-        if (maintenant.toEpochMilli() - dernier >= BALAYAGE_RESSOURCES_MS && derniersBalayages.compareAndSet(shard, dernier, maintenant.toEpochMilli())) {
+        if (maintenant.toEpochMilli() - dernier >= proprietes.getMoteur().getSecoursRessourcesMs() && derniersBalayages.compareAndSet(shard, dernier, maintenant.toEpochMilli())) {
             try {
                 int rendus = m.balayerRessources(maintenant);
                 if (rendus > 0) {
@@ -358,10 +362,10 @@ public class MoteurRedis {
         }
         // Secours : une libération peut tomber entre un refus de réservation et l'inscription en attente, après que ce shard a
         // retenu la version ; le run attendrait alors la libération suivante. Les attentes sont donc AUSSI ré-essayées au moins
-        // toutes les BALAYAGE_RESSOURCES_MS, version inchangée (choisi plutôt qu'une relecture de version après chaque
+        // toutes les secours-ressources-ms, version inchangée (choisi plutôt qu'une relecture de version après chaque
         // inscription : une commande par shard et par période au lieu d'une par attente, et il couvre aussi une erreur de réveil).
         long dernierSecours = derniersSecours.get(shard);
-        boolean secours = maintenant.toEpochMilli() - dernierSecours >= BALAYAGE_RESSOURCES_MS;
+        boolean secours = maintenant.toEpochMilli() - dernierSecours >= proprietes.getMoteur().getSecoursRessourcesMs();
         if (version == versionsLues.get(shard) && !secours) {
             return;
         }
@@ -412,11 +416,12 @@ public class MoteurRedis {
     }
 
     private volatile com.homelab.app.execution.shard.RelaisBarriere relais;
+    private final java.util.concurrent.atomic.AtomicLong dernierAvertissementRelais = new java.util.concurrent.atomic.AtomicLong();
 
     private com.homelab.app.execution.shard.RelaisBarriere relais(com.homelab.app.execution.shard.MagasinShards shards) {
         com.homelab.app.execution.shard.RelaisBarriere r = relais;
         if (r == null) {
-            r = new com.homelab.app.execution.shard.RelaisBarriere(shards, clock::now);
+            r = new com.homelab.app.execution.shard.RelaisBarriere(shards, clock::now, proprietes.getMoteur().getRelaisBarriereLot());
             relais = r;
         }
         return r;

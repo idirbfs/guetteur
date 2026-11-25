@@ -1181,6 +1181,14 @@ public class SchedulerProperties {
         private int priseMs = 10;
         /** Runs pris au plus par type et par cycle. */
         private int priseLot = 200;
+        /** Notifications de barrière entre shards livrées au plus par shard et par cycle du relais (plusieurs shards). */
+        private int relaisBarriereLot = 200;
+        /** Entrées de jetons de ressources examinées au plus par balayage et par shard (le reste est repris au balayage suivant). */
+        private int balayageRessourcesPlafond = 500;
+        /** Délai maximal (ms) avant le prochain examen d'un run qui garde ses jetons de ressources. */
+        private long reexamenJetonsMs = 60_000;
+        /** Période (ms) du balayage des jetons de ressources et du réveil de secours des attentes (plusieurs shards). */
+        private long secoursRessourcesMs = 5_000;
         /** Fils qui évaluent en parallèle les productions dues d'un cycle (une évaluation = quelques allers-retours Redis). S'applique PAR shard. */
         private int evaluationThreads = 32;
         /** Vrai : l'évaluation des productions tourne dans sa propre boucle, en parallèle de la prise et du lancement des runs. */
@@ -1269,6 +1277,14 @@ public class SchedulerProperties {
         public void setConfigValiditeMs(long v) { this.configValiditeMs = Math.max(0, v); }
         public int getConfigBorne() { return configBorne; }
         public void setConfigBorne(int v) { this.configBorne = Math.max(1, v); }
+        public int getRelaisBarriereLot() { return relaisBarriereLot; }
+        public void setRelaisBarriereLot(int v) { this.relaisBarriereLot = Math.max(1, v); }
+        public int getBalayageRessourcesPlafond() { return balayageRessourcesPlafond; }
+        public void setBalayageRessourcesPlafond(int v) { this.balayageRessourcesPlafond = Math.max(1, v); }
+        public long getReexamenJetonsMs() { return reexamenJetonsMs; }
+        public void setReexamenJetonsMs(long v) { this.reexamenJetonsMs = Math.max(1000, v); }
+        public long getSecoursRessourcesMs() { return secoursRessourcesMs; }
+        public void setSecoursRessourcesMs(long v) { this.secoursRessourcesMs = Math.max(100, v); }
         public int getPriseLot() { return priseLot; }
         public void setPriseLot(int v) { this.priseLot = Math.max(1, v); }
         public long getPrisePerimeeMs() { return prisePerimeeMs; }
