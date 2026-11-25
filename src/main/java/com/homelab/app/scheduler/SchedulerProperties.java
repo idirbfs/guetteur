@@ -95,7 +95,7 @@ public class SchedulerProperties {
     private int grapheCacheMaxChaines = 20000;
     /** Attente maximale (ms) pour regrouper les fins de runs des fils d'exécution en une transaction (#159). 0 = une par fin. */
     private long finsRegroupementMs = 10;
-    /** Fils qui écrivent les fins de runs par lot (un seul plafonnait à ~200 fins/s par réplique en mode redis). */
+    /** Fils qui écrivent les fins de runs par lot (un seul plafonnait à ~200 fins/s par réplique en mode redis). S'applique PAR shard. */
     private int finsThreads = 4;
 
     private final K8s k8s = new K8s();
@@ -1181,13 +1181,13 @@ public class SchedulerProperties {
         private int priseMs = 10;
         /** Runs pris au plus par type et par cycle. */
         private int priseLot = 200;
-        /** Fils qui évaluent en parallèle les productions dues d'un cycle (une évaluation = quelques allers-retours Redis). */
+        /** Fils qui évaluent en parallèle les productions dues d'un cycle (une évaluation = quelques allers-retours Redis). S'applique PAR shard. */
         private int evaluationThreads = 32;
         /** Vrai : l'évaluation des productions tourne dans sa propre boucle, en parallèle de la prise et du lancement des runs. */
         private boolean evaluationSeparee = true;
         /** Fils qui lancent en parallèle les runs d'un lot pris (chaque lancement relit chaîne, étape et job dans postgres). */
         private int lancementThreads = 16;
-        /** Boucles de prise et de lancement par réplique (la première fait aussi l'entretien) : plusieurs vident une rafale de runs prêts plus vite. */
+        /** Boucles de prise et de lancement par réplique ET PAR shard (la première fait aussi l'entretien) : plusieurs vident une rafale de runs prêts plus vite. */
         private int priseBoucles = 1;
         /** Runs par tranche de préchargement de la configuration (chaînes, étapes, jobs) ; les tranches d'un lot sont lues en parallèle. */
         private int prechargementTranche = 100;

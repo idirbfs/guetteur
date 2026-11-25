@@ -130,16 +130,39 @@ public class MoteurRedis {
      * prise, démarrage par lot et lancement.
      */
     public void cycle() {
+        for (int i = 0; i < nombreDeShards(); i++) {
+            cycle(i);
+        }
+    }
+
+    /** Cycle complet sur les files globales d'UN shard (les lancements et clés par production passent par le magasin routé). */
+    public void cycle(int shard) {
         long debut = System.nanoTime();
-        entretenir();
-        evaluerEtConclure();
-        prendreEtLancer(debut);
+        entretenir(shard);
+        evaluerEtConclure(shard);
+        prendreEtLancer(shard, debut, false);
+    }
+
+    /** Nombre de shards (1 sans sharding). */
+    public int nombreDeShards() {
+        return Math.max(1, magasin.nombreDeShards());
+    }
+
+    /** Magasin des files globales du shard (le magasin lui-même sans sharding). */
+    private MagasinExecutions deShard(int shard) {
+        return magasin.nombreDeShards() <= 1 ? magasin : magasin.pourShard(shard);
     }
 
     /** Cycle sans évaluation : celle-ci tourne dans sa propre boucle ({@link #cycleEvaluation()}). */
     public void cycleSansEvaluation() {
-        entretenir();
-        prendreEtLancer(System.nanoTime());
+        for (int i = 0; i < nombreDeShards(); i++) {
+            cycleSansEvaluation(i);
+        }
+    }
+
+    public void cycleSansEvaluation(int shard) {
+        entretenir(shard);
+        prendreEtLancer(shard, System.nanoTime(), false);
     }
 
     /**
@@ -149,48 +172,70 @@ public class MoteurRedis {
      * même run.
      */
     public void cyclePriseSupplementaire() {
-        prendreEtLancer(System.nanoTime(), true);
+        for (int i = 0; i < nombreDeShards(); i++) {
+            cyclePriseSupplementaire(i);
+        }
+    }
+
+    public void cyclePriseSupplementaire(int shard) {
+        prendreEtLancer(shard, System.nanoTime(), true);
     }
 
     /** Une passe d'évaluation des productions dues, enchaînée sans pause par {@link BoucleMoteur} tant qu'il en reste. */
     public void cycleEvaluation() {
-        evaluerEtConclure();
+        for (int i = 0; i < nombreDeShards(); i++) {
+            cycleEvaluation(i);
+        }
     }
 
-    /** Productions dues vues par la dernière évaluation (0 = la boucle d'évaluation peut dormir). */
+    public void cycleEvaluation(int shard) {
+        evaluerEtConclure(shard);
+    }
+
+    /** Productions dues vues par la dernière évaluation (tous shards ; 0 = la boucle d'évaluation peut dormir). */
     public int dernieresDues() {
-        return dernieresDues;
+        int somme = 0;
+        for (int i = 0; i < nombreDeShards(); i++) {
+            somme += dernieresDues.get(i);
+        }
+        return somme;
     }
 
-    private volatile int dernieresDues;
+    /** Productions dues vues par la dernière évaluation d'un shard. */
+    public int dernieresDues(int shard) {
+        return dernieresDues.get(shard);
+    }
 
-    private void entretenir() {
+    private final java.util.concurrent.atomic.AtomicIntegerArray dernieresDues = new java.util.concurrent.atomic.AtomicIntegerArray(64);
+
+    private void entretenir(int shard) {
         if (entretien != null) {
-            entretien.entretenir();
+            entretien.entretenir(shard);
         }
         Instant maintenant = clock.now();
-        magasin.relancerRetries(maintenant, ECHEANCES_PAR_CYCLE);
-        int reprises = magasin.reprendrePrisesPerimees(maintenant, proprietes.getMoteur().getPrisePerimeeMs(), ECHEANCES_PAR_CYCLE);
+        MagasinExecutions m = deShard(shard);
+        m.relancerRetries(maintenant, ECHEANCES_PAR_CYCLE);
+        int reprises = m.reprendrePrisesPerimees(maintenant, proprietes.getMoteur().getPrisePerimeeMs(), ECHEANCES_PAR_CYCLE);
         if (reprises > 0) {
             log.warn("{} run(s) pris mais jamais démarrés remis en file (réplique morte ou lancement abandonné)", reprises);
         }
-        reserverEtEveiller(maintenant);
+        if (nombreDeShards() == 1) {
+            reserverEtEveiller(maintenant); // ressources : pas encore réparties entre shards (tâche 6)
+        }
     }
 
-    private void evaluerEtConclure() {
+    private void evaluerEtConclure(int shard) {
         long avantEvaluation = System.nanoTime();
-        evaluer();
+        evaluer(shard);
         metrics.moteurCycle("evaluation", System.nanoTime() - avantEvaluation);
         if (conclusion != null) {
             conclusion.rejouer();
         }
     }
 
-    private void prendreEtLancer(long debut) {
-        prendreEtLancer(debut, false);
-    }
-
-    private void prendreEtLancer(long debut, boolean supplementaire) {
+    private void prendreEtLancer(int shard, long debut, boolean supplementaire) {
+        MagasinExecutions files = deShard(shard);
+        int parts = nombreDeShards();
         long apresEvaluation = System.nanoTime();
         int lot = proprietes.getMoteur().getPriseLot();
         for (Map.Entry<JobType, RunExecutor> e : executeurs.entrySet()) {
@@ -201,14 +246,16 @@ public class MoteurRedis {
             if (supplementaire && (type == JobType.SUB_CHAIN || type == JobType.K8S_JOB)) {
                 continue; // lancés en série / sous limite globale : boucle principale seulement
             }
-            int limite = type == JobType.K8S_JOB ? proprietes.getK8s().getMaxConcurrent() : 0;
+            int limiteGlobale = type == JobType.K8S_JOB ? proprietes.getK8s().getMaxConcurrent() : 0;
+            // plafond global réparti à parts égales entre shards (comme la façade)
+            int limite = limiteGlobale > 0 ? (limiteGlobale + parts - 1) / parts : limiteGlobale;
             // une vague de runs prêts (déclencheurs alignés) se vide par tours successifs, sans repasser par l'évaluation ni la pause
             for (int tour = 0; tour < TOURS_PAR_CYCLE; tour++) {
                 int places = e.getValue().placesLibres();
                 if (places <= 0) {
                     break;
                 }
-                List<Prise> prises = magasin.prendre(type, lot, places, limite, instance, clock.now());
+                List<Prise> prises = files.prendre(type, lot, places, limite, instance, clock.now());
                 if (prises.isEmpty()) {
                     break;
                 }
@@ -285,9 +332,18 @@ public class MoteurRedis {
      * @return nombre de runs passés PENDING
      */
     public int evaluer() {
+        int total = 0;
+        for (int i = 0; i < nombreDeShards(); i++) {
+            total += evaluer(i);
+        }
+        return total;
+    }
+
+    /** Évalue les productions dues d'un shard ({@code evaluee}, {@code reinscrire} et la lecture passent par le magasin routé). */
+    public int evaluer(int shard) {
         Instant maintenant = clock.now();
-        List<Long> dues = magasin.aEvaluer(maintenant, PRODUCTIONS_PAR_CYCLE);
-        dernieresDues = dues.size();
+        List<Long> dues = deShard(shard).aEvaluer(maintenant, PRODUCTIONS_PAR_CYCLE);
+        dernieresDues.set(shard, dues.size());
         int fils = Math.min(proprietes.getMoteur().getEvaluationThreads(), dues.size());
         if (fils <= 1) {
             int prepares = 0;
@@ -301,7 +357,7 @@ public class MoteurRedis {
         java.util.concurrent.atomic.AtomicInteger suivante = new java.util.concurrent.atomic.AtomicInteger();
         List<java.util.concurrent.Future<?>> travaux = new ArrayList<>(fils);
         for (int i = 0; i < fils; i++) {
-            travaux.add(poolEvaluation(fils).submit(() -> {
+            travaux.add(poolEvaluation(shard).submit(() -> {
                 int k;
                 while ((k = suivante.getAndIncrement()) < dues.size()) {
                     prepares.addAndGet(evaluerSure(dues.get(k), maintenant));
@@ -321,21 +377,24 @@ public class MoteurRedis {
         return prepares.get();
     }
 
-    private volatile java.util.concurrent.ExecutorService poolEvaluation;
+    /** Un pool d'évaluation par shard : {@code evaluation-threads} s'applique par shard. */
+    private final java.util.concurrent.atomic.AtomicReferenceArray<java.util.concurrent.ExecutorService> poolsEvaluation =
+            new java.util.concurrent.atomic.AtomicReferenceArray<>(64);
 
-    private java.util.concurrent.ExecutorService poolEvaluation(int fils) {
-        java.util.concurrent.ExecutorService p = poolEvaluation;
+    private java.util.concurrent.ExecutorService poolEvaluation(int shard) {
+        java.util.concurrent.ExecutorService p = poolsEvaluation.get(shard);
         if (p == null) {
             synchronized (this) {
-                p = poolEvaluation;
+                p = poolsEvaluation.get(shard);
                 if (p == null) {
                     java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+                    String prefixe = nombreDeShards() > 1 ? "moteur-evaluation-" + shard + "-" : "moteur-evaluation-";
                     p = java.util.concurrent.Executors.newFixedThreadPool(proprietes.getMoteur().getEvaluationThreads(), r -> {
-                        Thread t = new Thread(r, "moteur-evaluation-" + n.incrementAndGet());
+                        Thread t = new Thread(r, prefixe + n.incrementAndGet());
                         t.setDaemon(true);
                         return t;
                     });
-                    poolEvaluation = p;
+                    poolsEvaluation.set(shard, p);
                 }
             }
         }
