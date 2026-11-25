@@ -296,9 +296,8 @@ class ShardsRoutageTest {
     }
 
     @Test
-    void ressourcesEtDependantesRefusentPlusieursShards() {
+    void dependantesRefusentPlusieursShards() {
         assertThatThrownBy(() -> m.dependantes(1, JOUR)).isInstanceOf(UnsupportedOperationException.class);
-        assertThatThrownBy(() -> m.reserverRessources(1, 1, List.of(), T0)).isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test

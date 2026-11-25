@@ -1,0 +1,105 @@
+package com.homelab.app.execution.moteur;
+
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.RunStatus;
+import com.homelab.app.execution.BesoinRessource;
+import com.homelab.app.execution.EtatProduction;
+import com.homelab.app.execution.EtatRun;
+import com.homelab.app.execution.redis.MagasinRedis;
+import com.homelab.app.execution.shard.MagasinShards;
+import com.homelab.app.execution.shard.ShardRouter;
+import com.homelab.app.scheduler.ClockService;
+import com.homelab.app.scheduler.MetriquesSla;
+import com.homelab.app.scheduler.SchedulerMetrics;
+import com.homelab.app.scheduler.SchedulerProperties;
+import io.lettuce.core.RedisClient;
+import io.lettuce.core.api.StatefulRedisConnection;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+/** Réveil des attentes de ressources par version de libération, sur deux shards réels (bases 15 et 14, VIDÉES). */
+@EnabledIfSystemProperty(named = "test.redis.url", matches = ".+")
+class MoteurRedisRessourcesShardsTest {
+
+    private static final ShardRouter ROUTEUR = new ShardRouter(2);
+    private static final AtomicLong IDS = new AtomicLong(System.currentTimeMillis() % 1_000_000 * 100 + 97_000_000L);
+
+    private static long idSur(int shard) {
+        long id;
+        do {
+            id = IDS.incrementAndGet();
+        } while (ROUTEUR.shardDe(id) != shard || ROUTEUR.shardDeChaine(id) != shard);
+        return id;
+    }
+
+    @Test
+    void uneLiberationReveilleLesAttentesDesDeuxShards() {
+        String url = System.getProperty("test.redis.url");
+        RedisClient c15 = RedisClient.create(url);
+        RedisClient c14 = RedisClient.create(url.replaceAll("/\\d+$", "/14"));
+        StatefulRedisConnection<String, String> x15 = c15.connect();
+        StatefulRedisConnection<String, String> x14 = c14.connect();
+        x15.sync().flushdb();
+        x14.sync().flushdb();
+        MagasinShards m = new MagasinShards(ROUTEUR, List.of(new MagasinRedis(c15, 0, 100), new MagasinRedis(c14, 0, 100)), 0);
+        try {
+            MoteurRedisTest.Horloge horloge = new MoteurRedisTest.Horloge();
+            SchedulerProperties props = new SchedulerProperties();
+            ClockService clock = new ClockService(horloge, props);
+            MoteurRedisTest.Source source = new MoteurRedisTest.Source();
+            MoteurRedisTest.Executeur exec = new MoteurRedisTest.Executeur(JobType.SHELL);
+            MoteurRedis moteur = new MoteurRedis(m, source, List.of(exec), mock(MetriquesSla.class),
+                    new SchedulerMetrics(new SimpleMeterRegistry()), props, clock, "pod-a");
+            long ressource = IDS.incrementAndGet();
+            BesoinRessource deux = new BesoinRessource(ressource, "quota", 2, 2, 3600);
+            BesoinRessource un = new BesoinRessource(ressource, "quota", 1, 2, 3600);
+
+            long[] runs = new long[3];
+            long[] prods = new long[3];
+            int[] shards = {0, 0, 1}; // détenteur et un attendant sur le shard 0, un attendant sur le shard 1
+            for (int i = 0; i < 3; i++) {
+                prods[i] = idSur(shards[i]);
+                runs[i] = idSur(shards[i]);
+                source.ressources.put(runs[i], List.of(i == 0 ? deux : un));
+                List<EtatRun> liste = new ArrayList<>();
+                liste.add(new EtatRun(runs[i], prods[i], runs[i], runs[i], JobType.SHELL, RunStatus.WAITING, 0, null, null, null,
+                        null, null, false, null));
+                m.creerProduction(new EtatProduction(prods[i], prods[i], LocalDate.of(2026, 11, 23), 0,
+                        ProductionStatus.PENDING, 1, null), liste);
+            }
+            assertThat(m.reserverRessources(prods[0], runs[0], List.of(deux), clock.now()).reservee()).isTrue();
+            for (int i = 1; i < 3; i++) {
+                assertThat(m.mettreEnAttente(prods[i], runs[i], ressource, (long) i, "attend")).isTrue();
+            }
+
+            moteur.cycleSansEvaluation(); // jetons tous pris : les deux runs restent en attente, chaque shard retient la version lue
+            assertThat(exec.lances).isEmpty();
+            assertThat(m.pourShard(0).ressourcesEnAttente()).containsExactly(ressource);
+            assertThat(m.pourShard(1).ressourcesEnAttente()).containsExactly(ressource);
+
+            m.libererRessources(prods[0], runs[0]);
+            moteur.cycleSansEvaluation(); // la version a changé : chaque shard ré-essaie ses attentes
+
+            assertThat(m.enFile(JobType.SHELL).size() + exec.lances.size()).as("les deux runs ont réservé").isEqualTo(2);
+            assertThat(m.ressourceUtilisee(ressource)).isEqualTo(2);
+            assertThat(m.pourShard(0).ressourcesEnAttente()).isEmpty();
+            assertThat(m.pourShard(1).ressourcesEnAttente()).isEmpty();
+        } finally {
+            m.fermer();
+            x15.close();
+            x14.close();
+            c15.shutdown();
+            c14.shutdown();
+        }
+    }
+}

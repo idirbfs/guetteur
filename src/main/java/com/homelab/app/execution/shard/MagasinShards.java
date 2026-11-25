@@ -51,12 +51,13 @@ import java.util.function.BiFunction;
  *   n'est privé de service quand la limite est atteinte avant la fin du tour) ;</li>
  *   <li>sur tous les shards (agrégation).</li>
  * </ul>
- * Ressources, dépendantes et flux d'événements ne sont pas encore répartis : ils refusent N &gt; 1 (tâches 5, 6 et 7).
+ * Les jetons de ressources vivent sur le coordinateur, le run et son attente sur son shard. Dépendantes et flux d'événements
+ * ne sont pas encore répartis : ils refusent N &gt; 1 (tâches 5 et 7).
  * Avec un seul shard le moteur n'utilise pas cette façade (le {@link MagasinRedis} unique est le bean).
  */
 public class MagasinShards implements MagasinExecutions {
 
-    private static final String RESSOURCES = "ressources/liens : tâches 6 et 7";
+    private static final String RESSOURCES = "liens : tâche 7";
     private static final String CURSEURS = "curseurs par shard : tâche 5";
 
     private final ShardRouter router;
@@ -75,6 +76,12 @@ public class MagasinShards implements MagasinExecutions {
         this.router = router;
         this.magasins = List.copyOf(magasins);
         this.coordinateur = coordinateur;
+        if (magasins.size() > 1) {
+            for (int i = 0; i < magasins.size(); i++) {
+                int shard = i;
+                this.magasins.get(i).relierCoordinateur(this.magasins.get(coordinateur), prod -> router.shardDe(prod) == shard);
+            }
+        }
     }
 
     @Override
@@ -654,67 +661,103 @@ public class MagasinShards implements MagasinExecutions {
         throw new UnsupportedOperationException(CURSEURS);
     }
 
-    // ---- ressources et dépendantes : tâches 6 et 7
+    // ---- ressources : compteurs sur le coordinateur, run sur son shard (spec 5.4 et 5.4 bis)
 
+    private MagasinRedis coordinateur() {
+        return magasins.get(coordinateur);
+    }
+
+    /**
+     * Réservation en deux étapes : (1) jetons sur le coordinateur (tout ou rien, idempotent par run et tentative), (2) marquage
+     * du run sur son shard. Marquage refusé (run arrêté entre les deux) : jetons rendus. Un run tué entre les deux étapes laisse
+     * des jetons que le balayage rend ; il n'entre jamais en file de prêts sans marquage (preparer-reserve l'exige).
+     */
     @Override
     public ResultatReservation reserverRessources(long productionId, long runId, List<BesoinRessource> besoins, Instant maintenant) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        MagasinRedis shard = deId(productionId);
+        Optional<EtatRun> run = shard.run(productionId, runId);
+        if (run.isEmpty() || (run.get().statut() != RunStatus.WAITING && run.get().statut() != RunStatus.PENDING)) {
+            return ResultatReservation.NON_ELIGIBLE;
+        }
+        ResultatReservation res = coordinateur().reserverJetons(productionId, runId, run.get().tentative(), besoins, maintenant);
+        if (!res.reservee()) {
+            return res;
+        }
+        if (!shard.marquerReserve(productionId, runId)) {
+            coordinateur().libererJetons(runId);
+            return ResultatReservation.NON_ELIGIBLE;
+        }
+        return ResultatReservation.RESERVEE;
     }
 
     @Override
     public int libererRessources(long productionId, long runId) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        return deId(productionId).libererRessources(productionId, runId); // jetons du coordinateur, marquage sur le shard
     }
 
     @Override
     public boolean mettreEnAttente(long productionId, long runId, long ressourceId, Long score, String motif) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        return deId(productionId).mettreEnAttente(productionId, runId, ressourceId, score, motif);
     }
 
     @Override
     public boolean preparerReserve(long productionId, long runId, Long score, Instant maintenant) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        return deId(productionId).preparerReserve(productionId, runId, score, maintenant);
     }
 
+    /** Pas de file d'attente sur le coordinateur : l'attente d'une ressource est sur le shard de chaque run (agrégée ici). */
     @Override
     public List<RefRun> enAttente(long ressourceId, int n) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        return balayer(n, (m, k) -> m.enAttente(ressourceId, k));
     }
 
     @Override
     public void retirerAttente(long ressourceId, RefRun run) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        deId(run.productionId()).retirerAttente(ressourceId, run);
     }
 
     @Override
     public List<RefRun> aReserver(int n) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        return balayer(n, MagasinRedis::aReserver);
     }
 
     @Override
     public List<Long> ressourcesLiberees(int n) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        return coordinateur().ressourcesLiberees(n);
     }
 
     @Override
+    public long versionLiberations() {
+        return coordinateur().versionLiberations();
+    }
+
+    /** Balayage de chaque shard : ses propres runs, les propriétaires étant lus dans {@code jetons:<run>} du coordinateur. */
+    @Override
     public int balayerRessources(Instant maintenant) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        int rendus = 0;
+        for (MagasinRedis m : magasins) {
+            rendus += m.balayerRessources(maintenant);
+        }
+        return rendus;
     }
 
     @Override
     public void reinscrireAReserver(RefRun run) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        deId(run.productionId()).reinscrireAReserver(run);
     }
 
     @Override
     public void signalerRessource(long ressourceId) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        coordinateur().signalerRessource(ressourceId);
+        coordinateur().signalerLiberation(); // tous les shards ré-essaient leurs attentes
     }
 
     @Override
     public int ressourceUtilisee(long ressourceId) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        return coordinateur().ressourceUtilisee(ressourceId);
     }
+
+    // ---- dépendantes : tâche 7
 
     @Override
     public void inscrireDependante(long productionId, long chaineSourceId, LocalDate date) {

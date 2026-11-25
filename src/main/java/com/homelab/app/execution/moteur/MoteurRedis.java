@@ -84,7 +84,7 @@ public class MoteurRedis {
     /** Battement, orphelins, échéances et remises échouées ; {@code null} sans entretien (tests du moteur seul). */
     private final EntretienMoteur entretien;
     /** Dernier balayage des ressources (ms) : au plus un toutes les {@link #BALAYAGE_RESSOURCES_MS}. */
-    private final AtomicLong dernierBalayage = new AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLongArray derniersBalayages;
     private final BarriereLiens barriere;
     private ConclusionSousChaines conclusion;
     /** Remise aux agents (absente si {@code scheduler.agents.enabled=false} ou dans les tests qui construisent le moteur à la main). */
@@ -119,6 +119,11 @@ public class MoteurRedis {
         this.barriere = new BarriereLiens(magasin, source, clock);
         int shards = Math.max(1, magasin.nombreDeShards());
         this.dernieresDues = new java.util.concurrent.atomic.AtomicIntegerArray(shards);
+        this.versionsLues = new java.util.concurrent.atomic.AtomicLongArray(shards);
+        this.derniersBalayages = new java.util.concurrent.atomic.AtomicLongArray(shards);
+        for (int i = 0; i < shards; i++) {
+            versionsLues.set(i, -1);
+        }
         this.poolsEvaluation = new java.util.concurrent.atomic.AtomicReferenceArray<>(shards);
     }
 
@@ -211,7 +216,8 @@ public class MoteurRedis {
 
     private final java.util.concurrent.atomic.AtomicIntegerArray dernieresDues;
 
-    private final java.util.concurrent.atomic.AtomicBoolean avertiRessources = new java.util.concurrent.atomic.AtomicBoolean();
+    /** Dernière version de libération des jetons lue par chaque shard (plusieurs shards) : -1 = jamais lue. */
+    private final java.util.concurrent.atomic.AtomicLongArray versionsLues;
 
     private void entretenir(int shard) {
         if (entretien != null) {
@@ -224,11 +230,7 @@ public class MoteurRedis {
         if (reprises > 0) {
             log.warn("{} run(s) pris mais jamais démarrés remis en file (réplique morte ou lancement abandonné)", reprises);
         }
-        if (nombreDeShards() == 1) {
-            reserverEtEveiller(maintenant); // ressources : pas encore réparties entre shards (tâche 6)
-        } else if (avertiRessources.compareAndSet(false, true)) {
-            log.warn("Ressources non prises en charge avec plusieurs shards (tâche 6) : réservations et attentes ignorées");
-        }
+        reserverEtEveiller(shard, maintenant);
     }
 
     private void evaluerEtConclure(int shard) {
@@ -288,11 +290,12 @@ public class MoteurRedis {
      * Ressources : balayage périodique, réservation des retries échus, puis réveil des attentes des ressources dont des jetons
      * ont été rendus. Une attente qui ne passe pas reste en place.
      */
-    private void reserverEtEveiller(Instant maintenant) {
-        long dernier = dernierBalayage.get();
-        if (maintenant.toEpochMilli() - dernier >= BALAYAGE_RESSOURCES_MS && dernierBalayage.compareAndSet(dernier, maintenant.toEpochMilli())) {
+    private void reserverEtEveiller(int shard, Instant maintenant) {
+        MagasinExecutions m = deShard(shard);
+        long dernier = derniersBalayages.get(shard);
+        if (maintenant.toEpochMilli() - dernier >= BALAYAGE_RESSOURCES_MS && derniersBalayages.compareAndSet(shard, dernier, maintenant.toEpochMilli())) {
             try {
-                int rendus = magasin.balayerRessources(maintenant);
+                int rendus = m.balayerRessources(maintenant);
                 if (rendus > 0) {
                     log.warn("{} run(s) ont rendu des jetons de ressources par le balayage (fin sans libération ou réservation périmée)", rendus);
                 }
@@ -300,32 +303,56 @@ public class MoteurRedis {
                 log.error("Balayage des ressources en échec ({})", e.toString());
             }
         }
-        for (RefRun ref : magasin.aReserver(RESSOURCES_PAR_CYCLE)) {
+        for (RefRun ref : m.aReserver(RESSOURCES_PAR_CYCLE)) {
             try {
                 Optional<EtatRun> run = magasin.run(ref.productionId(), ref.runId());
                 if (run.isPresent() && run.get().statut() == RunStatus.PENDING) {
                     reserverPuisMettreEnFile(ref.productionId(), run.get(), null, maintenant, -1);
                 }
             } catch (RuntimeException e) {
-                magasin.reinscrireAReserver(ref); // jamais perdu : repris au cycle suivant
+                m.reinscrireAReserver(ref); // jamais perdu : repris au cycle suivant
                 log.error("Run {} : réservation des ressources en échec ({})", ref.runId(), e.toString());
             }
         }
-        for (long ressource : magasin.ressourcesLiberees(RESSOURCES_PAR_CYCLE)) {
+        if (nombreDeShards() > 1) {
+            eveillerParVersion(shard, m, maintenant);
+            return;
+        }
+        for (long ressource : m.ressourcesLiberees(RESSOURCES_PAR_CYCLE)) {
             try {
-                eveiller(ressource, maintenant);
+                eveiller(m, ressource, maintenant);
             } catch (RuntimeException e) {
-                magasin.signalerRessource(ressource); // réveil jamais perdu
+                m.signalerRessource(ressource); // réveil jamais perdu
                 log.error("Ressource {} : réveil des attentes en échec ({})", ressource, e.toString());
             }
         }
     }
 
-    private void eveiller(long ressource, Instant maintenant) {
-        for (RefRun ref : magasin.enAttente(ressource, RESSOURCES_PAR_CYCLE)) {
+    /**
+     * Plusieurs shards : les jetons sont sur le coordinateur, l'attente sur le shard de chaque run. Chaque shard compare la
+     * version de libération (une commande par cycle) à la dernière qu'il a lue et ré-essaie alors ses propres attentes. La
+     * version est lue AVANT le traitement et n'est retenue qu'après : une libération pendant le traitement est vue au cycle suivant.
+     */
+    private void eveillerParVersion(int shard, MagasinExecutions m, Instant maintenant) {
+        long version = magasin.versionLiberations();
+        if (version == versionsLues.get(shard)) {
+            return;
+        }
+        try {
+            for (long ressource : m.ressourcesEnAttente()) {
+                eveiller(m, ressource, maintenant);
+            }
+            versionsLues.set(shard, version);
+        } catch (RuntimeException e) {
+            log.error("Shard {} : réveil des attentes de ressources en échec ({}), repris au cycle suivant", shard, e.toString());
+        }
+    }
+
+    private void eveiller(MagasinExecutions m, long ressource, Instant maintenant) {
+        for (RefRun ref : m.enAttente(ressource, RESSOURCES_PAR_CYCLE)) {
             Optional<EtatRun> run = magasin.run(ref.productionId(), ref.runId());
             if (run.isEmpty() || run.get().statut() != RunStatus.PENDING) {
-                magasin.retirerAttente(ressource, ref); // arrêté ou terminé depuis : plus rien à réveiller
+                m.retirerAttente(ressource, ref); // arrêté ou terminé depuis : plus rien à réveiller
                 continue;
             }
             reserverPuisMettreEnFile(ref.productionId(), run.get(), null, maintenant, ressource);

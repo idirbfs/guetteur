@@ -297,6 +297,16 @@ public interface MagasinExecutions {
 
     /** Quantité utilisée d'une ressource (lecture : tests et diagnostic). */
     int ressourceUtilisee(long ressourceId);
+
+    /** Version de libération des jetons (plusieurs shards : croît à chaque libération sur le coordinateur ; sinon 0, sans objet). */
+    default long versionLiberations() {
+        return 0;
+    }
+
+    /** Ressources dont des runs de ce shard attendent un jeton (plusieurs shards : réveil par version ; sinon vide, sans objet). */
+    default List<Long> ressourcesEnAttente() {
+        return List.of();
+    }
     // ---- Lot 7 : liens entre applications et sous-chaînes ----
 
     /**
