@@ -363,6 +363,8 @@ public class MoteurRedis {
             case SATISFAITE -> { }
         }
         List<EtatRun> runs = magasin.runsPourEvaluation(id);
+        // configuration des jobs en attente chargée en bloc : sinon deux requêtes par run lorsqu'il devient prêt
+        source.preparerConfigs(runs.stream().filter(r -> r.statut() == RunStatus.WAITING).map(EtatRun::jobId).toList());
         Map<Long, EtatRun> parEtape = new HashMap<>();
         runs.forEach(r -> parEtape.put(r.etapeId(), r));
         int prepares = 0;
