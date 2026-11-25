@@ -210,6 +210,61 @@ class RessourcesShardsTest {
         assertThat(m.aReserver(10)).extracting(RefRun::runId).containsExactly(a[1]);
     }
 
+    /** Interruption après la libération des jetons (étape 2) et avant la remise (étape 3) : le run revient quand même. */
+    @Test
+    void uneInterruptionApresLaLiberationRemetQuandMemeLeRun() {
+        long[] a = creer(1, 1);
+        long r = ressource();
+        assertThat(reserver(a, 1, besoin(r, 1, 1)).reservee()).isTrue();
+        assertThat(m.preparerReserve(a[0], a[1], 5L, T0)).isTrue();
+        // étape 1 réelle (script de décision), étape 2 réelle, puis arrêt avant l'étape 3
+        decider(a);
+        magasins[0].libererJetons(a[1]);
+        assertThat(m.ressourceUtilisee(r)).isZero();
+        assertThat(base(0).exists("app0000:jetons:" + a[1])).isZero();
+        assertThat(m.enFile(JobType.SHELL)).doesNotContain(a[1]);
+        assertThat(m.aReserver(10)).isEmpty();
+
+        assertThat(m.balayerRessources(T0.plusSeconds(1))).isEqualTo(1);
+
+        assertThat(m.aReserver(10)).extracting(RefRun::runId).containsExactly(a[1]);
+        assertThat(base(1).smembers("app0000:jetonsARendre")).isEmpty();
+        assertThat(base(1).hget(cleRun(a[0], a[1]), "jetonsARendre")).isNull();
+    }
+
+    /** Même interruption mais avant la libération : l'index du coordinateur existe encore. */
+    @Test
+    void uneInterruptionAvantLaLiberationRemetEtRendLesJetons() {
+        long[] a = creer(1, 1);
+        long r = ressource();
+        assertThat(reserver(a, 1, besoin(r, 1, 1)).reservee()).isTrue();
+        assertThat(m.preparerReserve(a[0], a[1], 5L, T0)).isTrue();
+        decider(a);
+        assertThat(m.ressourceUtilisee(r)).isEqualTo(1);
+
+        assertThat(m.balayerRessources(T0.plusSeconds(1))).isEqualTo(1);
+
+        assertThat(m.ressourceUtilisee(r)).isZero();
+        assertThat(m.aReserver(10)).extracting(RefRun::runId).containsExactly(a[1]);
+    }
+
+    /** Étape 1 seule : script de décision exécuté comme le balayage le fait (réservation périmée). */
+    private void decider(long[] a) {
+        var index = base(0).hgetall("app0000:jetons:" + a[1]);
+        long code = (Long) (Object) (base(1).<Object>eval(lua(), io.lettuce.core.ScriptOutputType.INTEGER, new String[]{cleRun(a[0], a[1])},
+                "decider", String.valueOf(a[0]), String.valueOf(a[1]), String.valueOf(APRES_TTL.toEpochMilli()),
+                index.get("a"), index.get("ttl")));
+        assertThat(code).isEqualTo(2);
+    }
+
+    private static String lua() {
+        try {
+            return java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/redis/rendre-pris.lua"));
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     @Test
     void runPrisDansLIntervalleNEstJamaisRepris() {
         long[] a = creer(1, 1);

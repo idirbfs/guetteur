@@ -1119,6 +1119,27 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         }
     }
 
+    /** Runs de ce shard marqués « jetons à rendre » (étape 1 faite) : membre {@code production:run}. */
+    static final String JETONS_A_RENDRE = PREFIXE + "jetonsARendre";
+
+    /**
+     * Reprend les runs marqués « jetons à rendre » : libération sur le coordinateur (sans effet si l'index a déjà disparu),
+     * puis remise en attente de réservation. Parcourt l'ensemble du SHARD, pas l'index du coordinateur : une interruption après
+     * la libération ne laisse donc aucun run marqué hors de portée.
+     */
+    private int reprendreMarques(MagasinRedis coord, Instant maintenant) {
+        int rendus = 0;
+        for (String membre : redis().smembers(JETONS_A_RENDRE)) {
+            String[] pr = membre.split(":");
+            coord.libererJetons(Long.parseLong(pr[1]));
+            if (scripts.executer(redis(), "rendre-pris", new String[]{cleRun(Long.parseLong(pr[0]), Long.parseLong(pr[1]))},
+                    new String[]{"remettre", pr[0], pr[1], String.valueOf(maintenant.toEpochMilli())}) == 1) {
+                rendus++;
+            }
+        }
+        return rendus;
+    }
+
     /**
      * SHARD : balayage des runs de ce shard qui détiennent des jetons (liste lue sur le coordinateur). Mêmes règles que
      * {@code balayer-ressource.lua}, dans l'ordre de la spec 5.4 bis : décision conditionnelle sur le shard (pose le marqueur et
@@ -1127,7 +1148,7 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     private int balayerJetonsDesRunsLocaux(Instant maintenant) {
         MagasinRedis coord = coordinateur;
         RedisCommands<String, String> c = coord.redis();
-        int rendus = 0;
+        int rendus = reprendreMarques(coord, maintenant);
         io.lettuce.core.ValueScanCursor<String> curseur = c.sscan(JETONS_ACTIFS, io.lettuce.core.ScanArgs.Builder.limit(500));
         while (true) {
             for (String membre : curseur.getValues()) {

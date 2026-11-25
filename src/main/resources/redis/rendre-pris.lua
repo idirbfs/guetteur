@@ -10,6 +10,9 @@
 --          2 libérer puis remettre (PENDING périmé non pris, ou marqueur déjà posé). 'remettre' : 1 si remis en attente.
 local membre = ARGV[2] .. ':' .. ARGV[3]
 if ARGV[1] == 'remettre' then
+  -- le marqueur est aussi inscrit dans l'ensemble du shard jetonsARendre (le balayage le parcourt : la libération sur le
+  -- coordinateur supprime l'index des jetons, sans cet ensemble plus rien ne reviendrait vers un run marqué)
+  redis.call('SREM', 'app0000:jetonsARendre', membre)
   if redis.call('HGET', KEYS[1], 'jetonsARendre') ~= '1' then
     return 0
   end
@@ -42,6 +45,7 @@ if statut == 'PENDING' then
       redis.call('ZREM', 'app0000:attenteRessource:' .. att, membre)
     end
     redis.call('HSET', KEYS[1], 'jetonsARendre', '1')
+    redis.call('SADD', 'app0000:jetonsARendre', membre)
     return 2
   end
   return 0
