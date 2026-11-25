@@ -20,7 +20,7 @@ for id in string.gmatch(liste, '(%d+):%d+') do
     rendues = rendues + 1
   end
 end
+redis.call('ZREM', 'app0000:jetonsActifs:' .. (redis.call('HGET', KEYS[1], 's') or ''), champ)
 redis.call('DEL', KEYS[1])
-redis.call('SREM', 'app0000:jetonsActifs', champ)
 redis.call('INCR', 'app0000:versionLiberations')
 return rendues

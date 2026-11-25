@@ -79,7 +79,7 @@ public class MagasinShards implements MagasinExecutions {
         if (magasins.size() > 1) {
             for (int i = 0; i < magasins.size(); i++) {
                 int shard = i;
-                this.magasins.get(i).relierCoordinateur(this.magasins.get(coordinateur), prod -> router.shardDe(prod) == shard);
+                this.magasins.get(i).relierCoordinateur(this.magasins.get(coordinateur), shard, router::shardDe);
             }
         }
     }

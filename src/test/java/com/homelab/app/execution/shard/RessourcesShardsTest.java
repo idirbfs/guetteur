@@ -291,6 +291,45 @@ class RessourcesShardsTest {
     }
 
     @Test
+    void leBalayageNeTraiteQueLesEntreesEchues() {
+        long[] a = creer(1, 1);
+        long r = ressource();
+        assertThat(reserver(a, 1, besoin(r, 1, 1)).reservee()).isTrue();
+        String file = "app0000:jetonsActifs:1";
+        String membre = a[0] + ":" + a[1];
+        assertThat(base(0).zscore(file, membre)).as("échue dès la réservation").isEqualTo((double) T0.toEpochMilli());
+        assertThat(base(0).zcard("app0000:jetonsActifs:0")).as("une file par shard").isZero();
+
+        assertThat(m.balayerRessources(T0.plusSeconds(10))).isZero();
+        double prochain = base(0).zscore(file, membre);
+        assertThat(prochain).as("examiné : reprogrammé").isGreaterThan(T0.plusSeconds(10).toEpochMilli());
+
+        assertThat(m.balayerRessources(T0.plusSeconds(20))).isZero();
+        assertThat(base(0).zscore(file, membre)).as("pas encore échue : non examinée").isEqualTo(prochain);
+        assertThat(m.balayerRessources(Instant.ofEpochMilli((long) prochain))).isZero();
+        assertThat(base(0).zscore(file, membre)).as("échue : examinée de nouveau").isGreaterThan(prochain);
+    }
+
+    @Test
+    void leBalayageRespecteSonPlafondEtLeResteVientAuSuivant() {
+        magasins[1].plafondBalayage(2);
+        long r = ressource();
+        for (int i = 0; i < 5; i++) {
+            long[] a = creer(1, 1);
+            assertThat(reserver(a, 1, besoin(r, 1, 5)).reservee()).isTrue();
+            m.transition(a[0], a[1], RunStatus.WAITING, RunStatus.SKIPPED, java.util.Map.of());
+        }
+        assertThat(m.ressourceUtilisee(r)).isEqualTo(5);
+
+        assertThat(m.balayerRessources(T0.plusSeconds(1))).isEqualTo(2);
+        assertThat(m.ressourceUtilisee(r)).isEqualTo(3);
+        assertThat(m.balayerRessources(T0.plusSeconds(1))).isEqualTo(2);
+        assertThat(m.balayerRessources(T0.plusSeconds(1))).isEqualTo(1);
+        assertThat(m.ressourceUtilisee(r)).isZero();
+        assertThat(base(0).zcard("app0000:jetonsActifs:1")).isZero();
+    }
+
+    @Test
     void liberationReveilleLesDeuxShards() {
         long[] detenteur = creer(0, 1);
         long[] a = creer(0, 1);

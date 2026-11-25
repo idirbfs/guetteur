@@ -1040,7 +1040,11 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
 
     /** Index des jetons d'un run (coordinateur) : propriétaire, tentative, instant, TTL, liste {@code ressource:quantité}. */
     static final String JETONS = PREFIXE + "jetons:";
-    /** Runs qui détiennent des jetons, membre {@code production:run} (coordinateur) : base du balayage réparti. */
+    /**
+     * Runs qui détiennent des jetons (coordinateur) : un ensemble trié PAR SHARD du run ({@code jetonsActifs:<shard>}), membre
+     * {@code production:run}, score = instant du prochain examen. Un balayage ne lit que les entrées échues, au plus
+     * {@code plafondBalayage} : coût borné, chaque shard ne voit que ses runs.
+     */
     static final String JETONS_ACTIFS = PREFIXE + "jetonsActifs";
     /** Compteur monotone incrémenté à chaque libération de jetons (coordinateur) : réveil des attentes des shards. */
     static final String VERSION_LIBERATIONS = PREFIXE + "versionLiberations";
@@ -1048,11 +1052,24 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     /** Coordinateur des jetons (nul avec une seule instance : chemin à un seul script) et test « production de ce shard ». */
     private volatile MagasinRedis coordinateur;
     private volatile java.util.function.LongPredicate productionLocale = id -> true;
+    private volatile java.util.function.LongToIntFunction shardDeProduction = id -> 0;
+    private volatile int monShard;
+    /** Plafond d'entrées examinées par balayage et par shard (le reste est repris au balayage suivant). */
+    private volatile int plafondBalayage = 500;
+    /** Délai maximal avant le prochain examen d'un run qui garde ses jetons (ms). */
+    static final long REEXAMEN_MS = 60_000;
 
-    /** Appelé par la façade des shards : ce magasin, un shard, délègue ses jetons au coordinateur. */
-    public void relierCoordinateur(MagasinRedis coordinateur, java.util.function.LongPredicate productionLocale) {
+    /** Appelé par la façade des shards : ce magasin, le shard {@code monShard}, délègue ses jetons au coordinateur. */
+    public void relierCoordinateur(MagasinRedis coordinateur, int monShard, java.util.function.LongToIntFunction shardDeProduction) {
         this.coordinateur = coordinateur;
-        this.productionLocale = productionLocale;
+        this.monShard = monShard;
+        this.shardDeProduction = shardDeProduction;
+        this.productionLocale = prod -> shardDeProduction.applyAsInt(prod) == monShard;
+    }
+
+    /** Plafond d'entrées examinées par balayage (essais et réglage fin). */
+    public void plafondBalayage(int plafond) {
+        this.plafondBalayage = plafond;
     }
 
     /**
@@ -1062,7 +1079,8 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     public ResultatReservation reserverJetons(long productionId, long runId, int tentative, List<BesoinRessource> besoins,
                                               Instant maintenant) {
         List<String> args = new ArrayList<>(List.of(String.valueOf(productionId), String.valueOf(runId),
-                String.valueOf(tentative), String.valueOf(maintenant.toEpochMilli())));
+                String.valueOf(tentative), String.valueOf(maintenant.toEpochMilli()),
+                String.valueOf(shardDeProduction.applyAsInt(productionId))));
         besoins.stream().sorted(java.util.Comparator.comparingLong(BesoinRessource::ressourceId)).forEach(b -> {
             args.add(String.valueOf(b.ressourceId()));
             args.add(String.valueOf(b.quantite()));
@@ -1149,38 +1167,40 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         MagasinRedis coord = coordinateur;
         RedisCommands<String, String> c = coord.redis();
         int rendus = reprendreMarques(coord, maintenant);
-        io.lettuce.core.ValueScanCursor<String> curseur = c.sscan(JETONS_ACTIFS, io.lettuce.core.ScanArgs.Builder.limit(500));
-        while (true) {
-            for (String membre : curseur.getValues()) {
-                String[] pr = membre.split(":");
-                long prod = Long.parseLong(pr[0]);
-                long run = Long.parseLong(pr[1]);
-                if (!productionLocale.test(prod)) {
-                    continue;
-                }
-                Map<String, String> index = c.hgetall(JETONS + run);
-                if (index.isEmpty()) {
-                    c.srem(JETONS_ACTIFS, membre); // index déjà libéré
-                    continue;
-                }
-                long code = scripts.executer(redis(), "rendre-pris", new String[]{cleRun(prod, run)},
-                        new String[]{"decider", pr[0], pr[1], String.valueOf(maintenant.toEpochMilli()), index.get("a"),
-                                index.get("ttl")});
-                if (code == 0) {
-                    continue;
-                }
-                coord.libererJetons(run);
-                if (code == 2) {
-                    scripts.executer(redis(), "rendre-pris", new String[]{cleRun(prod, run)},
-                            new String[]{"remettre", pr[0], pr[1], String.valueOf(maintenant.toEpochMilli())});
-                }
-                rendus++;
+        String cle = JETONS_ACTIFS + ":" + monShard;
+        List<String> dus = c.zrangebyscore(cle, Range.create(Double.NEGATIVE_INFINITY, (double) maintenant.toEpochMilli()),
+                Limit.create(0, plafondBalayage));
+        for (String membre : dus) {
+            String[] pr = membre.split(":");
+            long prod = Long.parseLong(pr[0]);
+            long run = Long.parseLong(pr[1]);
+            Map<String, String> index = c.hgetall(JETONS + run);
+            if (index.isEmpty()) {
+                c.zrem(cle, membre); // index déjà libéré
+                continue;
             }
-            if (curseur.isFinished()) {
-                return rendus;
+            long acquis = Long.parseLong(index.get("a"));
+            long code = scripts.executer(redis(), "rendre-pris", new String[]{cleRun(prod, run)},
+                    new String[]{"decider", pr[0], pr[1], String.valueOf(maintenant.toEpochMilli()), index.get("a"),
+                            index.get("ttl")});
+            if (code == 0) {
+                // garde ses jetons : prochain examen au plus tard à l'expiration de sa réservation, sinon dans REEXAMEN_MS
+                long prochain = maintenant.toEpochMilli() + REEXAMEN_MS;
+                long expiration = acquis + Long.parseLong(index.get("ttl")) + 1;
+                if (expiration > maintenant.toEpochMilli()) {
+                    prochain = Math.min(prochain, expiration);
+                }
+                c.zadd(cle, io.lettuce.core.ZAddArgs.Builder.xx(), (double) prochain, membre);
+                continue;
             }
-            curseur = c.sscan(JETONS_ACTIFS, curseur, io.lettuce.core.ScanArgs.Builder.limit(500));
+            coord.libererJetons(run);
+            if (code == 2) {
+                scripts.executer(redis(), "rendre-pris", new String[]{cleRun(prod, run)},
+                        new String[]{"remettre", pr[0], pr[1], String.valueOf(maintenant.toEpochMilli())});
+            }
+            rendus++;
         }
+        return rendus;
     }
 
     @Override
