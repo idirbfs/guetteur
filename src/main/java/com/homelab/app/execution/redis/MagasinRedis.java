@@ -625,8 +625,8 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
                 new String[]{cleRun(productionId, runId), FLUX, K8S_EN_COURS, RUN_PROD, A_EVALUER, ECHEANCES, ECHEANCES_RUNS},
                 new String[]{tentative == null ? "" : String.valueOf(tentative), cible.name(), texte(code), texte(details),
                         maintenant.toString(), String.valueOf(productionId), String.valueOf(runId), prochainEssai});
-        if (res == 1) {
-            // jetons rendus juste après la fin ; un crash entre les deux est rattrapé par le balayage
+        if (res == 2) {
+            // le run détient des jetons : rendus juste après la fin ; un crash entre les deux est rattrapé par le balayage
             libererRessources(productionId, runId);
         }
         return res < 0 ? ResultatTransition.ABSENTE : res == 0 ? ResultatTransition.PERDUE : ResultatTransition.FAITE;

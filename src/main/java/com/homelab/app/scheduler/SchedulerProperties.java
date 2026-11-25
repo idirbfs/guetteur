@@ -1079,9 +1079,17 @@ public class SchedulerProperties {
          * créneau dans cet horizon n'est pas reprogrammé : le tick complet reste le filet.
          */
         private int horizonCycliqueJours = 3;
+        /**
+         * Vrai : la grille des créneaux d'un déclencheur CYCLIC est décalée d'un nombre de secondes propre au déclencheur (inférieur à
+         * son pas). Sans décalage, tous les déclencheurs de même pas et de même début de fenêtre tirent à la même seconde et créent
+         * en rafale des milliers de runs prêts d'un coup.
+         */
+        private boolean etalementCyclique = false;
 
         public int getHorizonCycliqueJours() { return horizonCycliqueJours; }
         public void setHorizonCycliqueJours(int v) { this.horizonCycliqueJours = Math.max(1, v); }
+        public boolean isEtalementCyclique() { return etalementCyclique; }
+        public void setEtalementCyclique(boolean v) { this.etalementCyclique = v; }
     }
 
     private final Message message = new Message();
@@ -1171,6 +1179,8 @@ public class SchedulerProperties {
         private boolean evaluationSeparee = true;
         /** Fils qui lancent en parallèle les runs d'un lot pris (chaque lancement relit chaîne, étape et job dans postgres). */
         private int lancementThreads = 16;
+        /** Boucles de prise et de lancement par réplique (la première fait aussi l'entretien) : plusieurs vident une rafale de runs prêts plus vite. */
+        private int priseBoucles = 1;
         /** Runs par tranche de préchargement de la configuration (chaînes, étapes, jobs) ; les tranches d'un lot sont lues en parallèle. */
         private int prechargementTranche = 100;
         /** Durée de validité (ms) de la configuration d'un job en cache (priorité, ressources, retries) : un job modifié est pris en compte après ce délai. */
@@ -1234,6 +1244,8 @@ public class SchedulerProperties {
         public void setEvaluationThreads(int v) { this.evaluationThreads = Math.max(1, v); }
         public int getLancementThreads() { return lancementThreads; }
         public void setLancementThreads(int v) { this.lancementThreads = Math.max(1, v); }
+        public int getPriseBoucles() { return priseBoucles; }
+        public void setPriseBoucles(int v) { this.priseBoucles = Math.max(1, v); }
         public int getPrechargementTranche() { return prechargementTranche; }
         public void setPrechargementTranche(int v) { this.prechargementTranche = Math.max(1, v); }
         public long getConfigValiditeMs() { return configValiditeMs; }
