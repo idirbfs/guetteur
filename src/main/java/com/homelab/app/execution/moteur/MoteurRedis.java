@@ -252,8 +252,8 @@ public class MoteurRedis {
         long avantEvaluation = System.nanoTime();
         evaluer(shard);
         metrics.moteurCycle("evaluation", System.nanoTime() - avantEvaluation);
-        if (conclusion != null && shard == 0) {
-            conclusion.rejouer(); // balaie tous les shards par la façade : une seule boucle suffit
+        if (conclusion != null) {
+            conclusion.rejouer(shard); // les filles de CE shard : la conclusion ne dépend plus du shard 0
         }
     }
 
