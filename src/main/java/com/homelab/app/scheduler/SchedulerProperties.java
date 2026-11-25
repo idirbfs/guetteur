@@ -187,9 +187,16 @@ public class SchedulerProperties {
     public static class Simulation {
         /** Active les jobs SIMULE (exécuteur et création) ; jamais en production. */
         private boolean enabled = false;
+        /**
+         * Fils des minuteurs de fin des jobs SIMULE (mode poll). Un seul fil concluait tous les runs d'une réplique (3 lectures
+         * Redis + 1 lecture postgres chacun) : plafond de ~800 fins/s sur 4 répliques, quelle que soit la demande.
+         */
+        private int minuteurs = 8;
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public int getMinuteurs() { return minuteurs; }
+        public void setMinuteurs(int v) { this.minuteurs = Math.max(1, v); }
     }
 
     public Secrets getSecrets() {

@@ -72,7 +72,7 @@ public class SimuleExecutor extends ExecutorSupport implements RunExecutor {
         this.properties = properties;
         this.clock = clock;
         this.etats = runState;
-        this.minuteur = new java.util.concurrent.ScheduledThreadPoolExecutor(1, r -> {
+        this.minuteur = new java.util.concurrent.ScheduledThreadPoolExecutor(Math.max(1, properties.getSimulation().getMinuteurs()), r -> {
             Thread t = new Thread(r, "simule-minuteur");
             t.setDaemon(true);
             return t;
