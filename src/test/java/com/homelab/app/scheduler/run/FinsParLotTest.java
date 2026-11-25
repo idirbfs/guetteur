@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * résultat d'une tentative périmée ne conclut jamais la tentative suivante.
  */
 @SpringBootTest
-@TestPropertySource(properties = "scheduler.fins-regroupement-ms=50")
+@TestPropertySource(properties = {"scheduler.fins-regroupement-ms=50", "scheduler.fins-threads=1"}) // un seul fil : le test compte les lots
 class FinsParLotTest {
 
     private static final AtomicInteger SEQ = new AtomicInteger();

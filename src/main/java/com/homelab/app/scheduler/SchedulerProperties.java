@@ -95,6 +95,8 @@ public class SchedulerProperties {
     private int grapheCacheMaxChaines = 20000;
     /** Attente maximale (ms) pour regrouper les fins de runs des fils d'exécution en une transaction (#159). 0 = une par fin. */
     private long finsRegroupementMs = 10;
+    /** Fils qui écrivent les fins de runs par lot (un seul plafonnait à ~200 fins/s par réplique en mode redis). */
+    private int finsThreads = 4;
 
     private final K8s k8s = new K8s();
 
@@ -921,6 +923,14 @@ public class SchedulerProperties {
 
     public void setGrapheCacheMaxChaines(int grapheCacheMaxChaines) {
         this.grapheCacheMaxChaines = grapheCacheMaxChaines;
+    }
+
+    public int getFinsThreads() {
+        return finsThreads;
+    }
+
+    public void setFinsThreads(int finsThreads) {
+        this.finsThreads = Math.max(1, finsThreads);
     }
 
     public long getFinsRegroupementMs() {
