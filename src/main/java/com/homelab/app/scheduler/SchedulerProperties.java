@@ -1163,7 +1163,11 @@ public class SchedulerProperties {
          * par job, sans index) : 0 = jamais de cache. Les écrans de liste ne l'utilisent pas.
          */
         private int lectureCacheMs = 1000;
+        /** Validité (ms) des compteurs d'exploitation calculés depuis le magasin (un parcours de toutes les productions actives). */
+        private int compteursCacheMs = 15000;
 
+        public int getCompteursCacheMs() { return compteursCacheMs; }
+        public void setCompteursCacheMs(int v) { this.compteursCacheMs = Math.max(0, v); }
         public int getLectureCacheMs() { return lectureCacheMs; }
         public void setLectureCacheMs(int v) { this.lectureCacheMs = Math.max(0, v); }
 

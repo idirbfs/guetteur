@@ -329,30 +329,22 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
 
     @Override
     public List<EtatRun> runs(long productionId) {
-        RedisCommands<String, String> r = redis();
-        List<Long> ids = r.smembers(cleRuns(productionId)).stream().map(Long::parseLong).sorted().toList();
-        if (ids.size() < 2) {
-            return ids.stream().map(id -> run(productionId, id)).flatMap(Optional::stream).toList();
+        // un seul EVALSHA (lire-productions, une production, sans filtre) : l'ancienne lecture envoyait un SMEMBERS puis un HGETALL
+        // par run (~50 commandes et deux allers-retours par évaluation, 57 % des commandes de Redis)
+        List<Object> res = scripts.executerBrut(redis(), "lire-productions", new String[0], new String[]{"0", String.valueOf(productionId)});
+        if (res.isEmpty()) {
+            return List.of();
         }
-        // pipeline : toutes les lectures partent avant la première attente (un aller-retour réseau au lieu d'un par run)
-        io.lettuce.core.api.async.RedisAsyncCommands<String, String> asynchrone = connexionOuverte().async();
-        List<io.lettuce.core.RedisFuture<Map<String, String>>> lectures = new ArrayList<>(ids.size());
-        for (long id : ids) {
-            lectures.add(asynchrone.hgetall(cleRun(productionId, id)));
-        }
-        List<EtatRun> res = new ArrayList<>(ids.size());
-        for (int i = 0; i < ids.size(); i++) {
-            Map<String, String> h;
-            try {
-                h = lectures.get(i).toCompletableFuture().join();
-            } catch (java.util.concurrent.CompletionException e) {
-                throw e.getCause() instanceof RuntimeException cause ? cause : e;
-            }
+        List<EtatRun> runs = new ArrayList<>();
+        for (Object rb : (List<?>) ((List<?>) res.get(0)).get(2)) {
+            List<?> run = (List<?>) rb;
+            Map<String, String> h = paires((List<?>) run.get(1));
             if (!h.isEmpty()) {
-                res.add(lire(productionId, ids.get(i), h));
+                runs.add(lire(productionId, Long.parseLong(String.valueOf(run.get(0))), h));
             }
         }
-        return res;
+        runs.sort(java.util.Comparator.comparingLong(EtatRun::id));
+        return runs;
     }
 
     private StatefulRedisConnection<String, String> connexionOuverte() {
