@@ -28,6 +28,16 @@ public abstract class ContratMagasinExecutions {
 
     protected abstract MagasinExecutions magasin();
 
+    /** Identifiant neuf (chaîne, production ou run) ; une implémentation à shards peut le contraindre. */
+    protected long prochainId() {
+        return IDS.incrementAndGet();
+    }
+
+    /** Début d'un bloc de dix identifiants (runs d'une production). */
+    protected long prochainBloc() {
+        return IDS.addAndGet(10);
+    }
+
     private static EtatProduction production(long id, long chaine, int occurrence) {
         return new EtatProduction(id, chaine, LocalDate.of(2026, 11, 23), occurrence, ProductionStatus.PENDING, 3,
                 Instant.parse("2026-11-23T10:00:00Z"));
@@ -45,8 +55,8 @@ public abstract class ContratMagasinExecutions {
     @Test
     void creerProductionPuisLire() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r = IDS.addAndGet(10);
+        long p = prochainId();
+        long r = prochainBloc();
         assertThat(m.creerProduction(production(p, p, 0), runs(p, r, 2))).isEqualTo(p);
         assertThat(m.production(p)).contains(production(p, p, 0));
         List<EtatRun> lus = m.runs(p);
@@ -61,11 +71,11 @@ public abstract class ContratMagasinExecutions {
     @Test
     void idProductionRetrouveLaProductionCreee() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long chaine = IDS.incrementAndGet();
+        long p = prochainId();
+        long chaine = prochainId();
         LocalDate date = LocalDate.of(2026, 11, 23);
         assertThat(m.idProduction(chaine, date, 0)).isEmpty();
-        m.creerProduction(production(p, chaine, 0), runs(p, IDS.addAndGet(10), 1));
+        m.creerProduction(production(p, chaine, 0), runs(p, prochainBloc(), 1));
         assertThat(m.idProduction(chaine, date, 0)).hasValue(p);
         assertThat(m.idProduction(chaine, date, 1)).isEmpty();
     }
@@ -73,9 +83,9 @@ public abstract class ContratMagasinExecutions {
     @Test
     void productionNonAnticipeeSansPrevueLe() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
+        long p = prochainId();
         EtatProduction sans = new EtatProduction(p, p, LocalDate.of(2026, 11, 23), 0, ProductionStatus.PENDING, 3, null);
-        assertThat(m.creerProduction(sans, runs(p, IDS.addAndGet(10), 1))).isEqualTo(p);
+        assertThat(m.creerProduction(sans, runs(p, prochainBloc(), 1))).isEqualTo(p);
         assertThat(m.production(p)).contains(sans);
         assertThat(m.production(p).orElseThrow().prevueLe()).isNull();
     }
@@ -83,42 +93,42 @@ public abstract class ContratMagasinExecutions {
     @Test
     void secondeCreationMemeCleRefusee() {
         MagasinExecutions m = magasin();
-        long chaine = IDS.incrementAndGet();
-        long p1 = IDS.incrementAndGet();
-        long p2 = IDS.incrementAndGet();
-        assertThat(m.creerProduction(production(p1, chaine, 0), runs(p1, IDS.addAndGet(10), 1))).isEqualTo(p1);
-        assertThat(m.creerProduction(production(p2, chaine, 0), runs(p2, IDS.addAndGet(10), 1))).isEqualTo(p1);
+        long chaine = prochainId();
+        long p1 = prochainId();
+        long p2 = prochainId();
+        assertThat(m.creerProduction(production(p1, chaine, 0), runs(p1, prochainBloc(), 1))).isEqualTo(p1);
+        assertThat(m.creerProduction(production(p2, chaine, 0), runs(p2, prochainBloc(), 1))).isEqualTo(p1);
         assertThat(m.production(p2)).isEmpty();
         assertThat(m.runs(p2)).isEmpty();
     }
 
     @Test
     void creationRenvoieLIdCree() {
-        long p = IDS.incrementAndGet();
-        assertThat(magasin().creerProduction(production(p, IDS.incrementAndGet(), 0), runs(p, IDS.addAndGet(10), 1))).isEqualTo(p);
+        long p = prochainId();
+        assertThat(magasin().creerProduction(production(p, prochainId(), 0), runs(p, prochainBloc(), 1))).isEqualTo(p);
     }
 
     @Test
     void secondeCreationRenvoieLIdExistant() {
         MagasinExecutions m = magasin();
-        long chaine = IDS.incrementAndGet();
-        long p1 = IDS.incrementAndGet();
-        long p2 = IDS.incrementAndGet();
-        m.creerProduction(production(p1, chaine, 1), runs(p1, IDS.addAndGet(10), 1));
-        assertThat(m.creerProduction(production(p2, chaine, 1), runs(p2, IDS.addAndGet(10), 1))).isEqualTo(p1);
+        long chaine = prochainId();
+        long p1 = prochainId();
+        long p2 = prochainId();
+        m.creerProduction(production(p1, chaine, 1), runs(p1, prochainBloc(), 1));
+        assertThat(m.creerProduction(production(p2, chaine, 1), runs(p2, prochainBloc(), 1))).isEqualTo(p1);
         assertThat(m.production(p2)).isEmpty();
     }
 
     @Test
     void derniereOccurrenceSuitLeMaximum() {
         MagasinExecutions m = magasin();
-        long chaine = IDS.incrementAndGet();
+        long chaine = prochainId();
         assertThat(m.derniereOccurrence(chaine, LocalDate.of(2026, 11, 23))).isEmpty();
-        long p0 = IDS.incrementAndGet();
-        long p2 = IDS.incrementAndGet();
-        m.creerProduction(production(p0, chaine, 0), runs(p0, IDS.addAndGet(10), 1));
+        long p0 = prochainId();
+        long p2 = prochainId();
+        m.creerProduction(production(p0, chaine, 0), runs(p0, prochainBloc(), 1));
         assertThat(m.derniereOccurrence(chaine, LocalDate.of(2026, 11, 23))).isEqualTo(OptionalInt.of(0));
-        m.creerProduction(production(p2, chaine, 2), runs(p2, IDS.addAndGet(10), 1));
+        m.creerProduction(production(p2, chaine, 2), runs(p2, prochainBloc(), 1));
         assertThat(m.derniereOccurrence(chaine, LocalDate.of(2026, 11, 23))).isEqualTo(OptionalInt.of(2));
         assertThat(m.derniereOccurrence(chaine, LocalDate.of(2026, 11, 24))).isEmpty();
     }
@@ -126,42 +136,42 @@ public abstract class ContratMagasinExecutions {
     @Test
     void derniereOccurrenceNeRecule() {
         MagasinExecutions m = magasin();
-        long chaine = IDS.incrementAndGet();
-        long p2 = IDS.incrementAndGet();
-        long p1 = IDS.incrementAndGet();
-        m.creerProduction(production(p2, chaine, 2), runs(p2, IDS.addAndGet(10), 1));
-        m.creerProduction(production(p1, chaine, 1), runs(p1, IDS.addAndGet(10), 1));
+        long chaine = prochainId();
+        long p2 = prochainId();
+        long p1 = prochainId();
+        m.creerProduction(production(p2, chaine, 2), runs(p2, prochainBloc(), 1));
+        m.creerProduction(production(p1, chaine, 1), runs(p1, prochainBloc(), 1));
         assertThat(m.derniereOccurrence(chaine, LocalDate.of(2026, 11, 23))).isEqualTo(OptionalInt.of(2));
     }
 
     @Test
     void chaineActiveApresCreation() {
         MagasinExecutions m = magasin();
-        long chaine = IDS.incrementAndGet();
+        long chaine = prochainId();
         assertThat(m.chaineActive(chaine)).isFalse();
-        long p = IDS.incrementAndGet();
-        m.creerProduction(production(p, chaine, 0), runs(p, IDS.addAndGet(10), 1));
+        long p = prochainId();
+        m.creerProduction(production(p, chaine, 0), runs(p, prochainBloc(), 1));
         assertThat(m.chaineActive(chaine)).isTrue();
     }
 
     @Test
     void runSauteParOperateurConserve() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r = IDS.addAndGet(10);
+        long p = prochainId();
+        long r = prochainBloc();
         EtatRun saute = new EtatRun(r, p, 10, 20, JobType.SHELL, RunStatus.SKIPPED, 0, null, null, null, null, null,
                 true, "saut prévu le 2026-11-23 par opérateur");
-        m.creerProduction(production(p, IDS.incrementAndGet(), 0), List.of(saute));
+        m.creerProduction(production(p, prochainId(), 0), List.of(saute));
         assertThat(m.run(p, r)).contains(saute);
     }
 
     @Test
     void detailsTropLongRefuse() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        EtatRun long_ = new EtatRun(IDS.addAndGet(10), p, 10, 20, JobType.SHELL, RunStatus.WAITING, 0, null, null, null,
+        long p = prochainId();
+        EtatRun long_ = new EtatRun(prochainBloc(), p, 10, 20, JobType.SHELL, RunStatus.WAITING, 0, null, null, null,
                 null, null, false, "x".repeat(501));
-        assertThatThrownBy(() -> m.creerProduction(production(p, IDS.incrementAndGet(), 0), List.of(long_)))
+        assertThatThrownBy(() -> m.creerProduction(production(p, prochainId(), 0), List.of(long_)))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(m.production(p)).isEmpty();
     }
@@ -169,8 +179,8 @@ public abstract class ContratMagasinExecutions {
     @Test
     void transitionCasGagneUneSeuleFois() throws Exception {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r = IDS.addAndGet(10);
+        long p = prochainId();
+        long r = prochainBloc();
         m.creerProduction(production(p, p, 0), runs(p, r, 1));
         int fils = 16;
         ExecutorService pool = Executors.newFixedThreadPool(fils);
@@ -202,8 +212,8 @@ public abstract class ContratMagasinExecutions {
     @Test
     void transitionAppliqueLesChamps() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r = IDS.addAndGet(10);
+        long p = prochainId();
+        long r = prochainBloc();
         m.creerProduction(production(p, p, 0), runs(p, r, 1));
         assertThat(m.transition(p, r, RunStatus.WAITING, RunStatus.RUNNING,
                 Map.of("tentative", "1", "debut", "2026-11-23T10:01:00Z", "instance", "pod-a", "code", "7", "motif", "ok")))
@@ -219,15 +229,15 @@ public abstract class ContratMagasinExecutions {
     @Test
     void transitionRunInconnuAbsente() {
         MagasinExecutions m = magasin();
-        assertThat(m.transition(IDS.incrementAndGet(), IDS.incrementAndGet(), RunStatus.WAITING, RunStatus.PENDING, Map.of()))
+        assertThat(m.transition(prochainId(), prochainId(), RunStatus.WAITING, RunStatus.PENDING, Map.of()))
                 .isEqualTo(ResultatTransition.ABSENTE);
     }
 
     @Test
     void transitionFaitePublieUnEvenement() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r = IDS.addAndGet(10);
+        long p = prochainId();
+        long r = prochainBloc();
         m.creerProduction(production(p, p, 0), runs(p, r, 1));
         m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of());
         m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of()); // perdue : aucun événement
@@ -241,8 +251,8 @@ public abstract class ContratMagasinExecutions {
     @Test
     void finDuFluxApresLeDernierEvenementEtLectureVide() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r = IDS.addAndGet(10);
+        long p = prochainId();
+        long r = prochainBloc();
         m.creerProduction(production(p, p, 0), runs(p, r, 1));
         String avant = m.finDuFlux();
         m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of());
@@ -260,8 +270,8 @@ public abstract class ContratMagasinExecutions {
     @Test
     void evenementDeTransitionSansContexteDansLeFlux() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r = IDS.addAndGet(10);
+        long p = prochainId();
+        long r = prochainBloc();
         m.creerProduction(production(p, p, 0), runs(p, r, 1));
         m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of());
         Evenement e = m.evenements("0", 1000).stream().filter(x -> x.runId() == r).findFirst().orElseThrow();
@@ -272,8 +282,8 @@ public abstract class ContratMagasinExecutions {
     @Test
     void aucunSecretNiPayloadDansLesChamps() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r = IDS.addAndGet(10);
+        long p = prochainId();
+        long r = prochainBloc();
         m.creerProduction(production(p, p, 0), runs(p, r, 1));
         assertThatThrownBy(() -> m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of("taskPayload", "x")))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -285,8 +295,8 @@ public abstract class ContratMagasinExecutions {
     @Test
     void motifVideEstNul() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r = IDS.addAndGet(10);
+        long p = prochainId();
+        long r = prochainBloc();
         m.creerProduction(production(p, p, 0), runs(p, r, 1));
         m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of("motif", "attente", "instance", "pod-a"));
         m.transition(p, r, RunStatus.PENDING, RunStatus.RUNNING, Map.of("motif", "", "instance", ""));
@@ -301,8 +311,8 @@ public abstract class ContratMagasinExecutions {
 
     /** Production non anticipée dont les runs (type donné) sont créés WAITING. */
     protected long productionPrete(MagasinExecutions m, JobType type, int n, Instant prevueLe) {
-        long p = IDS.incrementAndGet();
-        long premier = IDS.addAndGet(10);
+        long p = prochainId();
+        long premier = prochainBloc();
         List<EtatRun> liste = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             liste.add(new EtatRun(premier + i, p, 10 + i, 20 + i, type, RunStatus.WAITING, 0, null, null, null, null, null,
@@ -987,7 +997,7 @@ public abstract class ContratMagasinExecutions {
     @Test
     void inscrireDependanteEstIdempotenteEtLisible() {
         MagasinExecutions m = magasin();
-        long source = IDS.incrementAndGet();
+        long source = prochainId();
         long b = productionPrete(m, JobType.SHELL, 1, null);
         m.inscrireDependante(b, source, JOUR);
         m.inscrireDependante(b, source, JOUR);
@@ -999,7 +1009,7 @@ public abstract class ContratMagasinExecutions {
     @Test
     void retirerDependante() {
         MagasinExecutions m = magasin();
-        long source = IDS.incrementAndGet();
+        long source = prochainId();
         long b = productionPrete(m, JobType.SHELL, 1, null);
         long c = productionPrete(m, JobType.SHELL, 1, null);
         m.inscrireDependante(b, source, JOUR);
@@ -1064,9 +1074,9 @@ public abstract class ContratMagasinExecutions {
     @Test
     void parentDUneFilleSeRelit() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
+        long p = prochainId();
         EtatProduction fille = new EtatProduction(p, p, JOUR, 0, ProductionStatus.PENDING, 3, null, 77L, 55L, 12L);
-        m.creerProduction(fille, runs(p, IDS.addAndGet(10), 1));
+        m.creerProduction(fille, runs(p, prochainBloc(), 1));
         EtatProduction lue = m.production(p).orElseThrow();
         assertThat(lue.parentRunId()).isEqualTo(77L);
         assertThat(lue.parentProductionId()).isEqualTo(55L);
@@ -1077,9 +1087,9 @@ public abstract class ContratMagasinExecutions {
     @Test
     void parentAbsentHorsFilleEtConserveParLesChangementsDeStatut() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
+        long p = prochainId();
         m.creerProduction(new EtatProduction(p, p, JOUR, 0, ProductionStatus.PENDING, 3, null, 77L, 55L, 12L),
-                runs(p, IDS.addAndGet(10), 1));
+                runs(p, prochainBloc(), 1));
         long autre = productionPrete(m, JobType.SHELL, 1, null);
         assertThat(m.production(autre).orElseThrow().parentRunId()).isNull();
         // le démarrage (PENDING -> RUNNING) et la clôture gardent le parent
@@ -1107,7 +1117,7 @@ public abstract class ContratMagasinExecutions {
 
     @Test
     void sortieDUnRunInconnuEstVide() {
-        assertThat(magasin().sortie(IDS.incrementAndGet(), IDS.incrementAndGet())).isEmpty();
+        assertThat(magasin().sortie(prochainId(), prochainId())).isEmpty();
     }
 
     // ---- lot 7 : attendants d'une fille de sous-chaîne, filet de conclusion, réouverture ----
@@ -1124,7 +1134,7 @@ public abstract class ContratMagasinExecutions {
     void attendreUneFilleEnCoursNeLaDitPasClose() {
         MagasinExecutions m = magasin();
         long fille = productionPrete(m, JobType.SHELL, 1, null);
-        Attendant a = new Attendant(IDS.incrementAndGet(), IDS.incrementAndGet(), 1);
+        Attendant a = new Attendant(prochainId(), prochainId(), 1);
         assertThat(m.attendreFille(fille, a)).isFalse();
         assertThat(m.attendreFille(fille, a)).isFalse(); // idempotent
         assertThat(m.attendants(fille)).containsExactly(a);
@@ -1135,7 +1145,7 @@ public abstract class ContratMagasinExecutions {
     void attendreUneFilleCloseLaDitEtLAjouteAAConclure() {
         MagasinExecutions m = magasin();
         long fille = productionClose(m, ProductionStatus.DONE_OK, RunStatus.DONE_OK);
-        Attendant a = new Attendant(IDS.incrementAndGet(), IDS.incrementAndGet(), 2);
+        Attendant a = new Attendant(prochainId(), prochainId(), 2);
         assertThat(m.attendreFille(fille, a)).isTrue();
         assertThat(m.attendants(fille)).containsExactly(a);
         assertThat(m.fillesAConclure(100)).contains(fille);
@@ -1144,8 +1154,8 @@ public abstract class ContratMagasinExecutions {
     @Test
     void attendreUneFilleAbsenteLaTraiteCommeCloseEtLAjouteAAConclure() {
         MagasinExecutions m = magasin();
-        long fillePurgee = IDS.incrementAndGet(); // terminée puis purgée avant l'inscription
-        Attendant a = new Attendant(IDS.incrementAndGet(), IDS.incrementAndGet(), 1);
+        long fillePurgee = prochainId(); // terminée puis purgée avant l'inscription
+        Attendant a = new Attendant(prochainId(), prochainId(), 1);
         assertThat(m.attendreFille(fillePurgee, a)).isTrue();
         assertThat(m.attendants(fillePurgee)).containsExactly(a);
         assertThat(m.fillesAConclure(100)).contains(fillePurgee);
@@ -1155,7 +1165,7 @@ public abstract class ContratMagasinExecutions {
     void clotureDUneFilleAvecAttendantsAjouteAAConclure() {
         MagasinExecutions m = magasin();
         Prise x = enCours(m, JobType.SHELL);
-        Attendant a = new Attendant(IDS.incrementAndGet(), IDS.incrementAndGet(), 1);
+        Attendant a = new Attendant(prochainId(), prochainId(), 1);
         assertThat(m.attendreFille(x.productionId(), a)).isFalse();
         m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_OK, 0, null, T0);
         assertThat(m.fillesAConclure(100)).doesNotContain(x.productionId());
@@ -1174,8 +1184,8 @@ public abstract class ContratMagasinExecutions {
     void retirerLeDernierAttendantVideAConclure() {
         MagasinExecutions m = magasin();
         long fille = productionClose(m, ProductionStatus.DONE_OK, RunStatus.DONE_OK);
-        Attendant a = new Attendant(IDS.incrementAndGet(), IDS.incrementAndGet(), 1);
-        Attendant b = new Attendant(IDS.incrementAndGet(), IDS.incrementAndGet(), 1);
+        Attendant a = new Attendant(prochainId(), prochainId(), 1);
+        Attendant b = new Attendant(prochainId(), prochainId(), 1);
         m.attendreFille(fille, a);
         m.attendreFille(fille, b);
         m.retirerAttendant(fille, a);
@@ -1189,8 +1199,8 @@ public abstract class ContratMagasinExecutions {
     @Test
     void reouvrirRemetLesRunsEnEchecEtConserveLesDoneOkEtLesSautsOperateur() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r0 = IDS.addAndGet(10);
+        long p = prochainId();
+        long r0 = prochainBloc();
         List<EtatRun> liste = new ArrayList<>();
         RunStatus[] statuts = {RunStatus.DONE_OK, RunStatus.DONE_KO, RunStatus.ABORTED, RunStatus.SKIPPED};
         for (int i = 0; i < statuts.length; i++) {
@@ -1204,7 +1214,7 @@ public abstract class ContratMagasinExecutions {
             assertThat(m.transition(p, r0 + i, RunStatus.WAITING, cible, Map.of("fin", T0.toString(), "details", "d" + i, "code", "7")))
                     .isEqualTo(ResultatTransition.FAITE);
         }
-        long saut = IDS.incrementAndGet();
+        long saut = prochainId();
         m.creerProduction(new EtatProduction(saut, saut, JOUR, 0, ProductionStatus.PENDING, 3, null),
                 List.of(new EtatRun(r0 + 100, saut, 1, 1, JobType.SHELL, RunStatus.SKIPPED, 0, null, T0, null, null, null, true, "sauté"),
                         new EtatRun(r0 + 101, saut, 2, 2, JobType.SHELL, RunStatus.DONE_KO, 1, T0, T0, "pod-a", 1, null, false, "ko")));
@@ -1244,7 +1254,7 @@ public abstract class ContratMagasinExecutions {
         long ok = productionClose(m, ProductionStatus.DONE_OK, RunStatus.DONE_OK);
         assertThat(m.reouvrirProduction(ok, T0)).isFalse();
         assertThat(m.production(ok).orElseThrow().statut()).isEqualTo(ProductionStatus.DONE_OK);
-        assertThat(m.reouvrirProduction(IDS.incrementAndGet(), T0)).isFalse();
+        assertThat(m.reouvrirProduction(prochainId(), T0)).isFalse();
     }
 
     @Test
@@ -1417,8 +1427,8 @@ public abstract class ContratMagasinExecutions {
 
     /** Production terminée (DONE_OK) de {@code n} runs DONE_OK, chaîne et occurrence données. */
     private long terminee(MagasinExecutions m, long chaine, int occurrence, int n) {
-        long p = IDS.incrementAndGet();
-        long premier = IDS.addAndGet(10);
+        long p = prochainId();
+        long premier = prochainBloc();
         List<EtatRun> liste = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             liste.add(new EtatRun(premier + i, p, 10 + i, 20 + i, JobType.SHELL, RunStatus.DONE_OK, 1,
@@ -1431,7 +1441,7 @@ public abstract class ContratMagasinExecutions {
     @Test
     void demandeArchivageLueUneSeuleFoisParConsommateur() {
         MagasinExecutions m = magasin();
-        long p = terminee(m, IDS.incrementAndGet(), 0, 1);
+        long p = terminee(m, prochainId(), 0, 1);
         m.demanderArchivage(p);
         List<DemandeArchivage> a = m.aArchiver("pod-a", 10, 60_000);
         assertThat(a).extracting(DemandeArchivage::productionId).containsExactly(p);
@@ -1443,7 +1453,7 @@ public abstract class ContratMagasinExecutions {
     @Test
     void demandeNonAcquitteeRedevientLisibleApresReclamation() throws Exception {
         MagasinExecutions m = magasin();
-        long p = terminee(m, IDS.incrementAndGet(), 0, 1);
+        long p = terminee(m, prochainId(), 0, 1);
         m.demanderArchivage(p);
         assertThat(m.aArchiver("pod-a", 10, 50)).hasSize(1);
         Thread.sleep(120);
@@ -1453,7 +1463,7 @@ public abstract class ContratMagasinExecutions {
     @Test
     void acquitterRetireLaDemande() {
         MagasinExecutions m = magasin();
-        long p = terminee(m, IDS.incrementAndGet(), 0, 1);
+        long p = terminee(m, prochainId(), 0, 1);
         m.demanderArchivage(p);
         DemandeArchivage d = m.aArchiver("pod-a", 10, 0).get(0);
         m.acquitterArchivage(d.id());
@@ -1465,7 +1475,7 @@ public abstract class ContratMagasinExecutions {
     void aArchiverRespecteLeNombreDemande() {
         MagasinExecutions m = magasin();
         for (int i = 0; i < 5; i++) {
-            m.demanderArchivage(terminee(m, IDS.incrementAndGet(), 0, 1));
+            m.demanderArchivage(terminee(m, prochainId(), 0, 1));
         }
         assertThat(m.aArchiver("pod-a", 3, 60_000)).hasSize(3);
         assertThat(m.aArchiver("pod-a", 3, 60_000)).hasSize(2);
@@ -1474,7 +1484,7 @@ public abstract class ContratMagasinExecutions {
     @Test
     void lireArchivableRendRunsEtChamps() {
         MagasinExecutions m = magasin();
-        long p = terminee(m, IDS.incrementAndGet(), 0, 2);
+        long p = terminee(m, prochainId(), 0, 2);
         long r1 = m.runs(p).get(0).id();
         poserChamps(m, p, Map.of("fin", "2026-11-23T10:00:09Z", "enErreur", "1", "messageErreur", "boum"),
                 Map.of(r1, Map.of("sortie", "pod-x", "retardMs", "42")));
@@ -1492,7 +1502,7 @@ public abstract class ContratMagasinExecutions {
     @Test
     void purgerSupprimeLaProductionEtLaRetireDesActives() {
         MagasinExecutions m = magasin();
-        long chaine = IDS.incrementAndGet();
+        long chaine = prochainId();
         long p = terminee(m, chaine, 0, 2);
         assertThat(m.chaineActive(chaine)).isTrue();
         assertThat(m.purger(p, 3600)).isTrue();
@@ -1507,7 +1517,7 @@ public abstract class ContratMagasinExecutions {
     @Test
     void purgerGardeUniqueEtDerniereDurantLaGardeSeulement() {
         MagasinExecutions m = magasin();
-        long chaine = IDS.incrementAndGet();
+        long chaine = prochainId();
         long p = terminee(m, chaine, 0, 1);
         assertThat(m.purger(p, 3600)).isTrue();
         assertThat(m.idProduction(chaine, JOUR, 0)).hasValue(p);
@@ -1521,7 +1531,7 @@ public abstract class ContratMagasinExecutions {
     @Test
     void derniereDUneOccurrencePlusRecenteNExpirePas() {
         MagasinExecutions m = magasin();
-        long chaine = IDS.incrementAndGet();
+        long chaine = prochainId();
         long p0 = terminee(m, chaine, 0, 1);
         long p1 = terminee(m, chaine, 1, 1);
         assertThat(m.purger(p0, 0)).isTrue();
@@ -1533,8 +1543,8 @@ public abstract class ContratMagasinExecutions {
     @Test
     void purgerRefuseUneProductionNonTerminale() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        m.creerProduction(production(p, IDS.incrementAndGet(), 0), runs(p, IDS.addAndGet(10), 1));
+        long p = prochainId();
+        m.creerProduction(production(p, prochainId(), 0), runs(p, prochainBloc(), 1));
         assertThat(m.purger(p, 0)).isFalse();
         assertThat(m.production(p)).isPresent();
         assertThat(m.runs(p)).hasSize(1);
@@ -1543,11 +1553,11 @@ public abstract class ContratMagasinExecutions {
     @Test
     void productionsDeLaChaineEtSuppressionTotale() {
         MagasinExecutions m = magasin();
-        long chaine = IDS.incrementAndGet();
-        long autre = IDS.incrementAndGet();
+        long chaine = prochainId();
+        long autre = prochainId();
         long terminee = terminee(m, chaine, 0, 2);
-        long active = IDS.incrementAndGet();
-        m.creerProduction(production(active, chaine, 1), runs(active, IDS.addAndGet(10), 1));
+        long active = prochainId();
+        m.creerProduction(production(active, chaine, 1), runs(active, prochainBloc(), 1));
         long etrangere = terminee(m, autre, 0, 1);
         assertThat(m.productionsDeLaChaine(chaine)).extracting(EtatProduction::id).containsExactlyInAnyOrder(terminee, active);
         assertThat(m.supprimerProductionsDeLaChaine(chaine)).isEqualTo(3);
@@ -1563,19 +1573,19 @@ public abstract class ContratMagasinExecutions {
     @Test
     void rejeuDeCreationNeLaisseAucuneProductionFantomeDansLIndexDeLaChaine() {
         MagasinExecutions m = magasin();
-        long chaine = IDS.incrementAndGet();
-        long p1 = IDS.incrementAndGet();
-        long p2 = IDS.incrementAndGet();
-        m.creerProduction(production(p1, chaine, 0), runs(p1, IDS.addAndGet(10), 1));
-        m.creerProduction(production(p2, chaine, 0), runs(p2, IDS.addAndGet(10), 1));
+        long chaine = prochainId();
+        long p1 = prochainId();
+        long p2 = prochainId();
+        m.creerProduction(production(p1, chaine, 0), runs(p1, prochainBloc(), 1));
+        m.creerProduction(production(p2, chaine, 0), runs(p2, prochainBloc(), 1));
         assertThat(m.productionsDeLaChaine(chaine)).extracting(EtatProduction::id).containsExactly(p1);
     }
 
     @Test
     void lireProductionsRendChampsEtRuns() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r = IDS.addAndGet(10);
+        long p = prochainId();
+        long r = prochainBloc();
         m.creerProduction(production(p, 77, 2), runs(p, r, 2));
         List<ProductionLue> lues = m.lireProductions(java.util.Set.of());
         assertThat(lues).hasSize(1);
@@ -1592,10 +1602,10 @@ public abstract class ContratMagasinExecutions {
     @Test
     void lireProductionsFiltreParChaine() {
         MagasinExecutions m = magasin();
-        long a = IDS.incrementAndGet();
-        long b = IDS.incrementAndGet();
-        m.creerProduction(production(a, 501, 0), runs(a, IDS.addAndGet(10), 1));
-        m.creerProduction(production(b, 502, 0), runs(b, IDS.addAndGet(10), 1));
+        long a = prochainId();
+        long b = prochainId();
+        m.creerProduction(production(a, 501, 0), runs(a, prochainBloc(), 1));
+        m.creerProduction(production(b, 502, 0), runs(b, prochainBloc(), 1));
         assertThat(m.lireProductions(java.util.Set.of(502L))).extracting(ProductionLue::id).containsExactly(b);
         assertThat(m.lireProductions(java.util.Set.of(501L, 502L))).extracting(ProductionLue::id).containsExactlyInAnyOrder(a, b);
         assertThat(m.lireProductions(java.util.Set.of(999L))).isEmpty();
@@ -1605,8 +1615,8 @@ public abstract class ContratMagasinExecutions {
     @Test
     void lireProductionsVoitLesTransitions() {
         MagasinExecutions m = magasin();
-        long p = IDS.incrementAndGet();
-        long r = IDS.addAndGet(10);
+        long p = prochainId();
+        long r = prochainBloc();
         m.creerProduction(production(p, 601, 0), runs(p, r, 1));
         m.transition(p, r, RunStatus.WAITING, RunStatus.PENDING, Map.of());
         m.transition(p, r, RunStatus.PENDING, RunStatus.RUNNING, Map.of("tentative", "1", "debut", "2026-11-23T10:00:00Z",
@@ -1625,8 +1635,8 @@ public abstract class ContratMagasinExecutions {
     void lireProductionsLitPlusDUnPaquet() {
         MagasinExecutions m = magasin();
         for (int i = 0; i < 250; i++) {
-            long p = IDS.incrementAndGet();
-            m.creerProduction(production(p, 700 + (i % 3), i / 3), runs(p, IDS.addAndGet(10), 2));
+            long p = prochainId();
+            m.creerProduction(production(p, 700 + (i % 3), i / 3), runs(p, prochainBloc(), 2));
         }
         assertThat(m.lireProductions(java.util.Set.of())).hasSize(250);
         assertThat(m.lireProductions(java.util.Set.of(700L))).hasSize(84);

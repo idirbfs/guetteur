@@ -189,6 +189,11 @@ public class MagasinShards implements MagasinExecutions {
 
     @Override
     public List<ProductionLue> lireProductions(Set<Long> chaines) {
+        if (chaines.isEmpty()) { // ensemble vide = toutes les chaînes : tous les shards
+            List<ProductionLue> toutes = new ArrayList<>();
+            magasins.forEach(m -> toutes.addAll(m.lireProductions(chaines)));
+            return toutes;
+        }
         Map<Integer, Set<Long>> parShard = new TreeMap<>();
         for (long c : chaines) {
             parShard.computeIfAbsent(router.shardDeChaine(c), k -> new LinkedHashSet<>()).add(c);
