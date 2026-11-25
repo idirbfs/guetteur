@@ -78,7 +78,12 @@ public class Archiveur {
     public int cycle() {
         int total = 0;
         for (int shard = 0; shard < Math.max(1, magasin.nombreDeShards()); shard++) {
-            total += cycle(shard);
+            try {
+                total += cycle(shard);
+            } catch (RuntimeException e) {
+                // un shard en panne ne prive pas les suivants : ils sont archivés à chaque cycle
+                log.error("Archive : cycle du shard {} en échec, les autres shards continuent : {}", shard, e.toString());
+            }
         }
         return total;
     }

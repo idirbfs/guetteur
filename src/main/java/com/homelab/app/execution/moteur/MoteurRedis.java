@@ -117,6 +117,9 @@ public class MoteurRedis {
         this.clock = clock;
         this.instance = instance;
         this.barriere = new BarriereLiens(magasin, source, clock);
+        int shards = Math.max(1, magasin.nombreDeShards());
+        this.dernieresDues = new java.util.concurrent.atomic.AtomicIntegerArray(shards);
+        this.poolsEvaluation = new java.util.concurrent.atomic.AtomicReferenceArray<>(shards);
     }
 
     /** Conclusion des sous-chaînes (mode redis) ; absente dans les tests qui n'en ont pas besoin. */
@@ -206,7 +209,9 @@ public class MoteurRedis {
         return dernieresDues.get(shard);
     }
 
-    private final java.util.concurrent.atomic.AtomicIntegerArray dernieresDues = new java.util.concurrent.atomic.AtomicIntegerArray(64);
+    private final java.util.concurrent.atomic.AtomicIntegerArray dernieresDues;
+
+    private final java.util.concurrent.atomic.AtomicBoolean avertiRessources = new java.util.concurrent.atomic.AtomicBoolean();
 
     private void entretenir(int shard) {
         if (entretien != null) {
@@ -221,6 +226,8 @@ public class MoteurRedis {
         }
         if (nombreDeShards() == 1) {
             reserverEtEveiller(maintenant); // ressources : pas encore réparties entre shards (tâche 6)
+        } else if (avertiRessources.compareAndSet(false, true)) {
+            log.warn("Ressources non prises en charge avec plusieurs shards (tâche 6) : réservations et attentes ignorées");
         }
     }
 
@@ -228,8 +235,8 @@ public class MoteurRedis {
         long avantEvaluation = System.nanoTime();
         evaluer(shard);
         metrics.moteurCycle("evaluation", System.nanoTime() - avantEvaluation);
-        if (conclusion != null) {
-            conclusion.rejouer();
+        if (conclusion != null && shard == 0) {
+            conclusion.rejouer(); // balaie tous les shards par la façade : une seule boucle suffit
         }
     }
 
@@ -378,8 +385,7 @@ public class MoteurRedis {
     }
 
     /** Un pool d'évaluation par shard : {@code evaluation-threads} s'applique par shard. */
-    private final java.util.concurrent.atomic.AtomicReferenceArray<java.util.concurrent.ExecutorService> poolsEvaluation =
-            new java.util.concurrent.atomic.AtomicReferenceArray<>(64);
+    private final java.util.concurrent.atomic.AtomicReferenceArray<java.util.concurrent.ExecutorService> poolsEvaluation;
 
     private java.util.concurrent.ExecutorService poolEvaluation(int shard) {
         java.util.concurrent.ExecutorService p = poolsEvaluation.get(shard);

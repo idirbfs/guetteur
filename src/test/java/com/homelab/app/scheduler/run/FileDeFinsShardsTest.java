@@ -38,7 +38,8 @@ class FileDeFinsShardsTest {
         SchedulerProperties props = new SchedulerProperties();
         props.setFinsRegroupementMs(100);
         props.setFinsThreads(1);
-        FileDeFins file = new FileDeFins(runState, props, new ShardRouter(2));
+        ShardRouter routeur = new ShardRouter(2);
+        FileDeFins file = new FileDeFins(runState, props, routeur);
         try {
             List<Long> melange = new ArrayList<>(List.of(10L, 11L, 12L, 13L, 14L, 15L));
             Collections.shuffle(melange);
@@ -50,8 +51,8 @@ class FileDeFinsShardsTest {
         assertThat(lots).isNotEmpty();
         for (int i = 0; i < lots.size(); i++) {
             List<Long> lot = lots.get(i);
-            long shard = lot.get(0) % 2;
-            assertThat(lot).allMatch(id -> id % 2 == shard);
+            long shard = routeur.shardDe(lot.get(0));
+            assertThat(lot).allMatch(id -> routeur.shardDe(id) == shard);
             assertThat(fils.get(i)).startsWith("fins-par-lot-" + shard + "-");
         }
         assertThat(lots.stream().flatMap(List::stream)).containsExactlyInAnyOrder(10L, 11L, 12L, 13L, 14L, 15L);
