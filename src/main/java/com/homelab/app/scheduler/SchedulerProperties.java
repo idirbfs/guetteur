@@ -1227,7 +1227,14 @@ public class SchedulerProperties {
         private long retardMaxMs = 3_600_000;
         /** Mesures en attente de calcul (un thread dédié) ; file pleine = mesure ignorée. */
         private int slaFile = 256;
+        /**
+         * Valeurs distinctes de l'étiquette {@code chaine} gardées par les métriques {@code scheduler_*} ; au-delà, les chaînes
+         * suivantes sont comptées sous {@code chaine="autres"} (à 10 000 chaînes : 52 Mo par scrape, Prometheus tué par manque de mémoire).
+         */
+        private int chainesMax = 200;
 
+        public int getChainesMax() { return chainesMax; }
+        public void setChainesMax(int v) { this.chainesMax = Math.max(1, v); }
         public long getSlaDemarrageMs() { return slaDemarrageMs; }
         public void setSlaDemarrageMs(long v) { this.slaDemarrageMs = Math.max(0, v); }
         public long getRetardMaxMs() { return retardMaxMs; }
