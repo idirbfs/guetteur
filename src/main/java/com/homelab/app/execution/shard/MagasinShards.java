@@ -679,6 +679,8 @@ public class MagasinShards implements MagasinExecutions {
         if (run.isEmpty() || (run.get().statut() != RunStatus.WAITING && run.get().statut() != RunStatus.PENDING)) {
             return ResultatReservation.NON_ELIGIBLE;
         }
+        // la tentative est relue ici (l'interface de réservation ne la porte pas) : une fenêtre courte où une relance la change
+        // est sans conséquence, reserverJetons rend alors les jetons de l'ancienne tentative avant de reprendre
         ResultatReservation res = coordinateur().reserverJetons(productionId, runId, run.get().tentative(), besoins, maintenant);
         if (!res.reservee()) {
             return res;

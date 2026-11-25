@@ -170,4 +170,61 @@ class MoteurRedisRessourcesShardsTest {
             c14.shutdown();
         }
     }
+
+    /** Libération entre le refus et l'inscription en attente (version déjà retenue) : le secours périodique ré-essaie le run. */
+    @Test
+    void uneLiberationPerdueEntreRefusEtInscriptionEstRattrapeParLeSecours() {
+        String url = System.getProperty("test.redis.url");
+        RedisClient c15 = RedisClient.create(url);
+        RedisClient c14 = RedisClient.create(url.replaceAll("/\\d+$", "/14"));
+        StatefulRedisConnection<String, String> x15 = c15.connect();
+        StatefulRedisConnection<String, String> x14 = c14.connect();
+        x15.sync().flushdb();
+        x14.sync().flushdb();
+        MagasinShards m = new MagasinShards(ROUTEUR, List.of(new MagasinRedis(c15, 0, 100), new MagasinRedis(c14, 0, 100)), 0);
+        try {
+            MoteurRedisTest.Horloge horloge = new MoteurRedisTest.Horloge();
+            SchedulerProperties props = new SchedulerProperties();
+            ClockService clock = new ClockService(horloge, props);
+            MoteurRedisTest.Source source = new MoteurRedisTest.Source();
+            MoteurRedisTest.Executeur exec = new MoteurRedisTest.Executeur(JobType.SHELL);
+            MoteurRedis moteur = new MoteurRedis(m, source, List.of(exec), mock(MetriquesSla.class),
+                    new SchedulerMetrics(new SimpleMeterRegistry()), props, clock, "pod-a");
+            long ressource = IDS.incrementAndGet();
+            BesoinRessource b = new BesoinRessource(ressource, "mutex", 1, 1, 3600);
+            long[] prods = new long[2];
+            long[] runs = new long[2];
+            for (int i = 0; i < 2; i++) {
+                prods[i] = idSur(1);
+                runs[i] = idSur(1);
+                source.ressources.put(runs[i], List.of(b));
+                m.creerProduction(new EtatProduction(prods[i], prods[i], LocalDate.of(2026, 11, 23), 0,
+                        ProductionStatus.PENDING, 1, null), List.of(new EtatRun(runs[i], prods[i], runs[i], runs[i],
+                        JobType.SHELL, RunStatus.WAITING, 0, null, null, null, null, null, false, null)));
+            }
+            assertThat(m.reserverRessources(prods[0], runs[0], List.of(b), clock.now()).reservee()).isTrue();
+            // le run 1 est refusé (ressource prise) ...
+            assertThat(m.reserverRessources(prods[1], runs[1], List.of(b), clock.now()).reservee()).isFalse();
+            // ... la libération tombe avant son inscription en attente ; un cycle retient la version
+            m.libererRessources(prods[0], runs[0]);
+            moteur.cycleSansEvaluation();
+            assertThat(m.mettreEnAttente(prods[1], runs[1], ressource, 1L, "attend")).isTrue();
+
+            moteur.cycleSansEvaluation(); // aucune nouvelle libération et le secours n'est pas échu : rien
+            assertThat(m.run(prods[1], runs[1]).orElseThrow().statut()).isEqualTo(RunStatus.PENDING);
+            assertThat(exec.lances).isEmpty();
+
+            horloge.maintenant = horloge.maintenant.plusSeconds(6);
+            moteur.cycleSansEvaluation(); // secours : le run attendant est ré-essayé sans autre libération
+
+            assertThat(m.run(prods[1], runs[1]).orElseThrow().statut()).isEqualTo(RunStatus.RUNNING);
+            assertThat(m.ressourceUtilisee(ressource)).isEqualTo(1);
+        } finally {
+            m.fermer();
+            x15.close();
+            x14.close();
+            c15.shutdown();
+            c14.shutdown();
+        }
+    }
 }

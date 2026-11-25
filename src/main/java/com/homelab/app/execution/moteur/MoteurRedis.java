@@ -120,6 +120,7 @@ public class MoteurRedis {
         int shards = Math.max(1, magasin.nombreDeShards());
         this.dernieresDues = new java.util.concurrent.atomic.AtomicIntegerArray(shards);
         this.versionsLues = new java.util.concurrent.atomic.AtomicLongArray(shards);
+        this.derniersSecours = new java.util.concurrent.atomic.AtomicLongArray(shards);
         this.derniersBalayages = new java.util.concurrent.atomic.AtomicLongArray(shards);
         this.versionsRessourcesLues = new Map[shards];
         for (int i = 0; i < shards; i++) {
@@ -220,6 +221,8 @@ public class MoteurRedis {
 
     /** Dernière version de libération des jetons lue par chaque shard (plusieurs shards) : -1 = jamais lue. */
     private final java.util.concurrent.atomic.AtomicLongArray versionsLues;
+    /** Dernier réveil de secours (ms) par shard. */
+    private final java.util.concurrent.atomic.AtomicLongArray derniersSecours;
     /** Dernière version de libération vue par ressource, par shard : une ressource n'est ré-essayée que si la sienne a changé. */
     @SuppressWarnings("unchecked")
     private final Map<Long, Long>[] versionsRessourcesLues;
@@ -340,7 +343,13 @@ public class MoteurRedis {
      */
     private void eveillerParVersion(int shard, MagasinExecutions m, Instant maintenant) {
         long version = magasin.versionLiberations();
-        if (version == versionsLues.get(shard)) {
+        // Secours : une libération peut tomber entre un refus de réservation et l'inscription en attente, après que ce shard a
+        // retenu la version ; le run attendrait alors la libération suivante. Les attentes sont donc AUSSI ré-essayées au moins
+        // toutes les BALAYAGE_RESSOURCES_MS, version inchangée (choisi plutôt qu'une relecture de version après chaque
+        // inscription : une commande par shard et par période au lieu d'une par attente, et il couvre aussi une erreur de réveil).
+        long dernierSecours = derniersSecours.get(shard);
+        boolean secours = maintenant.toEpochMilli() - dernierSecours >= BALAYAGE_RESSOURCES_MS;
+        if (version == versionsLues.get(shard) && !secours) {
             return;
         }
         try {
@@ -349,13 +358,16 @@ public class MoteurRedis {
             Map<Long, Long> lues = versionsRessourcesLues[shard];
             for (int i = 0; i < ressources.size(); i++) {
                 long ressource = ressources.get(i);
-                if (!versions.get(i).equals(lues.get(ressource))) { // seules les ressources dont des jetons ont été rendus
+                if (secours || !versions.get(i).equals(lues.get(ressource))) { // seules les ressources dont des jetons ont été rendus
                     eveiller(m, ressource, maintenant);
                     lues.put(ressource, versions.get(i));
                 }
             }
             lues.keySet().retainAll(ressources);
             versionsLues.set(shard, version);
+            if (secours) {
+                derniersSecours.set(shard, maintenant.toEpochMilli());
+            }
         } catch (RuntimeException e) {
             log.error("Shard {} : réveil des attentes de ressources en échec ({}), repris au cycle suivant", shard, e.toString());
         }

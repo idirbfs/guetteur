@@ -1099,7 +1099,12 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         return scripts.executer(redis(), "marquer-reserve", new String[]{cleRun(productionId, runId)}, new String[0]) == 1;
     }
 
-    /** COORDINATEUR : rend les jetons du run d'après son index (idempotent) ; signale la libération. */
+    /**
+     * COORDINATEUR : rend les jetons du run d'après son index (idempotent) ; signale la libération. La libération est PAR RUN,
+     * pas par tentative : la fin tardive d'une tentative périmée libérerait les jetons de la suivante, comme avec un seul shard
+     * (les fins périmées sont déjà écartées en amont par {@code markTerminalTentative}). {@code ressourcesLiberees} reste alimenté
+     * sur le coordinateur mais n'est plus consommé par le moteur avec plusieurs shards (borné par le nombre d'ids de ressources).
+     */
     public int libererJetons(long runId) {
         return (int) scripts.executer(redis(), "liberer-jetons", new String[]{JETONS + runId},
                 new String[]{String.valueOf(runId)});
