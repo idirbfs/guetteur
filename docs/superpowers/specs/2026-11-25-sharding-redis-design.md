@@ -84,13 +84,15 @@ Un Redis désigné (`scheduler.moteur.redis-coordinateur`, défaut = shard 0) :
 - Le coordinateur est configurable : par défaut le shard 0, mais **une instance dédiée** est possible (`redis-coordinateur`) ; le plan
   de mesure (§6) l'évalue.
 
-### 5.3 bis Définition des ressources répliquée sur les N Redis (décision de l'utilisateur)
-Une ressource utilisée par plusieurs environnements ou applications est **copiée sur chacun des N Redis** (définition : type MUTEX
-ou QUOTA, capacité, TTL, quantités). Chaque shard la lit **localement**, en lecture seule. Toute modification (API, mécanisme
-interne) **écrit les N copies** (écriture idempotente, avec un numéro de version ; un shard en retard est resynchronisé au
-démarrage et périodiquement). Les **compteurs d'utilisation** (jetons pris) ne sont pas répliqués : un MUTEX copié avec ses
-compteurs sur deux shards laisserait deux détenteurs en même temps. Leur emplacement est tranché au §5.3 (coordinateur) ; voir
-la question ouverte posée à l'utilisateur.
+### 5.3 bis Définition des ressources : déjà partagée par PostgreSQL (vérifié dans le code)
+Capacité, quantité et TTL d'une ressource **ne sont pas stockés dans Redis** : l'appelant les lit dans PostgreSQL et les passe à
+chaque script (`BesoinRessource(ressourceId, nom, quantite, capacite, ttlSecondes)` ; voir `reserver-ressources.lua`). Tous les
+shards et toutes les répliques voient donc la même définition, et une modification par l'API ou par un mécanisme interne s'applique
+partout dès la fin de la validité du cache de configuration, sans rien copier sur les N Redis. **Aucune réplication de
+définition n'est à construire** (la demande de l'utilisateur est satisfaite par construction). Ce que Redis stocke par ressource,
+ce sont uniquement les **compteurs d'utilisation** (`ressource:<id>` : `u` et un champ par détenteur) : un MUTEX dont les
+compteurs seraient copiés sur deux shards laisserait deux détenteurs en même temps, donc ils restent à un seul endroit, le
+coordinateur (option 1 retenue par l'utilisateur ; répartir les compteurs par id de ressource reste une évolution possible).
 
 ### 5.4 Ressources : réservation en deux étapes
 1. Sur le coordinateur, un script atomique `reserver` (tout ou rien, par id de ressource croissant, idempotent par
