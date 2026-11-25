@@ -178,4 +178,35 @@ class ConclusionSousChainesTest {
         assertThat(statutParent(p)).isEqualTo(RunStatus.DONE_OK);
         assertThat(magasin.fillesAConclure(100)).doesNotContain(f);
     }
+
+    /** Parent qui attend une fille déjà purgée du magasin (course : fille close et archivée avant l'inscription). */
+    private ConclusionSousChaines avecArchive(java.util.function.LongFunction<java.util.Optional<ProductionStatus>> archive) {
+        LeaseService lease = mock(LeaseService.class);
+        when(lease.instanceId()).thenReturn("pod-a");
+        ClockService clock = new ClockService(horloge, new SchedulerProperties());
+        GardeRedis garde = new GardeRedis(magasin, lease, clock, new SimpleMeterRegistry(), source,
+                new SchedulerMetrics(new SimpleMeterRegistry()));
+        return new ConclusionSousChaines(magasin, garde, archive);
+    }
+
+    @Test
+    void filleAbsenteDuMagasinConclutLeParentSelonLArchive() {
+        long[] p = parent();
+        long fillePurgee = IDS.incrementAndGet(); // jamais présente dans le magasin
+        assertThat(magasin.attendreFille(fillePurgee, new Attendant(p[0], p[1], 1))).isTrue();
+        assertThat(magasin.fillesAConclure(100)).contains(fillePurgee);
+        avecArchive(id -> java.util.Optional.of(ProductionStatus.DONE_OK)).rejouer();
+        assertThat(statutParent(p)).isEqualTo(RunStatus.DONE_OK);
+        assertThat(magasin.fillesAConclure(100)).doesNotContain(fillePurgee);
+    }
+
+    @Test
+    void filleAbsenteDuMagasinEtDeLArchiveFaitEchouerLeParent() {
+        long[] p = parent();
+        source.fins.put(p[1], new SourceConfiguration.Fin(3, 0, true));
+        long fillePurgee = IDS.incrementAndGet();
+        magasin.attendreFille(fillePurgee, new Attendant(p[0], p[1], 1));
+        avecArchive(id -> java.util.Optional.empty()).rejouer();
+        assertThat(statutParent(p)).isEqualTo(RunStatus.DONE_KO); // introuvable : échec sans nouvel essai
+    }
 }

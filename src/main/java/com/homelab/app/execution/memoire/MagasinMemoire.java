@@ -644,7 +644,8 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
         try {
             attendantsParFille.computeIfAbsent(filleId, k -> ConcurrentHashMap.newKeySet()).add(attendant);
             EtatProduction f = productions.get(filleId);
-            boolean close = f != null && f.statut() != ProductionStatus.PENDING && f.statut() != ProductionStatus.RUNNING;
+            // fille absente (purgée après archivage) = close, comme dans le script Lua
+            boolean close = f == null || (f.statut() != ProductionStatus.PENDING && f.statut() != ProductionStatus.RUNNING);
             if (close) {
                 filesAConclure.add(filleId);
             }

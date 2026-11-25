@@ -1142,6 +1142,16 @@ public abstract class ContratMagasinExecutions {
     }
 
     @Test
+    void attendreUneFilleAbsenteLaTraiteCommeCloseEtLAjouteAAConclure() {
+        MagasinExecutions m = magasin();
+        long fillePurgee = IDS.incrementAndGet(); // terminée puis purgée avant l'inscription
+        Attendant a = new Attendant(IDS.incrementAndGet(), IDS.incrementAndGet(), 1);
+        assertThat(m.attendreFille(fillePurgee, a)).isTrue();
+        assertThat(m.attendants(fillePurgee)).containsExactly(a);
+        assertThat(m.fillesAConclure(100)).contains(fillePurgee);
+    }
+
+    @Test
     void clotureDUneFilleAvecAttendantsAjouteAAConclure() {
         MagasinExecutions m = magasin();
         Prise x = enCours(m, JobType.SHELL);

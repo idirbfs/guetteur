@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.function.LongFunction;
 
 /**
  * Conclusion des runs SUB_CHAIN (mode redis) : la clôture de la production fille conclut chaque run parent qui l'attend, sans
@@ -31,19 +32,40 @@ public class ConclusionSousChaines {
 
     private final MagasinExecutions magasin;
     private final GardeRedis garde;
+    /** Statut d'une fille purgée du magasin, lu dans l'archive (PostgreSQL) ; vide = inconnue. */
+    private final LongFunction<Optional<ProductionStatus>> archive;
 
-    public ConclusionSousChaines(MagasinExecutions magasin, GardeRedis garde) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public ConclusionSousChaines(MagasinExecutions magasin, GardeRedis garde,
+                                 com.homelab.app.repository.ProductionRepository productions) {
+        this(magasin, garde, id -> productions.findStatusById(id));
+    }
+
+    public ConclusionSousChaines(MagasinExecutions magasin, GardeRedis garde, LongFunction<Optional<ProductionStatus>> archive) {
         this.magasin = magasin;
         this.garde = garde;
+        this.archive = archive;
+    }
+
+    public ConclusionSousChaines(MagasinExecutions magasin, GardeRedis garde) {
+        this(magasin, garde, id -> Optional.empty());
     }
 
     /** Conclut les attendants d'une fille close ; sans effet tant qu'elle tourne. */
     public void conclure(long filleId) {
         Optional<EtatProduction> fille = magasin.production(filleId);
-        if (fille.isEmpty() || fille.get().statut() == ProductionStatus.PENDING || fille.get().statut() == ProductionStatus.RUNNING) {
+        ProductionStatus statut;
+        if (fille.isPresent()) {
+            statut = fille.get().statut();
+        } else {
+            // fille terminée puis purgée du magasin avant la conclusion : son statut final est dans l'archive ; absente de
+            // l'archive aussi, elle est introuvable et le parent échoue (jamais d'attente éternelle)
+            statut = archive.apply(filleId).orElse(ProductionStatus.ABORTED);
+            log.warn("Fille {} absente du magasin : conclusion de ses attendants d'après l'archive ({})", filleId, statut);
+        }
+        if (statut == ProductionStatus.PENDING || statut == ProductionStatus.RUNNING) {
             return;
         }
-        ProductionStatus statut = fille.get().statut();
         List<Attendant> attendants = magasin.attendants(filleId);
         for (Attendant a : attendants) {
             try {
