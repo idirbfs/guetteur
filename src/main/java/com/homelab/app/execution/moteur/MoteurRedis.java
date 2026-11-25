@@ -674,13 +674,15 @@ public class MoteurRedis {
             productions.clear();
         }
         suivreLesDemarres(prises, resultats, etats, productions);
+        java.util.Queue<Lance> lances = new java.util.concurrent.ConcurrentLinkedQueue<>();
         // SUB_CHAIN en série : deux étapes d'un même lot peuvent viser la même fille (création ou adoption concurrente de la même
         // production, test deuxEtapesVisantLaMemeFilleLaPartagent) ; les autres types n'ont aucun état partagé entre runs
         int fils = executeur.type() == JobType.SUB_CHAIN ? 1 : Math.min(proprietes.getMoteur().getLancementThreads(), prises.size());
         if (fils <= 1) {
             for (int i = 0; i < prises.size(); i++) {
-                lancerUne(executeur, prises.get(i), resultats.get(i), etats, productions);
+                lancerUne(executeur, prises.get(i), resultats.get(i), etats, productions, lances);
             }
+            comptabiliser(lances);
             return;
         }
         // chaque lancement relit chaîne, étape et job (trois lectures postgres) : en série elles bornaient le moteur à ~400 runs/s
@@ -690,7 +692,7 @@ public class MoteurRedis {
             travaux.add(poolLancement().submit(() -> {
                 int k;
                 while ((k = suivant.getAndIncrement()) < prises.size()) {
-                    lancerUne(executeur, prises.get(k), resultats.get(k), etats, productions);
+                    lancerUne(executeur, prises.get(k), resultats.get(k), etats, productions, lances);
                 }
             }));
         }
@@ -704,16 +706,56 @@ public class MoteurRedis {
                 log.error("Lancement parallèle en échec ({})", e.getCause().toString());
             }
         }
+        comptabiliser(lances);
+    }
+
+    /** Run lancé : ses éléments pour la comptabilité, faite une fois le lot lancé. */
+    private record Lance(Prise prise, ResultatDemarrage res, EtatRun etat, EtatProduction production) {
+    }
+
+    /**
+     * Runs lancés du lot : un run que l'exécuteur a remis en file (pas de place) n'est ni compté ni mesuré. Les statuts sont lus
+     * en une fois (un aller-retour par run, dans chaque fil de lancement, bornait le débit).
+     */
+    private void comptabiliser(java.util.Queue<Lance> lances) {
+        if (lances.isEmpty()) {
+            return;
+        }
+        List<Lance> liste = new ArrayList<>(lances);
+        List<Optional<EtatRun>> apres;
+        try {
+            apres = magasin.runsDe(liste.stream().map(l -> new RefRun(l.prise().productionId(), l.prise().runId())).toList());
+        } catch (RuntimeException e) {
+            log.warn("Statuts du lot non relus ({}) : lancements comptés sans vérification", e.toString());
+            apres = liste.stream().map(l -> Optional.<EtatRun>empty()).toList();
+        }
+        for (int i = 0; i < liste.size(); i++) {
+            Lance l = liste.get(i);
+            if (apres.get(i).isPresent() && apres.get(i).get().statut() == RunStatus.PENDING) {
+                continue; // sans place l'exécuteur a remis le run en file (garde) : ni lancé ni compté
+            }
+            metrics.runDispatched();
+            if (sla != null && l.etat().tentative() == 1) {
+                try {
+                    SourceConfiguration.Contexte contexte = source.contexte(l.production().chaineId());
+                    boolean tete = source.prerequis(l.production().chaineId(), l.production().versionChaine(), l.etat().etapeId()).isEmpty();
+                    sla.enregistrerDemarrage(contexte.environnement(), contexte.chaine(), l.etat().type().name(), "planifie",
+                            tete ? "tete" : "aval", l.res().retardMs());
+                } catch (RuntimeException e) {
+                    log.warn("Run {} : mesure du démarrage impossible ({})", l.prise().runId(), e.toString());
+                }
+            }
+        }
     }
 
     private void lancerUne(RunExecutor executeur, Prise prise, ResultatDemarrage res, Map<Long, EtatRun> etats,
-                           Map<Long, EtatProduction> productions) {
+                           Map<Long, EtatProduction> productions, java.util.Queue<Lance> lances) {
         try {
             if (res.issue() == ResultatDemarrage.Issue.NON_ACQUITTE) {
                 metrics.moteurNonAcquitte();
                 log.warn("Run {} : démarrage non acquitté (WAIT), remis en file, rien n'est lancé", prise.runId());
             } else if (res.issue() == ResultatDemarrage.Issue.DEMARRE) {
-                lancer(executeur, prise, res, etats.get(prise.runId()), productions.get(prise.productionId()));
+                lancer(executeur, prise, res, etats.get(prise.runId()), productions.get(prise.productionId()), lances);
             } // PERDU : jeton ou statut différent, un autre a la main
         } catch (RuntimeException ex) {
             log.error("Run {} : lancement en échec ({})", prise.runId(), ex.toString());
@@ -817,7 +859,8 @@ public class MoteurRedis {
     }
 
     /** Lance un run dont le démarrage est acquitté. */
-    private void lancer(RunExecutor executeur, Prise prise, ResultatDemarrage res, EtatRun etatLu, EtatProduction productionLue) {
+    private void lancer(RunExecutor executeur, Prise prise, ResultatDemarrage res, EtatRun etatLu, EtatProduction productionLue,
+                        java.util.Queue<Lance> lances) {
         Optional<EtatProduction> production = productionLue != null ? Optional.of(productionLue) : magasin.production(prise.productionId());
         EtatRun etat;
         try {
@@ -839,17 +882,6 @@ public class MoteurRedis {
         } finally {
             RunStateService.oublierPreDemarre(prise.runId());
         }
-        // sans place l'exécuteur a remis le run en file (garde) : ni lancé ni compté
-        Optional<EtatRun> apres = magasin.run(prise.productionId(), prise.runId());
-        if (apres.isPresent() && apres.get().statut() == RunStatus.PENDING) {
-            return;
-        }
-        metrics.runDispatched();
-        if (sla != null && etat.tentative() == 1) {
-            SourceConfiguration.Contexte contexte = source.contexte(production.get().chaineId());
-            boolean tete = source.prerequis(production.get().chaineId(), production.get().versionChaine(), etat.etapeId()).isEmpty();
-            sla.enregistrerDemarrage(contexte.environnement(), contexte.chaine(), etat.type().name(), "planifie",
-                    tete ? "tete" : "aval", res.retardMs());
-        }
+        lances.add(new Lance(prise, res, etat, production.get())); // comptabilisé à la fin du lot
     }
 }
