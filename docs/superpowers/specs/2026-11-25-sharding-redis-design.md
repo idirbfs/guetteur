@@ -84,6 +84,14 @@ Un Redis désigné (`scheduler.moteur.redis-coordinateur`, défaut = shard 0) :
 - Le coordinateur est configurable : par défaut le shard 0, mais **une instance dédiée** est possible (`redis-coordinateur`) ; le plan
   de mesure (§6) l'évalue.
 
+### 5.3 bis Définition des ressources répliquée sur les N Redis (décision de l'utilisateur)
+Une ressource utilisée par plusieurs environnements ou applications est **copiée sur chacun des N Redis** (définition : type MUTEX
+ou QUOTA, capacité, TTL, quantités). Chaque shard la lit **localement**, en lecture seule. Toute modification (API, mécanisme
+interne) **écrit les N copies** (écriture idempotente, avec un numéro de version ; un shard en retard est resynchronisé au
+démarrage et périodiquement). Les **compteurs d'utilisation** (jetons pris) ne sont pas répliqués : un MUTEX copié avec ses
+compteurs sur deux shards laisserait deux détenteurs en même temps. Leur emplacement est tranché au §5.3 (coordinateur) ; voir
+la question ouverte posée à l'utilisateur.
+
 ### 5.4 Ressources : réservation en deux étapes
 1. Sur le coordinateur, un script atomique `reserver` (tout ou rien, par id de ressource croissant, idempotent par
    `(run, tentative)`) prend les jetons et écrit `jetons:<run>`.
