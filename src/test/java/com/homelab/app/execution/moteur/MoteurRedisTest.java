@@ -211,6 +211,22 @@ class MoteurRedisTest {
     }
 
     @Test
+    void laBoucleDePriseSupplementairePrendEtLanceSaufSubChainEtK8s() {
+        Executeur shell = new Executeur(JobType.SHELL);
+        Executeur k8s = new Executeur(JobType.K8S_JOB);
+        EtatRun a = run(0, JobType.SHELL, 0);
+        EtatRun b = run(0, JobType.SHELL, 0);
+        EtatRun k = run(0, JobType.K8S_JOB, 0);
+        production(null, List.of(a, b, k));
+        MoteurRedis moteur = moteur("pod-a", shell);
+        moteur.evaluer();
+        moteur.cyclePriseSupplementaire();
+        assertThat(shell.lances).containsExactlyInAnyOrder(a.id(), b.id());
+        assertThat(k8s.lances).as("K8S_JOB reste à la boucle principale").isEmpty();
+        assertThat(magasin.enFile(JobType.K8S_JOB)).containsExactly(k.id());
+    }
+
+    @Test
     void limiteK8sGlobaleRespectee() {
         props.getK8s().setMaxConcurrent(2);
         Executeur exec = new Executeur(JobType.K8S_JOB);

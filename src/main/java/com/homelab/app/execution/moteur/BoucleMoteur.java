@@ -44,6 +44,31 @@ public class BoucleMoteur {
             filEvaluation.setDaemon(true);
             filEvaluation.start();
         }
+        for (int i = 1; i < proprietes.getMoteur().getPriseBoucles(); i++) {
+            Thread t = new Thread(this::boucleSupplementaire, "moteur-redis-prise-" + i);
+            t.setDaemon(true);
+            t.start();
+            filsSupplementaires.add(t);
+        }
+    }
+
+    private final java.util.List<Thread> filsSupplementaires = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** Boucle de prise supplémentaire : mêmes prises et lancements que la boucle principale, sans entretien ni évaluation. */
+    private void boucleSupplementaire() {
+        while (actif) {
+            try {
+                moteur.cyclePriseSupplementaire();
+            } catch (RuntimeException e) {
+                log.error("Boucle de prise supplémentaire du moteur Redis en échec : {}", e.toString());
+            }
+            try {
+                Thread.sleep(proprietes.getMoteur().getPriseMs());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     private void boucler() {
@@ -103,6 +128,10 @@ public class BoucleMoteur {
         if (filEvaluation != null) {
             filEvaluation.interrupt();
             filEvaluation.join(5000);
+        }
+        for (Thread t : filsSupplementaires) {
+            t.interrupt();
+            t.join(5000);
         }
     }
 }

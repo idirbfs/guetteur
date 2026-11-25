@@ -142,11 +142,44 @@ public class GardeRedis {
         Set<Long> conclus = new LinkedHashSet<>();
         for (RunStateService.FinDeRun f : fins) {
             Long id = f.run() == null ? null : f.run().getId();
-            if (terminer(id, f.tentative(), RunStatus.DONE_OK, f.exitCode(), f.details())) {
+            if (terminerSansLecture(id, f.tentative(), f.exitCode(), f.details(), typeDe(f))) {
                 conclus.add(id);
             }
         }
         return conclus;
+    }
+
+    private static String typeDe(RunStateService.FinDeRun f) {
+        try {
+            return f.run().getJob() == null ? null : f.run().getJob().getType().name();
+        } catch (RuntimeException e) {
+            return null; // association non chargée : le type ne sert qu'à la métrique
+        }
+    }
+
+    /**
+     * Fin en succès d'un run dont l'appelant connaît déjà le type : seule la production est retrouvée (un HGET), le script
+     * {@code terminer} vérifie lui-même que le run est RUNNING sur cette tentative. Évite de relire toute la ligne du run
+     * (deux lectures par fin, dont le timer avait déjà fait la même).
+     */
+    private boolean terminerSansLecture(Long runId, Integer tentative, Integer code, String details, String type) {
+        if (type == null) {
+            return terminer(runId, tentative, RunStatus.DONE_OK, code, details);
+        }
+        OptionalLong production = runId == null ? OptionalLong.empty() : magasin.productionDuRun(runId);
+        if (production.isEmpty()) {
+            finInconnue("terminer", runId);
+            return false;
+        }
+        ResultatTransition res = magasin.terminer(production.getAsLong(), runId, tentative, RunStatus.DONE_OK, code,
+                borner(details), clock.now());
+        if (res != ResultatTransition.FAITE) {
+            log.info("Run {} : fin {} ignorée (le run n'est plus RUNNING sur cette tentative)", runId, RunStatus.DONE_OK);
+            return false;
+        }
+        log.info("Run {} (production {}) -> {}", runId, production.getAsLong(), RunStatus.DONE_OK);
+        metrics.runTermine(type, RunStatus.DONE_OK.name());
+        return true;
     }
 
     /** Référence de sortie d'un run encore RUNNING (ex. Job K8S créé) ; faux si le run n'est plus RUNNING. */

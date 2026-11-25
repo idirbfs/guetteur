@@ -142,6 +142,16 @@ public class MoteurRedis {
         prendreEtLancer(System.nanoTime());
     }
 
+    /**
+     * Prise et lancement seuls, pour une boucle de prise supplémentaire ({@code scheduler.moteur.prise-boucles} > 1) : une rafale
+     * de runs prêts se vide par plusieurs boucles à la fois. Les types qui se lancent en série ou sous une limite globale
+     * (SUB_CHAIN, K8S_JOB) restent à la boucle principale ; la prise est atomique côté Redis, deux boucles ne prennent jamais le
+     * même run.
+     */
+    public void cyclePriseSupplementaire() {
+        prendreEtLancer(System.nanoTime(), true);
+    }
+
     /** Une passe d'évaluation des productions dues, enchaînée sans pause par {@link BoucleMoteur} tant qu'il en reste. */
     public void cycleEvaluation() {
         evaluerEtConclure();
@@ -177,12 +187,19 @@ public class MoteurRedis {
     }
 
     private void prendreEtLancer(long debut) {
+        prendreEtLancer(debut, false);
+    }
+
+    private void prendreEtLancer(long debut, boolean supplementaire) {
         long apresEvaluation = System.nanoTime();
         int lot = proprietes.getMoteur().getPriseLot();
         for (Map.Entry<JobType, RunExecutor> e : executeurs.entrySet()) {
             JobType type = e.getKey();
             if (type == JobType.AGENT) {
                 continue; // remis par RemiseDesRuns (file de l'agent), pas pris par le moteur
+            }
+            if (supplementaire && (type == JobType.SUB_CHAIN || type == JobType.K8S_JOB)) {
+                continue; // lancés en série / sous limite globale : boucle principale seulement
             }
             int limite = type == JobType.K8S_JOB ? proprietes.getK8s().getMaxConcurrent() : 0;
             // une vague de runs prêts (déclencheurs alignés) se vide par tours successifs, sans repasser par l'évaluation ni la pause

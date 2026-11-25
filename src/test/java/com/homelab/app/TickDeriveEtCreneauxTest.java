@@ -189,4 +189,37 @@ class TickDeriveEtCreneauxTest {
         inactif.setEnabled(false);
         assertThat(triggerScheduler.prochainCreneau(inactif, paris(10, 0, 0), PARIS)).isNull();
     }
+
+    @Test
+    void etalementCycliqueDecaleLaGrilleDeChaqueDeclencheurSansSortirDuPas() {
+        boolean avant = properties.getCreneaux().isEtalementCyclique();
+        properties.getCreneaux().setEtalementCyclique(true);
+        try {
+            java.util.Set<Long> decalages = new java.util.HashSet<>();
+            for (long id = 1; id <= 200; id++) {
+                JobTrigger t = cyclique(300, null, null);
+                org.springframework.test.util.ReflectionTestUtils.setField(t, "id", id);
+                Instant premier = triggerScheduler.prochainCreneau(t, paris(10, 0, 0).minusSeconds(1), PARIS);
+                decalages.add(Math.floorMod(premier.getEpochSecond() - paris(0, 0, 0).getEpochSecond(), 300L));
+                // déterministe : même créneau à chaque appel, grille de pas 300 s
+                assertThat(triggerScheduler.prochainCreneau(t, paris(10, 0, 0).minusSeconds(1), PARIS)).isEqualTo(premier);
+                Instant suivant = triggerScheduler.prochainCreneau(t, premier, PARIS);
+                assertThat(suivant).isEqualTo(premier.plusSeconds(300));
+            }
+            assertThat(decalages.size()).as("200 déclencheurs, de nombreux décalages distincts").isGreaterThan(100);
+        } finally {
+            properties.getCreneaux().setEtalementCyclique(avant);
+        }
+    }
+
+    @Test
+    void sansEtalementTousLesDeclencheursDeMemePasTirentEnMemeTemps() {
+        assertThat(properties.getCreneaux().isEtalementCyclique()).isFalse();
+        JobTrigger a = cyclique(300, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(a, "id", 1L);
+        JobTrigger b = cyclique(300, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(b, "id", 2L);
+        assertThat(triggerScheduler.prochainCreneau(a, paris(10, 0, 1), PARIS))
+                .isEqualTo(triggerScheduler.prochainCreneau(b, paris(10, 0, 1), PARIS));
+    }
 }

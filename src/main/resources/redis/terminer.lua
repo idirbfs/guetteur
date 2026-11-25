@@ -10,7 +10,8 @@
 -- ARGV[1] = tentative attendue ('' = toute), ARGV[2] = statut cible (DONE_OK, DONE_KO ou PENDING pour un retry),
 -- ARGV[3] = code ('' = aucun), ARGV[4] = détails, ARGV[5] = fin (ISO-8601), ARGV[6] = id de production, ARGV[7] = id du run,
 -- ARGV[8] = prochain essai (ms, retry seulement)
--- Retour : -1 run absent, 0 CAS perdu (plus RUNNING, ou autre tentative), 1 fait.
+-- Retour : -1 run absent, 0 CAS perdu (plus RUNNING, ou autre tentative), 1 fait, 2 fait et le run détient des jetons de
+-- ressources (l'appelant les rend : sans jeton, un appel de script par fin est évité).
 
 -- Vrai si tous les runs de la production sont terminés : seul cas où la fin d'un run sans successeur à débloquer change quelque
 -- chose (la clôture). S'arrête au premier run non terminé.
@@ -97,4 +98,8 @@ else
   end
 end
 redis.call('XADD', KEYS[2], 'MAXLEN', '~', 1000000, '*', 'production', ARGV[6], 'run', ARGV[7], 'statut', ARGV[2])
+local jetons = redis.call('HGET', KEYS[1], 'ressources')
+if jetons and jetons ~= '' then
+  return 2
+end
 return 1

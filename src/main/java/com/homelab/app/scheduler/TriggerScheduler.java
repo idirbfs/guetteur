@@ -265,7 +265,7 @@ public class TriggerScheduler {
         LocalDate jour = LocalDateTime.ofInstant(apres, zone).toLocalDate();
         // horizon : scheduler.creneaux.horizon-cyclique-jours (3 par défaut)
         for (int i = 0; i < properties.getCreneaux().getHorizonCycliqueJours(); i++, jour = jour.plusDays(1)) {
-            Instant debut = ZonedDateTime.of(jour, winStart, zone).toInstant();
+            Instant debut = ZonedDateTime.of(jour, winStart, zone).toInstant().plusSeconds(decalageCyclique(trigger, cycle));
             Instant fin = ZonedDateTime.of(jour, winEnd, zone).toInstant();
             // premier indice k tel que debut + k * cycle > apres (mêmes bornes que computeCyclicSlots : slot <= fin)
             long ecart = Duration.between(debut, apres).toMillis();
@@ -444,6 +444,21 @@ public class TriggerScheduler {
         return slots;
     }
 
+    /**
+     * Décalage (s) de la grille d'un déclencheur CYCLIC, déterministe (même valeur pour le réveil à l'heure exacte et pour le
+     * tick) et réparti sur [0, pas[ ; nul si l'étalement est désactivé.
+     */
+    long decalageCyclique(JobTrigger trigger, int cycle) {
+        if (!properties.getCreneaux().isEtalementCyclique() || cycle <= 1 || trigger.getId() == null) {
+            return 0;
+        }
+        long z = trigger.getId() * 0x9E3779B97F4A7C15L; // mélange splitmix64 : des identifiants consécutifs ne restent pas voisins
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        z = z ^ (z >>> 31);
+        return Math.floorMod(z, (long) cycle);
+    }
+
     private List<Instant> computeCyclicSlots(JobTrigger trigger, Instant from, Instant to, ZoneId zone) {
         List<Instant> slots = new ArrayList<>();
         int cycle = trigger.getCycleSeconds() != null ? trigger.getCycleSeconds() : 0;
@@ -457,7 +472,7 @@ public class TriggerScheduler {
         LocalDate lastDay = LocalDateTime.ofInstant(to, zone).toLocalDate();
         int max = properties.getMaxSlotsPerTick();
         while (!day.isAfter(lastDay) && slots.size() < max) {
-            Instant start = ZonedDateTime.of(day, winStart, zone).toInstant();
+            Instant start = ZonedDateTime.of(day, winStart, zone).toInstant().plusSeconds(decalageCyclique(trigger, cycle));
             Instant end = ZonedDateTime.of(day, winEnd, zone).toInstant();
             Duration window = Duration.between(start, end);
             long cyclesInWindow = window.toSeconds() / cycle;
