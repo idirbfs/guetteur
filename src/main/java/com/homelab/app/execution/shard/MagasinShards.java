@@ -731,6 +731,11 @@ public class MagasinShards implements MagasinExecutions {
         return coordinateur().versionLiberations();
     }
 
+    @Override
+    public List<Long> versionsLiberations(List<Long> ressources) {
+        return coordinateur().versionsLiberations(ressources);
+    }
+
     /** Balayage de chaque shard : ses propres runs, les propriétaires étant lus dans {@code jetons:<run>} du coordinateur. */
     @Override
     public int balayerRessources(Instant maintenant) {

@@ -22,6 +22,7 @@ if existant then
       redis.call('HDEL', cle, champ)
       redis.call('HINCRBY', cle, 'u', -tonumber(string.match(jeton, '^(%d+)|')))
       redis.call('SADD', 'app0000:ressourcesLiberees', id)
+    redis.call('HINCRBY', 'app0000:versionsRessources', id, 1)
     end
   end
   redis.call('ZREM', 'app0000:jetonsActifs:' .. (redis.call('HGET', KEYS[1], 's') or ''), champ)

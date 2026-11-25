@@ -25,7 +25,14 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 /** Réveil des attentes de ressources par version de libération, sur deux shards réels (bases 15 et 14, VIDÉES). */
 @EnabledIfSystemProperty(named = "test.redis.url", matches = ".+")
@@ -94,6 +101,67 @@ class MoteurRedisRessourcesShardsTest {
             assertThat(m.ressourceUtilisee(ressource)).isEqualTo(2);
             assertThat(m.pourShard(0).ressourcesEnAttente()).isEmpty();
             assertThat(m.pourShard(1).ressourcesEnAttente()).isEmpty();
+        } finally {
+            m.fermer();
+            x15.close();
+            x14.close();
+            c15.shutdown();
+            c14.shutdown();
+        }
+    }
+
+    /** Une ressource libérée ne réveille que SES attendants ; l'autre ressource n'est pas ré-essayée. */
+    @Test
+    void seulesLesAttentesDeLaRessourceLibereeSontReessayees() {
+        String url = System.getProperty("test.redis.url");
+        RedisClient c15 = RedisClient.create(url);
+        RedisClient c14 = RedisClient.create(url.replaceAll("/\\d+$", "/14"));
+        StatefulRedisConnection<String, String> x15 = c15.connect();
+        StatefulRedisConnection<String, String> x14 = c14.connect();
+        x15.sync().flushdb();
+        x14.sync().flushdb();
+        MagasinRedis coordinateur = spy(new MagasinRedis(c15, 0, 100));
+        MagasinShards m = new MagasinShards(ROUTEUR, List.of(coordinateur, new MagasinRedis(c14, 0, 100)), 0);
+        try {
+            MoteurRedisTest.Horloge horloge = new MoteurRedisTest.Horloge();
+            SchedulerProperties props = new SchedulerProperties();
+            ClockService clock = new ClockService(horloge, props);
+            MoteurRedisTest.Source source = new MoteurRedisTest.Source();
+            MoteurRedis moteur = new MoteurRedis(m, source, List.of(new MoteurRedisTest.Executeur(JobType.SHELL)),
+                    mock(MetriquesSla.class), new SchedulerMetrics(new SimpleMeterRegistry()), props, clock, "pod-a");
+            long r1 = IDS.incrementAndGet();
+            long r2 = IDS.incrementAndGet();
+            BesoinRessource b1 = new BesoinRessource(r1, "r1", 1, 1, 3600);
+            BesoinRessource b2 = new BesoinRessource(r2, "r2", 1, 1, 3600);
+            long[] prods = new long[4];
+            long[] runs = new long[4];
+            List<BesoinRessource> besoins = List.of(b1, b2, b1, b2); // détenteurs de r1, r2 puis attendants de r1, r2
+            for (int i = 0; i < 4; i++) {
+                prods[i] = idSur(i < 2 ? 0 : 1);
+                runs[i] = idSur(i < 2 ? 0 : 1);
+                source.ressources.put(runs[i], List.of(besoins.get(i)));
+                m.creerProduction(new EtatProduction(prods[i], prods[i], LocalDate.of(2026, 11, 23), 0,
+                        ProductionStatus.PENDING, 1, null), List.of(new EtatRun(runs[i], prods[i], runs[i], runs[i],
+                        JobType.SHELL, RunStatus.WAITING, 0, null, null, null, null, null, false, null)));
+            }
+            for (int i = 0; i < 2; i++) {
+                assertThat(m.reserverRessources(prods[i], runs[i], List.of(besoins.get(i)), clock.now()).reservee()).isTrue();
+            }
+            for (int i = 2; i < 4; i++) {
+                assertThat(m.mettreEnAttente(prods[i], runs[i], besoins.get(i).ressourceId(), (long) i, "attend")).isTrue();
+            }
+            moteur.cycleSansEvaluation(); // première lecture : tout est essayé une fois
+            clearInvocations(coordinateur);
+
+            m.libererRessources(prods[0], runs[0]); // libère r1 seulement
+            moteur.cycleSansEvaluation();
+
+            verify(coordinateur).reserverJetons(eq(prods[2]), eq(runs[2]), anyInt(), any(), any());
+            verify(coordinateur, never()).reserverJetons(eq(prods[3]), eq(runs[3]), anyInt(), any(), any());
+            assertThat(m.ressourceUtilisee(r1)).isEqualTo(1);
+            assertThat(m.ressourceUtilisee(r2)).isEqualTo(1);
+            assertThat(m.run(prods[2], runs[2]).orElseThrow().statut()).as("réveillé : réservé et lancé").isEqualTo(RunStatus.RUNNING);
+            assertThat(m.run(prods[3], runs[3]).orElseThrow().statut()).isEqualTo(RunStatus.PENDING);
         } finally {
             m.fermer();
             x15.close();

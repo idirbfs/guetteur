@@ -17,6 +17,7 @@ for id in string.gmatch(liste, '(%d+):%d+') do
     redis.call('HDEL', cle, champ)
     redis.call('HINCRBY', cle, 'u', -tonumber(string.match(jeton, '^(%d+)|')))
     redis.call('SADD', 'app0000:ressourcesLiberees', id)
+    redis.call('HINCRBY', 'app0000:versionsRessources', id, 1)
     rendues = rendues + 1
   end
 end

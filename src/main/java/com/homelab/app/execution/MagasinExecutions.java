@@ -303,6 +303,11 @@ public interface MagasinExecutions {
         return 0;
     }
 
+    /** Version de libération de chaque ressource (plusieurs shards : coordinateur ; sinon des zéros, sans objet). */
+    default List<Long> versionsLiberations(List<Long> ressources) {
+        return ressources.stream().map(r -> 0L).toList();
+    }
+
     /** Ressources dont des runs de ce shard attendent un jeton (plusieurs shards : réveil par version ; sinon vide, sans objet). */
     default List<Long> ressourcesEnAttente() {
         return List.of();

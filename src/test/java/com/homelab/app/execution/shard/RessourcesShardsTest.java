@@ -291,6 +291,24 @@ class RessourcesShardsTest {
     }
 
     @Test
+    void lEnsembleDesRessourcesEnAttenteSuitLesAttentesEtSElague() {
+        long[] a = creer(1, 2);
+        long r1 = ressource();
+        long r2 = ressource();
+        assertThat(m.mettreEnAttente(a[0], a[1], r1, 1L, "attend")).isTrue();
+        assertThat(m.mettreEnAttente(a[0], a[2], r2, 2L, "attend")).isTrue();
+        assertThat(base(1).smembers("app0000:ressourcesEnAttente")).containsExactlyInAnyOrder(String.valueOf(r1), String.valueOf(r2));
+        assertThat(m.pourShard(1).ressourcesEnAttente()).containsExactlyInAnyOrder(r1, r2);
+        assertThat(m.pourShard(0).ressourcesEnAttente()).as("l'autre shard n'attend rien").isEmpty();
+
+        m.retirerAttente(r1, new RefRun(a[0], a[1]));
+
+        assertThat(m.pourShard(1).ressourcesEnAttente()).containsExactly(r2);
+        assertThat(base(1).smembers("app0000:ressourcesEnAttente")).as("élagué quand la file est vide")
+                .containsExactly(String.valueOf(r2));
+    }
+
+    @Test
     void leBalayageNeTraiteQueLesEntreesEchues() {
         long[] a = creer(1, 1);
         long r = ressource();

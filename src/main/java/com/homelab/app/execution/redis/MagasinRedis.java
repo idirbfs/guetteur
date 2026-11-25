@@ -1117,24 +1117,29 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         redis().incr(VERSION_LIBERATIONS);
     }
 
-    /** Ressources dont au moins un run de CE shard attend un jeton (lecture par balayage des clés d'attente). */
+    /** Ressources dont des runs de CE shard attendent un jeton : ensemble tenu par {@code attendre-ressource.lua}, élagué ici. */
     @Override
     public List<Long> ressourcesEnAttente() {
         List<Long> ids = new ArrayList<>();
-        String prefixe = PREFIXE + "attenteRessource:";
-        RedisCommands<String, String> r = redis();
-        io.lettuce.core.KeyScanCursor<String> curseur = r.scan(io.lettuce.core.ScanArgs.Builder.matches(prefixe + "*").limit(200));
-        while (true) {
-            for (String cle : curseur.getKeys()) {
-                if (r.zcard(cle) > 0) {
-                    ids.add(Long.parseLong(cle.substring(prefixe.length())));
-                }
+        for (String id : redis().smembers(RESSOURCES_EN_ATTENTE)) {
+            if (scripts.executer(redis(), "elaguer-attente", new String[]{cleAttente(Long.parseLong(id))}, new String[]{id}) == 0) {
+                ids.add(Long.parseLong(id));
             }
-            if (curseur.isFinished()) {
-                return ids;
-            }
-            curseur = r.scan(curseur, io.lettuce.core.ScanArgs.Builder.matches(prefixe + "*").limit(200));
         }
+        return ids;
+    }
+
+    static final String RESSOURCES_EN_ATTENTE = PREFIXE + "ressourcesEnAttente";
+    /** Version de libération PAR ressource (coordinateur) : un shard ne ré-essaie que les ressources dont elle a changé. */
+    static final String VERSIONS_RESSOURCES = PREFIXE + "versionsRessources";
+
+    @Override
+    public List<Long> versionsLiberations(List<Long> ressources) {
+        if (ressources.isEmpty()) {
+            return List.of();
+        }
+        return redis().hmget(VERSIONS_RESSOURCES, ressources.stream().map(String::valueOf).toArray(String[]::new)).stream()
+                .map(v -> v.hasValue() ? Long.parseLong(v.getValue()) : 0L).toList();
     }
 
     /** Runs de ce shard marqués « jetons à rendre » (étape 1 faite) : membre {@code production:run}. */

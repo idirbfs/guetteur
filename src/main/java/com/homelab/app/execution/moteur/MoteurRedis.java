@@ -121,8 +121,10 @@ public class MoteurRedis {
         this.dernieresDues = new java.util.concurrent.atomic.AtomicIntegerArray(shards);
         this.versionsLues = new java.util.concurrent.atomic.AtomicLongArray(shards);
         this.derniersBalayages = new java.util.concurrent.atomic.AtomicLongArray(shards);
+        this.versionsRessourcesLues = new Map[shards];
         for (int i = 0; i < shards; i++) {
             versionsLues.set(i, -1);
+            versionsRessourcesLues[i] = new java.util.concurrent.ConcurrentHashMap<>();
         }
         this.poolsEvaluation = new java.util.concurrent.atomic.AtomicReferenceArray<>(shards);
     }
@@ -218,6 +220,9 @@ public class MoteurRedis {
 
     /** Dernière version de libération des jetons lue par chaque shard (plusieurs shards) : -1 = jamais lue. */
     private final java.util.concurrent.atomic.AtomicLongArray versionsLues;
+    /** Dernière version de libération vue par ressource, par shard : une ressource n'est ré-essayée que si la sienne a changé. */
+    @SuppressWarnings("unchecked")
+    private final Map<Long, Long>[] versionsRessourcesLues;
 
     private void entretenir(int shard) {
         if (entretien != null) {
@@ -339,9 +344,17 @@ public class MoteurRedis {
             return;
         }
         try {
-            for (long ressource : m.ressourcesEnAttente()) {
-                eveiller(m, ressource, maintenant);
+            List<Long> ressources = m.ressourcesEnAttente();
+            List<Long> versions = magasin.versionsLiberations(ressources); // lues AVANT le traitement
+            Map<Long, Long> lues = versionsRessourcesLues[shard];
+            for (int i = 0; i < ressources.size(); i++) {
+                long ressource = ressources.get(i);
+                if (!versions.get(i).equals(lues.get(ressource))) { // seules les ressources dont des jetons ont été rendus
+                    eveiller(m, ressource, maintenant);
+                    lues.put(ressource, versions.get(i));
+                }
             }
+            lues.keySet().retainAll(ressources);
             versionsLues.set(shard, version);
         } catch (RuntimeException e) {
             log.error("Shard {} : réveil des attentes de ressources en échec ({}), repris au cycle suivant", shard, e.toString());
