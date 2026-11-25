@@ -10,7 +10,9 @@
 -- ARGV[1] = statut cible, ARGV[2] = fin (ISO-8601), ARGV[3] = id de production,
 -- ARGV[4] = nombre de shards N (facultatif, 1 par défaut) : avec N > 1, une dépendante d'un AUTRE shard (id mod N différent
 -- de celui de la production close) n'est pas inscrite ici mais dans app0000:aNotifier (relais sortant, RelaisBarriere) ;
--- une dépendante du même shard reste inscrite directement
+-- une dépendante du même shard reste inscrite directement. aNotifier est un hash (dépendante -> compteur de
+-- notifications) : l'acquittement du relais est conditionnel au compteur lu (acquitter-notification.lua), une clôture qui tombe
+-- entre la lecture et l'acquittement n'est donc jamais effacée
 -- Retour : 1 si close, 0 sinon.
 local statut = redis.call('HGET', KEYS[1], 'statut')
 if statut ~= 'PENDING' and statut ~= 'RUNNING' then
@@ -32,7 +34,7 @@ local n = tonumber(ARGV[4]) or 1
 local moi = tonumber(ARGV[3]) % n
 for _, id in ipairs(redis.call('SMEMBERS', dependantes)) do
   if n > 1 and tonumber(id) % n ~= moi then
-    redis.call('SADD', 'app0000:aNotifier', id)
+    redis.call('HINCRBY', 'app0000:aNotifier', id, 1)
   else
     redis.call('ZADD', KEYS[4], 0, id)
   end

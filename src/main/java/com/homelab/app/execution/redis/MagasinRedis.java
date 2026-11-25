@@ -793,12 +793,39 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
 
     /** Productions dépendantes d'un autre shard à notifier (relais sortant, spec 5.5) : au plus {@code n}, sans les retirer. */
     public List<Long> notificationsASortir(int n) {
-        return redis().srandmember(A_NOTIFIER, Math.max(1, n)).stream().map(Long::valueOf).toList();
+        return new ArrayList<>(notificationsAvecCompteur(n).keySet());
     }
 
-    /** Acquitte une notification livrée (idempotent). */
+    /**
+     * Notifications à sortir avec leur compteur (incrémenté par chaque clôture qui notifie la même dépendante) : le relais le
+     * rend à {@link #acquitterNotification(long, long)}, qui ne supprime que si aucune clôture n'est survenue depuis.
+     */
+    public Map<Long, Long> notificationsAvecCompteur(int n) {
+        int voulu = Math.max(1, n);
+        Map<Long, Long> res = new LinkedHashMap<>();
+        io.lettuce.core.ScanCursor curseur = io.lettuce.core.ScanCursor.INITIAL;
+        io.lettuce.core.ScanArgs args = io.lettuce.core.ScanArgs.Builder.limit(voulu);
+        do {
+            io.lettuce.core.MapScanCursor<String, String> page = redis().hscan(A_NOTIFIER, curseur, args);
+            for (Map.Entry<String, String> e : page.getMap().entrySet()) {
+                if (res.size() < voulu) {
+                    res.put(Long.valueOf(e.getKey()), Long.valueOf(e.getValue()));
+                }
+            }
+            curseur = page;
+        } while (!curseur.isFinished() && res.size() < voulu);
+        return res;
+    }
+
+    /** Acquitte une notification quel que soit son compteur (idempotent). */
     public void acquitterNotification(long productionId) {
-        redis().srem(A_NOTIFIER, String.valueOf(productionId));
+        redis().hdel(A_NOTIFIER, String.valueOf(productionId));
+    }
+
+    /** Acquitte une notification seulement si son compteur est encore {@code compteurLu} ; vrai si elle a été supprimée. */
+    public boolean acquitterNotification(long productionId, long compteurLu) {
+        return scripts.executer(redis(), "acquitter-notification", new String[]{A_NOTIFIER},
+                new String[]{String.valueOf(productionId), String.valueOf(compteurLu)}) == 1;
     }
 
     @Override

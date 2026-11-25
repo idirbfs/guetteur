@@ -142,6 +142,39 @@ class BarriereShardsTest {
         assertThat(m.pourShard(0).aEvaluer(T0, 100)).contains(ab[1]);
     }
 
+    /**
+     * B attend A1 et A2 ; B est notifiée à la clôture de A1, le relais la réinscrit, puis A2 se clôt AVANT l'acquittement :
+     * cette seconde notification ne doit pas être effacée par l'acquittement de la première.
+     */
+    @Test
+    void clotureEntreReinscriptionEtAcquittementNEstPasPerdue() {
+        MagasinRedis[] spies = {org.mockito.Mockito.spy(new MagasinRedis(client15, 0, 100)),
+                org.mockito.Mockito.spy(new MagasinRedis(client14, 0, 100))};
+        MagasinShards sm = new MagasinShards(ROUTEUR, List.of(spies), 0);
+        long a1 = idSur(0);
+        long a2 = idSur(0);
+        long b = idSur(1);
+        for (long p : new long[]{a1, a2, b}) {
+            sm.creerProduction(new EtatProduction(p, p, JOUR, 0, ProductionStatus.PENDING, 1, null), List.of());
+        }
+        sm.inscrireDependante(b, a1, JOUR);
+        sm.inscrireDependante(b, a2, JOUR);
+        sm.evaluee(b);
+        assertThat(sm.cloturer(a1, ProductionStatus.DONE_OK, T0)).isTrue();
+        org.mockito.Mockito.doAnswer(inv -> {
+            inv.callRealMethod();
+            assertThat(sm.cloturer(a2, ProductionStatus.DONE_OK, T0)).isTrue(); // clôture concurrente de la 2e source
+            return null;
+        }).when(spies[1]).reinscrire(org.mockito.ArgumentMatchers.eq(b), org.mockito.ArgumentMatchers.any());
+
+        new RelaisBarriere(sm, () -> T0).cycle(0);
+
+        assertThat(spies[0].notificationsASortir(100)).as("notification de A2 conservée").containsExactly(b);
+        org.mockito.Mockito.doCallRealMethod().when(spies[1]).reinscrire(org.mockito.ArgumentMatchers.eq(b), org.mockito.ArgumentMatchers.any());
+        new RelaisBarriere(sm, () -> T0).cycle(0);
+        assertThat(spies[0].notificationsASortir(100)).isEmpty();
+    }
+
     @Test
     void memeShardNePasseParLeRelais() {
         long a = creer(0);

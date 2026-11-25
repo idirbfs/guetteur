@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.function.Supplier;
 
 /**
@@ -40,11 +41,14 @@ public class RelaisBarriere {
     public int cycle(int shard) {
         MagasinRedis source = (MagasinRedis) magasin.pourShard(shard);
         int livrees = 0;
-        for (long productionId : source.notificationsASortir(LOT)) {
+        for (Map.Entry<Long, Long> n : source.notificationsAvecCompteur(LOT).entrySet()) {
+            long productionId = n.getKey();
             try {
                 magasin.reinscrire(productionId, maintenant.get());
-                source.acquitterNotification(productionId);
-                livrees++;
+                // conditionnel : une clôture survenue depuis la lecture a incrémenté le compteur, la notification reste
+                if (source.acquitterNotification(productionId, n.getValue())) {
+                    livrees++;
+                }
             } catch (RuntimeException e) {
                 LOG.warn("Notification de la production {} non livrée (redélivrée au cycle suivant) : {}", productionId, e.toString());
             }
