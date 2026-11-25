@@ -296,8 +296,14 @@ class ShardsRoutageTest {
     }
 
     @Test
-    void dependantesRefusentPlusieursShards() {
-        assertThatThrownBy(() -> m.dependantes(1, JOUR)).isInstanceOf(UnsupportedOperationException.class);
+    void dependantesEcritesSurLeShardDeLaChaineSource() {
+        long source = idSur(1);
+        long b = idSur(0);
+        m.inscrireDependante(b, source, JOUR);
+        assertThat(m.pourShard(1).dependantes(source, JOUR)).containsExactly(b);
+        assertThat(m.pourShard(0).dependantes(source, JOUR)).isEmpty();
+        m.retirerDependante(b, source, JOUR);
+        assertThat(m.dependantes(source, JOUR)).isEmpty();
     }
 
     @Test

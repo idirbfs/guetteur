@@ -38,8 +38,6 @@ class MagasinShardsTest extends ContratMagasinExecutions {
     private static final Set<String> TACHE_5 = Set.of("transitionFaitePublieUnEvenement",
             "finDuFluxApresLeDernierEvenementEtLectureVide", "finDuFluxVideEstZero", "evenementDeTransitionSansContexteDansLeFlux",
             "preparerPasseEnPendingEtMetEnFile", "terminerPasseDoneOkEtPoseLesChamps");
-    private static final Set<String> TACHE_7 = Set.of("inscrireDependanteEstIdempotenteEtLisible", "retirerDependante",
-            "clotureReinscritLesDependantesDeLaMemeDate", "clotureRefuseeNeReinscritPasLesDependantes");
 
     /** Quota K8S divisé par shard (ceil(limite / N)) : le contrat à un seul magasin suppose la limite entière sur un shard. */
     private static final Set<String> QUOTA_K8S = Set.of("limiteGlobaleK8sRespectee", "priseK8sReprisRendLeCompteur",
@@ -49,7 +47,6 @@ class MagasinShardsTest extends ContratMagasinExecutions {
     void ignorerCeQuiAttendUneAutreTache(TestInfo info) {
         String nom = info.getTestMethod().map(m -> m.getName()).orElse("");
         Assumptions.assumeFalse(TACHE_5.contains(nom), "flux d'événements : curseurs par shard, tâche 5");
-        Assumptions.assumeFalse(TACHE_7.contains(nom), "dépendantes : tâche 7");
         Assumptions.assumeFalse(QUOTA_K8S.contains(nom), "quota K8S réparti par shard : couvert par ShardsRoutageTest.quotaK8sDiviseParShard");
     }
 

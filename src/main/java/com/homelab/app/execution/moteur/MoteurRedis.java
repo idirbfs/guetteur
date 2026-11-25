@@ -242,6 +242,13 @@ public class MoteurRedis {
     }
 
     private void evaluerEtConclure(int shard) {
+        if (magasin instanceof com.homelab.app.execution.shard.MagasinShards shards) {
+            try {
+                relais(shards).cycle(shard); // barrière des liens entre shards : notifications sortantes de ce shard
+            } catch (RuntimeException e) {
+                // le relais ne bloque jamais l'évaluation ; les notifications restent en base
+            }
+        }
         long avantEvaluation = System.nanoTime();
         evaluer(shard);
         metrics.moteurCycle("evaluation", System.nanoTime() - avantEvaluation);
@@ -396,6 +403,17 @@ public class MoteurRedis {
             total += evaluer(i);
         }
         return total;
+    }
+
+    private volatile com.homelab.app.execution.shard.RelaisBarriere relais;
+
+    private com.homelab.app.execution.shard.RelaisBarriere relais(com.homelab.app.execution.shard.MagasinShards shards) {
+        com.homelab.app.execution.shard.RelaisBarriere r = relais;
+        if (r == null) {
+            r = new com.homelab.app.execution.shard.RelaisBarriere(shards, clock::now);
+            relais = r;
+        }
+        return r;
     }
 
     /** Évalue les productions dues d'un shard ({@code evaluee}, {@code reinscrire} et la lecture passent par le magasin routé). */

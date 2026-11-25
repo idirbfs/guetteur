@@ -706,7 +706,7 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         }
         return scripts.executer(redis(), "cloturer", new String[]{clePro(productionId), cleRuns(productionId), ACTIVES, A_EVALUER, ARCHIVE,
                         cleAttendants(productionId), A_CONCLURE},
-                new String[]{cible.name(), maintenant.toString(), String.valueOf(productionId)}) == 1;
+                new String[]{cible.name(), maintenant.toString(), String.valueOf(productionId), String.valueOf(nombreDeShards)}) == 1;
     }
 
     @Override
@@ -787,6 +787,18 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     @Override
     public void retirerDependante(long productionId, long chaineSourceId, LocalDate date) {
         redis().srem(cleDependantes(chaineSourceId, date), String.valueOf(productionId));
+    }
+
+    static final String A_NOTIFIER = PREFIXE + "aNotifier";
+
+    /** Productions dépendantes d'un autre shard à notifier (relais sortant, spec 5.5) : au plus {@code n}, sans les retirer. */
+    public List<Long> notificationsASortir(int n) {
+        return redis().srandmember(A_NOTIFIER, Math.max(1, n)).stream().map(Long::valueOf).toList();
+    }
+
+    /** Acquitte une notification livrée (idempotent). */
+    public void acquitterNotification(long productionId) {
+        redis().srem(A_NOTIFIER, String.valueOf(productionId));
     }
 
     @Override
@@ -1054,6 +1066,8 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     private volatile java.util.function.LongPredicate productionLocale = id -> true;
     private volatile java.util.function.LongToIntFunction shardDeProduction = id -> 0;
     private volatile int monShard;
+    /** Nombre de shards (1 sans sharding) : transmis à la clôture pour router les dépendantes d'un autre shard vers le relais. */
+    private volatile int nombreDeShards = 1;
     /** Plafond d'entrées examinées par balayage et par shard (le reste est repris au balayage suivant). */
     private volatile int plafondBalayage = 500;
     /** Délai maximal avant le prochain examen d'un run qui garde ses jetons (ms). */
@@ -1065,6 +1079,11 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         this.monShard = monShard;
         this.shardDeProduction = shardDeProduction;
         this.productionLocale = prod -> shardDeProduction.applyAsInt(prod) == monShard;
+    }
+
+    /** Appelé par la façade : nombre de shards, pour que la clôture notifie les dépendantes des autres shards. */
+    public void nombreDeShards(int n) {
+        this.nombreDeShards = Math.max(1, n);
     }
 
     /** Plafond d'entrées examinées par balayage (essais et réglage fin). */

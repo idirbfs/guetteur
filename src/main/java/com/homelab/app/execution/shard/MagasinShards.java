@@ -57,7 +57,6 @@ import java.util.function.BiFunction;
  */
 public class MagasinShards implements MagasinExecutions {
 
-    private static final String RESSOURCES = "liens : tâche 7";
     private static final String CURSEURS = "curseurs par shard : tâche 5";
 
     private final ShardRouter router;
@@ -79,6 +78,7 @@ public class MagasinShards implements MagasinExecutions {
         if (magasins.size() > 1) {
             for (int i = 0; i < magasins.size(); i++) {
                 int shard = i;
+                this.magasins.get(i).nombreDeShards(magasins.size());
                 this.magasins.get(i).relierCoordinateur(this.magasins.get(coordinateur), shard, router::shardDe);
             }
         }
@@ -768,16 +768,16 @@ public class MagasinShards implements MagasinExecutions {
 
     @Override
     public void inscrireDependante(long productionId, long chaineSourceId, LocalDate date) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        deChaine(chaineSourceId).inscrireDependante(productionId, chaineSourceId, date);
     }
 
     @Override
     public void retirerDependante(long productionId, long chaineSourceId, LocalDate date) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        deChaine(chaineSourceId).retirerDependante(productionId, chaineSourceId, date);
     }
 
     @Override
     public Set<Long> dependantes(long chaineSourceId, LocalDate date) {
-        throw new UnsupportedOperationException(RESSOURCES);
+        return deChaine(chaineSourceId).dependantes(chaineSourceId, date);
     }
 }
