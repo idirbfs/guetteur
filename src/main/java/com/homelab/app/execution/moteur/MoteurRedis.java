@@ -614,7 +614,9 @@ public class MoteurRedis {
             throw e;
         }
         suivreLesDemarres(prises, resultats);
-        int fils = Math.min(proprietes.getMoteur().getLancementThreads(), prises.size());
+        // SUB_CHAIN en série : deux étapes d'un même lot peuvent viser la même fille (création ou adoption concurrente de la même
+        // production, test deuxEtapesVisantLaMemeFilleLaPartagent) ; les autres types n'ont aucun état partagé entre runs
+        int fils = executeur.type() == JobType.SUB_CHAIN ? 1 : Math.min(proprietes.getMoteur().getLancementThreads(), prises.size());
         if (fils <= 1) {
             for (int i = 0; i < prises.size(); i++) {
                 lancerUne(executeur, prises.get(i), resultats.get(i));
