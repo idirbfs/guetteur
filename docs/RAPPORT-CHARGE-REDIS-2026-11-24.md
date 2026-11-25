@@ -48,5 +48,27 @@ Mesures de plateau : 41 000 – 49 000 fins/min avec 120 000 – 138 000 runs en
 
 Incidents de la nuit (infra de test) : Prometheus tué par manque de mémoire (cardinalité, rejeu du WAL ; limite portée à 12 Gi temporairement) ; volume Redis en erreur d'E/S (`MISCONF`, master surchargé : pod recréé) ; pod évincé pour manque de mémoire sur le master (répliques réparties master / worker-2) ; registre Nexus plein puis agrandi.
 
+## Évolution du débit, étape par étape (2026-11-25)
+Les jeux changent en cours de route (2 300 puis 4 583 puis 9 117 déclencheurs CYCLIC) : voir la colonne « Jeu ».
+
+| # | Étape | Jeu | Fins/min | Retard de démarrage p95 | Goulot suivant |
+|---|---|---|---|---|---|
+| 0 | Moteur `postgres` (référence) | 2 300 décl., jobs 30 s | 13 000 – 19 000 | n/m | PostgreSQL |
+| 1 | Redis avant #237 (lots 4 à 13, #234) | idem | 5 000 – 7 800 | 0,1 – 0,5 s | `runs()` en série, évaluation à 1 fil |
+| 2 | #237 : `runs()` en pipeline, évaluation parallèle (8) | idem | 17 000 | 29 s (arriéré) | prise trop lente |
+| 3 | + prise 10 ms, lot 200 | idem | 25 600 | 8,5 s | évaluation |
+| 4 | + 32 fils d'évaluation | idem | 24 000 | 6,7 s | scans, compteurs |
+| 5 | + compteurs O(1), durées prévues par l'archive | idem | 28 800 | 0,36 s | lancement en série |
+| 6 | + lancement parallèle (16) | idem | 31 000 | p99 0,25 s | demande du jeu |
+| 7 | Charge ×2 (4 583 décl.) | ×2 | 43 000 – 45 000 | p99 0,8 – 2,4 s | thread de Redis |
+| 8 | Nuit : jeu ×4 (9 117 décl.), évaluation séparée, 4 fils de fins, 8 minuteurs | ×4 | 41 000 – 49 000 | p99 0,4 – 0,7 s | Redis 1,33 ms/fin |
+| 9 | Matin : image fautive (1 minuteur, 1 fil de fins), périodes ÷3 | demande ×3 | 40 000 – 60 000 | ~57 s (arriéré) | Redis saturé |
+| 10 | #243 : évaluation conditionnelle, lectures groupées, caches de configuration, échéance retirée | 9 117 décl., 2 répliques | ≈ 80 000 | ≈ 0,05 s | boucle de prise |
+| 11 | #244 : étalement des cycliques, 2 boucles de prise, moins de commandes par fin (périodes ×1,25) | idem | ≈ 95 000 | 0,05 – 0,2 s, pics 1 à 3 s | Redis ≈ 0,9 cœur |
+| 12 | Même version, périodes d'origine | idem | ≈ 110 000 (max 120 000) | Redis saturé | thread de Redis |
+
+Coût Redis par fin de run : ≈ 1 330 µs au début de la campagne, ≈ 1 060 µs après #243, ≈ 590 – 720 µs après #244.
+Les lignes 10 à 12 sont des plateaux mesurés avant le redémarrage de la version fusionnée ; pics de 1 à 3 s à partir de 95 000 fins/min sans cause identifiée.
+
 ## Suite
 Générer un jeu plus dense (`seed_simule.py generer … --duree-ms --cycle-min --cycle-max`) pour saturer le moteur et chercher le plafond réel.
