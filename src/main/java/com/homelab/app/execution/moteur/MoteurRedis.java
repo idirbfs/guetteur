@@ -757,17 +757,39 @@ public class MoteurRedis {
             if (demarres.isEmpty()) {
                 return;
             }
-            // chaînes, étapes, jobs et ressources du lot : quelques requêtes groupées au lieu de cinq lectures par run
-            java.util.Set<Long> chaines = new java.util.HashSet<>();
+            // chaînes, étapes, jobs et ressources du lot : quelques requêtes groupées au lieu de cinq lectures par run ; par tranches
+            // lues en parallèle (le jeu de jobs dépasse le cache : chaque lot est lu en base, et une seule requête de 1 600 jobs en
+            // série sur le fil du moteur bornait le débit)
+            Map<Long, Long> chaineDe = new HashMap<>();
             for (long production : demarres.stream().map(EtatRun::productionId).distinct().toList()) {
                 EtatProduction lue = productions.get(production);
                 if (lue != null) {
-                    chaines.add(lue.chaineId());
+                    chaineDe.put(production, lue.chaineId());
                 } else {
-                    magasin.production(production).ifPresent(p -> chaines.add(p.chaineId()));
+                    magasin.production(production).ifPresent(p -> chaineDe.put(production, p.chaineId()));
                 }
             }
-            source.preparerLot(chaines, demarres.stream().map(EtatRun::etapeId).toList(), demarres.stream().map(EtatRun::jobId).toList());
+            int tranche = Math.max(1, proprietes.getMoteur().getPrechargementTranche());
+            int fils = Math.min(proprietes.getMoteur().getLancementThreads(), (demarres.size() + tranche - 1) / tranche);
+            if (fils <= 1) {
+                precharger(demarres, chaineDe);
+            } else {
+                List<java.util.concurrent.Future<?>> travaux = new ArrayList<>();
+                for (int i = 0; i < demarres.size(); i += tranche) {
+                    List<EtatRun> part = demarres.subList(i, Math.min(demarres.size(), i + tranche));
+                    travaux.add(poolLancement().submit(() -> precharger(part, chaineDe)));
+                }
+                for (java.util.concurrent.Future<?> t : travaux) {
+                    try {
+                        t.get();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    } catch (java.util.concurrent.ExecutionException e) {
+                        log.warn("Préchargement d'une tranche en échec ({})", e.getCause().toString());
+                    }
+                }
+            }
         } catch (RuntimeException e) {
             log.warn("Préchargement du lot en échec ({}) : lectures run par run", e.toString());
         }
@@ -779,6 +801,17 @@ public class MoteurRedis {
         } catch (RuntimeException e) {
             log.error("Échéances de suivi du lot non inscrites ({}) : le balayage des orphelins reste le filet", e.toString());
         }
+    }
+
+    private void precharger(List<EtatRun> runs, Map<Long, Long> chaineDe) {
+        java.util.Set<Long> chaines = new java.util.HashSet<>();
+        for (EtatRun r : runs) {
+            Long c = chaineDe.get(r.productionId());
+            if (c != null) {
+                chaines.add(c);
+            }
+        }
+        source.preparerLot(chaines, runs.stream().map(EtatRun::etapeId).toList(), runs.stream().map(EtatRun::jobId).toList());
     }
 
     /** Lance un run dont le démarrage est acquitté. */
