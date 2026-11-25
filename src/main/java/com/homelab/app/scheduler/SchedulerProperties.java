@@ -1150,6 +1150,8 @@ public class SchedulerProperties {
         private int redisPort = 6379;
         /** Sentinelles {@code hote:port,hote:port} ; prioritaires sur {@code redis-hote}. */
         private String redisSentinelles = "";
+        /** Liste hôte:port des instances Redis du moteur, séparées par des virgules ; vide = un seul Redis (redis-hote / redis-port). */
+        private String redisHotes = "";
         /** Nom du maître suivi par les sentinelles. */
         private String redisMaitre = "";
         private int redisBase = 1;
@@ -1216,6 +1218,13 @@ public class SchedulerProperties {
         public void setRedisPort(int v) { this.redisPort = v; }
         public String getRedisSentinelles() { return redisSentinelles; }
         public void setRedisSentinelles(String v) { this.redisSentinelles = v == null ? "" : v; }
+        public String getRedisHotes() { return redisHotes; }
+        public void setRedisHotes(String v) { this.redisHotes = v == null ? "" : v; }
+        /** Nombre d'instances Redis (shards) : entrées non vides de {@code redis-hotes}, 1 si vide. */
+        public int shards() {
+            long n = java.util.Arrays.stream(redisHotes.split(",")).filter(h -> !h.isBlank()).count();
+            return n == 0 ? 1 : (int) n;
+        }
         public String getRedisMaitre() { return redisMaitre; }
         public void setRedisMaitre(String v) { this.redisMaitre = v == null ? "" : v; }
         public int getRedisBase() { return redisBase; }
