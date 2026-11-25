@@ -76,8 +76,24 @@ public class Archiveur {
 
     /** Un cycle : archive les demandes disponibles. Renvoie le nombre de productions archivées par cet appel. */
     public int cycle() {
+        int total = 0;
+        for (int shard = 0; shard < Math.max(1, magasin.nombreDeShards()); shard++) {
+            total += cycle(shard);
+        }
+        return total;
+    }
+
+    /**
+     * Un cycle d'UN shard : un consommateur par shard sur le flux d'archive de CE shard (identifiants d'entrée bruts, accusés
+     * sur le même shard). Le nom du consommateur est celui de l'instance, suffixé du shard au-delà d'un shard. La lecture de la
+     * production et la purge passent par le magasin routé (les identifiants de production portent leur shard).
+     */
+    public int cycle(int shard) {
         SchedulerProperties.Moteur m = proprietes.getMoteur();
-        List<DemandeArchivage> demandes = magasin.aArchiver(instance, m.getArchiveLot(), m.getArchiveReclamationS() * 1000L);
+        boolean shardes = magasin.nombreDeShards() > 1;
+        MagasinExecutions files = shardes ? magasin.pourShard(shard) : magasin;
+        String consommateur = shardes ? instance + "-s" + shard : instance;
+        List<DemandeArchivage> demandes = files.aArchiver(consommateur, m.getArchiveLot(), m.getArchiveReclamationS() * 1000L);
         if (demandes.isEmpty()) {
             return 0;
         }
@@ -91,11 +107,11 @@ public class Archiveur {
             var lue = magasin.lireArchivable(e.getKey());
             if (lue.isEmpty()) {
                 log.debug("Archive : production {} absente du magasin, demande acquittée", e.getKey());
-                acquitter(e.getValue());
+                acquitter(files, e.getValue());
             } else if (!ProductionStatus.TERMINAUX.contains(lue.get().production().statut())) {
                 log.info("Archive : production {} non terminale ({}), demande acquittée sans archivage", e.getKey(),
                         lue.get().production().statut());
-                acquitter(e.getValue());
+                acquitter(files, e.getValue());
             } else {
                 aEcrire.add(lue.get());
             }
@@ -120,7 +136,7 @@ public class Archiveur {
             if (!magasin.purger(a.production().id(), garde)) {
                 log.warn("Archive : production {} archivée mais non purgée (reprise concurrente ?)", a.production().id());
             }
-            acquitter(parProduction.get(a.production().id()));
+            acquitter(files, parProduction.get(a.production().id()));
         }
         return archivees;
     }
@@ -144,7 +160,7 @@ public class Archiveur {
         return issues;
     }
 
-    private void acquitter(List<DemandeArchivage> demandes) {
-        demandes.forEach(d -> magasin.acquitterArchivage(d.id()));
+    private void acquitter(MagasinExecutions files, List<DemandeArchivage> demandes) {
+        demandes.forEach(d -> files.acquitterArchivage(d.id()));
     }
 }

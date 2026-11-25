@@ -54,7 +54,8 @@ public class RelaisFlux {
     private final TempsReelMetrics metrics;
     private final ClockService clock;
     private final Map<Long, Long> chaineParProduction = new ConcurrentHashMap<>();
-    private volatile String curseur;
+    /** Un curseur par shard (une seule case sans sharding), chacun sur le flux de SON shard. */
+    private java.util.concurrent.atomic.AtomicReferenceArray<String> curseurs;
     private volatile boolean arret;
     private Thread fil;
 
@@ -128,20 +129,46 @@ public class RelaisFlux {
         }
     }
 
-    /** Un passage : lit et diffuse les événements arrivés depuis le dernier. Ne lève jamais. */
+    /**
+     * Un passage : lit et diffuse les événements arrivés depuis le dernier, shard par shard (curseurs indépendants : un
+     * événement émis sur un shard est publié une fois, par le curseur de ce shard). Ne lève jamais ; la panne d'un shard
+     * n'empêche pas la lecture des autres.
+     */
     synchronized void cycle() {
+        if (curseurs == null) {
+            int n;
+            try {
+                n = Math.max(1, magasin.nombreDeShards());
+            } catch (UnsupportedOperationException e) {
+                n = 1; // magasin sans notion de shard
+            }
+            curseurs = new java.util.concurrent.atomic.AtomicReferenceArray<>(n);
+        }
+        boolean clients;
         try {
-            if (!aDesClients.getAsBoolean() || curseur == null) {
-                curseur = magasin.finDuFlux();
+            clients = aDesClients.getAsBoolean();
+        } catch (RuntimeException e) {
+            clients = false;
+        }
+        for (int shard = 0; shard < curseurs.length(); shard++) {
+            cycle(shard, clients);
+        }
+    }
+
+    private void cycle(int shard, boolean clients) {
+        MagasinExecutions flux = curseurs.length() > 1 ? magasin.pourShard(shard) : magasin;
+        try {
+            if (!clients || curseurs.get(shard) == null) {
+                curseurs.set(shard, flux.finDuFlux());
                 return;
             }
             int lot = proprietes.getFluxLot();
             List<Evenement> lus;
             do {
-                lus = magasin.evenements(curseur, lot);
+                lus = flux.evenements(curseurs.get(shard), lot);
                 for (Evenement lu : lus) {
                     traiter(lu);
-                    curseur = lu.id();
+                    curseurs.set(shard, lu.id());
                 }
             } while (lus.size() >= lot);
         } catch (RuntimeException e) {
