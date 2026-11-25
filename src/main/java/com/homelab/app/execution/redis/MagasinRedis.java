@@ -214,6 +214,13 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         return b.build();
     }
 
+    /** Le Redis porte une garde de sharding différente de la configuration (refus de démarrer, jamais une panne de connexion). */
+    public static class ShardsIncoherents extends IllegalStateException {
+        public ShardsIncoherents(String message) {
+            super(message);
+        }
+    }
+
     /** Clé du nombre de shards avec lequel ce Redis a été utilisé (garde contre un changement de N à chaud). */
     static final String CLE_SHARDS = PREFIXE + "shards";
 
@@ -226,7 +233,7 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         r.setnx(CLE_SHARDS, Integer.toString(attendu));
         String stocke = r.get(CLE_SHARDS);
         if (!Integer.toString(attendu).equals(stocke)) {
-            throw new IllegalStateException("Ce Redis a été utilisé avec " + stocke + " shard(s) et la configuration en demande "
+            throw new ShardsIncoherents("Ce Redis a été utilisé avec " + stocke + " shard(s) et la configuration en demande "
                     + attendu + " : changer le nombre de shards déplace les chaînes, il faut vider Redis (ou revenir à "
                     + stocke + ").");
         }

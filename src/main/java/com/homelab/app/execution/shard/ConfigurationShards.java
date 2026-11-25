@@ -2,7 +2,6 @@ package com.homelab.app.execution.shard;
 
 import com.homelab.app.execution.redis.MagasinRedis;
 import com.homelab.app.scheduler.SchedulerProperties;
-import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -25,12 +24,15 @@ public class ConfigurationShards {
         return new ShardRouter(p.getMoteur().shards());
     }
 
-    /** Un seul shard : enregistre (ou contrôle) le nombre de shards du Redis, pour refuser un Redis utilisé avec N = 2. */
+    /**
+     * Un seul shard : enregistre (ou contrôle) le nombre de shards du Redis, pour refuser un Redis utilisé avec N = 2. Redis
+     * injoignable au démarrage : avertissement et nouvel essai périodique (comportement d'avant le sharding), pas d'échec.
+     */
     @Bean
     @ConditionalOnExpression(MAGASIN_REDIS)
     @Conditional(ConditionNombreDeShards.UnSeul.class)
-    public SmartInitializingSingleton verificationUnSeulShard(MagasinRedis magasin) {
-        return () -> magasin.verifierShards(1);
+    public VerificationUnSeulShard verificationUnSeulShard(MagasinRedis magasin, SchedulerProperties p) {
+        return new VerificationUnSeulShard(magasin, p);
     }
 
     /** Plusieurs shards : la façade, après contrôle de chaque instance (aucun repli sur moins de shards). */
