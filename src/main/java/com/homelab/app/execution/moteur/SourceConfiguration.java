@@ -59,6 +59,13 @@ public interface SourceConfiguration {
      */
     Run construireRun(EtatProduction production, EtatRun run);
 
+    /**
+     * Charge en bloc la configuration (priorité, ressources, retries) des jobs donnés : l'évaluation d'une production en a
+     * besoin run par run, et chaque lecture isolée coûte deux requêtes. Sans effet par défaut.
+     */
+    default void preparerConfigs(java.util.Collection<Long> idsJobs) {
+    }
+
     /** Retries, délai de relance et propagation d'erreur du job ({@code 0 / 60 s / vrai} si le job est inconnu). */
     Fin fin(long jobId);
 

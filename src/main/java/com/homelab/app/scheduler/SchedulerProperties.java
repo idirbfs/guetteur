@@ -1171,6 +1171,12 @@ public class SchedulerProperties {
         private boolean evaluationSeparee = true;
         /** Fils qui lancent en parallèle les runs d'un lot pris (chaque lancement relit chaîne, étape et job dans postgres). */
         private int lancementThreads = 16;
+        /** Runs par tranche de préchargement de la configuration (chaînes, étapes, jobs) ; les tranches d'un lot sont lues en parallèle. */
+        private int prechargementTranche = 100;
+        /** Durée de validité (ms) de la configuration d'un job en cache (priorité, ressources, retries) : un job modifié est pris en compte après ce délai. */
+        private long configValiditeMs = 30_000;
+        /** Nombre maximal de configurations de job en cache (vidé au-delà) : à porter au nombre de jobs actifs pour que le cache serve. */
+        private int configBorne = 100_000;
         /** Âge (ms) à partir duquel un run pris mais jamais démarré est remis dans sa file (réplique morte entre prise et démarrage). */
         private long prisePerimeeMs = 30_000;
         /** Connexions Redis dédiées au démarrage (script + WAIT sur la même connexion), au plus autant de lots à la fois. */
@@ -1228,6 +1234,12 @@ public class SchedulerProperties {
         public void setEvaluationThreads(int v) { this.evaluationThreads = Math.max(1, v); }
         public int getLancementThreads() { return lancementThreads; }
         public void setLancementThreads(int v) { this.lancementThreads = Math.max(1, v); }
+        public int getPrechargementTranche() { return prechargementTranche; }
+        public void setPrechargementTranche(int v) { this.prechargementTranche = Math.max(1, v); }
+        public long getConfigValiditeMs() { return configValiditeMs; }
+        public void setConfigValiditeMs(long v) { this.configValiditeMs = Math.max(0, v); }
+        public int getConfigBorne() { return configBorne; }
+        public void setConfigBorne(int v) { this.configBorne = Math.max(1, v); }
         public int getPriseLot() { return priseLot; }
         public void setPriseLot(int v) { this.priseLot = Math.max(1, v); }
         public long getPrisePerimeeMs() { return prisePerimeeMs; }

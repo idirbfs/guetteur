@@ -51,7 +51,7 @@ public class EntretienMoteur {
     private static final Set<JobType> JAMAIS_RECONCILIES = EnumSet.of(JobType.AGENT, JobType.K8S_JOB, JobType.SUB_CHAIN);
     static final String VERROU_ORPHELINS = "orphelins";
     private static final long VERROU_TTL_MS = 30_000;
-    private static final int ECHEANCES_PAR_PASSE = 500;
+    private static final int ECHEANCES_PAR_PASSE = 2000;
     /** Délai (ms) avant de retraiter une échéance dont le traitement a échoué. */
     static final long REINSCRIPTION_APRES_ECHEC_MS = 5_000;
 

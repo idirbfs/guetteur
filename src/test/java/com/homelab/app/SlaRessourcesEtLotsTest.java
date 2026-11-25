@@ -140,7 +140,7 @@ class SlaRessourcesEtLotsTest {
 
     private Timer retard(Scene s, String type) {
         return registry.find("scheduler_run_retard_demarrage")
-                .tags("environnement", s.app().getCode(), "chaine", s.chain().getName(), "type", type).timer();
+                .tags("environnement", s.app().getCode(), "type", type).timer();
     }
 
     // ------------------------------------------------------------------ SLA et ressources

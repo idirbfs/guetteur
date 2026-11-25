@@ -5,6 +5,8 @@ import com.homelab.app.execution.BlocsIdentifiants;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.MagasinExecutions;
+import com.homelab.app.execution.Topologie;
+import com.homelab.app.execution.moteur.SourceConfiguration;
 import com.homelab.app.repository.ChainRepository;
 import com.homelab.app.repository.ChainStepRepository;
 import com.homelab.app.repository.ProductionRepository;
@@ -20,6 +22,8 @@ import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -45,11 +49,12 @@ public class RegistreProductionsRedis implements RegistreProductions {
     private final SautEtapePrevuRepository sautsPrevus;
     private final PublicateurTempsReel temps;
     private final SchedulerMetrics metrics;
+    private final SourceConfiguration source;
 
     public RegistreProductionsRedis(MagasinExecutions magasin, BlocsIdentifiants blocs,
                                     ProductionRepository productionRepository, ChainStepRepository stepRepository,
                                     ChainRepository chainRepository, SautEtapePrevuRepository sautsPrevus,
-                                    PublicateurTempsReel temps, SchedulerMetrics metrics) {
+                                    PublicateurTempsReel temps, SchedulerMetrics metrics, SourceConfiguration source) {
         this.magasin = magasin;
         this.blocs = blocs;
         this.productionRepository = productionRepository;
@@ -58,6 +63,7 @@ public class RegistreProductionsRedis implements RegistreProductions {
         this.sautsPrevus = sautsPrevus;
         this.temps = temps;
         this.metrics = metrics;
+        this.source = source;
     }
 
     @Override
@@ -120,6 +126,7 @@ public class RegistreProductionsRedis implements RegistreProductions {
                 anticipee ? slot : null, parentRunId, parentProductionId, parentEtapeId);
 
         List<EtatRun> runs = new ArrayList<>();
+        List<ChainStep> etapes = new ArrayList<>();
         for (ChainStep step : stepRepository.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(chain.getId())) {
             RunStatus statut = RunStatus.WAITING;
             Instant fin = null;
@@ -134,9 +141,10 @@ public class RegistreProductionsRedis implements RegistreProductions {
             }
             runs.add(new EtatRun(blocs.prochainRun(), idProduction, step.getId(), step.getJob().getId(),
                     step.getJob().getType(), statut, 0, null, fin, null, null, null, saute, details));
+            etapes.add(step);
         }
 
-        long idCree = magasin.creerProduction(etat, runs);
+        long idCree = magasin.creerProduction(etat, runs, topologie(etat.versionChaine(), chain.getId(), etapes, runs));
         if (idCree != idProduction) {
             // création concurrente ou rejeu : la production existante fait foi, rien n'est publié ni compté
             EtatProduction existante = magasin.production(idCree).orElse(etat);
@@ -152,6 +160,37 @@ public class RegistreProductionsRedis implements RegistreProductions {
         // un seul événement pour la production et ses runs WAITING (le client relit les runs), après le commit
         temps.publier(EvenementTempsReel.production(chain.getId(), idProduction, ProductionStatus.PENDING.name(), null));
         return depuisEtat(chain, etat);
+    }
+
+    /**
+     * Place de chaque run dans le graphe : runs prérequis (mêmes liens que l'évaluation, {@link SourceConfiguration#prerequis})
+     * et runs qui en dépendent. Un prérequis sans run dans cette production n'est pas listé : l'évaluation ne l'y trouve pas
+     * non plus.
+     */
+    private Map<Long, Topologie> topologie(int version, long chaineId, List<ChainStep> etapes, List<EtatRun> runs) {
+        Map<Long, Long> runDeEtape = new HashMap<>();
+        for (int i = 0; i < etapes.size(); i++) {
+            runDeEtape.put(etapes.get(i).getId(), runs.get(i).id());
+        }
+        Map<Long, List<Long>> precedents = new HashMap<>();
+        Map<Long, List<Long>> suivants = new HashMap<>();
+        for (int i = 0; i < etapes.size(); i++) {
+            long runId = runs.get(i).id();
+            List<Long> pre = new ArrayList<>();
+            for (SourceConfiguration.Prerequis p : source.prerequis(chaineId, version, etapes.get(i).getId())) {
+                Long prerequis = runDeEtape.get(p.etapeId());
+                if (prerequis != null) {
+                    pre.add(prerequis);
+                    suivants.computeIfAbsent(prerequis, k -> new ArrayList<>()).add(runId);
+                }
+            }
+            precedents.put(runId, pre);
+        }
+        Map<Long, Topologie> res = new HashMap<>();
+        for (EtatRun r : runs) {
+            res.put(r.id(), new Topologie(precedents.getOrDefault(r.id(), List.of()), suivants.getOrDefault(r.id(), List.of())));
+        }
+        return res;
     }
 
     /** Production non persistée, reflet de l'état du magasin (jamais sauvegardée par JPA). */

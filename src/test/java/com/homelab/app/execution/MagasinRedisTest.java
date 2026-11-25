@@ -198,4 +198,126 @@ class MagasinRedisTest extends ContratMagasinExecutions {
             client = null;
         }
     }
+
+    // ---- Réinscription conditionnelle de la production, échéance de suivi retirée à la fin, lecture légère
+
+    private static final Instant T = Instant.parse("2026-11-25T10:00:00Z");
+
+    /** A et B (racines) -> C -> D, avec la topologie ; tous WAITING sauf ceux passés RUNNING par le test. */
+    private long losange(MagasinExecutions m, boolean avecTopologie, long a, long b, long c, long d) {
+        long p = a - 1;
+        List<EtatRun> runs = List.of(run(p, a, 1), run(p, b, 2), run(p, c, 3), run(p, d, 4));
+        Map<Long, Topologie> topo = Map.of(
+                a, new Topologie(List.of(), List.of(c)), b, new Topologie(List.of(), List.of(c)),
+                c, new Topologie(List.of(a, b), List.of(d)), d, new Topologie(List.of(c), List.of()));
+        EtatProduction production = new EtatProduction(p, p, LocalDate.of(2026, 11, 25), 0, ProductionStatus.PENDING, 1, null);
+        if (avecTopologie) {
+            m.creerProduction(production, runs, topo);
+        } else {
+            m.creerProduction(production, runs);
+        }
+        m.evaluee(p);
+        return p;
+    }
+
+    private static EtatRun run(long p, long id, long etape) {
+        return new EtatRun(id, p, etape, 100 + etape, JobType.SHELL, RunStatus.WAITING, 0, null, null, null, null, null, false, null);
+    }
+
+    private void passerRunning(long p, long... ids) {
+        for (long id : ids) {
+            connexionTest.sync().hset("app0000:{p" + p + "}:run:" + id, Map.of("statut", "RUNNING", "tentative", "1", "instance", "i"));
+        }
+    }
+
+    @Test
+    void finDunRunNeReinscritLaProductionQuSiUnSuccesseurDevientPret() {
+        MagasinExecutions m = magasin();
+        long p = losange(m, true, 1001, 1002, 1003, 1004);
+        passerRunning(p, 1001, 1002);
+        m.terminer(p, 1001, null, RunStatus.DONE_OK, 0, null, T);
+        assertThat(m.aEvaluer(T, 100)).as("C attend encore B : rien à évaluer").doesNotContain(p);
+        m.terminer(p, 1002, null, RunStatus.DONE_OK, 0, null, T);
+        assertThat(m.aEvaluer(T, 100)).as("C est prêt").contains(p);
+    }
+
+    @Test
+    void finDuDernierRunReinscritLaProductionPourLaCloture() {
+        MagasinExecutions m = magasin();
+        long p = losange(m, true, 1011, 1012, 1013, 1014);
+        for (long id : new long[]{1011, 1012, 1013}) {
+            connexionTest.sync().hset("app0000:{p" + p + "}:run:" + id, "statut", "DONE_OK");
+        }
+        passerRunning(p, 1014);
+        m.terminer(p, 1014, null, RunStatus.DONE_OK, 0, null, T);
+        assertThat(m.aEvaluer(T, 100)).contains(p);
+    }
+
+    @Test
+    void finDuneFeuilleNeReinscritPasLaProductionTantQuUnRunNEstPasTermine() {
+        MagasinExecutions m = magasin();
+        long p = losange(m, true, 1015, 1016, 1017, 1018);
+        connexionTest.sync().hset("app0000:{p" + p + "}:run:1015", "statut", "DONE_OK");
+        connexionTest.sync().hset("app0000:{p" + p + "}:run:1016", "statut", "DONE_OK");
+        passerRunning(p, 1017, 1018); // D (feuille) se termine pendant que C tourne encore : la clôture n'est pas possible
+        m.terminer(p, 1018, null, RunStatus.DONE_OK, 0, null, T);
+        assertThat(m.aEvaluer(T, 100)).doesNotContain(p);
+    }
+
+    @Test
+    void finDuneBrancheDontLeSuccesseurEstSauteReinscritLaProductionSeulementPourLaCloture() {
+        MagasinExecutions m = magasin();
+        long p = losange(m, true, 1021, 1022, 1023, 1024);
+        // C et D ont été sautés par l'opérateur ; B est déjà terminé : la fin de A (seul run restant) clôt la production
+        connexionTest.sync().hset("app0000:{p" + p + "}:run:1023", "statut", "SKIPPED");
+        connexionTest.sync().hset("app0000:{p" + p + "}:run:1024", "statut", "SKIPPED");
+        connexionTest.sync().hset("app0000:{p" + p + "}:run:1022", "statut", "DONE_OK");
+        passerRunning(p, 1021);
+        m.terminer(p, 1021, null, RunStatus.DONE_OK, 0, null, T);
+        assertThat(m.aEvaluer(T, 100)).contains(p);
+    }
+
+    @Test
+    void sansTopologieChaqueFinReinscritLaProduction() {
+        MagasinExecutions m = magasin();
+        long p = losange(m, false, 1031, 1032, 1033, 1034);
+        passerRunning(p, 1031, 1032);
+        m.terminer(p, 1031, null, RunStatus.DONE_OK, 0, null, T);
+        assertThat(m.aEvaluer(T, 100)).contains(p);
+    }
+
+    @Test
+    void unPrerequisSauteOuEnEchecNEmpecheQueLeSuccesseurSoitPret() {
+        MagasinExecutions m = magasin();
+        long p = losange(m, true, 1041, 1042, 1043, 1044);
+        connexionTest.sync().hset("app0000:{p" + p + "}:run:1042", "statut", "SKIPPED");
+        passerRunning(p, 1041);
+        m.terminer(p, 1041, null, RunStatus.DONE_KO, 1, "échec", T);
+        assertThat(m.aEvaluer(T, 100)).contains(p);
+    }
+
+    @Test
+    void finRetireLEcheanceDeSuiviDeLaTentative() {
+        MagasinExecutions m = magasin();
+        long p = losange(m, true, 1051, 1052, 1053, 1054);
+        passerRunning(p, 1051, 1052);
+        m.programmerEcheances(Map.of(Echeance.timeout(p, 1051, 1), T.plusSeconds(900), Echeance.timeout(p, 1052, 1), T.plusSeconds(900)));
+        m.terminer(p, 1051, null, RunStatus.DONE_OK, 0, null, T);
+        assertThat(m.echeancesProgrammees()).containsExactly(Echeance.timeout(p, 1052, 1));
+    }
+
+    @Test
+    void runsPourEvaluationRendLesChampsUtilesSeulement() {
+        MagasinExecutions m = magasin();
+        long p = losange(m, true, 1061, 1062, 1063, 1064);
+        passerRunning(p, 1061);
+        List<EtatRun> lus = m.runsPourEvaluation(p);
+        assertThat(lus).extracting(EtatRun::id).containsExactly(1061L, 1062L, 1063L, 1064L);
+        assertThat(lus).extracting(EtatRun::statut).containsExactly(RunStatus.RUNNING, RunStatus.WAITING, RunStatus.WAITING, RunStatus.WAITING);
+        assertThat(lus).extracting(EtatRun::etapeId).containsExactly(1L, 2L, 3L, 4L);
+        assertThat(lus).extracting(EtatRun::jobId).containsExactly(101L, 102L, 103L, 104L);
+        assertThat(lus.get(0).type()).isEqualTo(JobType.SHELL);
+        assertThat(lus.get(0).tentative()).isEqualTo(1);
+        assertThat(lus.get(0).details()).isNull();
+    }
 }

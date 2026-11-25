@@ -427,8 +427,9 @@ public class MetriquesSla {
                                      long retardMs) {
         Timer.builder("scheduler_run_retard_demarrage")
                 .description("Retard de démarrage d'un run (premier essai) depuis son éligibilité, en secondes")
-                .tags("environnement", environnement, "chaine", chaine, "type", type, "origine", origine,
-                        "position", position)
+                // sans étiquette « chaine » : 15 buckets x chaînes x environnements x répliques (167 000 séries actives) rendaient
+                // Prometheus et Grafana inutilisables ; le détail par chaîne reste sur scheduler_sla_*_total
+                .tags("environnement", environnement, "type", type, "origine", origine, "position", position)
                 .serviceLevelObjectives(BUCKETS_RETARD)
                 .register(registry).record(Duration.ofMillis(retardMs));
         Tags tags = Tags.of("environnement", environnement, "chaine", chaine, "origine", origine);

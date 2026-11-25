@@ -34,14 +34,12 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Configuration lue dans postgres (chaînes, étapes, dépendances, jobs) : lectures seules. Les prérequis sont gardés en
  * cache par (chaîne, version) : une publication change la version, donc la conception est relue. Priorité et ressources
- * d'un job sont gardées {@link #VALIDITE_MS} (un job modifié est pris en compte au plus tard après ce délai).
+ * d'un job sont gardées {@code scheduler.moteur.config-validite-ms} (un job modifié est pris en compte au plus tard après ce délai).
  */
 @Component
 @ConditionalOnProperty(name = "scheduler.moteur.mode", havingValue = "redis")
 public class SourceConfigurationPostgres implements SourceConfiguration {
 
-    /** Durée de validité (ms) de la priorité et des ressources d'un job en cache. */
-    static final long VALIDITE_MS = 30_000;
     /** Borne des caches : au-delà, ils sont vidés (relus à la demande). */
     private static final int BORNE = 100_000;
 
@@ -63,6 +61,8 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     private final VariableService variables;
     private final ChainLinkRepository liens;
     private final ProductionRepository productions;
+    private final long validiteConfigMs;
+    private final int borneConfigs;
     private final Map<Long, Conception> conceptions = new ConcurrentHashMap<>();
     private final Map<Long, ConfigJob> configsJob = new ConcurrentHashMap<>();
     private final Map<Long, Contexte> contextes = new ConcurrentHashMap<>();
@@ -73,7 +73,9 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     public SourceConfigurationPostgres(ChainDependencyRepository dependances, ChainRepository chaines,
                                        ChainStepRepository etapes, JobRepository jobs, JobRessourceRepository ressources,
                                        RessourceRepository definitions, VariableService variables, ChainLinkRepository liens,
-                                       ProductionRepository productions) {
+                                       ProductionRepository productions, com.homelab.app.scheduler.SchedulerProperties proprietes) {
+        this.validiteConfigMs = proprietes.getMoteur().getConfigValiditeMs();
+        this.borneConfigs = proprietes.getMoteur().getConfigBorne();
         this.liens = liens;
         this.productions = productions;
         this.dependances = dependances;
@@ -112,10 +114,10 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
     private ConfigJob configJob(long jobId) {
         long maintenant = System.currentTimeMillis();
         ConfigJob c = configsJob.get(jobId);
-        if (c == null || maintenant - c.lueLe() > VALIDITE_MS) {
+        if (c == null || maintenant - c.lueLe() > validiteConfigMs) {
             Job job = jobs.findById(jobId).orElse(null);
             c = configDe(job, job == null ? List.of() : besoins(jobId), maintenant);
-            if (configsJob.size() > BORNE) {
+            if (configsJob.size() > borneConfigs) {
                 configsJob.clear();
             }
             configsJob.put(jobId, c);
@@ -151,14 +153,27 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
             }
             etapes.findAllById(etapesManquantes).forEach(e -> etapesLues.put(e.getId(), new Entite<>(e, maintenant)));
         }
-        List<Long> jobsManquants = idsJobs.stream().distinct().filter(id -> perimee(jobsLus.get(id), maintenant)).toList();
+        chargerJobs(idsJobs.stream().distinct().filter(id -> perimee(jobsLus.get(id), maintenant)).toList(), maintenant);
+    }
+
+    @Override
+    public void preparerConfigs(java.util.Collection<Long> idsJobs) {
+        long maintenant = System.currentTimeMillis();
+        chargerJobs(idsJobs.stream().distinct().filter(id -> {
+            ConfigJob c = configsJob.get(id);
+            return c == null || maintenant - c.lueLe() > validiteConfigMs;
+        }).toList(), maintenant);
+    }
+
+    /** Jobs, ressources et définitions de ressources de ces jobs : trois requêtes groupées ; remplit les caches de jobs et de configurations. */
+    private void chargerJobs(List<Long> jobsManquants, long maintenant) {
         if (jobsManquants.isEmpty()) {
             return;
         }
-        if (jobsLus.size() > BORNE) {
+        if (jobsLus.size() > borneConfigs) {
             jobsLus.clear();
         }
-        if (configsJob.size() > BORNE) {
+        if (configsJob.size() > borneConfigs) {
             configsJob.clear();
         }
         // ressources de tous les jobs du lot en une requête, définitions des ressources en une autre
@@ -184,8 +199,8 @@ public class SourceConfigurationPostgres implements SourceConfiguration {
         }
     }
 
-    private static boolean perimee(Entite<?> e, long maintenant) {
-        return e == null || maintenant - e.lueLe() > VALIDITE_MS;
+    private boolean perimee(Entite<?> e, long maintenant) {
+        return e == null || maintenant - e.lueLe() > validiteConfigMs;
     }
 
     @Override
