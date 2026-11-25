@@ -120,8 +120,19 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
                 proprietes.getMoteur().getWaitMs(), proprietes.getMoteur().getWaitConnexions());
     }
 
+    /** Magasin d'un shard : {@code hote:port} et base propres à l'instance (le reste vient de la configuration du moteur). */
+    public MagasinRedis(SchedulerProperties proprietes, String hote, int port, int base) {
+        this(creerClient(proprietes.getMoteur(), uriHote(proprietes.getMoteur(), hote, port, base)), true,
+                proprietes.getMoteur().getWaitReplicas(), proprietes.getMoteur().getWaitMs(),
+                proprietes.getMoteur().getWaitConnexions());
+    }
+
     private static RedisClient creerClient(SchedulerProperties.Moteur m) {
-        RedisClient c = RedisClient.create(uri(m));
+        return creerClient(m, uri(m));
+    }
+
+    private static RedisClient creerClient(SchedulerProperties.Moteur m, RedisURI uri) {
+        RedisClient c = RedisClient.create(uri);
         c.setOptions(ClientOptions.builder().autoReconnect(true)
                 .socketOptions(SocketOptions.builder().connectTimeout(Duration.ofMillis(DELAI_CONNEXION_MS)).build())
                 .timeoutOptions(TimeoutOptions.enabled(Duration.ofMillis((long) m.getWaitMs() + MARGE_COMMANDE_MS))).build());
@@ -191,6 +202,38 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
             b.withPassword(m.getRedisMotDePasse().toCharArray());
         }
         return b.build();
+    }
+
+    private static RedisURI uriHote(SchedulerProperties.Moteur m, String hote, int port, int base) {
+        RedisURI.Builder b = RedisURI.builder().withHost(hote).withPort(port).withDatabase(base)
+                .withTimeout(Duration.ofMillis((long) m.getWaitMs() + MARGE_COMMANDE_MS));
+        if (!m.getRedisMotDePasse().isEmpty()) {
+            b.withPassword(m.getRedisMotDePasse().toCharArray());
+        }
+        return b.build();
+    }
+
+    /** Clé du nombre de shards avec lequel ce Redis a été utilisé (garde contre un changement de N à chaud). */
+    static final String CLE_SHARDS = PREFIXE + "shards";
+
+    /**
+     * Garde du nombre de shards : écrit {@code attendu} si la clé est absente (SETNX), sinon refuse si la valeur
+     * stockée diffère. Changer N déplace les chaînes d'un shard à l'autre : il faut vider Redis avant.
+     */
+    public void verifierShards(int attendu) {
+        RedisCommands<String, String> r = redis();
+        r.setnx(CLE_SHARDS, Integer.toString(attendu));
+        String stocke = r.get(CLE_SHARDS);
+        if (!Integer.toString(attendu).equals(stocke)) {
+            throw new IllegalStateException("Ce Redis a été utilisé avec " + stocke + " shard(s) et la configuration en demande "
+                    + attendu + " : changer le nombre de shards déplace les chaînes, il faut vider Redis (ou revenir à "
+                    + stocke + ").");
+        }
+    }
+
+    /** Joint l'instance (PING) ; échoue si elle est injoignable. */
+    public void ping() {
+        redis().ping();
     }
 
     private RedisCommands<String, String> redis() {
