@@ -1150,6 +1150,8 @@ public class SchedulerProperties {
         private int priseLot = 200;
         /** Fils qui évaluent en parallèle les productions dues d'un cycle (une évaluation = quelques allers-retours Redis). */
         private int evaluationThreads = 32;
+        /** Vrai : l'évaluation des productions tourne dans sa propre boucle, en parallèle de la prise et du lancement des runs. */
+        private boolean evaluationSeparee = true;
         /** Fils qui lancent en parallèle les runs d'un lot pris (chaque lancement relit chaîne, étape et job dans postgres). */
         private int lancementThreads = 16;
         /** Âge (ms) à partir duquel un run pris mais jamais démarré est remis dans sa file (réplique morte entre prise et démarrage). */
@@ -1203,6 +1205,8 @@ public class SchedulerProperties {
         public void setArchiveGardeS(long v) { this.archiveGardeS = Math.max(0, v); }
         public int getPriseMs() { return priseMs; }
         public void setPriseMs(int v) { this.priseMs = Math.max(1, v); }
+        public boolean isEvaluationSeparee() { return evaluationSeparee; }
+        public void setEvaluationSeparee(boolean v) { this.evaluationSeparee = v; }
         public int getEvaluationThreads() { return evaluationThreads; }
         public void setEvaluationThreads(int v) { this.evaluationThreads = Math.max(1, v); }
         public int getLancementThreads() { return lancementThreads; }
