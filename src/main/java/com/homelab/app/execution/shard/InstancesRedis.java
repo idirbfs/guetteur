@@ -88,7 +88,7 @@ public class InstancesRedis {
 
     /**
      * Joint chaque instance puis enregistre/contrôle le nombre de shards sur chacune : refuse (en nommant l'hôte)
-     * une instance injoignable ou utilisée avec un autre nombre de shards.
+     * une instance injoignable ou dont la garde (position dans la liste, nombre de shards, coordinateur, version du hachage) diffère.
      */
     public void verifier() {
         for (int i = 0; i < magasins.size(); i++) {
@@ -98,7 +98,7 @@ public class InstancesRedis {
                 throw new IllegalStateException("Instance Redis injoignable : " + noms.get(i)
                         + " ; démarrage refusé (aucun repli sur moins de shards).", ex);
             }
-            magasins.get(i).verifierShards(shards);
+            magasins.get(i).verifierShards(i, shards, coordinateur);
         }
     }
 

@@ -221,22 +221,56 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         }
     }
 
-    /** Clé du nombre de shards avec lequel ce Redis a été utilisé (garde contre un changement de N à chaud). */
+    /** Clé de la garde de sharding de ce Redis (position, nombre de shards, coordinateur, version du hachage). */
     static final String CLE_SHARDS = PREFIXE + "shards";
 
-    /**
-     * Garde du nombre de shards : écrit {@code attendu} si la clé est absente (SETNX), sinon refuse si la valeur
-     * stockée diffère. Changer N déplace les chaînes d'un shard à l'autre : il faut vider Redis avant.
-     */
+    /** Version de la fonction de répartition des chaînes ({@code ShardRouter}, splitmix64) : à changer avec elle. */
+    public static final String VERSION_HACHAGE = "splitmix64-v1";
+
+    /** Garde pour un seul shard (position 0, coordinateur 0). */
     public void verifierShards(int attendu) {
+        verifierShards(0, attendu, 0);
+    }
+
+    /**
+     * Garde de sharding : écrit {@code shard=<position>/<N>;coord=<coordinateur>;hash=<version>} si la clé est absente
+     * (SETNX), sinon refuse si une de ces valeurs diffère de la configuration. Réordonner {@code redis-hotes}, changer N, le
+     * coordinateur ou la fonction de répartition déplace les chaînes ou les compteurs d'un shard à l'autre : il faut vider
+     * Redis avant. Une ancienne valeur (seulement N) égale à N est acceptée et complétée.
+     */
+    public void verifierShards(int position, int attendu, int coordinateur) {
         RedisCommands<String, String> r = redis();
-        r.setnx(CLE_SHARDS, Integer.toString(attendu));
+        String voulu = "shard=" + position + "/" + attendu + ";coord=" + coordinateur + ";hash=" + VERSION_HACHAGE;
+        r.setnx(CLE_SHARDS, voulu);
         String stocke = r.get(CLE_SHARDS);
-        if (!Integer.toString(attendu).equals(stocke)) {
-            throw new ShardsIncoherents("Ce Redis a été utilisé avec " + stocke + " shard(s) et la configuration en demande "
-                    + attendu + " : changer le nombre de shards déplace les chaînes, il faut vider Redis (ou revenir à "
-                    + stocke + ").");
+        if (voulu.equals(stocke)) {
+            return;
         }
+        if (stocke != null && stocke.equals(Integer.toString(attendu))) { // ancienne garde (N seul) : N concorde
+            r.set(CLE_SHARDS, voulu);
+            return;
+        }
+        throw new ShardsIncoherents("Ce Redis a été utilisé avec la garde de sharding « " + stocke + " » et la configuration en demande « "
+                + voulu + " » (différence : " + difference(stocke, voulu) + ") : modifier le nombre de shards, l'ordre de redis-hotes, "
+                + "le coordinateur ou la répartition déplace les chaînes, il faut vider Redis (ou revenir à la configuration précédente).");
+    }
+
+    private static String difference(String stocke, String voulu) {
+        if (stocke == null) {
+            return "garde absente";
+        }
+        String[] a = stocke.split(";");
+        String[] b = voulu.split(";");
+        if (a.length != b.length) {
+            return "nombre de shards (" + stocke + ")";
+        }
+        StringBuilder res = new StringBuilder();
+        for (int i = 0; i < a.length; i++) {
+            if (!a[i].equals(b[i])) {
+                res.append(res.length() == 0 ? "" : ", ").append(a[i]).append(" au lieu de ").append(b[i]);
+            }
+        }
+        return res.toString();
     }
 
     /** Joint l'instance (PING) ; échoue si elle est injoignable. */

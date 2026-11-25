@@ -53,4 +53,21 @@ class ShardRouterTest {
         assertThrows(IllegalArgumentException.class, () -> new ShardRouter(0));
         assertThrows(IllegalArgumentException.class, () -> new ShardRouter(-2));
     }
+
+    /**
+     * Valeurs figées (calculées hors du code, splitmix64 de l'identifiant puis résidu non négatif) : si le hachage change, les
+     * chaînes changent de shard sur un Redis existant. Modifier ces valeurs impose de changer VERSION_HACHAGE.
+     */
+    @Test
+    void repartitionFigee() {
+        long[] ids = {1, 2, 3, 5, 10, 100, 12345, -1, Long.MAX_VALUE};
+        int[] deux = {1, 0, 1, 0, 0, 0, 0, 0, 1};
+        int[] trois = {1, 0, 0, 2, 1, 2, 2, 1, 0};
+        ShardRouter r2 = new ShardRouter(2);
+        ShardRouter r3 = new ShardRouter(3);
+        for (int i = 0; i < ids.length; i++) {
+            assertEquals(deux[i], r2.shardDeChaine(ids[i]), "N=2, id " + ids[i]);
+            assertEquals(trois[i], r3.shardDeChaine(ids[i]), "N=3, id " + ids[i]);
+        }
+    }
 }

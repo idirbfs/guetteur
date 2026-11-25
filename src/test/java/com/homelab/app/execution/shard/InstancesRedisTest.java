@@ -96,4 +96,37 @@ class InstancesRedisTest {
             c.shutdown();
         }
     }
+
+    /** Position, coordinateur et version du hachage sont gardés comme N : un redis-hotes réordonné est refusé. */
+    @Test
+    @EnabledIfSystemProperty(named = "test.redis.url", matches = ".+")
+    void gardeRefuseOrdreCoordinateurEtHachageDifferents() {
+        RedisClient c = RedisClient.create(System.getProperty("test.redis.url"));
+        try (StatefulRedisConnection<String, String> cx = c.connect()) {
+            cx.sync().del("app0000:shards");
+            MagasinRedis m = new MagasinRedis(c);
+            try {
+                m.verifierShards(0, 2, 0);
+                m.verifierShards(0, 2, 0); // idempotent
+                assertThatThrownBy(() -> m.verifierShards(1, 2, 0)).isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("vider Redis").hasMessageContaining("shard=0/2");
+                assertThatThrownBy(() -> m.verifierShards(0, 2, 1)).isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("coord=0");
+                cx.sync().set("app0000:shards", "shard=0/2;coord=0;hash=ancien");
+                assertThatThrownBy(() -> m.verifierShards(0, 2, 0)).isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("hash=ancien");
+                cx.sync().set("app0000:shards", "2"); // ancienne garde : N seul, complétée
+                m.verifierShards(0, 2, 0);
+                assertThat(cx.sync().get("app0000:shards")).isEqualTo("shard=0/2;coord=0;hash=splitmix64-v1");
+                cx.sync().del("app0000:shards");
+                m.verifierShards(1);
+                assertThat(cx.sync().get("app0000:shards")).isEqualTo("shard=0/1;coord=0;hash=splitmix64-v1");
+            } finally {
+                cx.sync().del("app0000:shards");
+                m.fermer();
+            }
+        } finally {
+            c.shutdown();
+        }
+    }
 }
