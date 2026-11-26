@@ -102,7 +102,7 @@ spec:
             - name: SCHEDULER_MOTEUR_MODE
               value: "redis"
             - name: SCHEDULER_MOTEUR_REDISHOTES
-              value: "redis-moteur-0:6379/1,redis-moteur-1:6379/1"
+              value: "redis-moteur-0:6379/1,redis-moteur-1:6379/1,redis-moteur-2:6379/1"
             - name: SCHEDULER_MOTEUR_WAITREPLICAS
               value: "0"
             - name: SCHEDULER_MOTEUR_PRISEMS
