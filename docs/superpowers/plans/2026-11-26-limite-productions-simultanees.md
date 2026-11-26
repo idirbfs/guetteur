@@ -13,7 +13,7 @@
 ## Contraintes globales
 
 - Tout en français (code, commentaires, messages, tests). Pas de `@Value` : propriétés typées dans `SchedulerProperties` + ligne commentée de même valeur dans `src/main/resources/application.properties` (`ConfigurationParDefautTest` échoue sinon).
-- Schéma : une seule nouvelle migration `V49__limite_productions.sql`, SQL compatible H2 (`MODE=PostgreSQL`) et PostgreSQL ; jamais de modification des anciennes.
+- Schéma : une seule nouvelle migration `V50__limite_productions.sql`, SQL compatible H2 (`MODE=PostgreSQL`) et PostgreSQL ; jamais de modification des anciennes.
 - Routes : double préfixe `/api/v1/...` et `/api/...` pour tout contrôleur ; droits `GLOBAL:ADMINISTRATION:READ|WRITE` (administration), `CHAINE:WRITE` (valeur d'une application).
 - Ordre de verrous : ligne `chain` d'abord ; aucune écriture sur `chain.version` pour la limite ; audit sans autre donnée que l'ancienne et la nouvelle valeur.
 - Les tests Redis passent par `-Dtest.redis.url=redis://localhost:16388/15` (Redis de test du cluster, `redis-essai-master`) ; la CI par défaut ne les exécute pas.
@@ -80,7 +80,7 @@
 ### Task 4: migration et service `LimitesProductions`
 
 **Fichiers :**
-- Créer : `src/main/resources/db/migration/V49__limite_productions.sql`, `src/main/java/com/homelab/app/scheduler/limites/LimiteProductions.java` (entité), `LimiteProductionsRepository.java`, `LimitesProductions.java`
+- Créer : `src/main/resources/db/migration/V50__limite_productions.sql`, `src/main/java/com/homelab/app/scheduler/limites/LimiteProductions.java` (entité), `LimiteProductionsRepository.java`, `LimitesProductions.java`
 - Modifier : `src/main/java/com/homelab/app/domain/Chain.java`
 - Test : `src/test/java/com/homelab/app/scheduler/limites/LimitesProductionsTest.java`, `MigrationLimiteProductionsTest.java`
 

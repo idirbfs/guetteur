@@ -91,7 +91,7 @@ Raison : PostgreSQL est la source de vérité (survit à un vidage de Redis, aud
 
 ## Conception
 
-**Données** (migration `V49__limite_productions.sql`, compatible H2 et PostgreSQL) :
+**Données** (migration `V50__limite_productions.sql`, compatible H2 et PostgreSQL) :
 
 - `chain.max_productions_simultanees integer not null default 1`.
 - `limite_productions` : `id`, `portee` (`GLOBAL` | `ENVIRONNEMENT` | `APPLICATION`), `environment_id` (nullable, FK
