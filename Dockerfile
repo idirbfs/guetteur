@@ -6,7 +6,7 @@
 # Image glibc (pas alpine) pour les binaires Postgres embarqués des tests.
 # Postgres refuse de démarrer en root, or Kaniko exécute les RUN en root par défaut :
 # tout le build Maven tourne donc sous l'utilisateur « builder ».
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9-eclipse-temurin-25 AS build
 RUN useradd --create-home --uid 10001 builder && mkdir /app && chown builder:builder /app
 USER builder
 WORKDIR /app
@@ -39,7 +39,7 @@ RUN if [ "$TESTS" = "oui" ]; then mvn test -Dsurefire.rerunFailingTestsCount=1; 
 RUN mvn -q package -DskipTests
 
 # ---- image finale ----
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
 COPY --from=build /app/target/*.jar app.jar
 EXPOSE 8080

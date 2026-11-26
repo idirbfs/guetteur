@@ -37,7 +37,7 @@ spec:
                     values: ["master"]
       containers:
         - name: redis
-          image: redis:7.2.6
+          image: redis:8.12.0
           args:
             - --appendonly
             - "yes"
@@ -74,7 +74,7 @@ spec:
               mountPath: /data
         # Métriques Redis (ops/s, CPU, mémoire, taille des files) pour Prometheus ; tailles lues sur la base 1 (moteur)
         - name: exporter
-          image: oliver006/redis_exporter:v1.62.0
+          image: oliver006/redis_exporter:v1.99.0
           args:
             - --check-single-keys=db1=app0000:aEvaluer,db1=app0000:actives,db1=app0000:prises,db1=app0000:echeances,db1=app0000:archive
           ports:

@@ -163,7 +163,7 @@ Payload du job : `{"connexion":"kafka-homelab","topic":"commandes","key":"{{DATE
 Limites connues : pas de TLS mutuel (certificat client), pas d'Avro ni de registre de schémas, pas de
 message sans valeur (tombstone), pas de propriétés de client libres. Si le broker applique des ACL,
 l'utilisateur SASL a besoin de `WRITE` sur le topic et de `IDEMPOTENT_WRITE` sur le cluster. SASL avec
-`kafka-clients` 3.8 sur un JDK ≥ 23 est à revalider (l'image est en Java 21). RabbitMQ : hors périmètre, suite
+`kafka-clients` 4.4 (Spring Boot 4.2) sur JDK 25 : le contournement du retrait du SecurityManager est livré dans Kafka 4.x, mais SASL reste à revalider contre un vrai broker. RabbitMQ : hors périmètre, suite
 possible (autre type de connexion et d'exécuteur).
 ### Courrier (job EMAIL, connexion SMTP)
 

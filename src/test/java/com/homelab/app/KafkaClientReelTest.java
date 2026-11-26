@@ -54,6 +54,7 @@ class KafkaClientReelTest {
     private static void creerEtFermer(Map<String, Object> cfg) {
         Map<String, Object> complete = new HashMap<>(cfg);
         complete.put("delivery.timeout.ms", 1000);
+        complete.put("linger.ms", 0); // Kafka 4 : 5 ms par défaut, delivery.timeout.ms doit être >= linger + request
         complete.put("request.timeout.ms", 1000);
         complete.put("max.block.ms", 1000);
         complete.put("acks", "all");

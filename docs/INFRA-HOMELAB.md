@@ -49,7 +49,7 @@ l'API (`/api2/json/version` → redirection 301 vers HTTPS).
 - Ordonnanceur : namespace `app0000`, deployment `app` (image
   `registry.homelab.local/spring-boot/app0000:<sha>`), service `app:80`,
   PostgreSQL statefulset `postgres-0` (base `scheduler`, PVC 5 Gio, Longhorn).
-- Le pod de l'ordonnanceur tourne sur `eclipse-temurin:21-jre-alpine` : il
+- Le pod de l'ordonnanceur tourne sur `eclipse-temurin:25-jre-alpine` : il
   dispose de `sh`, `wget`, `nc`, `nslookup`, `df`, `free` — **pas** de `curl`,
   `ssh`, `psql` ni `pg_dump`.
 
@@ -134,7 +134,7 @@ lecture seule, aucune écriture sur les bases.
   enchaîner des productions courtes.
 - `kubernetes.default.svc` n'est pas joignable en HTTP simple sur le port 80
   (l'API n'écoute que en TLS sur 443).
-- Le pod de l'ordonnanceur (`eclipse-temurin:21-jre-alpine`, `/bin/sh`,
+- Le pod de l'ordonnanceur (`eclipse-temurin:25-jre-alpine`, `/bin/sh`,
   `wget`, `nc`, `nslookup`) ne dispose ni de `curl`, ni de `ssh`, ni de
   `psql`/`pg_dump` : les opérations sur les bases passent par des Jobs
   Kubernetes en image `postgres:16-alpine`.

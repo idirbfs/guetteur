@@ -7,7 +7,7 @@ Ce document récapitule l'architecture, le modèle de données, le fonctionnemen
 ## 1. Architecture Globale
 
 L'ordonnanceur est découpé en deux dépôts Git déployés sur Kubernetes via Gitea Actions (Kaniko) et ArgoCD :
-- **`spring-boot/APP0000`** : Backend Java 21 / Spring Boot 3.4 (API REST `/api/v1`, moteur d'ordonnancement, exécuteurs, Flyway, métriques Micrometer).
+- **`spring-boot/APP0000`** : Backend Java 25 / Spring Boot 4.2 (API REST `/api/v1`, moteur d'ordonnancement, exécuteurs, Flyway, métriques Micrometer).
 - **`nodejs/APP0000-UI`** : Frontend Angular 21 servi par Nginx (qui reverse-proxyfie `/api/*` vers le backend avec résolution DNS dynamique `kube-dns`).
 
 ```mermaid
@@ -24,7 +24,7 @@ flowchart TB
         end
 
         subgraph NS_APP["Namespace: app0000"]
-            App["Pod Backend (Spring Boot 3.4)\nServiceAccount: scheduler"]
+            App["Pod Backend (Spring Boot 4.2)\nServiceAccount: scheduler"]
             PG[("PostgreSQL 16\nStatefulSet + PVC 5Gi")]
             K8sJob["Jobs Kubernetes (batch/v1)\nsched-run-*"]
         end

@@ -25,7 +25,7 @@ Remplacer le code de test actuel par un **ordonnanceur de production** inspiré 
 
 ## 2. Stack technique (livrée)
 
-Java 21 / Spring Boot 3.4, PostgreSQL + Flyway, moteur maison (tick 30 s + verrou),
+Java 25 / Spring Boot 4.2, PostgreSQL + Flyway, moteur maison (tick 30 s + verrou),
 Fabric8 Kubernetes Client, Thymeleaf-free — l'UI est un Angular 21 servi par nginx qui
 proxyfie /api vers le backend (repo `nodejs/APP0000-UI`).
 
