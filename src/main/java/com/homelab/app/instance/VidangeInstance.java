@@ -87,6 +87,9 @@ public class VidangeInstance implements SmartLifecycle {
 
     @Override
     public void start() {
+        // Redémarrable : Spring 7 met en pause (stop) puis relance (start) un contexte de test mis en cache.
+        arret.set(false);
+        manuelle.set(false);
         instances.enregistrer(lease.instanceId(), pod());
         battement = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "instance-battement");
