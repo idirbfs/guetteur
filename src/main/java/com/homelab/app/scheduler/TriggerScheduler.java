@@ -512,7 +512,7 @@ public class TriggerScheduler {
                 return existing.get(); // idempotent : CRON, manuel, webhook = une production par (chaîne, date)
             }
             // CYCLIC : un cycle ne chevauche jamais le précédent (comme VTOM, on attend la fin) ; sinon nouvelle occurrence
-            if (registre.chaineActive(chain.getId())) {
+            if (!properties.getCreneaux().isChevauchementCyclique() && registre.chaineActive(chain.getId())) {
                 log.debug("Déclencheur {} : cycle de {} ignoré, la chaîne {} a encore une production active",
                         trigger.getId(), slot, chain.getId());
                 if (slot.isAfter(now)) {
