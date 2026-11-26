@@ -593,6 +593,11 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
     }
 
     @Override
+    public List<Long> retirerFantomes(java.util.Collection<Long> productionIds) {
+        throw new UnsupportedOperationException("Retrait des productions fantômes : par shard (pourShard)");
+    }
+
+    @Override
     public long productionsActives() {
         return somme(MagasinRedis::productionsActives);
     }

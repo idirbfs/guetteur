@@ -113,6 +113,13 @@ public interface MagasinExecutions {
      */
     List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a);
 
+    /**
+     * Retire des index actifs (productions à évaluer, actives, actives de leur chaîne) celles des productions données qui y
+     * figurent sans que leur production existe plus (hash perdu : flush partiel, perte de données) : sans cela, la chaîne
+     * resterait comptée « active » pour toujours. Une production saine n'est jamais touchée. Renvoie les identifiants retirés.
+     */
+    List<Long> retirerFantomes(java.util.Collection<Long> productionIds);
+
     /** Runs de la file de prêts du type, dans l'ordre de sortie (lecture : tests et diagnostic). */
     List<Long> enFile(JobType type);
 

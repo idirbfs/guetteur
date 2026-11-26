@@ -136,4 +136,21 @@ class EntretienReevaluationTest {
         entretien.reevaluerActives(0, echeance);
         assertThat(reevalues()).isEqualTo(5000);
     }
+
+    @Test
+    void uneProductionFantomeEstRetireeDesIndexEtComptee() {
+        long fantome = productionSortieDeLaFile();
+        long chaine = fantome; // chaîne = id dans productionSortieDeLaFile
+        long saine = productionSortieDeLaFile();
+        magasin.reinscrire(fantome, T);
+        magasin.oublierProductionPourTest(fantome); // le hash a disparu, les index restent
+        assertThat(magasin.nombreProductionsActives(chaine)).isEqualTo(1);
+        entretien.reevaluerActives(0, T);
+        entretien.reevaluerActives(0, apresEcheance());
+        assertThat(magasin.nombreProductionsActives(chaine)).isZero();
+        assertThat(magasin.productionsActives("0", 100).ids()).containsExactly(saine);
+        assertThat(magasin.aEvaluer(apresEcheance(), 100)).doesNotContain(fantome);
+        assertThat(registry.counter("scheduler_moteur_orphelins_total", "motif", "production_fantome").count()).isEqualTo(1);
+        assertThat(magasin.nombreProductionsActives(saine)).isEqualTo(1);
+    }
 }

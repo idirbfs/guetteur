@@ -330,6 +330,25 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
     }
 
     @Override
+    public List<Long> retirerFantomes(java.util.Collection<Long> productionIds) {
+        List<Long> retirees = new ArrayList<>();
+        for (Long id : productionIds) {
+            boolean indexee = aEvaluer.containsKey(id) || actives.values().stream().anyMatch(s -> s.contains(id));
+            if (indexee && !productions.containsKey(id)) {
+                aEvaluer.remove(id);
+                actives.values().forEach(s -> s.remove(id));
+                retirees.add(id);
+            }
+        }
+        return retirees;
+    }
+
+    /** Pour les tests seulement : perd la production (le hash Redis) en laissant ses index actifs. */
+    public void oublierProductionPourTest(long productionId) {
+        productions.remove(productionId);
+    }
+
+    @Override
     public List<Long> enFile(JobType type) {
         synchronized (pret) {
             return files.getOrDefault(type, new java.util.TreeSet<>()).stream().map(Entree::runId).toList();

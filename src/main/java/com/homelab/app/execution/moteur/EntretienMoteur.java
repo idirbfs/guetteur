@@ -221,9 +221,16 @@ public class EntretienMoteur {
         try {
             do {
                 com.homelab.app.execution.PageProductions page = m.productionsActives(curseur, lot - traitees);
+                // production fantôme : indexée active mais sans hash (perte de données) ; retirée des index, jamais réévaluée
+                List<Long> fantomes = m.retirerFantomes(page.ids());
+                for (int i = 0; i < fantomes.size(); i++) {
+                    compter("production_fantome");
+                    log.warn("Production {} fantôme (hash perdu) : retirée des index actifs", fantomes.get(i));
+                }
+                List<Long> saines = fantomes.isEmpty() ? page.ids() : page.ids().stream().filter(id -> !fantomes.contains(id)).toList();
                 // filet 2, pour TOUTE production de la page : runs RUNNING d'une instance morte (index par instance perdu)
                 Map<String, Boolean> vivantes = new HashMap<>();
-                for (long id : page.ids()) {
+                for (long id : saines) {
                     try {
                         reprendreRunsDInstanceMorte(m, id, maintenant, vivantes);
                     } catch (RuntimeException e) {
@@ -231,7 +238,7 @@ public class EntretienMoteur {
                     }
                 }
                 // seules les productions actives ABSENTES de la file sont réinscrites (signal perdu), et comptées
-                for (long perdue : m.reinscrireAbsentes(page.ids(), maintenant)) {
+                for (long perdue : m.reinscrireAbsentes(saines, maintenant)) {
                     reevaluerProduction(perdue);
                 }
                 traitees += page.ids().size();
