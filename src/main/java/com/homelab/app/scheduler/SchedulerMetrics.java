@@ -53,14 +53,25 @@ public class SchedulerMetrics {
                 .register(registry).increment();
     }
 
-    /**
-     * Créneau d'un déclencheur CYCLIC ignoré parce que le cycle précédent de la chaîne n'est pas terminé. Compté après
-     * commit : un lot de déclencheurs annulé puis rejoué un par un ({@code TriggerScheduler}) ne le compte qu'une fois.
-     */
+    /** Motif d'un créneau cyclique ignoré : limite de productions simultanées de l'application atteinte. */
+    public static final String MOTIF_LIMITE = "limite";
+    /** Motif d'un créneau cyclique ignoré : contre-pression globale du moteur (#259). */
+    public static final String MOTIF_CONTRE_PRESSION = "contre_pression";
+
+    /** Créneau CYCLIC ignoré parce que la chaîne a atteint sa limite de productions actives (motif {@code limite}). */
     public void cycleSaute(String environnement, String chaine) {
+        cycleSaute(environnement, chaine, MOTIF_LIMITE);
+    }
+
+    /**
+     * Créneau d'un déclencheur CYCLIC ignoré : limite de l'application atteinte ({@link #MOTIF_LIMITE}) ou contre-pression du
+     * moteur ({@link #MOTIF_CONTRE_PRESSION}). Compté après commit : un lot de déclencheurs annulé puis rejoué un par un
+     * ({@code TriggerScheduler}) ne le compte qu'une fois.
+     */
+    public void cycleSaute(String environnement, String chaine, String motif) {
         Runnable compter = () -> Counter.builder("scheduler_cycles_sautes_total")
-                .description("Créneaux cycliques ignorés : cycle précédent encore actif")
-                .tags("environnement", environnement, "chaine", chaine)
+                .description("Créneaux cycliques ignorés : limite de l'application atteinte ou contre-pression du moteur")
+                .tags("environnement", environnement, "chaine", chaine, "motif", motif)
                 .register(registry).increment();
         if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(

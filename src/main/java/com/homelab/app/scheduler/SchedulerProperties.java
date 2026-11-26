@@ -1322,6 +1322,50 @@ public class SchedulerProperties {
         public void setWaitConnexions(int v) { this.waitConnexions = Math.max(1, v); }
         public long getOrphelinsMs() { return orphelinsMs; }
         public void setOrphelinsMs(long v) { this.orphelinsMs = Math.max(100, v); }
+
+        private final ContrePression contrePression = new ContrePression();
+
+        public ContrePression getContrePression() { return contrePression; }
+
+        /**
+         * Contre-pression globale (#259, mode redis) : quand le moteur est en retard, les créneaux CYCLIC sont ignorés jusqu'au
+         * retour à la normale (hystérésis). Désactivée par défaut.
+         */
+        public static class ContrePression {
+            /** Faux : aucun créneau n'est jamais ignoré pour cause de retard du moteur. */
+            private boolean enabled = false;
+            /** Retard moyen de démarrage (ms) à partir duquel la contre-pression s'active. */
+            private long retardEntreeMs = 60_000;
+            /** Retard moyen de démarrage (ms) sous lequel elle peut cesser (ramené à l'entrée s'il la dépasse). */
+            private long retardSortieMs = 15_000;
+            /** Runs RUNNING + prêts en file (tous shards) à partir desquels elle s'active ; 0 = ignoré. */
+            private long plafondRunsActifs = 0;
+            /** Productions actives (tous shards) à partir desquelles elle s'active ; 0 = ignoré. */
+            private long plafondProductionsActives = 0;
+            /** Sortie des plafonds sous ce pourcentage du plafond. */
+            private int sortiePourcent = 80;
+            /** Durée minimale (ms) d'activation avant toute sortie (anti-battement). */
+            private long dureeMinimaleMs = 60_000;
+            /** Fenêtre (ms) du retard moyen et période minimale entre deux mesures dans Redis. */
+            private long fenetreMs = 10_000;
+
+            public boolean isEnabled() { return enabled; }
+            public void setEnabled(boolean v) { this.enabled = v; }
+            public long getRetardEntreeMs() { return retardEntreeMs; }
+            public void setRetardEntreeMs(long v) { this.retardEntreeMs = Math.max(1, v); }
+            public long getRetardSortieMs() { return retardSortieMs; }
+            public void setRetardSortieMs(long v) { this.retardSortieMs = Math.max(0, v); }
+            public long getPlafondRunsActifs() { return plafondRunsActifs; }
+            public void setPlafondRunsActifs(long v) { this.plafondRunsActifs = Math.max(0, v); }
+            public long getPlafondProductionsActives() { return plafondProductionsActives; }
+            public void setPlafondProductionsActives(long v) { this.plafondProductionsActives = Math.max(0, v); }
+            public int getSortiePourcent() { return sortiePourcent; }
+            public void setSortiePourcent(int v) { this.sortiePourcent = Math.max(1, Math.min(100, v)); }
+            public long getDureeMinimaleMs() { return dureeMinimaleMs; }
+            public void setDureeMinimaleMs(long v) { this.dureeMinimaleMs = Math.max(0, v); }
+            public long getFenetreMs() { return fenetreMs; }
+            public void setFenetreMs(long v) { this.fenetreMs = Math.max(100, v); }
+        }
     }
 
     private final Metriques metriques = new Metriques();

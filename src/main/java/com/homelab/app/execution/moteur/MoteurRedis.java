@@ -128,6 +128,14 @@ public class MoteurRedis {
         this.poolsEvaluation = new java.util.concurrent.atomic.AtomicReferenceArray<>(shards);
     }
 
+    /** Retard de démarrage observé pour la contre-pression (#259) ; absent dans les tests qui construisent le moteur à la main. */
+    private volatile ObservateurRetardDemarrage observateurRetard;
+
+    @Autowired(required = false)
+    public void setObservateurRetard(ObservateurRetardDemarrage observateurRetard) {
+        this.observateurRetard = observateurRetard;
+    }
+
     /** Conclusion des sous-chaînes (mode redis) ; absente dans les tests qui n'en ont pas besoin. */
     @Autowired(required = false)
     public void setConclusion(ConclusionSousChaines conclusion) {
@@ -892,12 +900,19 @@ public class MoteurRedis {
             log.warn("Statuts du lot non relus ({}) : lancements comptés sans vérification", e.toString());
             apres = liste.stream().map(l -> Optional.<EtatRun>empty()).toList();
         }
+        ObservateurRetardDemarrage observateur = observateurRetard;
+        Instant maintenant = observateur != null ? clock.now() : null;
+        long fenetreMs = proprietes.getMoteur().getContrePression().getFenetreMs();
         for (int i = 0; i < liste.size(); i++) {
             Lance l = liste.get(i);
             if (apres.get(i).isPresent() && apres.get(i).get().statut() == RunStatus.PENDING) {
                 continue; // sans place l'exécuteur a remis le run en file (garde) : ni lancé ni compté
             }
             metrics.runDispatched();
+            if (observateur != null && l.etat() != null && l.etat().type() != JobType.K8S_JOB) {
+                // K8S_JOB exclu : il attend volontairement le quota scheduler.k8s.max-concurrent (spec #259)
+                observateur.enregistrer(l.res().retardMs(), maintenant, fenetreMs);
+            }
             if (sla != null && l.etat().tentative() == 1) {
                 try {
                     SourceConfiguration.Contexte contexte = source.contexte(l.production().chaineId());
