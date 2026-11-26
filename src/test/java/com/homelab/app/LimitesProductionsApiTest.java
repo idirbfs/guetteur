@@ -12,6 +12,8 @@ import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.homelab.app.scheduler.AuditService;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -19,6 +21,9 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -36,6 +41,7 @@ class LimitesProductionsApiTest extends SubChainTestBase {
     @Autowired ApplicationContext contexte;
     @Autowired MockMvc mvc;
     @Autowired LimitesProductions limites;
+    @MockitoSpyBean AuditService auditSpy;
 
     @AfterEach
     void remettreLeGlobal() {
@@ -185,7 +191,7 @@ class LimitesProductionsApiTest extends SubChainTestBase {
     void creationPrendEnCompteLaLimiteEtLaRenvoie() throws Exception {
         Environment e = app("LIM-C");
         RequestPostProcessor a = admin("lim-c");
-        RequestPostProcessor ed = utilisateur("lim-c-ed", "LIM-C:CHAINE:WRITE", "LIM-C:CHAINE:READ");
+        RequestPostProcessor ed = utilisateur("lim-c-ed", "ENV:LIM-C:CHAINE:WRITE", "ENV:LIM-C:CHAINE:READ");
         // défaut : 1, vue de limite renvoyée
         creerApp(e, ed, "defaut", null).andExpect(status().isOk())
                 .andExpect(jsonPath("$.maxProductionsSimultanees").value(1))
@@ -199,5 +205,21 @@ class LimitesProductionsApiTest extends SubChainTestBase {
                 .andExpect(jsonPath("$.limiteProductions.choisie").value(3))
                 .andExpect(jsonPath("$.limiteProductions.plafond").value(5))
                 .andExpect(jsonPath("$.limiteProductions.effective").value(3));
+    }
+
+    /** L'audit et la modification forment une seule transaction : audit en échec = limite inchangée. */
+    @Test
+    void auditEnEchecAnnuleLaModificationDeLaLimite() throws Exception {
+        Environment e = app("LIM-T");
+        Chain c = chain(e, "c");
+        RequestPostProcessor a = admin("lim-t");
+        doThrow(new IllegalStateException("audit indisponible")).when(auditSpy)
+                .record(eq("UPDATE_LIMITE_PRODUCTIONS"), any(), any(), any());
+        ecrire("applications/" + c.getId(), a, "{\"plafond\":4}").andExpect(status().isInternalServerError());
+        ecrire("environnements/LIM-T", a, "{\"plafond\":4}").andExpect(status().isInternalServerError());
+        ecrire("global", a, "{\"plafond\":4}").andExpect(status().isInternalServerError());
+        assertThat(limites.derogationApplication(c.getId())).isNull();
+        assertThat(limites.derogationEnvironnement(e.getId())).isNull();
+        assertThat(limites.global()).isEqualTo(1);
     }
 }
