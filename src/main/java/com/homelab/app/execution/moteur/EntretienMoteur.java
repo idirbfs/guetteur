@@ -194,7 +194,8 @@ public class EntretienMoteur {
     // ---- Filet 1 : réévaluation de sécurité
 
     /**
-     * Réinscrit, parmi les productions à évaluer, les productions actives du shard qui en sont ABSENTES (jamais un signal
+     * Retire d'abord les productions fantômes de la page (index actif sans hash de production : {@code production_fantome}),
+     * puis réinscrit, parmi les productions à évaluer, les productions actives du shard qui en sont ABSENTES (jamais un signal
      * existant touché, jamais une production terminée ressuscitée), au plus {@code reevaluation-lot} par appel. Un parcours démarre au plus toutes les
      * {@code reevaluation-securite-s} (le premier appel arme seulement le minuteur) ; tant que le curseur n'est pas revenu à
      * {@code "0"}, chaque appel poursuit le parcours sans attendre. Le magasin peut rendre un identifiant deux fois ou en
@@ -249,15 +250,15 @@ public class EntretienMoteur {
         }
     }
 
-    /** Production dont le signal était perdu et vient d'être réinscrite. */
+    /** Ne fait que compter ({@code reevaluation_periodique}) : la réinscription est déjà faite, atomiquement, par le magasin. */
     private void reevaluerProduction(long productionId) {
         compter("reevaluation_periodique");
     }
 
     /**
-     * Reprend les runs RUNNING d'une instance ni courante ni vivante, même absents de l'index par instance : un run qui tient
-     * un thread de la JVM morte est échoué (retries appliqués) ; un run sondé reçoit une échéance de timeout immédiate, conclue
-     * par {@link #traiterTimeout}. AGENT, K8S_JOB et SUB_CHAIN ne sont jamais touchés. {@code vivantes} mémorise la vie de
+     * Reprend les runs RUNNING d'une instance ni courante ni vivante, même absents de l'index par instance : le run est
+     * échoué sur-le-champ par la garde, retries appliqués (compteur {@code instance_morte}), qu'il tienne un thread de la JVM
+     * morte ou soit sondé : l'instance qui l'a pris est perdue dans les deux cas. AGENT, K8S_JOB et SUB_CHAIN ne sont jamais touchés. {@code vivantes} mémorise la vie de
      * chaque instance sur la page (un seul appel par instance).
      */
     private void reprendreRunsDInstanceMorte(MagasinExecutions m, long productionId, Instant maintenant,
