@@ -36,7 +36,7 @@ import java.util.TreeMap;
  */
 public final class MagasinMemoireShards {
 
-    private static final Set<String> PAR_CHAINE = Set.of("derniereOccurrence", "idProduction", "chaineActive", "nombreProductionsActives",
+    private static final Set<String> PAR_CHAINE = Set.of("derniereOccurrence", "idProduction", "nombreProductionsActives",
             "productionsDeLaChaine", "supprimerProductionsDeLaChaine");
 
     private MagasinMemoireShards() {

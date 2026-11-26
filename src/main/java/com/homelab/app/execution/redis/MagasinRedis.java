@@ -419,11 +419,6 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     }
 
     @Override
-    public boolean chaineActive(long chaineId) {
-        return redis().scard(cleActives(chaineId)) > 0;
-    }
-
-    @Override
     public long nombreProductionsActives(long chaineId) {
         return redis().scard(cleActives(chaineId));
     }

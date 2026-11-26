@@ -586,7 +586,7 @@ class MoteurRedisTest {
         moteur("pod-a", new Executeur(JobType.SHELL)).evaluer();
         assertThat(magasin.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.DONE_OK);
         assertThat(magasin.aArchiver()).contains(p);
-        assertThat(magasin.chaineActive(p)).isFalse();
+        assertThat(magasin.nombreProductionsActives(p)).isZero();
     }
 
     @Test
@@ -615,7 +615,7 @@ class MoteurRedisTest {
         long p = production(null, List.of(a, enCours));
         moteur("pod-a", new Executeur(JobType.SHELL)).evaluer();
         assertThat(magasin.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.PENDING);
-        assertThat(magasin.chaineActive(p)).isTrue();
+        assertThat(magasin.nombreProductionsActives(p)).isPositive();
     }
 
     @Test

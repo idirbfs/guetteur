@@ -89,7 +89,7 @@ class MoteurRedisFinsTest {
         assertThat(magasin.run(p, rb).orElseThrow().statut()).isEqualTo(RunStatus.DONE_OK);
         // B n'a démarré qu'après la fin de A
         assertThat(magasin.run(p, rb).orElseThrow().debut()).isAfterOrEqualTo(magasin.run(p, ra).orElseThrow().fin());
-        assertThat(magasin.chaineActive(c.getId())).isFalse();
+        assertThat(magasin.nombreProductionsActives(c.getId())).isZero();
         assertThat(magasin.aArchiver()).contains(p);
         assertThat(runs.count()).isEqualTo(avant);
     }

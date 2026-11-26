@@ -58,9 +58,6 @@ public interface MagasinExecutions {
     /** Id de la production créée pour (chaîne, date, occurrence) ; vide si aucune. */
     OptionalLong idProduction(long chaineId, LocalDate date, int occurrence);
 
-    /** Vrai si la chaîne a au moins une production active (ajoutée à la création, retirée à la clôture). */
-    boolean chaineActive(long chaineId);
-
     /** Nombre de productions actives (non terminales) de la chaîne. */
     long nombreProductionsActives(long chaineId);
 
