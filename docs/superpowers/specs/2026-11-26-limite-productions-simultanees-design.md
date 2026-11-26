@@ -1,5 +1,7 @@
 # Limite de productions simultanées par application (#256)
 
+> Livraison en deux temps : d'abord les deux filets de reprise (prérequis), puis la limite.
+
 ## Intention et pourquoi
 
 Un déclencheur CYCLIC crée une production à chaque créneau. Aujourd'hui le créneau est **ignoré** tant qu'une production de la
@@ -30,6 +32,35 @@ pilotée par l'administrateur à chaud.
 - **Pas de protection globale du moteur** : la somme des limites de toutes les applications peut dépasser sa capacité
   (≈ 150 000 fins/min mesurées). La limite par application évite l'emballement d'une application, pas la surcharge
   de l'ensemble. À traiter à part si besoin (contre-pression sur le retard de démarrage).
+
+## Prérequis : deux filets de reprise dans le moteur Redis
+
+Constat (essai du 2026-11-26, nœud en `MemoryPressure`, Redis plein puis rechargé) : 8 690 productions et 2 774 runs sont restés
+figés plus d'une heure. Deux défauts, qu'une limite par application rendrait graves (une production orpheline garde sa chaîne
+« active » pour toujours, donc tous ses créneaux seraient ignorés) :
+
+1. **Signal d'évaluation perdu.** La mise en file `aEvaluer` d'une production peut être perdue (écriture refusée, shard
+   rechargé). Rien ne la réévalue : ses runs `WAITING` restent bloqués alors que leurs prérequis sont finis. Remettre la
+   production dans la file suffit à la débloquer (vérifié sur 8 690 productions).
+2. **Run d'une instance morte sans échéance.** Un run SIMULE (ou tout run suivi par poll) lancé par un pod évincé n'est repris
+   par personne : son minuteur est mort avec lui et son échéance de timeout n'a pas été enregistrée. L'entretien actuel
+   (`EntretienMoteur.balayerOrphelins`) ne réconcilie que les runs qui tiennent un thread de la JVM morte et ignore les types
+   sondés.
+
+Comportement voulu (réglages dans `scheduler.moteur.*`, documentés dans `application.properties`) :
+
+- **Réévaluation de sécurité** : toute production active est réévaluée au moins toutes les `reevaluation-securite-s` (300 par
+  défaut), par shard et par lots bornés, sans jamais écraser un signal plus proche (`ZADD NX`). Elle ne s'exécute que pour les
+  productions absentes de la file ; la charge ajoutée est bornée (`reevaluation-lot`, 2 000 par passage).
+- **Reprise d'une instance morte** : un run `RUNNING` dont l'instance n'a plus de battement et qui n'a pas d'échéance reçoit une
+  échéance de timeout immédiate ; la voie existante de timeout le conclut (retry si le job le permet, sinon échec avec le motif
+  « instance arrêtée »). Un type jamais réconcilié (AGENT en attente sans fin, K8S_JOB, SUB_CHAIN) reste sondé par la
+  réévaluation de sécurité.
+- Compteur `scheduler_moteur_orphelins_total{motif="reevaluation"|"instance_morte"}` (motif existant `instance_morte` conservé).
+
+Tests : une production active sortie de la file est réévaluée et progresse ; un run `RUNNING` d'une instance sans battement et
+sans échéance est conclu ; un run d'une instance vivante n'est jamais touché ; tests Redis gardés par `-Dtest.redis.url` comme le
+reste du moteur.
 
 ## Modèle
 
