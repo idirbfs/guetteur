@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -172,5 +173,31 @@ class LimitesProductionsApiTest extends SubChainTestBase {
         assertThat(app.stream().map(AuditLog::getDetails).toList()).anyMatch(d -> d.contains("1") && d.contains("3"))
                 .anyMatch(d -> d.contains("3") && d.contains("4"));
         assertThat(chainRepository.currentVersion(c.getId())).isEqualTo(avant);
+    }
+
+    private ResultActions creerApp(Environment e, RequestPostProcessor jeton, String nom, String limite) throws Exception {
+        return mvc.perform(post("/api/v1/chains").with(jeton).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"" + nom + "\",\"environmentId\":" + e.getId()
+                        + (limite == null ? "" : ",\"maxProductionsSimultanees\":" + limite) + "}"));
+    }
+
+    @Test
+    void creationPrendEnCompteLaLimiteEtLaRenvoie() throws Exception {
+        Environment e = app("LIM-C");
+        RequestPostProcessor a = admin("lim-c");
+        RequestPostProcessor ed = utilisateur("lim-c-ed", "LIM-C:CHAINE:WRITE", "LIM-C:CHAINE:READ");
+        // défaut : 1, vue de limite renvoyée
+        creerApp(e, ed, "defaut", null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.maxProductionsSimultanees").value(1))
+                .andExpect(jsonPath("$.limiteProductions.effective").value(1));
+        // au-dessus du plafond : 400 et rien de créé
+        creerApp(e, ed, "trop", "3").andExpect(status().isBadRequest()).andExpect(content().string(containsString("plafond")));
+        creerApp(e, ed, "zero", "0").andExpect(status().isBadRequest());
+        ecrire("environnements/LIM-C", a, "{\"plafond\":5}").andExpect(status().isNoContent());
+        creerApp(e, ed, "trois", "3").andExpect(status().isOk())
+                .andExpect(jsonPath("$.maxProductionsSimultanees").value(3))
+                .andExpect(jsonPath("$.limiteProductions.choisie").value(3))
+                .andExpect(jsonPath("$.limiteProductions.plafond").value(5))
+                .andExpect(jsonPath("$.limiteProductions.effective").value(3));
     }
 }
