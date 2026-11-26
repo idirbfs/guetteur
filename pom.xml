@@ -6,13 +6,13 @@
   <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>3.4.1</version>
+    <version>4.2.0</version>
   </parent>
   <groupId>com.homelab</groupId>
   <artifactId>app</artifactId>
   <version>0.0.1-SNAPSHOT</version>
   <properties>
-    <java.version>21</java.version>
+    <java.version>25</java.version>
     <!-- Version des binaires Postgres embarqués : alignée sur postgres:16-alpine (k8s/postgres.yaml) -->
     <embedded-postgres-binaries.version>16.15.0</embedded-postgres-binaries.version>
     <!-- Tests : nombre de JVM en parallèle (chacune a sa base H2 en mémoire : aucun partage entre elles) ; -Dsurefire.forkCount=1 pour revenir au séquentiel -->
@@ -41,6 +41,12 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-web</artifactId>
     </dependency>
+    <!-- Spring Boot 4 passe à Jackson 3 (tools.jackson) ; le code reste sur Jackson 2 (com.fasterxml) : module de
+         compatibilité qui fournit le bean ObjectMapper Jackson 2. Migration vers Jackson 3 = chantier à part. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-jackson2</artifactId>
+    </dependency>
     <dependency>
       <groupId>com.fasterxml.jackson.dataformat</groupId>
       <artifactId>jackson-dataformat-yaml</artifactId>
@@ -63,8 +69,8 @@
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
     <dependency>
-      <groupId>org.flywaydb</groupId>
-      <artifactId>flyway-core</artifactId>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-flyway</artifactId>
     </dependency>
     <dependency>
       <groupId>org.flywaydb</groupId>
@@ -74,7 +80,7 @@
     <dependency>
       <groupId>io.fabric8</groupId>
       <artifactId>kubernetes-client</artifactId>
-      <version>7.1.0</version>
+      <version>8.0.0</version>
     </dependency>
     <dependency>
       <groupId>org.postgresql</groupId>
@@ -132,7 +138,7 @@
     <dependency>
       <groupId>org.springdoc</groupId>
       <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
-      <version>2.7.0</version>
+      <version>3.2.1</version>
     </dependency>
     <dependency>
       <groupId>com.h2database</groupId>
@@ -142,6 +148,11 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-webmvc-test</artifactId>
       <scope>test</scope>
     </dependency>
     <!-- Serveur SMTP embarqué pour les tests des jobs EMAIL -->
@@ -162,7 +173,7 @@
     <dependency>
       <groupId>io.zonky.test</groupId>
       <artifactId>embedded-postgres</artifactId>
-      <version>2.2.2</version>
+      <version>2.2.3</version>
       <scope>test</scope>
     </dependency>
   </dependencies>

@@ -33,6 +33,7 @@ class AgentVueConnexionConcurrenteTest {
 
     private JsonNode vue(Long id) {
         return RestClient.builder().requestFactory(new SimpleClientHttpRequestFactory())
+                .messageConverters(c -> c.add(0, new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter()))
                 .baseUrl("http://localhost:" + port).build()
                 .get().uri("/api/v1/agents/" + id).retrieve().body(JsonNode.class).get("agent");
     }

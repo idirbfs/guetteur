@@ -43,7 +43,7 @@ final class KafkaTestSupport {
                 throw echecALaCreation;
             }
             MockProducer<String, String> producteur =
-                    new MockProducer<>(autoComplete, new StringSerializer(), new StringSerializer());
+                    new MockProducer<>(autoComplete, null, new StringSerializer(), new StringSerializer());
             producteurs.add(producteur);
             return producteur;
         }

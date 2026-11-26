@@ -9,7 +9,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
@@ -38,7 +38,7 @@ public class AuthentificationSupervision extends OncePerRequestFilter {
      * normalisé, pas l'URI brute) : {@code /api/v1/agents/%73upervision/...} est bien filtré.
      */
     public static final RequestMatcher ROUTES = new OrRequestMatcher(
-            java.util.Arrays.stream(CHEMINS).map(AntPathRequestMatcher::new).toArray(RequestMatcher[]::new));
+            java.util.Arrays.stream(CHEMINS).map(c -> PathPatternRequestMatcher.withDefaults().matcher(c)).toArray(RequestMatcher[]::new));
     private static final String PREFIXE_BEARER = "Bearer ";
 
     private final AgentRepository agents;

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Projet
 
-APP0000 : ordonnanceur de jobs « style VTOM » (backend). Java 21 / Spring Boot 3.4, PostgreSQL + Flyway, package racine `com.homelab.app`. Le frontend Angular vit dans un dépôt séparé (`nodejs/APP0000-UI`, Nginx qui proxifie `/api/*`). Documentation en français (code, commentaires et messages inclus) — rester en français. Détails et diagrammes : `docs/ARCHITECTURE-ET-BILAN.md`, `docs/PLAN-ORDONNANCEUR.md`, `docs/RUNBOOK-APP0000.md`.
+APP0000 : ordonnanceur de jobs « style VTOM » (backend). Java 25 / Spring Boot 4.2, PostgreSQL + Flyway, package racine `com.homelab.app`. Le frontend Angular vit dans un dépôt séparé (`nodejs/APP0000-UI`, Nginx qui proxifie `/api/*`). Documentation en français (code, commentaires et messages inclus) — rester en français. Détails et diagrammes : `docs/ARCHITECTURE-ET-BILAN.md`, `docs/PLAN-ORDONNANCEUR.md`, `docs/RUNBOOK-APP0000.md`.
 
 ## Commandes
 

@@ -42,12 +42,12 @@ class WebhookSecuriteTest {
                     assertThat(e.getStatusCode().value()).isEqualTo(401);
                     // 401 de l'application (JSON) et non de l'entrée OIDC (qui répond avec WWW-Authenticate)
                     assertThat(e.getResponseHeaders().getContentType().toString()).contains("application/json");
-                    assertThat(e.getResponseHeaders().containsKey("WWW-Authenticate")).isFalse();
+                    assertThat(e.getResponseHeaders().containsHeader("WWW-Authenticate")).isFalse();
                 });
         assertThatThrownBy(() -> rest().post().uri("/api/hooks/12345").retrieve().toBodilessEntity())
                 .isInstanceOfSatisfying(HttpClientErrorException.class, e -> {
                     assertThat(e.getStatusCode().value()).isEqualTo(401);
-                    assertThat(e.getResponseHeaders().containsKey("WWW-Authenticate")).isFalse();
+                    assertThat(e.getResponseHeaders().containsHeader("WWW-Authenticate")).isFalse();
                 });
     }
 
@@ -56,7 +56,7 @@ class WebhookSecuriteTest {
         assertThatThrownBy(() -> rest().post().uri("/api/v1/triggers/1/webhook/rotate").retrieve().toBodilessEntity())
                 .isInstanceOfSatisfying(HttpClientErrorException.class, e -> {
                     assertThat(e.getStatusCode().value()).isEqualTo(401);
-                    assertThat(e.getResponseHeaders().containsKey("WWW-Authenticate")).isTrue(); // entrée OIDC
+                    assertThat(e.getResponseHeaders().containsHeader("WWW-Authenticate")).isTrue(); // entrée OIDC
                 });
     }
 }

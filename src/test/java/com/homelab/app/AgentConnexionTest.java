@@ -59,6 +59,7 @@ class AgentConnexionTest {
 
     private RestClient rest() {
         return RestClient.builder().requestFactory(new SimpleClientHttpRequestFactory())
+                .messageConverters(c -> c.add(0, new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter()))
                 .baseUrl("http://localhost:" + port).build();
     }
 
