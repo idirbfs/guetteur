@@ -71,6 +71,13 @@ public class TriggerScheduler {
         }
     }
 
+    /** Contre-pression globale du moteur (#259, mode redis) ; absente en mode postgres et dans les tests à la main : jamais active. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.homelab.app.scheduler.limites.ContrePression contrePression;
+
+    /** État de la contre-pression lu au début du passage en cours : le même pour tous les lots du passage. */
+    private volatile boolean contrePressionDuPassage;
+
     /** Pools bornés de création (absent dans les tests qui construisent le moteur à la main : séquentiel). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PoolsMoteur pools;
@@ -86,6 +93,7 @@ public class TriggerScheduler {
      */
     public void computeProductions(Instant now) {
         creneauxBloques.set(false);
+        contrePressionDuPassage = contrePressionActive(now);
         ZoneId zone = ZoneId.of(properties.getTimezone());
         List<JobTrigger> actifs = new ArrayList<>(triggerRepository.findByEnabledTrue());
         // #147 : un déclencheur sans créneau dans ]marque ; horizon] n'a rien à faire. Il est écarté dès la lecture groupée :
@@ -142,6 +150,18 @@ public class TriggerScheduler {
             }
         }
         couvertJusqua = now.plusMillis(properties.getCreneaux().getAnticipationMs());
+    }
+
+    private boolean contrePressionActive(Instant now) {
+        if (contrePression == null) {
+            return false;
+        }
+        try {
+            return contrePression.active(now);
+        } catch (RuntimeException e) {
+            log.warn("Contre-pression illisible ({}) : créneaux CYCLIC créés normalement", e.toString());
+            return false;
+        }
     }
 
     /** Horizon des créneaux évalués par le dernier passage complet de {@link #computeProductions} (maintenant + anticipation). */
@@ -507,6 +527,16 @@ public class TriggerScheduler {
             inconnue.setId(trigger.getTargetId());
             return inconnue;
         });
+        if (cycle && contrePressionDuPassage) {
+            // contre-pression du moteur (#259) : aucun créneau CYCLIC, première occurrence comprise, jusqu'au retour à la normale
+            log.debug("Déclencheur {} : cycle de {} ignoré, contre-pression du moteur", trigger.getId(), slot);
+            if (slot.isAfter(now)) {
+                return null; // créneau à venir : réévalué à son heure (voir processTrigger), compté seulement s'il est encore freiné
+            }
+            metrics.cycleSaute(chain.getEnvironmentCode() != null ? chain.getEnvironmentCode() : "?",
+                    String.valueOf(chain.getName()), SchedulerMetrics.MOTIF_CONTRE_PRESSION);
+            return null;
+        }
         LocalDate productionDate = dateResolver.resolve(fireDate, trigger);
         Optional<Production> existing = registre.derniere(trigger.getTargetId(), productionDate); // une seule lecture
         int occurrence = 0;
