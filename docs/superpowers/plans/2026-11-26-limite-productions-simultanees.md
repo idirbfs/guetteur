@@ -28,7 +28,7 @@
 
 ---
 
-### Tâche 1 : propriétés et port « productions actives »
+### Task 1: propriétés et port « productions actives »
 
 **Fichiers :**
 - Modifier : `src/main/java/com/homelab/app/scheduler/SchedulerProperties.java`, `src/main/resources/application.properties`
@@ -45,7 +45,7 @@
 - [ ] **Étape 4 : lancer** `mvn test -Dtest='MagasinMemoireTest,MagasinRedisTest,ConfigurationParDefautTest' -Dsurefire.forkCount=1 -Dtest.redis.url=redis://localhost:16388/15` → succès.
 - [ ] **Étape 5 : commit** `feat(moteur): propriétés de reprise et parcours paginé des productions actives (#256)`.
 
-### Tâche 2 : filet 1, réévaluation de sécurité
+### Task 2: filet 1, réévaluation de sécurité
 
 **Fichiers :**
 - Modifier : `src/main/java/com/homelab/app/execution/moteur/EntretienMoteur.java`
@@ -61,7 +61,7 @@
 - [ ] **Étape 4 : lancer** `mvn test -Dtest='EntretienReevaluationTest,EntretienMoteurTest'` → succès.
 - [ ] **Étape 5 : commit** `feat(moteur): réévaluation de sécurité des productions actives (#256)`.
 
-### Tâche 3 : filet 2, reprise des runs d'une instance morte (index perdu)
+### Task 3: filet 2, reprise des runs d'une instance morte (index perdu)
 
 **Fichiers :**
 - Modifier : `src/main/java/com/homelab/app/execution/moteur/EntretienMoteur.java`
@@ -77,7 +77,7 @@
 - [ ] **Étape 4 : lancer** `mvn test -Dtest='EntretienInstanceMorteTest,EntretienReevaluationTest,EntretienMoteurTest' -Dtest.redis.url=redis://localhost:16388/15` → succès.
 - [ ] **Étape 5 : commit** `feat(moteur): reprise des runs d'une instance morte absents de l'index (#256)`.
 
-### Tâche 4 : migration et service `LimitesProductions`
+### Task 4: migration et service `LimitesProductions`
 
 **Fichiers :**
 - Créer : `src/main/resources/db/migration/V49__limite_productions.sql`, `src/main/java/com/homelab/app/scheduler/limites/LimiteProductions.java` (entité), `LimiteProductionsRepository.java`, `LimitesProductions.java`
@@ -94,7 +94,7 @@
 - [ ] **Étape 4 : lancer** `mvn test -Dtest='LimitesProductionsTest,MigrationLimiteProductionsTest,ConfigurationParDefautTest'` → succès.
 - [ ] **Étape 5 : commit** `feat(limites): tables, colonne et service des limites de productions (#256)`.
 
-### Tâche 5 : contrôle dans le déclencheur, retrait de l'option booléenne
+### Task 5: contrôle dans le déclencheur, retrait de l'option booléenne
 
 **Fichiers :**
 - Modifier : `scheduler/TriggerScheduler.java`, `scheduler/creation/RegistreProductions.java`, `RegistreProductionsPostgres.java`, `RegistreProductionsRedis.java`, `execution/MagasinExecutions.java` (+ `MagasinRedis`, `MagasinMemoire`, `MagasinShards`), `scheduler/SchedulerProperties.java`, `src/main/resources/application.properties`, `k8s/deployment.yaml`
@@ -112,7 +112,7 @@
 - [ ] **Étape 4 : lancer** `mvn test -Dtest='CycliqueLimiteTest,CycliqueOccurrencesTest,AnticipationTest,ConfigurationParDefautTest,MagasinMemoireTest,MagasinRedisTest' -Dtest.redis.url=redis://localhost:16388/15` → succès.
 - [ ] **Étape 5 : commit** `feat(creneaux): limite de productions simultanées dans le déclencheur (#256)`.
 
-### Tâche 6 : API d'administration, champ de l'application, audit
+### Task 6: API d'administration, champ de l'application, audit
 
 **Fichiers :**
 - Créer : `src/main/java/com/homelab/app/web/LimitesProductionsController.java`
@@ -130,7 +130,7 @@
 - [ ] **Étape 4 : lancer** `mvn test -Dtest='LimitesProductionsApiTest,ChainCrudAuditTest,ChainDefinitionApiTest'` → succès.
 - [ ] **Étape 5 : commit** `feat(limites): API d'administration et champ limiteProductions (#256)`.
 
-### Tâche 7 : documentation et vérification complète
+### Task 7: documentation et vérification complète
 
 **Fichiers :**
 - Modifier : `CLAUDE.md` (section cycles : remplacer la règle « jamais de chevauchement » par la limite ; moteur Redis : les deux filets), `docs/RUNBOOK-APP0000.md` (réglage à chaud des limites, procédure de purge), `src/main/resources/application.properties`
