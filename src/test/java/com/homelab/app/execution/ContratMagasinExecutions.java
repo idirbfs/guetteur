@@ -808,6 +808,32 @@ public abstract class ContratMagasinExecutions {
     }
 
     @Test
+    public void productionsActivesParcourtToutesLesProductionsParPages() {
+        MagasinExecutions m = magasin();
+        List<Long> creees = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            long p = prochainId();
+            m.creerProduction(production(p, p, 0), runs(p, prochainBloc(), 1));
+            creees.add(p);
+        }
+        long close = productionPrete(m, JobType.SHELL, 1, null);
+        m.transition(close, m.runs(close).get(0).id(), RunStatus.WAITING, RunStatus.SKIPPED, Map.of());
+        assertThat(m.cloturer(close, ProductionStatus.DONE_OK, T0)).isTrue();
+
+        List<Long> vues = new ArrayList<>();
+        String curseur = "0";
+        int pages = 0;
+        do {
+            PageProductions page = m.productionsActives(curseur, 3);
+            vues.addAll(page.ids());
+            curseur = page.curseur();
+            assertThat(++pages).isLessThan(10_000);
+        } while (!"0".equals(curseur));
+
+        assertThat(vues).containsAll(creees).doesNotHaveDuplicates().doesNotContain(close);
+    }
+
+    @Test
     void cloturerRefuseTantQuUnRunEstActif() {
         MagasinExecutions m = magasin();
         Prise x = enCours(m, JobType.SHELL);

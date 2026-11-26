@@ -938,6 +938,16 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
         return actives.values().stream().mapToLong(Set::size).sum();
     }
 
+    /** Parcours par rang dans l'ordre des identifiants ; le curseur est le nombre d'identifiants déjà rendus. */
+    @Override
+    public com.homelab.app.execution.PageProductions productionsActives(String curseur, int n) {
+        List<Long> tous = actives.values().stream().flatMap(Set::stream).distinct().sorted().toList();
+        int debut = Math.min(tous.size(), Integer.parseInt(curseur));
+        int fin = Math.min(tous.size(), debut + Math.max(1, n));
+        return new com.homelab.app.execution.PageProductions(new ArrayList<>(tous.subList(debut, fin)),
+                fin >= tous.size() ? "0" : String.valueOf(fin));
+    }
+
     /** L'index se déduit de l'état des runs : toujours exact, aucun membre périmé. */
     @Override
     public List<String> instancesAvecRunsEnCours() {

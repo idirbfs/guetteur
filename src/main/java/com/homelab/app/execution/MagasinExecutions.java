@@ -490,4 +490,10 @@ public interface MagasinExecutions {
 
     /** Productions actives (non terminées) : lecture O(1). */
     long productionsActives();
+
+    /**
+     * Parcours paginé des productions actives. {@code curseur} vaut {@code "0"} au début ; le curseur renvoyé vaut {@code "0"}
+     * quand le parcours est terminé. {@code n} est une indication de taille de page.
+     */
+    PageProductions productionsActives(String curseur, int n);
 }

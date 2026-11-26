@@ -54,6 +54,13 @@ class MagasinShardsTest extends ContratMagasinExecutions {
         return ROUTEUR.shardDe(id) == shard && ROUTEUR.shardDeChaine(id) == shard;
     }
 
+    /** La façade refuse le parcours (il se fait par shard). */
+    @Override
+    public void productionsActivesParcourtToutesLesProductionsParPages() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> magasin().productionsActives("0", 3))
+                .isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("par shard");
+    }
+
     @Override
     protected long prochainId() {
         long id;

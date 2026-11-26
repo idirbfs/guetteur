@@ -587,6 +587,11 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
         return somme(MagasinRedis::productionsActives);
     }
 
+    @Override
+    public com.homelab.app.execution.PageProductions productionsActives(String curseur, int n) {
+        throw new UnsupportedOperationException("Parcours des productions actives : par shard (pourShard)");
+    }
+
     /** Une échéance suit la production qu'elle désigne ; un membre illisible va au coordinateur. */
     @Override
     public void programmerEcheances(Map<String, Instant> echeances) {

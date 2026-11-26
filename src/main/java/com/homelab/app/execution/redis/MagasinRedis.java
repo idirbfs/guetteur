@@ -1023,6 +1023,15 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     }
 
     @Override
+    public com.homelab.app.execution.PageProductions productionsActives(String curseur, int n) {
+        io.lettuce.core.ScoredValueScanCursor<String> page = redis().zscan(ACTIVES,
+                io.lettuce.core.ScanCursor.of(curseur), io.lettuce.core.ScanArgs.Builder.limit(Math.max(1, n)));
+        List<Long> ids = new ArrayList<>();
+        page.getValues().forEach(v -> ids.add(Long.parseLong(v.getValue())));
+        return new com.homelab.app.execution.PageProductions(ids, page.getCursor());
+    }
+
+    @Override
     public List<RefRun> runsEnCours(String instance) {
         List<RefRun> res = new ArrayList<>();
         for (String m : redis().smembers(EN_COURS + instance)) {
