@@ -20,6 +20,8 @@ if enAttente then
 end
 redis.call('HSET', KEYS[1], 'statut', 'PENDING', 'motif', ARGV[3], 'scorePret', score, 'attenteRessource', ARGV[1])
 redis.call('ZADD', 'app0000:attenteRessource:' .. ARGV[1], score, membre)
+-- ressources dont ce shard a des attendants (le réveil réparti ne parcourt que celles-ci, sans balayage de clés)
+redis.call('SADD', 'app0000:ressourcesEnAttente', ARGV[1])
 if statut == 'WAITING' then
   redis.call('XADD', KEYS[2], 'MAXLEN', '~', 1000000, '*', 'production', ARGV[4], 'run', ARGV[5], 'statut', 'PENDING')
 end

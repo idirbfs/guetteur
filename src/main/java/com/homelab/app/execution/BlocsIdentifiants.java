@@ -3,6 +3,9 @@ package com.homelab.app.execution;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * Identifiants de runs et de productions du moteur Redis, réservés par blocs de {@link #TAILLE_BLOC} dans les
  * séquences {@code run_id_bloc} et {@code production_id_bloc} (migration V48). Un {@code nextval} réserve tout un bloc :
@@ -17,41 +20,73 @@ public class BlocsIdentifiants {
     public static final long TAILLE_BLOC = 10_000L;
 
     private final JdbcTemplate jdbc;
-    private final Source runs = new Source("run_id_bloc");
-    private final Source productions = new Source("production_id_bloc");
+    /** Une source de blocs par (type, shard, nombre de shards). */
+    private final Map<String, Source> sources = new ConcurrentHashMap<>();
+
+    /** Sources du cas sans sharding (0 sur 1), sans construction de clé ni recherche dans la table à chaque identifiant. */
+    private final Source sourceRun1;
+    private final Source sourceProduction1;
 
     public BlocsIdentifiants(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        this.sourceRun1 = source("run_id_bloc", 0, 1);
+        this.sourceProduction1 = source("production_id_bloc", 0, 1);
     }
 
+    /** Identifiant consécutif (un seul shard). */
     public long prochainRun() {
-        return runs.suivant();
+        return sourceRun1.suivant();
     }
 
     public long prochaineProduction() {
-        return productions.suivant();
+        return sourceProduction1.suivant();
     }
 
-    /** Bloc courant d'un type d'identifiant : prochain à rendre et fin exclue. */
+    /** Identifiant de run congru à {@code shard} modulo {@code shards}, jamais rendu deux fois. */
+    public long prochainRun(int shard, int shards) {
+        return source("run_id_bloc", shard, shards).suivant();
+    }
+
+    public long prochaineProduction(int shard, int shards) {
+        return source("production_id_bloc", shard, shards).suivant();
+    }
+
+    private Source source(String sequence, int shard, int shards) {
+        if (shards < 1 || shards > TAILLE_BLOC || shard < 0 || shard >= shards) {
+            throw new IllegalArgumentException("Shard invalide : " + shard + "/" + shards);
+        }
+        return sources.computeIfAbsent(sequence + ":" + shard + "/" + shards, k -> new Source(sequence, shard, shards));
+    }
+
+    /**
+     * Bloc courant d'un (type, shard) : prochain à rendre et fin exclue. Seuls les nombres de résidu {@code shard}
+     * du bloc sont rendus (pas de {@code shards}) ; deux shards ne partagent donc jamais un identifiant.
+     */
     private final class Source {
         private final String sequence;
+        private final int shard;
+        private final int shards;
         private long prochain;
         private long fin;
 
-        Source(String sequence) {
+        Source(String sequence, int shard, int shards) {
             this.sequence = sequence;
+            this.shard = shard;
+            this.shards = shards;
         }
 
         synchronized long suivant() {
-            if (prochain >= fin) {
+            while (prochain >= fin) {
                 Long debut = jdbc.queryForObject("select nextval('" + sequence + "')", Long.class);
                 if (debut == null) {
                     throw new IllegalStateException("Séquence " + sequence + " sans valeur");
                 }
-                prochain = debut;
+                prochain = debut + Math.floorMod(shard - debut, (long) shards);
                 fin = debut + TAILLE_BLOC;
             }
-            return prochain++;
+            long id = prochain;
+            prochain += shards;
+            return id;
         }
     }
 }

@@ -2,6 +2,8 @@ package com.homelab.app.scheduler.creation;
 
 import com.homelab.app.domain.*;
 import com.homelab.app.execution.BlocsIdentifiants;
+import com.homelab.app.execution.shard.ShardRouter;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.MagasinExecutions;
@@ -50,11 +52,24 @@ public class RegistreProductionsRedis implements RegistreProductions {
     private final PublicateurTempsReel temps;
     private final SchedulerMetrics metrics;
     private final SourceConfiguration source;
+    private final ShardRouter router;
 
+    /** Un seul shard (comportement historique). */
     public RegistreProductionsRedis(MagasinExecutions magasin, BlocsIdentifiants blocs,
                                     ProductionRepository productionRepository, ChainStepRepository stepRepository,
                                     ChainRepository chainRepository, SautEtapePrevuRepository sautsPrevus,
                                     PublicateurTempsReel temps, SchedulerMetrics metrics, SourceConfiguration source) {
+        this(magasin, blocs, productionRepository, stepRepository, chainRepository, sautsPrevus, temps, metrics, source,
+                new ShardRouter(1));
+    }
+
+    @Autowired
+    public RegistreProductionsRedis(MagasinExecutions magasin, BlocsIdentifiants blocs,
+                                    ProductionRepository productionRepository, ChainStepRepository stepRepository,
+                                    ChainRepository chainRepository, SautEtapePrevuRepository sautsPrevus,
+                                    PublicateurTempsReel temps, SchedulerMetrics metrics, SourceConfiguration source,
+                                    ShardRouter router) {
+        this.router = router;
         this.magasin = magasin;
         this.blocs = blocs;
         this.productionRepository = productionRepository;
@@ -120,7 +135,7 @@ public class RegistreProductionsRedis implements RegistreProductions {
     private Production creer(Chain chain, LocalDate productionDate, int occurrence, Instant slot, Instant now,
                              Long parentRunId, Long parentProductionId, Long parentEtapeId) {
         boolean anticipee = slot.isAfter(now);
-        long idProduction = blocs.prochaineProduction();
+        long idProduction = blocs.prochaineProduction(router.shardDeChaine(chain.getId()), router.shards());
         EtatProduction etat = new EtatProduction(idProduction, chain.getId(), productionDate, occurrence,
                 ProductionStatus.PENDING, chain.getVersion() == null ? 0 : chain.getVersion().intValue(),
                 anticipee ? slot : null, parentRunId, parentProductionId, parentEtapeId);
@@ -139,7 +154,8 @@ public class RegistreProductionsRedis implements RegistreProductions {
                 fin = now;
                 details = "sauté par l'opérateur (saut prévu pour le " + productionDate + ")";
             }
-            runs.add(new EtatRun(blocs.prochainRun(), idProduction, step.getId(), step.getJob().getId(),
+            long idRun = blocs.prochainRun(router.shardDe(idProduction), router.shards());
+            runs.add(new EtatRun(idRun, idProduction, step.getId(), step.getJob().getId(),
                     step.getJob().getType(), statut, 0, null, fin, null, null, null, saute, details));
             etapes.add(step);
         }

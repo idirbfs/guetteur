@@ -72,3 +72,17 @@ Les lignes 10 à 12 sont des plateaux mesurés avant le redémarrage de la versi
 
 ## Suite
 Générer un jeu plus dense (`seed_simule.py generer … --duree-ms --cycle-min --cycle-max`) pour saturer le moteur et chercher le plafond réel.
+
+## Répartition sur 2 Redis (2026-11-26, #247)
+Jeu : 9 117 déclencheurs CYCLIC, jobs SIMULE 5 s ± 1,5 s, 2 répliques de l'application (≈ 5 cœurs), PostgreSQL ≈ 2,5 cœurs, Redis `redis-moteur-0/1` sur le nœud master. Image `shard2` (branche `feat/247-sharding-redis`).
+
+| Configuration | Charge (périodes) | Fins/min | p95 démarrage | p99 | Redis (cœur / instance) | Ops/s (total) |
+|---|---|---|---|---|---|---|
+| N = 1 (image de la branche) | ×1,25 | 106 000 – 121 000 | 0,2 – 1,4 s | 0,25 – 1,7 s | 0,95 | ≈ 200 000 |
+| N = 2 | ×1,25 | ≈ 115 000 | 0,05 s | 0,05 – 0,2 s | 0,61 – 0,62 | ≈ 200 000 |
+| N = 2 | ×0,8 | 155 000 – 160 000 | 0,15 – 0,20 s | ≈ 0,25 s | 0,81 | ≈ 280 000 |
+| N = 2 | ×0,6 | 140 000 – 168 000 (moyenne ≈ 155 000) | 0,4 – 0,75 s | 0,5 – 1 s | 0,85 – 0,87 | ≈ 290 000 |
+
+- Répartition équilibrée : 631 435 et 629 459 clés sur les deux instances ; ≈ 100 000 commandes/s chacune à ×1,25.
+- **Résultat : ≈ 155 000 fins/min à N = 2, soit ≈ ×1,35 le plafond de N = 1 (115 000) avec un p95 sous la seconde ; l'objectif de ×1,7 n'est pas atteint.** À ×0,6 le débit ne dépasse plus celui de ×0,8 : le système sature vers 155 000 – 160 000 fins/min alors que les deux Redis restent à 0,85 cœur, l'application à 2,2 – 2,8 cœurs par pod (limite 6, sans bridage), le pool Hikari à ≤ 10 connexions sur 150 et PostgreSQL à ≈ 2,5 cœurs : ce n'est ni un cœur Redis saturé ni l'application. Le coût par commande Redis est plus élevé qu'à N = 1 (≈ 6 µs contre ≈ 4,7 µs : deux threads Redis, l'application et PostgreSQL se partagent les cœurs du nœud master, 8 cœurs occupés sur 14 vCPU), et les cycles du moteur passent de ≈ 50 ms à 130 – 320 ms à ×0,6. Pistes : placer le second Redis sur un autre nœud, mesurer avec les threads de l'application (lancement, fins) augmentés, puis N = 3.
+- Non mesuré : jobs avec ressources (charge du coordinateur), panne d'un shard, `RemiseDesRuns` de bout en bout à N = 2.

@@ -7,7 +7,12 @@
 -- KEYS[4] = zset des productions à évaluer, KEYS[5] = flux d'archivage,
 -- KEYS[6] = attendants de la production (sous-chaîne), KEYS[7] = filles à conclure : la production est ajoutée à KEYS[7]
 -- si des runs SUB_CHAIN l'attendent
--- ARGV[1] = statut cible, ARGV[2] = fin (ISO-8601), ARGV[3] = id de production
+-- ARGV[1] = statut cible, ARGV[2] = fin (ISO-8601), ARGV[3] = id de production,
+-- ARGV[4] = nombre de shards N (facultatif, 1 par défaut) : avec N > 1, une dépendante d'un AUTRE shard (id mod N différent
+-- de celui de la production close) n'est pas inscrite ici mais dans app0000:aNotifier (relais sortant, RelaisBarriere) ;
+-- une dépendante du même shard reste inscrite directement. aNotifier est un hash (dépendante -> compteur de
+-- notifications) : l'acquittement du relais est conditionnel au compteur lu (acquitter-notification.lua), une clôture qui tombe
+-- entre la lecture et l'acquittement n'est donc jamais effacée
 -- Retour : 1 si close, 0 sinon.
 local statut = redis.call('HGET', KEYS[1], 'statut')
 if statut ~= 'PENDING' and statut ~= 'RUNNING' then
@@ -25,8 +30,14 @@ redis.call('ZREM', KEYS[3], ARGV[3])
 redis.call('ZREM', KEYS[4], ARGV[3])
 redis.call('XADD', KEYS[5], '*', 'production', ARGV[3])
 local dependantes = 'app0000:dependantes:' .. redis.call('HGET', KEYS[1], 'chaine') .. ':' .. redis.call('HGET', KEYS[1], 'date')
+local n = tonumber(ARGV[4]) or 1
+local moi = tonumber(ARGV[3]) % n
 for _, id in ipairs(redis.call('SMEMBERS', dependantes)) do
-  redis.call('ZADD', KEYS[4], 0, id)
+  if n > 1 and tonumber(id) % n ~= moi then
+    redis.call('HINCRBY', 'app0000:aNotifier', id, 1)
+  else
+    redis.call('ZADD', KEYS[4], 0, id)
+  end
 end
 redis.call('DEL', dependantes)
 if redis.call('SCARD', KEYS[6]) > 0 then

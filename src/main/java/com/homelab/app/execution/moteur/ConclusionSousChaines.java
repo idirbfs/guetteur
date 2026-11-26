@@ -89,10 +89,34 @@ public class ConclusionSousChaines {
         }
     }
 
-    /** Filet : conclut les filles closes qui ont encore des attendants. */
+    /** Filet : conclut les filles closes qui ont encore des attendants, shard par shard (un shard en panne n'arrête pas les autres). */
     public void rejouer() {
-        for (long id : magasin.fillesAConclure(FILLES_PAR_CYCLE)) {
-            conclure(id);
+        for (int i = 0; i < Math.max(1, magasin.nombreDeShards()); i++) {
+            rejouer(i);
+        }
+    }
+
+    /**
+     * Filet pour UN shard : les filles closes de ce shard. Avec plusieurs shards une erreur est journalisée et isolée (ce
+     * shard est repris au cycle suivant) ; sans sharding le comportement d'avant est conservé.
+     */
+    public void rejouer(int shard) {
+        if (magasin.nombreDeShards() <= 1) {
+            for (long id : magasin.fillesAConclure(FILLES_PAR_CYCLE)) {
+                conclure(id);
+            }
+            return;
+        }
+        try {
+            for (long id : magasin.pourShard(shard).fillesAConclure(FILLES_PAR_CYCLE)) {
+                try {
+                    conclure(id);
+                } catch (RuntimeException e) {
+                    log.error("Shard {} : conclusion de la fille {} en échec ({})", shard, id, e.toString());
+                }
+            }
+        } catch (RuntimeException e) {
+            log.error("Shard {} : lecture des filles à conclure en échec ({}), reprise au cycle suivant", shard, e.toString());
         }
     }
 }

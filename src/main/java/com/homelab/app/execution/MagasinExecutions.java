@@ -16,6 +16,16 @@ import java.util.Set;
 /** Port du stockage de l'état d'exécution (productions et runs actifs) : implémentations Redis et mémoire. */
 public interface MagasinExecutions {
 
+    /** Nombre de shards (instances Redis) derrière ce magasin ; 1 pour un magasin unique. */
+    default int nombreDeShards() {
+        return 1;
+    }
+
+    /** Magasin du shard {@code shard} (boucles par shard) ; un magasin unique se renvoie lui-même. */
+    default MagasinExecutions pourShard(int shard) {
+        return this;
+    }
+
     /** Champs que {@link #transition} accepte ; tout autre (secret, payload…) est refusé. */
     Set<String> CHAMPS_AUTORISES = Set.of("tentative", "debut", "fin", "instance", "code", "motif", "retardMs", "details");
 
@@ -287,6 +297,21 @@ public interface MagasinExecutions {
 
     /** Quantité utilisée d'une ressource (lecture : tests et diagnostic). */
     int ressourceUtilisee(long ressourceId);
+
+    /** Version de libération des jetons (plusieurs shards : croît à chaque libération sur le coordinateur ; sinon 0, sans objet). */
+    default long versionLiberations() {
+        return 0;
+    }
+
+    /** Version de libération de chaque ressource (plusieurs shards : coordinateur ; sinon des zéros, sans objet). */
+    default List<Long> versionsLiberations(List<Long> ressources) {
+        return ressources.stream().map(r -> 0L).toList();
+    }
+
+    /** Ressources dont des runs de ce shard attendent un jeton (plusieurs shards : réveil par version ; sinon vide, sans objet). */
+    default List<Long> ressourcesEnAttente() {
+        return List.of();
+    }
     // ---- Lot 7 : liens entre applications et sous-chaînes ----
 
     /**
@@ -340,7 +365,10 @@ public interface MagasinExecutions {
     /** Lecture d'une production et de ses runs (comme {@link #lireProductions}) ; vide si elle n'est pas dans le magasin. */
     Optional<ProductionLue> lireProduction(long productionId);
 
-    /** Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. */
+    /**
+     * Lit les événements publiés après l'identifiant donné ("0" = depuis le début), au plus n. Avec plusieurs shards la façade
+     * refuse : les curseurs sont par shard, on lit {@code pourShard(i).evenements(...)}.
+     */
     List<Evenement> evenements(String apres, int n);
 
     // ---- Actions opérateur (lot 12) ----

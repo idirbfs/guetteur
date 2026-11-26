@@ -11,6 +11,8 @@ import com.homelab.app.execution.ActionProduction;
 import com.homelab.app.execution.ActionRun;
 import com.homelab.app.execution.ArchiveProductions;
 import com.homelab.app.execution.BlocsIdentifiants;
+import com.homelab.app.execution.shard.ShardRouter;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.homelab.app.execution.EtatProduction;
 import com.homelab.app.execution.EtatRun;
 import com.homelab.app.execution.MagasinExecutions;
@@ -67,12 +69,23 @@ public class OperateursRedis {
     private final PublicateurTempsReel temps;
     private final BlocsIdentifiants blocs;
     private final SchedulerMetrics metrics;
+    private final ShardRouter router;
     private final Map<JobType, RunExecutor> executeurs = new EnumMap<>(JobType.class);
 
     public OperateursRedis(MagasinExecutions magasin, ArchiveProductions archive, SourceConfiguration source,
                            ChainRepository chaines, ChainStepRepository etapes, AuditService audit, ClockService clock,
                            PublicateurTempsReel temps, BlocsIdentifiants blocs, SchedulerMetrics metrics,
                            Collection<RunExecutor> executeurs) {
+        this(magasin, archive, source, chaines, etapes, audit, clock, temps, blocs, metrics, executeurs,
+                new ShardRouter(1));
+    }
+
+    @Autowired
+    public OperateursRedis(MagasinExecutions magasin, ArchiveProductions archive, SourceConfiguration source,
+                           ChainRepository chaines, ChainStepRepository etapes, AuditService audit, ClockService clock,
+                           PublicateurTempsReel temps, BlocsIdentifiants blocs, SchedulerMetrics metrics,
+                           Collection<RunExecutor> executeurs, ShardRouter router) {
+        this.router = router;
         this.magasin = magasin;
         this.archive = archive;
         this.source = source;
@@ -347,7 +360,8 @@ public class OperateursRedis {
             List<EtatRun> nouveaux = new ArrayList<>();
             for (ChainStep etape : etapes.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(ctx.chaine().getId())) {
                 if (!avecRun.contains(etape.getId())) {
-                    nouveaux.add(new EtatRun(blocs.prochainRun(), productionId, etape.getId(), etape.getJob().getId(),
+                    long idRun = blocs.prochainRun(router.shardDe(productionId), router.shards());
+                    nouveaux.add(new EtatRun(idRun, productionId, etape.getId(), etape.getJob().getId(),
                             etape.getJob().getType(), RunStatus.WAITING, 0, null, null, null, null, null, false, null));
                     log.info("Run créé pour la nouvelle étape {} (production {})", etape.getName(), productionId);
                 }

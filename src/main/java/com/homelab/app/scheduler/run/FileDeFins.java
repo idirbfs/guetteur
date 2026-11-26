@@ -32,11 +32,25 @@ public class FileDeFins {
     private final RunStateService runState;
     private final long regroupementMs;
     private final int lot;
-    private final LinkedBlockingQueue<RunStateService.FinDeRun> file = new LinkedBlockingQueue<>();
+    /** Une file par shard (une seule sans sharding) : un lot ne mêle jamais deux shards, il reste une écriture groupée. */
+    private final java.util.List<LinkedBlockingQueue<RunStateService.FinDeRun>> files = new ArrayList<>();
+    private final com.homelab.app.execution.shard.ShardRouter routeur;
     private final Thread[] fils;
     private volatile boolean ouvert = true;
 
     public FileDeFins(RunStateService runState, SchedulerProperties properties) {
+        this(runState, properties, (com.homelab.app.execution.shard.ShardRouter) null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public FileDeFins(RunStateService runState, SchedulerProperties properties,
+                      org.springframework.beans.factory.ObjectProvider<com.homelab.app.execution.shard.ShardRouter> routeur) {
+        this(runState, properties, routeur.getIfAvailable());
+    }
+
+    /** {@code scheduler.fins-threads} s'applique PAR shard ({@code routeur} nul = un seul shard). */
+    public FileDeFins(RunStateService runState, SchedulerProperties properties, com.homelab.app.execution.shard.ShardRouter routeur) {
+        this.routeur = routeur != null && routeur.shards() > 1 ? routeur : null;
         this.runState = runState;
         this.regroupementMs = Math.max(0, properties.getFinsRegroupementMs());
         this.lot = Math.max(1, properties.getDemarrageLot());
@@ -44,14 +58,21 @@ public class FileDeFins {
             // plusieurs fils : un seul fil par réplique écrivait les fins (3 à 4 allers-retours Redis par run, ~200 fins/s) et plafonnait
             // le débit à ~800 fins/s sur 4 répliques
             int n = Math.max(1, properties.getFinsThreads());
-            fils = new Thread[n];
-            for (int i = 0; i < n; i++) {
-                fils[i] = new Thread(this::boucle, "fins-par-lot-" + (i + 1));
-                fils[i].setDaemon(true);
-                fils[i].start();
+            int shards = this.routeur == null ? 1 : this.routeur.shards();
+            fils = new Thread[n * shards];
+            for (int shard = 0; shard < shards; shard++) {
+                LinkedBlockingQueue<RunStateService.FinDeRun> file = new LinkedBlockingQueue<>();
+                files.add(file);
+                for (int i = 0; i < n; i++) {
+                    String nom = this.routeur == null ? "fins-par-lot-" + (i + 1) : "fins-par-lot-" + shard + "-" + (i + 1);
+                    fils[shard * n + i] = new Thread(() -> boucle(file), nom);
+                    fils[shard * n + i].setDaemon(true);
+                    fils[shard * n + i].start();
+                }
             }
         } else {
             fils = null;
+            files.add(new LinkedBlockingQueue<>());
         }
     }
 
@@ -64,11 +85,11 @@ public class FileDeFins {
         if (fils == null || !ouvert) {
             return false;
         }
-        file.add(fin);
+        files.get(routeur == null ? 0 : routeur.shardDe(fin.run().getId())).add(fin);
         return true;
     }
 
-    private void boucle() {
+    private void boucle(LinkedBlockingQueue<RunStateService.FinDeRun> file) {
         while (ouvert || !file.isEmpty()) {
             try {
                 RunStateService.FinDeRun premiere = file.poll(200, TimeUnit.MILLISECONDS);
@@ -132,7 +153,7 @@ public class FileDeFins {
             }
         }
         List<RunStateService.FinDeRun> reste = new ArrayList<>();
-        file.drainTo(reste);
+        files.forEach(f -> f.drainTo(reste));
         if (!reste.isEmpty()) {
             ecrire(reste);
         }
@@ -141,7 +162,7 @@ public class FileDeFins {
     /** Attend que la file soit vide et le lot en cours écrit (tests). */
     void attendreVide(long maxMs) throws InterruptedException {
         long limite = System.currentTimeMillis() + maxMs;
-        while (!file.isEmpty() && System.currentTimeMillis() < limite) {
+        while (files.stream().anyMatch(f -> !f.isEmpty()) && System.currentTimeMillis() < limite) {
             Thread.sleep(5);
         }
         Thread.sleep(Math.min(maxMs, regroupementMs + 50));

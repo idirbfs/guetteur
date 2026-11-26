@@ -209,4 +209,24 @@ class ConclusionSousChainesTest {
         avecArchive(id -> java.util.Optional.empty()).rejouer();
         assertThat(statutParent(p)).isEqualTo(RunStatus.DONE_KO); // introuvable : échec sans nouvel essai
     }
+
+    /** Un shard dont la lecture des filles échoue n'empêche pas la conclusion des filles de l'autre. */
+    @Test
+    void unShardEnPanneNeBloquePasLaConclusionDesAutres() {
+        com.homelab.app.execution.MagasinExecutions facade = mock(com.homelab.app.execution.MagasinExecutions.class);
+        com.homelab.app.execution.MagasinExecutions s0 = mock(com.homelab.app.execution.MagasinExecutions.class);
+        com.homelab.app.execution.MagasinExecutions s1 = mock(com.homelab.app.execution.MagasinExecutions.class);
+        when(facade.nombreDeShards()).thenReturn(2);
+        when(facade.pourShard(0)).thenReturn(s0);
+        when(facade.pourShard(1)).thenReturn(s1);
+        when(facade.fillesAConclure(org.mockito.ArgumentMatchers.anyInt())).thenThrow(new RuntimeException("shard 0 en panne"));
+        when(s0.fillesAConclure(org.mockito.ArgumentMatchers.anyInt())).thenThrow(new RuntimeException("shard 0 en panne"));
+        when(s1.fillesAConclure(org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of(42L));
+        when(facade.production(42L)).thenReturn(java.util.Optional.empty());
+        when(facade.attendants(42L)).thenReturn(List.of());
+        ConclusionSousChaines c = new ConclusionSousChaines(facade, mock(GardeRedis.class));
+
+        org.assertj.core.api.Assertions.assertThatCode(c::rejouer).doesNotThrowAnyException();
+        org.mockito.Mockito.verify(facade).attendants(42L);
+    }
 }

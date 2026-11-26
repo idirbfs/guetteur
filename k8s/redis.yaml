@@ -10,7 +10,9 @@ metadata:
   namespace: app0000
 spec:
   serviceName: redis-moteur
-  replicas: 1
+  # Un Redis par shard du moteur (`scheduler.moteur.redis-hotes`, #247) : 2 shards = 2 réplicas ; changer ce nombre exige de
+  # vider Redis (procédure : docs/RUNBOOK-APP0000.md « Répartition du moteur Redis »).
+  replicas: 2
   selector:
     matchLabels:
       app: redis-moteur
@@ -110,3 +112,31 @@ spec:
     - port: 9121
       targetPort: 9121
       name: metrics
+---
+# Un Service par pod : adresse stable de chaque shard (`redis-moteur-0:6379`, `redis-moteur-1:6379`) pour
+# `scheduler.moteur.redis-hotes` ; le Service `redis-moteur` ci-dessus sert les métriques (et l'adresse du Redis unique quand replicas = 1).
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-moteur-0
+  namespace: app0000
+spec:
+  selector:
+    statefulset.kubernetes.io/pod-name: redis-moteur-0
+  ports:
+    - port: 6379
+      targetPort: 6379
+      name: redis
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-moteur-1
+  namespace: app0000
+spec:
+  selector:
+    statefulset.kubernetes.io/pod-name: redis-moteur-1
+  ports:
+    - port: 6379
+      targetPort: 6379
+      name: redis

@@ -57,6 +57,7 @@ import java.util.Set;
  */
 @Component
 @ConditionalOnExpression("'${scheduler.moteur.mode:postgres}'=='redis' and '${scheduler.moteur.magasin:redis}'=='redis'")
+@org.springframework.context.annotation.Conditional(com.homelab.app.execution.shard.ConditionNombreDeShards.UnSeul.class)
 public class MagasinRedis implements MagasinExecutions, com.homelab.app.execution.MagasinAgents {
 
     static final String PREFIXE = "app0000:";
@@ -117,11 +118,24 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     @Autowired
     public MagasinRedis(SchedulerProperties proprietes) {
         this(creerClient(proprietes.getMoteur()), true, proprietes.getMoteur().getWaitReplicas(),
-                proprietes.getMoteur().getWaitMs(), proprietes.getMoteur().getWaitConnexions());
+                proprietes.getMoteur().getWaitMs(), proprietes.getMoteur().getWaitConnexions(),
+                proprietes.getMoteur().getBalayageRessourcesPlafond(), proprietes.getMoteur().getReexamenJetonsMs());
+    }
+
+    /** Magasin d'un shard : {@code hote:port} et base propres à l'instance (le reste vient de la configuration du moteur). */
+    public MagasinRedis(SchedulerProperties proprietes, String hote, int port, int base) {
+        this(creerClient(proprietes.getMoteur(), uriHote(proprietes.getMoteur(), hote, port, base)), true,
+                proprietes.getMoteur().getWaitReplicas(), proprietes.getMoteur().getWaitMs(),
+                proprietes.getMoteur().getWaitConnexions(), proprietes.getMoteur().getBalayageRessourcesPlafond(),
+                proprietes.getMoteur().getReexamenJetonsMs());
     }
 
     private static RedisClient creerClient(SchedulerProperties.Moteur m) {
-        RedisClient c = RedisClient.create(uri(m));
+        return creerClient(m, uri(m));
+    }
+
+    private static RedisClient creerClient(SchedulerProperties.Moteur m, RedisURI uri) {
+        RedisClient c = RedisClient.create(uri);
         c.setOptions(ClientOptions.builder().autoReconnect(true)
                 .socketOptions(SocketOptions.builder().connectTimeout(Duration.ofMillis(DELAI_CONNEXION_MS)).build())
                 .timeoutOptions(TimeoutOptions.enabled(Duration.ofMillis((long) m.getWaitMs() + MARGE_COMMANDE_MS))).build());
@@ -144,6 +158,13 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     }
 
     private MagasinRedis(RedisClient client, boolean possede, int waitReplicas, int waitMs, int connexionsDediees) {
+        this(client, possede, waitReplicas, waitMs, connexionsDediees, PLAFOND_BALAYAGE_DEFAUT, REEXAMEN_JETONS_DEFAUT_MS);
+    }
+
+    private MagasinRedis(RedisClient client, boolean possede, int waitReplicas, int waitMs, int connexionsDediees,
+                         int plafondBalayage, long reexamenMs) {
+        this.plafondBalayage = plafondBalayage;
+        this.reexamenMs = reexamenMs;
         this.permisDediees = new java.util.concurrent.Semaphore(Math.max(1, connexionsDediees));
         this.client = client;
         this.possede = possede;
@@ -183,14 +204,92 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
             b.withSentinelMasterId(m.getRedisMaitre());
         } else if (!m.getRedisHote().isBlank()) {
             b = RedisURI.builder().withHost(m.getRedisHote()).withPort(m.getRedisPort());
+        } else if (m.shards() == 1 && !m.getRedisHotes().isBlank()) {
+            // un seul shard décrit par redis-hotes (hote:port[/base]) : l'entrée est honorée comme redis-hote
+            String unique = java.util.Arrays.stream(m.getRedisHotes().split(",")).filter(h -> !h.isBlank()).findFirst().orElseThrow();
+            EntreeRedis e = EntreeRedis.lire(unique, m.getRedisBase());
+            return uriHote(m, e.hote(), e.port(), e.base());
         } else {
-            throw new IllegalStateException("scheduler.moteur.mode=redis exige scheduler.moteur.redis-hote ou redis-sentinelles");
+            throw new IllegalStateException("scheduler.moteur.mode=redis exige scheduler.moteur.redis-hote, redis-hotes ou redis-sentinelles");
         }
         b.withDatabase(m.getRedisBase()).withTimeout(Duration.ofMillis((long) m.getWaitMs() + MARGE_COMMANDE_MS));
         if (!m.getRedisMotDePasse().isEmpty()) {
             b.withPassword(m.getRedisMotDePasse().toCharArray());
         }
         return b.build();
+    }
+
+    private static RedisURI uriHote(SchedulerProperties.Moteur m, String hote, int port, int base) {
+        RedisURI.Builder b = RedisURI.builder().withHost(hote).withPort(port).withDatabase(base)
+                .withTimeout(Duration.ofMillis((long) m.getWaitMs() + MARGE_COMMANDE_MS));
+        if (!m.getRedisMotDePasse().isEmpty()) {
+            b.withPassword(m.getRedisMotDePasse().toCharArray());
+        }
+        return b.build();
+    }
+
+    /** Le Redis porte une garde de sharding différente de la configuration (refus de démarrer, jamais une panne de connexion). */
+    public static class ShardsIncoherents extends IllegalStateException {
+        public ShardsIncoherents(String message) {
+            super(message);
+        }
+    }
+
+    /** Clé de la garde de sharding de ce Redis (position, nombre de shards, coordinateur, version du hachage). */
+    static final String CLE_SHARDS = PREFIXE + "shards";
+
+    /** Version de la fonction de répartition des chaînes ({@code ShardRouter}, splitmix64) : à changer avec elle. */
+    public static final String VERSION_HACHAGE = "splitmix64-v1";
+
+    /** Garde pour un seul shard (position 0, coordinateur 0). */
+    public void verifierShards(int attendu) {
+        verifierShards(0, attendu, 0);
+    }
+
+    /**
+     * Garde de sharding : écrit {@code shard=<position>/<N>;coord=<coordinateur>;hash=<version>} si la clé est absente
+     * (SETNX), sinon refuse si une de ces valeurs diffère de la configuration. Réordonner {@code redis-hotes}, changer N, le
+     * coordinateur ou la fonction de répartition déplace les chaînes ou les compteurs d'un shard à l'autre : il faut vider
+     * Redis avant. Une ancienne valeur (seulement N) égale à N est acceptée et complétée.
+     */
+    public void verifierShards(int position, int attendu, int coordinateur) {
+        RedisCommands<String, String> r = redis();
+        String voulu = "shard=" + position + "/" + attendu + ";coord=" + coordinateur + ";hash=" + VERSION_HACHAGE;
+        r.setnx(CLE_SHARDS, voulu);
+        String stocke = r.get(CLE_SHARDS);
+        if (voulu.equals(stocke)) {
+            return;
+        }
+        if (stocke != null && stocke.equals(Integer.toString(attendu))) { // ancienne garde (N seul) : N concorde
+            r.set(CLE_SHARDS, voulu);
+            return;
+        }
+        throw new ShardsIncoherents("Ce Redis a été utilisé avec la garde de sharding « " + stocke + " » et la configuration en demande « "
+                + voulu + " » (différence : " + difference(stocke, voulu) + ") : modifier le nombre de shards, l'ordre de redis-hotes, "
+                + "le coordinateur ou la répartition déplace les chaînes, il faut vider Redis (ou revenir à la configuration précédente).");
+    }
+
+    private static String difference(String stocke, String voulu) {
+        if (stocke == null) {
+            return "garde absente";
+        }
+        String[] a = stocke.split(";");
+        String[] b = voulu.split(";");
+        if (a.length != b.length) {
+            return "nombre de shards (" + stocke + ")";
+        }
+        StringBuilder res = new StringBuilder();
+        for (int i = 0; i < a.length; i++) {
+            if (!a[i].equals(b[i])) {
+                res.append(res.length() == 0 ? "" : ", ").append(a[i]).append(" au lieu de ").append(b[i]);
+            }
+        }
+        return res.toString();
+    }
+
+    /** Joint l'instance (PING) ; échoue si elle est injoignable. */
+    public void ping() {
+        redis().ping();
     }
 
     private RedisCommands<String, String> redis() {
@@ -662,7 +761,7 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         }
         return scripts.executer(redis(), "cloturer", new String[]{clePro(productionId), cleRuns(productionId), ACTIVES, A_EVALUER, ARCHIVE,
                         cleAttendants(productionId), A_CONCLURE},
-                new String[]{cible.name(), maintenant.toString(), String.valueOf(productionId)}) == 1;
+                new String[]{cible.name(), maintenant.toString(), String.valueOf(productionId), String.valueOf(nombreDeShards)}) == 1;
     }
 
     @Override
@@ -743,6 +842,45 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     @Override
     public void retirerDependante(long productionId, long chaineSourceId, LocalDate date) {
         redis().srem(cleDependantes(chaineSourceId, date), String.valueOf(productionId));
+    }
+
+    static final String A_NOTIFIER = PREFIXE + "aNotifier";
+
+    /** Productions dépendantes d'un autre shard à notifier (relais sortant, spec 5.5) : au plus {@code n}, sans les retirer. */
+    public List<Long> notificationsASortir(int n) {
+        return new ArrayList<>(notificationsAvecCompteur(n).keySet());
+    }
+
+    /**
+     * Notifications à sortir avec leur compteur (incrémenté par chaque clôture qui notifie la même dépendante) : le relais le
+     * rend à {@link #acquitterNotification(long, long)}, qui ne supprime que si aucune clôture n'est survenue depuis.
+     */
+    public Map<Long, Long> notificationsAvecCompteur(int n) {
+        int voulu = Math.max(1, n);
+        Map<Long, Long> res = new LinkedHashMap<>();
+        io.lettuce.core.ScanCursor curseur = io.lettuce.core.ScanCursor.INITIAL;
+        io.lettuce.core.ScanArgs args = io.lettuce.core.ScanArgs.Builder.limit(voulu);
+        do {
+            io.lettuce.core.MapScanCursor<String, String> page = redis().hscan(A_NOTIFIER, curseur, args);
+            for (Map.Entry<String, String> e : page.getMap().entrySet()) {
+                if (res.size() < voulu) {
+                    res.put(Long.valueOf(e.getKey()), Long.valueOf(e.getValue()));
+                }
+            }
+            curseur = page;
+        } while (!curseur.isFinished() && res.size() < voulu);
+        return res;
+    }
+
+    /** Acquitte une notification quel que soit son compteur (idempotent). */
+    public void acquitterNotification(long productionId) {
+        redis().hdel(A_NOTIFIER, String.valueOf(productionId));
+    }
+
+    /** Acquitte une notification seulement si son compteur est encore {@code compteurLu} ; vrai si elle a été supprimée. */
+    public boolean acquitterNotification(long productionId, long compteurLu) {
+        return scripts.executer(redis(), "acquitter-notification", new String[]{A_NOTIFIER},
+                new String[]{String.valueOf(productionId), String.valueOf(compteurLu)}) == 1;
     }
 
     @Override
@@ -954,6 +1092,15 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
 
     @Override
     public int libererRessources(long productionId, long runId) {
+        MagasinRedis coord = coordinateur;
+        if (coord != null) {
+            // plusieurs shards : les jetons vivent sur le coordinateur ; le marquage du run (sur ce shard) est effacé APRÈS leur
+            // libération (une interruption entre les deux laisse un marquage sans jeton, sans effet : la réservation repasse
+            // toujours par le coordinateur avant de marquer)
+            int rendus = coord.libererJetons(runId);
+            redis().hdel(cleRun(productionId, runId), "ressources");
+            return rendus;
+        }
         return (int) scripts.executer(redis(), "liberer-ressources", new String[]{cleRun(productionId, runId)},
                 new String[]{String.valueOf(productionId), String.valueOf(runId)});
     }
@@ -970,11 +1117,202 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
 
     @Override
     public int balayerRessources(Instant maintenant) {
+        if (coordinateur != null) {
+            return balayerJetonsDesRunsLocaux(maintenant);
+        }
         RedisCommands<String, String> r = redis();
         int rendus = 0;
         for (String id : r.smembers(RESSOURCES_ACTIVES)) {
             rendus += (int) scripts.executer(r, "balayer-ressource", new String[]{cleRessource(Long.parseLong(id))},
                     new String[]{String.valueOf(maintenant.toEpochMilli()), id});
+        }
+        return rendus;
+    }
+
+
+    // ---- ressources réparties entre shards : compteurs sur le coordinateur, run sur son shard (spec 5.4) --------------------
+
+    /** Index des jetons d'un run (coordinateur) : propriétaire, tentative, instant, TTL, liste {@code ressource:quantité}. */
+    static final String JETONS = PREFIXE + "jetons:";
+    /**
+     * Runs qui détiennent des jetons (coordinateur) : un ensemble trié PAR SHARD du run ({@code jetonsActifs:<shard>}), membre
+     * {@code production:run}, score = instant du prochain examen. Un balayage ne lit que les entrées échues, au plus
+     * {@code plafondBalayage} : coût borné, chaque shard ne voit que ses runs.
+     */
+    static final String JETONS_ACTIFS = PREFIXE + "jetonsActifs";
+    /** Compteur monotone incrémenté à chaque libération de jetons (coordinateur) : réveil des attentes des shards. */
+    static final String VERSION_LIBERATIONS = PREFIXE + "versionLiberations";
+
+    /** Coordinateur des jetons (nul avec une seule instance : chemin à un seul script) et test « production de ce shard ». */
+    private volatile MagasinRedis coordinateur;
+    private volatile java.util.function.LongPredicate productionLocale = id -> true;
+    private volatile java.util.function.LongToIntFunction shardDeProduction = id -> 0;
+    private volatile int monShard;
+    /** Nombre de shards (1 sans sharding) : transmis à la clôture pour router les dépendantes d'un autre shard vers le relais. */
+    private volatile int nombreDeShards = 1;
+    /** Plafond d'entrées examinées par balayage et par shard (le reste est repris au balayage suivant). */
+    private volatile int plafondBalayage;
+    /** Valeurs par défaut (celles de {@code scheduler.moteur.*}) pour les magasins construits sans propriétés (tests). */
+    private static final int PLAFOND_BALAYAGE_DEFAUT = 500;
+    private static final long REEXAMEN_JETONS_DEFAUT_MS = 60_000;
+    /** Délai maximal avant le prochain examen d'un run qui garde ses jetons (ms). */
+    private final long reexamenMs;
+
+    /** Appelé par la façade des shards : ce magasin, le shard {@code monShard}, délègue ses jetons au coordinateur. */
+    public void relierCoordinateur(MagasinRedis coordinateur, int monShard, java.util.function.LongToIntFunction shardDeProduction) {
+        this.coordinateur = coordinateur;
+        this.monShard = monShard;
+        this.shardDeProduction = shardDeProduction;
+        this.productionLocale = prod -> shardDeProduction.applyAsInt(prod) == monShard;
+    }
+
+    /** Appelé par la façade : nombre de shards, pour que la clôture notifie les dépendantes des autres shards. */
+    public void nombreDeShards(int n) {
+        this.nombreDeShards = Math.max(1, n);
+    }
+
+    /** Plafond d'entrées examinées par balayage (essais et réglage fin). */
+    public void plafondBalayage(int plafond) {
+        this.plafondBalayage = plafond;
+    }
+
+    /**
+     * COORDINATEUR : prend les jetons du run (tout ou rien, id croissant), idempotent par {@code (run, tentative)}. Écrit
+     * l'index {@code jetons:<run>} ; ne lit aucun état de run.
+     */
+    public ResultatReservation reserverJetons(long productionId, long runId, int tentative, List<BesoinRessource> besoins,
+                                              Instant maintenant) {
+        List<String> args = new ArrayList<>(List.of(String.valueOf(productionId), String.valueOf(runId),
+                String.valueOf(tentative), String.valueOf(maintenant.toEpochMilli()),
+                String.valueOf(shardDeProduction.applyAsInt(productionId))));
+        besoins.stream().sorted(java.util.Comparator.comparingLong(BesoinRessource::ressourceId)).forEach(b -> {
+            args.add(String.valueOf(b.ressourceId()));
+            args.add(String.valueOf(b.quantite()));
+            args.add(String.valueOf(b.capacite()));
+            args.add(String.valueOf(b.ttlSecondes() * 1000));
+        });
+        List<String> res = scripts.executerListe(redis(), "reserver-jetons", new String[]{JETONS + runId},
+                args.toArray(String[]::new));
+        return Integer.parseInt(res.get(0)) == 1 ? ResultatReservation.RESERVEE
+                : new ResultatReservation(ResultatReservation.Etat.REFUSEE, Long.parseLong(res.get(1)),
+                Integer.parseInt(res.get(2)), Integer.parseInt(res.get(3)));
+    }
+
+    /** SHARD du run : marque le run « ressources réservées » s'il est {@code WAITING} ou en attente (idempotent). */
+    public boolean marquerReserve(long productionId, long runId) {
+        return scripts.executer(redis(), "marquer-reserve", new String[]{cleRun(productionId, runId)}, new String[0]) == 1;
+    }
+
+    /**
+     * COORDINATEUR : rend les jetons du run d'après son index (idempotent) ; signale la libération. La libération est PAR RUN,
+     * pas par tentative : la fin tardive d'une tentative périmée libérerait les jetons de la suivante, comme avec un seul shard
+     * (les fins périmées sont déjà écartées en amont par {@code markTerminalTentative}). {@code ressourcesLiberees} reste alimenté
+     * sur le coordinateur mais n'est plus consommé par le moteur avec plusieurs shards (borné par le nombre d'ids de ressources).
+     */
+    public int libererJetons(long runId) {
+        return (int) scripts.executer(redis(), "liberer-jetons", new String[]{JETONS + runId},
+                new String[]{String.valueOf(runId)});
+    }
+
+    /** COORDINATEUR : version de libération (croît à chaque libération) ; un shard qui la voit changer ré-essaie ses attentes. */
+    @Override
+    public long versionLiberations() {
+        String v = redis().get(VERSION_LIBERATIONS);
+        return v == null ? 0 : Long.parseLong(v);
+    }
+
+    /** COORDINATEUR : force le réveil des attentes de tous les shards (signal manuel). */
+    public void signalerLiberation() {
+        redis().incr(VERSION_LIBERATIONS);
+    }
+
+    /** Ressources dont des runs de CE shard attendent un jeton : ensemble tenu par {@code attendre-ressource.lua}, élagué ici. */
+    @Override
+    public List<Long> ressourcesEnAttente() {
+        List<Long> ids = new ArrayList<>();
+        for (String id : redis().smembers(RESSOURCES_EN_ATTENTE)) {
+            if (scripts.executer(redis(), "elaguer-attente", new String[]{cleAttente(Long.parseLong(id))}, new String[]{id}) == 0) {
+                ids.add(Long.parseLong(id));
+            }
+        }
+        return ids;
+    }
+
+    static final String RESSOURCES_EN_ATTENTE = PREFIXE + "ressourcesEnAttente";
+    /** Version de libération PAR ressource (coordinateur) : un shard ne ré-essaie que les ressources dont elle a changé. */
+    static final String VERSIONS_RESSOURCES = PREFIXE + "versionsRessources";
+
+    @Override
+    public List<Long> versionsLiberations(List<Long> ressources) {
+        if (ressources.isEmpty()) {
+            return List.of();
+        }
+        return redis().hmget(VERSIONS_RESSOURCES, ressources.stream().map(String::valueOf).toArray(String[]::new)).stream()
+                .map(v -> v.hasValue() ? Long.parseLong(v.getValue()) : 0L).toList();
+    }
+
+    /** Runs de ce shard marqués « jetons à rendre » (étape 1 faite) : membre {@code production:run}. */
+    static final String JETONS_A_RENDRE = PREFIXE + "jetonsARendre";
+
+    /**
+     * Reprend les runs marqués « jetons à rendre » : libération sur le coordinateur (sans effet si l'index a déjà disparu),
+     * puis remise en attente de réservation. Parcourt l'ensemble du SHARD, pas l'index du coordinateur : une interruption après
+     * la libération ne laisse donc aucun run marqué hors de portée.
+     */
+    private int reprendreMarques(MagasinRedis coord, Instant maintenant) {
+        int rendus = 0;
+        for (String membre : redis().smembers(JETONS_A_RENDRE)) {
+            String[] pr = membre.split(":");
+            coord.libererJetons(Long.parseLong(pr[1]));
+            if (scripts.executer(redis(), "rendre-pris", new String[]{cleRun(Long.parseLong(pr[0]), Long.parseLong(pr[1]))},
+                    new String[]{"remettre", pr[0], pr[1], String.valueOf(maintenant.toEpochMilli())}) == 1) {
+                rendus++;
+            }
+        }
+        return rendus;
+    }
+
+    /**
+     * SHARD : balayage des runs de ce shard qui détiennent des jetons (liste lue sur le coordinateur). Mêmes règles que
+     * {@code balayer-ressource.lua}, dans l'ordre de la spec 5.4 bis : décision conditionnelle sur le shard (pose le marqueur et
+     * retire le run de la file de prêts), libération sur le coordinateur, remise en attente de réservation sur le shard.
+     */
+    private int balayerJetonsDesRunsLocaux(Instant maintenant) {
+        MagasinRedis coord = coordinateur;
+        RedisCommands<String, String> c = coord.redis();
+        int rendus = reprendreMarques(coord, maintenant);
+        String cle = JETONS_ACTIFS + ":" + monShard;
+        List<String> dus = c.zrangebyscore(cle, Range.create(Double.NEGATIVE_INFINITY, (double) maintenant.toEpochMilli()),
+                Limit.create(0, plafondBalayage));
+        for (String membre : dus) {
+            String[] pr = membre.split(":");
+            long prod = Long.parseLong(pr[0]);
+            long run = Long.parseLong(pr[1]);
+            Map<String, String> index = c.hgetall(JETONS + run);
+            if (index.isEmpty()) {
+                c.zrem(cle, membre); // index déjà libéré
+                continue;
+            }
+            long acquis = Long.parseLong(index.get("a"));
+            long code = scripts.executer(redis(), "rendre-pris", new String[]{cleRun(prod, run)},
+                    new String[]{"decider", pr[0], pr[1], String.valueOf(maintenant.toEpochMilli()), index.get("a"),
+                            index.get("ttl")});
+            if (code == 0) {
+                // garde ses jetons : prochain examen au plus tard à l'expiration de sa réservation, sinon dans reexamenMs
+                long prochain = maintenant.toEpochMilli() + reexamenMs;
+                long expiration = acquis + Long.parseLong(index.get("ttl")) + 1;
+                if (expiration > maintenant.toEpochMilli()) {
+                    prochain = Math.min(prochain, expiration);
+                }
+                c.zadd(cle, io.lettuce.core.ZAddArgs.Builder.xx(), (double) prochain, membre);
+                continue;
+            }
+            coord.libererJetons(run);
+            if (code == 2) {
+                scripts.executer(redis(), "rendre-pris", new String[]{cleRun(prod, run)},
+                        new String[]{"remettre", pr[0], pr[1], String.valueOf(maintenant.toEpochMilli())});
+            }
+            rendus++;
         }
         return rendus;
     }

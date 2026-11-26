@@ -95,7 +95,7 @@ public class SchedulerProperties {
     private int grapheCacheMaxChaines = 20000;
     /** Attente maximale (ms) pour regrouper les fins de runs des fils d'exécution en une transaction (#159). 0 = une par fin. */
     private long finsRegroupementMs = 10;
-    /** Fils qui écrivent les fins de runs par lot (un seul plafonnait à ~200 fins/s par réplique en mode redis). */
+    /** Fils qui écrivent les fins de runs par lot (un seul plafonnait à ~200 fins/s par réplique en mode redis). S'applique PAR shard. */
     private int finsThreads = 4;
 
     private final K8s k8s = new K8s();
@@ -1150,6 +1150,14 @@ public class SchedulerProperties {
         private int redisPort = 6379;
         /** Sentinelles {@code hote:port,hote:port} ; prioritaires sur {@code redis-hote}. */
         private String redisSentinelles = "";
+        /**
+         * Instances Redis du moteur (une par shard), séparées par des virgules, chacune {@code hote:port} avec un suffixe
+         * facultatif {@code /base} ({@code localhost:6379/14}, sans suffixe : {@code redis-base}) ; vide = un seul Redis
+         * (redis-hote / redis-port). Incompatible avec {@code redis-sentinelles} dès qu'il y a plus d'une instance.
+         */
+        private String redisHotes = "";
+        /** Index (dans {@code redis-hotes}) de l'instance coordinatrice : registre global, files d'agents, instances, jetons. */
+        private int redisCoordinateur = 0;
         /** Nom du maître suivi par les sentinelles. */
         private String redisMaitre = "";
         private int redisBase = 1;
@@ -1173,13 +1181,21 @@ public class SchedulerProperties {
         private int priseMs = 10;
         /** Runs pris au plus par type et par cycle. */
         private int priseLot = 200;
-        /** Fils qui évaluent en parallèle les productions dues d'un cycle (une évaluation = quelques allers-retours Redis). */
+        /** Notifications de barrière entre shards livrées au plus par shard et par cycle du relais (plusieurs shards). */
+        private int relaisBarriereLot = 200;
+        /** Entrées de jetons de ressources examinées au plus par balayage et par shard (le reste est repris au balayage suivant). */
+        private int balayageRessourcesPlafond = 500;
+        /** Délai maximal (ms) avant le prochain examen d'un run qui garde ses jetons de ressources. */
+        private long reexamenJetonsMs = 60_000;
+        /** Période (ms) du balayage des jetons de ressources et du réveil de secours des attentes (plusieurs shards). */
+        private long secoursRessourcesMs = 5_000;
+        /** Fils qui évaluent en parallèle les productions dues d'un cycle (une évaluation = quelques allers-retours Redis). S'applique PAR shard. */
         private int evaluationThreads = 32;
         /** Vrai : l'évaluation des productions tourne dans sa propre boucle, en parallèle de la prise et du lancement des runs. */
         private boolean evaluationSeparee = true;
         /** Fils qui lancent en parallèle les runs d'un lot pris (chaque lancement relit chaîne, étape et job dans postgres). */
         private int lancementThreads = 16;
-        /** Boucles de prise et de lancement par réplique (la première fait aussi l'entretien) : plusieurs vident une rafale de runs prêts plus vite. */
+        /** Boucles de prise et de lancement par réplique ET PAR shard (la première fait aussi l'entretien) : plusieurs vident une rafale de runs prêts plus vite. */
         private int priseBoucles = 1;
         /** Runs par tranche de préchargement de la configuration (chaînes, étapes, jobs) ; les tranches d'un lot sont lues en parallèle. */
         private int prechargementTranche = 100;
@@ -1216,6 +1232,15 @@ public class SchedulerProperties {
         public void setRedisPort(int v) { this.redisPort = v; }
         public String getRedisSentinelles() { return redisSentinelles; }
         public void setRedisSentinelles(String v) { this.redisSentinelles = v == null ? "" : v; }
+        public String getRedisHotes() { return redisHotes; }
+        public void setRedisHotes(String v) { this.redisHotes = v == null ? "" : v; }
+        /** Nombre d'instances Redis (shards) : entrées non vides de {@code redis-hotes}, 1 si vide. */
+        public int shards() {
+            long n = java.util.Arrays.stream(redisHotes.split(",")).filter(h -> !h.isBlank()).count();
+            return n == 0 ? 1 : (int) n;
+        }
+        public int getRedisCoordinateur() { return redisCoordinateur; }
+        public void setRedisCoordinateur(int v) { this.redisCoordinateur = v; }
         public String getRedisMaitre() { return redisMaitre; }
         public void setRedisMaitre(String v) { this.redisMaitre = v == null ? "" : v; }
         public int getRedisBase() { return redisBase; }
@@ -1252,6 +1277,14 @@ public class SchedulerProperties {
         public void setConfigValiditeMs(long v) { this.configValiditeMs = Math.max(0, v); }
         public int getConfigBorne() { return configBorne; }
         public void setConfigBorne(int v) { this.configBorne = Math.max(1, v); }
+        public int getRelaisBarriereLot() { return relaisBarriereLot; }
+        public void setRelaisBarriereLot(int v) { this.relaisBarriereLot = Math.max(1, v); }
+        public int getBalayageRessourcesPlafond() { return balayageRessourcesPlafond; }
+        public void setBalayageRessourcesPlafond(int v) { this.balayageRessourcesPlafond = Math.max(1, v); }
+        public long getReexamenJetonsMs() { return reexamenJetonsMs; }
+        public void setReexamenJetonsMs(long v) { this.reexamenJetonsMs = Math.max(1000, v); }
+        public long getSecoursRessourcesMs() { return secoursRessourcesMs; }
+        public void setSecoursRessourcesMs(long v) { this.secoursRessourcesMs = Math.max(100, v); }
         public int getPriseLot() { return priseLot; }
         public void setPriseLot(int v) { this.priseLot = Math.max(1, v); }
         public long getPrisePerimeeMs() { return prisePerimeeMs; }

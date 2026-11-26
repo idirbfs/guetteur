@@ -66,7 +66,8 @@ public class EntretienMoteur {
     /** Runs démarrés dont le lancement a échoué et la remise en file aussi : remise retentée à chaque cycle. */
     private final Set<RefRun> aRemettre = ConcurrentHashMap.newKeySet();
     private volatile Instant dernierBattement;
-    private volatile Instant dernierBalayage;
+    /** Dernier balayage de chaque shard (une seule case sans sharding). */
+    private final java.util.concurrent.atomic.AtomicReferenceArray<Instant> dernierBalayage;
     private ScheduledExecutorService fil;
 
     @Autowired
@@ -87,6 +88,17 @@ public class EntretienMoteur {
         this.proprietes = proprietes;
         this.registry = registry;
         this.instance = instance;
+        this.dernierBalayage = new java.util.concurrent.atomic.AtomicReferenceArray<>(Math.max(1, magasin.nombreDeShards()));
+    }
+
+    /** Verrou d'entretien d'un shard : le nom d'avant sans sharding, suffixé du shard sinon. */
+    String verrouOrphelins(int shard) {
+        return magasin.nombreDeShards() > 1 ? VERROU_ORPHELINS + "-" + shard : VERROU_ORPHELINS;
+    }
+
+    /** Magasin des files globales du shard (le magasin lui-même sans sharding). */
+    private MagasinExecutions deShard(int shard) {
+        return magasin.nombreDeShards() <= 1 ? magasin : magasin.pourShard(shard);
     }
 
     /** Fil dédié au battement (une réplique chargée ne doit pas paraître morte) ; arrêté par {@link #arreter}. */
@@ -126,27 +138,42 @@ public class EntretienMoteur {
     void assurerBattement() {
         Instant dernier = dernierBattement;
         if (dernier == null || Duration.between(dernier, clock.now()).toMillis() >= proprietes.getMoteur().getInstanceTtlS() * 1000L / 3) {
-            battre();
+            try {
+                battre();
+            } catch (RuntimeException e) {
+                // battement partiel ou en échec : rejoué au cycle suivant, jamais bloquant pour la prise des shards sains
+                log.warn("Battement d'instance en échec ({}), rejoué au cycle suivant", e.toString());
+            }
         }
     }
 
-    /** Début de cycle : battement, remises échouées, puis (toutes les {@code orphelins-ms}) orphelins et échéances. */
+    /** Entretien de tous les shards (sans sharding : le seul). */
     public void entretenir() {
+        for (int i = 0; i < dernierBalayage.length(); i++) {
+            entretenir(i);
+        }
+    }
+
+    /**
+     * Début de cycle d'un shard : battement, remises échouées, puis (toutes les {@code orphelins-ms}, par shard) orphelins et
+     * échéances de CE shard.
+     */
+    public void entretenir(int shard) {
         assurerBattement();
         remettreLesPrisesEchouees();
         Instant maintenant = clock.now();
-        Instant dernier = dernierBalayage;
+        Instant dernier = dernierBalayage.get(shard);
         if (dernier != null && Duration.between(dernier, maintenant).toMillis() < proprietes.getMoteur().getOrphelinsMs()) {
             return;
         }
-        dernierBalayage = maintenant;
+        dernierBalayage.set(shard, maintenant);
         try {
-            traiterEcheances(maintenant);
+            traiterEcheances(shard, maintenant);
         } catch (RuntimeException e) {
             log.error("Échéances de suivi des runs en échec : {}", e.toString());
         }
         try {
-            balayerOrphelins(maintenant);
+            balayerOrphelins(shard, maintenant);
         } catch (RuntimeException e) {
             log.error("Balayage des orphelins en échec : {}", e.toString());
         }
@@ -195,7 +222,13 @@ public class EntretienMoteur {
     }
 
     void traiterEcheances(Instant maintenant) {
-        for (String membre : magasin.retirerEcheancesDues(maintenant, ECHEANCES_PAR_PASSE)) {
+        for (int i = 0; i < dernierBalayage.length(); i++) {
+            traiterEcheances(i, maintenant);
+        }
+    }
+
+    void traiterEcheances(int shard, Instant maintenant) {
+        for (String membre : deShard(shard).retirerEcheancesDues(maintenant, ECHEANCES_PAR_PASSE)) {
             Echeance e = Echeance.lire(membre);
             if (e == null) {
                 continue;
@@ -235,27 +268,36 @@ public class EntretienMoteur {
     // ---- Orphelins
 
     void balayerOrphelins(Instant maintenant) {
-        if (!magasin.prendreVerrou(VERROU_ORPHELINS, instance, VERROU_TTL_MS)) {
-            return; // une autre réplique balaie
-        }
-        try {
-            for (String morte : magasin.instancesAvecRunsEnCours()) {
-                if (morte.equals(instance) || magasin.instanceVivante(morte, maintenant)) {
-                    continue;
-                }
-                for (RefRun ref : magasin.runsEnCours(morte)) {
-                    reconcilier(morte, ref);
-                }
-            }
-        } finally {
-            magasin.rendreVerrou(VERROU_ORPHELINS, instance);
+        for (int i = 0; i < dernierBalayage.length(); i++) {
+            balayerOrphelins(i, maintenant);
         }
     }
 
-    private void reconcilier(String morte, RefRun ref) {
+    /** Balaie les orphelins d'un shard sous le verrou de ce shard (pris sur l'instance Redis du shard). */
+    void balayerOrphelins(int shard, Instant maintenant) {
+        MagasinExecutions m = deShard(shard);
+        String verrou = verrouOrphelins(shard);
+        if (!m.prendreVerrou(verrou, instance, VERROU_TTL_MS)) {
+            return; // une autre réplique balaie
+        }
+        try {
+            for (String morte : m.instancesAvecRunsEnCours()) {
+                if (morte.equals(instance) || m.instanceVivante(morte, maintenant)) {
+                    continue;
+                }
+                for (RefRun ref : m.runsEnCours(morte)) {
+                    reconcilier(m, morte, ref);
+                }
+            }
+        } finally {
+            m.rendreVerrou(verrou, instance);
+        }
+    }
+
+    private void reconcilier(MagasinExecutions m, String morte, RefRun ref) {
         Optional<EtatRun> lu = magasin.run(ref.productionId(), ref.runId());
         if (lu.isEmpty() || lu.get().statut() != RunStatus.RUNNING || !morte.equals(lu.get().instance())) {
-            magasin.retirerDeLIndex(morte, ref); // membre périmé
+            m.retirerDeLIndex(morte, ref); // membre périmé
             return;
         }
         EtatRun run = lu.get();
