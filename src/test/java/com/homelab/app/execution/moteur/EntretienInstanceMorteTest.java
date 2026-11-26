@@ -101,12 +101,22 @@ class EntretienInstanceMorteTest {
     }
 
     @Test
-    void runSondeDeLInstanceMorteRecoitUneEcheanceImmediate() {
+    void runSondeDeLInstanceMorteEstEchoueImmediatementSansEcheance() {
         EtatRun r = perdu("pod-a", JobType.HTTP);
         Instant apres = parcourir();
-        assertThat(lu(r).statut()).isEqualTo(RunStatus.RUNNING);
-        assertThat(magasin.retirerEcheancesDues(apres, 100))
-                .contains(Echeance.timeout(r.productionId(), r.id(), r.tentative()));
+        EtatRun fin = lu(r);
+        assertThat(fin.statut()).isEqualTo(RunStatus.DONE_KO);
+        assertThat(fin.details()).contains("l'instance pod-a s'est arrêtée");
+        assertThat(magasin.retirerEcheancesDues(apres.plusSeconds(100_000), 100)).isEmpty();
+        assertThat(mortes()).isEqualTo(1);
+    }
+
+    @Test
+    void leRetryDuJobEstAppliqueAuRunSondeDeLInstanceMorte() {
+        EtatRun r = perdu("pod-a", JobType.HTTP);
+        source.fins.put(r.jobId(), new SourceConfiguration.Fin(1, 30, true));
+        parcourir();
+        assertThat(lu(r).statut()).isNotEqualTo(RunStatus.DONE_KO).isNotEqualTo(RunStatus.RUNNING);
         assertThat(mortes()).isEqualTo(1);
     }
 

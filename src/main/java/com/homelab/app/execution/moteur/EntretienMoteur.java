@@ -244,7 +244,7 @@ public class EntretienMoteur {
 
     /** Production dont le signal était perdu et vient d'être réinscrite. */
     private void reevaluerProduction(long productionId) {
-        compter("reevaluation");
+        compter("reevaluation_periodique");
     }
 
     /**
@@ -262,12 +262,11 @@ public class EntretienMoteur {
                     || vivantes.computeIfAbsent(morte, i -> m.instanceVivante(i, maintenant))) {
                 continue;
             }
-            if (tientUnThread(run)) {
-                reconcilier(m, morte, new RefRun(run.productionId(), run.id()));
-            } else {
-                m.programmerEcheances(Map.of(Echeance.timeout(run.productionId(), run.id(), run.tentative()), maintenant));
+            // tient un thread de la JVM morte ou sondé : l'instance qui l'a pris est perdue, échec avec retries dans les deux cas
+            if (garde.echouer(run.id(), run.tentative(), 500,
+                    "Réconcilié : l'instance " + morte + " s'est arrêtée pendant l'exécution")) {
                 compter("instance_morte");
-                log.warn("Run {} : instance {} arrêtée, échéance de timeout immédiate", run.id(), morte);
+                log.warn("Run {} : instance {} arrêtée -> échec (retries appliqués)", run.id(), morte);
             }
         }
     }

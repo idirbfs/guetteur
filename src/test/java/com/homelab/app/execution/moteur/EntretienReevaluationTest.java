@@ -60,7 +60,7 @@ class EntretienReevaluationTest {
     }
 
     private double reevalues() {
-        return registry.counter("scheduler_moteur_orphelins_total", "motif", "reevaluation").count();
+        return registry.counter("scheduler_moteur_orphelins_total", "motif", "reevaluation_periodique").count();
     }
 
     private Instant apresEcheance() {
