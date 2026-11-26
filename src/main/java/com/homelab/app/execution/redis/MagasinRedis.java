@@ -585,6 +585,21 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     }
 
     @Override
+    public List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a) {
+        if (productionIds.isEmpty()) {
+            return List.of();
+        }
+        String[] args = new String[productionIds.size() + 1];
+        args[0] = String.valueOf(a.toEpochMilli());
+        int i = 1;
+        for (Long id : productionIds) {
+            args[i++] = String.valueOf(id);
+        }
+        return scripts.executerListe(redis(), "reinscrire-absentes", new String[]{ACTIVES, A_EVALUER}, args).stream()
+                .map(Long::parseLong).toList();
+    }
+
+    @Override
     public List<Long> enFile(JobType type) {
         return redis().zrange(cleFile(type), 0, -1).stream().map(m -> Long.parseLong(m.substring(m.indexOf(':') + 1))).toList();
     }
@@ -1025,6 +1040,16 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     @Override
     public long productionsActives() {
         return redis().zcard(ACTIVES);
+    }
+
+    /** ZSCAN : un identifiant peut revenir sur deux pages et d'autres disparaître pendant le parcours (l'appelant tolère les deux). */
+    @Override
+    public com.homelab.app.execution.PageProductions productionsActives(String curseur, int n) {
+        io.lettuce.core.ScoredValueScanCursor<String> page = redis().zscan(ACTIVES,
+                io.lettuce.core.ScanCursor.of(curseur), io.lettuce.core.ScanArgs.Builder.limit(Math.max(1, n)));
+        List<Long> ids = new ArrayList<>();
+        page.getValues().forEach(v -> ids.add(Long.parseLong(v.getValue())));
+        return new com.homelab.app.execution.PageProductions(ids, page.getCursor());
     }
 
     @Override

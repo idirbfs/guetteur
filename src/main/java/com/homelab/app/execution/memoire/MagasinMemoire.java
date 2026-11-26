@@ -318,6 +318,18 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
     }
 
     @Override
+    public List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a) {
+        List<Long> faits = new ArrayList<>();
+        Set<Long> vivantes = actives.values().stream().flatMap(Set::stream).collect(java.util.stream.Collectors.toSet());
+        for (Long id : productionIds) {
+            if (vivantes.contains(id) && aEvaluer.putIfAbsent(id, a.toEpochMilli()) == null) {
+                faits.add(id);
+            }
+        }
+        return faits;
+    }
+
+    @Override
     public List<Long> enFile(JobType type) {
         synchronized (pret) {
             return files.getOrDefault(type, new java.util.TreeSet<>()).stream().map(Entree::runId).toList();
@@ -941,6 +953,16 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
     @Override
     public long productionsActives() {
         return actives.values().stream().mapToLong(Set::size).sum();
+    }
+
+    /** Parcours par rang dans l'ordre des identifiants ; le curseur est le nombre d'identifiants déjà rendus. */
+    @Override
+    public com.homelab.app.execution.PageProductions productionsActives(String curseur, int n) {
+        List<Long> tous = actives.values().stream().flatMap(Set::stream).distinct().sorted().toList();
+        int debut = Math.min(tous.size(), Integer.parseInt(curseur));
+        int fin = Math.min(tous.size(), debut + Math.max(1, n));
+        return new com.homelab.app.execution.PageProductions(new ArrayList<>(tous.subList(debut, fin)),
+                fin >= tous.size() ? "0" : String.valueOf(fin));
     }
 
     /** L'index se déduit de l'état des runs : toujours exact, aucun membre périmé. */

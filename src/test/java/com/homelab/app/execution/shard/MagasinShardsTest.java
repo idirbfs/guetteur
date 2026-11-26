@@ -54,6 +54,20 @@ class MagasinShardsTest extends ContratMagasinExecutions {
         return ROUTEUR.shardDe(id) == shard && ROUTEUR.shardDeChaine(id) == shard;
     }
 
+    /** La façade refuse le parcours (il se fait par shard). */
+    @Override
+    public void productionsActivesParcourtToutesLesProductionsParPages() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> magasin().productionsActives("0", 3))
+                .isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("par shard");
+    }
+
+    /** La façade refuse la réinscription groupée (elle se fait par shard). */
+    @Override
+    public void reinscrireAbsentesNeToucheQueLesActivesAbsentesDeLaFile() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> magasin().reinscrireAbsentes(java.util.List.of(1L), java.time.Instant.EPOCH))
+                .isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("par shard");
+    }
+
     @Override
     protected long prochainId() {
         long id;

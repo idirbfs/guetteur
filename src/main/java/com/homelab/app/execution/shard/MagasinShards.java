@@ -588,8 +588,18 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
     }
 
     @Override
+    public List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a) {
+        throw new UnsupportedOperationException("Réinscription des productions absentes : par shard (pourShard)");
+    }
+
+    @Override
     public long productionsActives() {
         return somme(MagasinRedis::productionsActives);
+    }
+
+    @Override
+    public com.homelab.app.execution.PageProductions productionsActives(String curseur, int n) {
+        throw new UnsupportedOperationException("Parcours des productions actives : par shard (pourShard)");
     }
 
     /** Une échéance suit la production qu'elle désigne ; un membre illisible va au coordinateur. */

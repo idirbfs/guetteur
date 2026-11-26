@@ -1234,6 +1234,16 @@ public class SchedulerProperties {
         /** Validité (ms) des compteurs d'exploitation calculés depuis le magasin (un parcours de toutes les productions actives). */
         private int compteursCacheMs = 15000;
 
+        /** Période (s) du filet de réévaluation : une production active non évaluée depuis ce délai est remise à évaluer. */
+        private int reevaluationSecuriteS = 300;
+        /** Productions actives examinées au plus par passe du filet de réévaluation. */
+        private int reevaluationLot = 2000;
+
+        public int getReevaluationSecuriteS() { return reevaluationSecuriteS; }
+        public void setReevaluationSecuriteS(int v) { this.reevaluationSecuriteS = Math.max(1, v); }
+        public int getReevaluationLot() { return reevaluationLot; }
+        public void setReevaluationLot(int v) { this.reevaluationLot = Math.max(1, v); }
+
         public int getCompteursCacheMs() { return compteursCacheMs; }
         public void setCompteursCacheMs(int v) { this.compteursCacheMs = Math.max(0, v); }
         public int getLectureCacheMs() { return lectureCacheMs; }
