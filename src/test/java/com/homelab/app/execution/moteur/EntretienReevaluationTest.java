@@ -93,6 +93,28 @@ class EntretienReevaluationTest {
         entretien.reevaluerActives(0, apresEcheance());
         assertThat(magasin.aEvaluer(T.plusSeconds(1), 10)).contains(p);
         assertThat(magasin.aEvaluer(T, 10)).doesNotContain(p);
+        assertThat(reevalues()).isZero();
+    }
+
+    @Test
+    void uneProductionDejaInscriteAvecUnScorePlusTardifGardeSonScoreEtNEstPasComptee() {
+        long p = productionSortieDeLaFile();
+        Instant tard = T.plusSeconds(3600);
+        magasin.reinscrire(p, tard);
+        entretien.reevaluerActives(0, T);
+        entretien.reevaluerActives(0, apresEcheance());
+        assertThat(magasin.aEvaluer(apresEcheance(), 10)).doesNotContain(p);
+        assertThat(magasin.aEvaluer(tard, 10)).contains(p);
+        assertThat(reevalues()).isZero();
+    }
+
+    @Test
+    void uneProductionTermineeEntreLaPageEtLaReinscriptionNEstPasRessuscitee() {
+        long p = productionSortieDeLaFile();
+        magasin.transition(p, magasin.runs(p).get(0).id(), RunStatus.WAITING, RunStatus.SKIPPED, java.util.Map.of());
+        assertThat(magasin.cloturer(p, ProductionStatus.DONE_OK, T)).isTrue();
+        assertThat(magasin.reinscrireAbsentes(List.of(p), T)).isEmpty();
+        assertThat(magasin.aEvaluer(T.plusSeconds(100_000), 10)).doesNotContain(p);
     }
 
     @Test

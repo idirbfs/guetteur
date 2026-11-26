@@ -61,6 +61,13 @@ class MagasinShardsTest extends ContratMagasinExecutions {
                 .isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("par shard");
     }
 
+    /** La façade refuse la réinscription groupée (elle se fait par shard). */
+    @Override
+    public void reinscrireAbsentesNeToucheQueLesActivesAbsentesDeLaFile() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> magasin().reinscrireAbsentes(java.util.List.of(1L), java.time.Instant.EPOCH))
+                .isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("par shard");
+    }
+
     @Override
     protected long prochainId() {
         long id;

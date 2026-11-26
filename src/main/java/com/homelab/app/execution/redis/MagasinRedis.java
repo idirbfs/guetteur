@@ -580,6 +580,21 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     }
 
     @Override
+    public List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a) {
+        if (productionIds.isEmpty()) {
+            return List.of();
+        }
+        String[] args = new String[productionIds.size() + 1];
+        args[0] = String.valueOf(a.toEpochMilli());
+        int i = 1;
+        for (Long id : productionIds) {
+            args[i++] = String.valueOf(id);
+        }
+        return scripts.executerListe(redis(), "reinscrire-absentes", new String[]{ACTIVES, A_EVALUER}, args).stream()
+                .map(Long::parseLong).toList();
+    }
+
+    @Override
     public List<Long> enFile(JobType type) {
         return redis().zrange(cleFile(type), 0, -1).stream().map(m -> Long.parseLong(m.substring(m.indexOf(':') + 1))).toList();
     }

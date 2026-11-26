@@ -583,6 +583,11 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
     }
 
     @Override
+    public List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a) {
+        throw new UnsupportedOperationException("Réinscription des productions absentes : par shard (pourShard)");
+    }
+
+    @Override
     public long productionsActives() {
         return somme(MagasinRedis::productionsActives);
     }

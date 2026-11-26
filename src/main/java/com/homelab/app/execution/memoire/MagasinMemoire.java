@@ -313,6 +313,18 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
     }
 
     @Override
+    public List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a) {
+        List<Long> faits = new ArrayList<>();
+        Set<Long> vivantes = actives.values().stream().flatMap(Set::stream).collect(java.util.stream.Collectors.toSet());
+        for (Long id : productionIds) {
+            if (vivantes.contains(id) && aEvaluer.putIfAbsent(id, a.toEpochMilli()) == null) {
+                faits.add(id);
+            }
+        }
+        return faits;
+    }
+
+    @Override
     public List<Long> enFile(JobType type) {
         synchronized (pret) {
             return files.getOrDefault(type, new java.util.TreeSet<>()).stream().map(Entree::runId).toList();

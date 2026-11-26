@@ -194,8 +194,8 @@ public class EntretienMoteur {
     // ---- Filet 1 : réévaluation de sécurité
 
     /**
-     * Réinscrit les productions actives du shard parmi les productions à évaluer ({@code ZADD LT} : jamais un signal plus
-     * proche repoussé), au plus {@code reevaluation-lot} par appel. Un parcours démarre au plus toutes les
+     * Réinscrit, parmi les productions à évaluer, les productions actives du shard qui en sont ABSENTES (jamais un signal
+     * existant touché, jamais une production terminée ressuscitée), au plus {@code reevaluation-lot} par appel. Un parcours démarre au plus toutes les
      * {@code reevaluation-securite-s} (le premier appel arme seulement le minuteur) ; tant que le curseur n'est pas revenu à
      * {@code "0"}, chaque appel poursuit le parcours sans attendre. Le magasin peut rendre un identifiant deux fois ou en
      * perdre pendant le parcours : sans conséquence, la réinscription est idempotente.
@@ -221,10 +221,11 @@ public class EntretienMoteur {
         try {
             do {
                 com.homelab.app.execution.PageProductions page = m.productionsActives(curseur, lot - traitees);
-                for (Long id : page.ids()) {
-                    reevaluerProduction(m, id, maintenant);
-                    traitees++;
+                // seules les productions actives ABSENTES de la file sont réinscrites (signal perdu), et comptées
+                for (long perdue : m.reinscrireAbsentes(page.ids(), maintenant)) {
+                    reevaluerProduction(perdue);
                 }
+                traitees += page.ids().size();
                 curseur = page.curseur();
             } while (!"0".equals(curseur) && traitees < lot);
         } finally {
@@ -232,9 +233,8 @@ public class EntretienMoteur {
         }
     }
 
-    /** Traitement d'une production active du parcours (point d'extension du filet 2). */
-    private void reevaluerProduction(MagasinExecutions m, long productionId, Instant maintenant) {
-        m.reinscrire(productionId, maintenant);
+    /** Production dont le signal était perdu et vient d'être réinscrite (point d'extension du filet 2). */
+    private void reevaluerProduction(long productionId) {
         compter("reevaluation");
     }
 

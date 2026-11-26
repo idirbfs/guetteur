@@ -329,6 +329,22 @@ public abstract class ContratMagasinExecutions {
     }
 
     @Test
+    public void reinscrireAbsentesNeToucheQueLesActivesAbsentesDeLaFile() {
+        MagasinExecutions m = magasin();
+        long absente = productionPrete(m, JobType.SHELL, 1, null);
+        long tardive = productionPrete(m, JobType.SHELL, 1, T0.plusSeconds(3600));
+        long close = productionPrete(m, JobType.SHELL, 1, null);
+        m.evaluee(absente);
+        m.evaluee(close);
+        m.transition(close, m.runs(close).get(0).id(), RunStatus.WAITING, RunStatus.SKIPPED, Map.of());
+        assertThat(m.cloturer(close, ProductionStatus.DONE_OK, T0)).isTrue();
+        assertThat(m.reinscrireAbsentes(List.of(absente, tardive, close), T0)).containsExactly(absente);
+        assertThat(m.aEvaluer(T0, 1000)).contains(absente).doesNotContain(tardive, close);
+        assertThat(m.aEvaluer(T0.plusSeconds(3600), 1000)).contains(tardive);
+        assertThat(m.reinscrireAbsentes(List.of(), T0)).isEmpty();
+    }
+
+    @Test
     void runsDeEtProductionsDeLisentEnLotDansLOrdreDemande() {
         MagasinExecutions m = magasin();
         long p = productionPrete(m, JobType.SHELL, 2, null);

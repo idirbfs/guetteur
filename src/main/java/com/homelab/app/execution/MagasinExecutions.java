@@ -103,6 +103,13 @@ public interface MagasinExecutions {
     /** Inscrit (ou déplace) la production parmi les productions à évaluer, à évaluer à partir de {@code a} (reprise après une erreur). */
     void reinscrire(long productionId, Instant a);
 
+    /**
+     * Réinscrit à évaluer, à partir de {@code a}, celles des productions données qui sont ACTIVES et absentes de la file
+     * d'évaluation, en une opération atomique (une production terminée n'est jamais ressuscitée, un score existant jamais
+     * touché). Renvoie les identifiants réinscrits.
+     */
+    List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a);
+
     /** Runs de la file de prêts du type, dans l'ordre de sortie (lecture : tests et diagnostic). */
     List<Long> enFile(JobType type);
 
