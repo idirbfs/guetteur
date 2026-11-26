@@ -22,28 +22,34 @@ public class BoucleArchive {
     private final Archiveur archiveur;
     private final SchedulerProperties proprietes;
     private volatile boolean actif;
-    private Thread fil;
+    private Thread[] fils;
 
     public BoucleArchive(Archiveur archiveur, SchedulerProperties proprietes) {
         this.archiveur = archiveur;
         this.proprietes = proprietes;
     }
 
+    /** Un fil par shard : les écritures postgres de deux shards se font en parallèle (transactions distinctes). */
     @PostConstruct
     void demarrer() {
         actif = true;
-        fil = new Thread(this::boucler, "archiveur-redis");
-        fil.setDaemon(true);
-        fil.start();
+        int n = archiveur.nombreDeShards();
+        fils = new Thread[n];
+        for (int shard = 0; shard < n; shard++) {
+            int s = shard;
+            fils[shard] = new Thread(() -> boucler(s), n == 1 ? "archiveur-redis" : "archiveur-redis-" + shard);
+            fils[shard].setDaemon(true);
+            fils[shard].start();
+        }
     }
 
-    private void boucler() {
+    private void boucler(int shard) {
         while (actif) {
             int archivees = 0;
             try {
-                archivees = archiveur.cycle();
+                archivees = archiveur.cycle(shard);
             } catch (RuntimeException e) {
-                log.error("Cycle de l'archiveur en échec : {}", e.toString());
+                log.error("Cycle de l'archiveur (shard {}) en échec : {}", shard, e.toString());
             }
             if (archivees > 0) {
                 continue; // du travail a été fait : on enchaîne
@@ -60,9 +66,13 @@ public class BoucleArchive {
     @PreDestroy
     void arreter() throws InterruptedException {
         actif = false;
-        if (fil != null) {
-            fil.interrupt();
-            fil.join(5000);
+        if (fils != null) {
+            for (Thread t : fils) {
+                t.interrupt();
+            }
+            for (Thread t : fils) {
+                t.join(5000);
+            }
         }
     }
 }

@@ -444,6 +444,11 @@ public interface MagasinExecutions {
     /** Accuse réception de la demande (retrait du flux). */
     void acquitterArchivage(String entreeId);
 
+    /** Accuse réception de plusieurs demandes (un seul aller-retour par groupe d'entrées quand le magasin le permet). */
+    default void acquitterArchivages(java.util.Collection<String> entreeIds) {
+        entreeIds.forEach(this::acquitterArchivage);
+    }
+
     /** Demandes encore dans le flux (en attente ou livrées sans accusé). */
     long archivesEnAttente();
 

@@ -115,6 +115,11 @@ spec:
               value: "48"
             - name: SCHEDULER_MOTEUR_PRISEBOUCLES
               value: "2"
+            # Garde d'unicité d'une production archivée : 10 min au lieu de 2 jours (le défaut). À ~3 000 productions/s, 2 jours de
+            # clés remplissent Redis en une heure (essai de charge du 2026-11-26) ; au-delà de la garde, la contrainte unique de
+            # l'archive postgres empêche le doublon.
+            - name: SCHEDULER_MOTEUR_ARCHIVEGARDES
+              value: "600"
             - name: SCHEDULER_MOTEUR_CONFIGVALIDITEMS
               value: "7200000"
             - name: SCHEDULER_MOTEUR_CONFIGBORNE
