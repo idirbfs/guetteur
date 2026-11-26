@@ -105,8 +105,8 @@ public class RegistreProductionsRedis implements RegistreProductions {
     }
 
     @Override
-    public boolean chaineActive(long chaineId) {
-        return magasin.chaineActive(chaineId) || productionRepository.existsByChainIdAndStatusIn(chaineId,
+    public long nombreActives(long chaineId) {
+        return magasin.nombreProductionsActives(chaineId) + productionRepository.countByChainIdAndStatusIn(chaineId,
                 List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
     }
 

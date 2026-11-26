@@ -161,6 +161,26 @@ public abstract class ContratMagasinExecutions {
     }
 
     @Test
+    void nombreProductionsActivesCompteLesActivesSeulement() {
+        MagasinExecutions m = magasin();
+        long chaine = prochainId();
+        assertThat(m.nombreProductionsActives(chaine)).isZero();
+        long p1 = prochainId();
+        m.creerProduction(production(p1, chaine, 0), runs(p1, prochainBloc(), 1));
+        long p2 = prochainId();
+        m.creerProduction(production(p2, chaine, 1), runs(p2, prochainBloc(), 1));
+        assertThat(m.nombreProductionsActives(chaine)).isEqualTo(2);
+        assertThat(m.nombreProductionsActives(prochainId())).isZero();
+        long q = productionPrete(m, JobType.SHELL, 2, null); // chaîne = id de la production
+        assertThat(m.nombreProductionsActives(q)).isEqualTo(1);
+        for (EtatRun r : m.runs(q)) {
+            m.transition(q, r.id(), RunStatus.WAITING, RunStatus.SKIPPED, Map.of("fin", T0.toString()));
+        }
+        assertThat(m.cloturer(q, ProductionStatus.SKIPPED, T0)).isTrue();
+        assertThat(m.nombreProductionsActives(q)).as("terminale : non comptée").isZero();
+    }
+
+    @Test
     void runSauteParOperateurConserve() {
         MagasinExecutions m = magasin();
         long p = prochainId();

@@ -209,6 +209,11 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
     }
 
     @Override
+    public long nombreProductionsActives(long chaineId) {
+        return actives.getOrDefault(chaineId, Set.of()).size();
+    }
+
+    @Override
     public Optional<EtatProduction> production(long productionId) {
         return Optional.ofNullable(productions.get(productionId));
     }

@@ -424,6 +424,11 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     }
 
     @Override
+    public long nombreProductionsActives(long chaineId) {
+        return redis().scard(cleActives(chaineId));
+    }
+
+    @Override
     public Optional<EtatProduction> production(long productionId) {
         return etatProduction(productionId, redis().hgetall(clePro(productionId)));
     }

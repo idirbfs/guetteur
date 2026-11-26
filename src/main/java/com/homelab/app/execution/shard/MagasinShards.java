@@ -195,6 +195,11 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
     }
 
     @Override
+    public long nombreProductionsActives(long chaineId) {
+        return deChaine(chaineId).nombreProductionsActives(chaineId);
+    }
+
+    @Override
     public List<EtatProduction> productionsDeLaChaine(long chaineId) {
         return deChaine(chaineId).productionsDeLaChaine(chaineId);
     }

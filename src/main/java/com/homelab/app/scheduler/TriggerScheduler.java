@@ -37,6 +37,7 @@ public class TriggerScheduler {
     private final ChainLinkRepository linkRepository;
     private final SchedulerMetrics metrics;
     private final RegistreProductions registre;
+    private final com.homelab.app.scheduler.limites.LimitesProductions limites;
     /** Une transaction indépendante par déclencheur : l'échec de l'un n'annule pas les autres. */
     private final TransactionTemplate perTriggerTx;
 
@@ -45,7 +46,9 @@ public class TriggerScheduler {
                             CalendarService calendarService, ProductionDateResolver dateResolver,
                             SchedulerProperties properties, PlatformTransactionManager txManager,
                             ChainLinkRepository linkRepository,
-                            SchedulerMetrics metrics, RegistreProductions registre) {
+                            SchedulerMetrics metrics, RegistreProductions registre,
+                            com.homelab.app.scheduler.limites.LimitesProductions limites) {
+        this.limites = limites;
         this.registre = registre;
         this.metrics = metrics;
         this.linkRepository = linkRepository;
@@ -511,8 +514,8 @@ public class TriggerScheduler {
             if (!cycle) {
                 return existing.get(); // idempotent : CRON, manuel, webhook = une production par (chaîne, date)
             }
-            // CYCLIC : un cycle ne chevauche jamais le précédent (comme VTOM, on attend la fin) ; sinon nouvelle occurrence
-            if (!properties.getCreneaux().isChevauchementCyclique() && registre.chaineActive(chain.getId())) {
+            // CYCLIC : au plus `limites.effective(chain)` productions actives (1 par défaut : comme VTOM, on attend la fin) ; sinon nouvelle occurrence
+            if (registre.nombreActives(chain.getId()) >= limites.effective(chain)) {
                 log.debug("Déclencheur {} : cycle de {} ignoré, la chaîne {} a encore une production active",
                         trigger.getId(), slot, chain.getId());
                 if (slot.isAfter(now)) {

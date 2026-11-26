@@ -61,6 +61,9 @@ public interface MagasinExecutions {
     /** Vrai si la chaîne a au moins une production active (ajoutée à la création, retirée à la clôture). */
     boolean chaineActive(long chaineId);
 
+    /** Nombre de productions actives (non terminales) de la chaîne. */
+    long nombreProductionsActives(long chaineId);
+
     Optional<EtatProduction> production(long productionId);
 
     Optional<EtatRun> run(long productionId, long runId);

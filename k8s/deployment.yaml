@@ -128,9 +128,6 @@ spec:
               value: "4000"
             - name: SCHEDULER_CRENEAUX_ETALEMENTCYCLIQUE
               value: "true"
-            # Une production à chaque créneau cyclique, même si la précédente tourne encore (pas de créneau ignoré).
-            - name: SCHEDULER_CRENEAUX_CHEVAUCHEMENTCYCLIQUE
-              value: "true"
             # --- Relais temps réel entre répliques par Redis Pub/Sub (#152) ; "base" = table realtime_event (V12).
             # Sans Redis joignable, chaque lot repart par la table : passer à "base" n'est utile que pour couper Redis.
             - name: SCHEDULER_REALTIME_RELAIS

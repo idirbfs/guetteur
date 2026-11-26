@@ -1086,15 +1086,6 @@ public class SchedulerProperties {
          */
         private boolean etalementCyclique = false;
 
-        /**
-         * Vrai : un déclencheur CYCLIC crée une nouvelle occurrence à CHAQUE créneau, même si une production de la chaîne est
-         * encore active (les productions se chevauchent). Faux (défaut, comme VTOM) : le créneau est ignoré tant que la
-         * production précédente n'est pas terminée.
-         */
-        private boolean chevauchementCyclique = false;
-
-        public boolean isChevauchementCyclique() { return chevauchementCyclique; }
-        public void setChevauchementCyclique(boolean v) { this.chevauchementCyclique = v; }
         public int getHorizonCycliqueJours() { return horizonCycliqueJours; }
         public void setHorizonCycliqueJours(int v) { this.horizonCycliqueJours = Math.max(1, v); }
         public boolean isEtalementCyclique() { return etalementCyclique; }
