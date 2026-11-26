@@ -406,6 +406,15 @@ public class CumulRuns {
                 }
             }
             if (!entrees.isEmpty()) {
+                // Ordre déterministe : deux transactions d'archive concurrentes verrouillent les lignes de cumul dans le même
+                // ordre (pas d'interblocage) et l'accès à l'index est séquentiel.
+                entrees.sort(java.util.Comparator
+                        .comparing((Map.Entry<Cle, long[]> e) -> e.getKey().tranche())
+                        .thenComparingLong(e -> e.getKey().chaineId())
+                        .thenComparingLong(e -> e.getKey().jobId())
+                        .thenComparingLong(e -> e.getKey().agentId())
+                        .thenComparing(e -> e.getKey().instanceId())
+                        .thenComparing(e -> e.getKey().statut()));
                 upsert(table, entrees);
             }
         }

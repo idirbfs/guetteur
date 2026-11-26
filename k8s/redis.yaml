@@ -10,9 +10,9 @@ metadata:
   namespace: app0000
 spec:
   serviceName: redis-moteur
-  # Un Redis par shard du moteur (`scheduler.moteur.redis-hotes`, #247) : 2 shards = 2 réplicas ; changer ce nombre exige de
+  # Un Redis par shard du moteur (`scheduler.moteur.redis-hotes`, #247) : 3 shards = 3 réplicas ; changer ce nombre exige de
   # vider Redis (procédure : docs/RUNBOOK-APP0000.md « Répartition du moteur Redis »).
-  replicas: 2
+  replicas: 3
   selector:
     matchLabels:
       app: redis-moteur
@@ -21,6 +21,9 @@ spec:
       labels:
         app: redis-moteur
     spec:
+      # Volume neuf (réplica ajouté) : Redis s'exécute sous l'uid 999, le volume doit lui appartenir.
+      securityContext:
+        fsGroup: 999
       # De préférence sur master, avec l'application et postgres : un aller-retour réseau en moins par commande.
       tolerations:
         - key: node-role.kubernetes.io/control-plane
@@ -53,12 +56,12 @@ spec:
             - "1024"
             # Entrées-sorties réseau sur 4 fils (l'exécution des commandes reste sur un seul) : à ~130 000 ops/s le fil unique
             # passait l'essentiel de son temps dans les appels système (essai de charge du 2026-11-25).
-            # Réécriture de l'AOF dès qu'il dépasse de 50 % sa base (et 256 Mo) : à 100 % / 64 Mo par défaut, un arriéré de
+            # Réécriture de l'AOF dès qu'il double (et dépasse 512 Mo) : à 100 % / 64 Mo par défaut, un arriéré de
             # plusieurs millions de clés avait fait grossir le fichier jusqu'à remplir le volume (MISCONF, moteur arrêté, 2026-11-26).
             - --auto-aof-rewrite-percentage
-            - "50"
+            - "100"
             - --auto-aof-rewrite-min-size
-            - 256mb
+            - 512mb
             - --io-threads
             - "4"
             - --io-threads-do-reads
@@ -74,7 +77,9 @@ spec:
               cpu: "1"
               memory: 1Gi
             limits:
-              memory: 4Gi
+              # 8 Gi pour 3 Gi de maxmemory : la réécriture de l'AOF fait un fork, la mémoire copiée à l'écriture s'ajoute (un pod
+              # à 4 Gi a été tué par OOM sous charge, 2026-11-26).
+              memory: 8Gi
           volumeMounts:
             - name: data
               mountPath: /data
@@ -142,6 +147,19 @@ metadata:
 spec:
   selector:
     statefulset.kubernetes.io/pod-name: redis-moteur-1
+  ports:
+    - port: 6379
+      targetPort: 6379
+      name: redis
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-moteur-2
+  namespace: app0000
+spec:
+  selector:
+    statefulset.kubernetes.io/pod-name: redis-moteur-2
   ports:
     - port: 6379
       targetPort: 6379

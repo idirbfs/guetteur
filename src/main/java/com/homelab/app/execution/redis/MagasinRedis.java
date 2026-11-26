@@ -1393,6 +1393,11 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     }
 
     @Override
+    public void acquitterArchivages(java.util.Collection<String> entreeIds) {
+        archive.acquitter(entreeIds);
+    }
+
+    @Override
     public long archivesEnAttente() {
         return archive.enAttente();
     }

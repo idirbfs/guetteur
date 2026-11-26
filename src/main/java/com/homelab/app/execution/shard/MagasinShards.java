@@ -493,6 +493,25 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
     }
 
     @Override
+    public void acquitterArchivages(java.util.Collection<String> entreeIds) {
+        java.util.Map<Integer, List<String>> parShard = new java.util.HashMap<>();
+        for (String id : entreeIds) {
+            int deuxPoints = id == null ? -1 : id.indexOf(':');
+            int shard;
+            try {
+                shard = Integer.parseInt(id.substring(0, deuxPoints));
+            } catch (RuntimeException e) {
+                throw new IllegalArgumentException("Identifiant d'entrée d'archive sans shard (« shard:id » attendu) : " + id);
+            }
+            if (shard < 0 || shard >= magasins.size()) {
+                throw new IllegalArgumentException("Identifiant d'entrée d'archive d'un shard inexistant : " + id);
+            }
+            parShard.computeIfAbsent(shard, k -> new java.util.ArrayList<>()).add(id.substring(deuxPoints + 1));
+        }
+        parShard.forEach((shard, ids) -> magasins.get(shard).acquitterArchivages(ids));
+    }
+
+    @Override
     public long archivesEnAttente() {
         return somme(MagasinRedis::archivesEnAttente);
     }

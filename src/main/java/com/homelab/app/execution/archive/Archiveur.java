@@ -19,6 +19,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 /**
  * Archive les productions terminées du magasin dans postgres (mode redis). Tourne sur CHAQUE réplique, sans lease : le
@@ -43,6 +49,9 @@ public class Archiveur {
     private final Counter productionsArchivees;
     private final Counter runsArchives;
     private final Counter echecs;
+    /** Lectures, purges et accusés d'un lot en parallèle : chacun est un échange Redis, ~12 par production. */
+    private final ExecutorService io;
+    private final int fils;
 
     @Autowired
     public Archiveur(MagasinExecutions magasin, EcritureArchive ecriture, SchedulerProperties proprietes,
@@ -56,6 +65,13 @@ public class Archiveur {
         this.ecriture = ecriture;
         this.proprietes = proprietes;
         this.instance = instance;
+        this.fils = Math.max(1, proprietes.getMoteur().getArchiveThreads());
+        AtomicInteger numero = new AtomicInteger();
+        this.io = Executors.newFixedThreadPool(fils, r -> {
+            Thread t = new Thread(r, "archiveur-io-" + numero.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        });
         this.productionsArchivees = Counter.builder("scheduler_archive_productions_total")
                 .description("Productions terminées archivées dans postgres").register(registre);
         this.runsArchives = Counter.builder("scheduler_archive_runs_total")
@@ -72,6 +88,11 @@ public class Archiveur {
         } catch (RuntimeException e) {
             return Double.NaN;
         }
+    }
+
+    /** Nombre de shards du magasin (1 sans répartition) : la boucle de l'archiveur lance un fil par shard. */
+    public int nombreDeShards() {
+        return Math.max(1, magasin.nombreDeShards());
     }
 
     /** Un cycle : archive les demandes disponibles. Renvoie le nombre de productions archivées par cet appel. */
@@ -108,24 +129,31 @@ public class Archiveur {
             parProduction.computeIfAbsent(d.productionId(), k -> new ArrayList<>()).add(d);
         }
         List<ProductionArchivable> aEcrire = new ArrayList<>();
-        for (Map.Entry<Long, List<DemandeArchivage>> e : parProduction.entrySet()) {
-            var lue = magasin.lireArchivable(e.getKey());
+        List<Long> ids = new ArrayList<>(parProduction.keySet());
+        List<java.util.Optional<ProductionArchivable>> lues = enParallele(ids, magasin::lireArchivable);
+        List<String> aAcquitter = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i++) {
+            Map.Entry<Long, List<DemandeArchivage>> e = Map.entry(ids.get(i), parProduction.get(ids.get(i)));
+            var lue = lues.get(i);
             if (lue.isEmpty()) {
                 log.debug("Archive : production {} absente du magasin, demande acquittée", e.getKey());
-                acquitter(files, e.getValue());
+                e.getValue().forEach(d -> aAcquitter.add(d.id()));
             } else if (!ProductionStatus.TERMINAUX.contains(lue.get().production().statut())) {
                 log.info("Archive : production {} non terminale ({}), demande acquittée sans archivage", e.getKey(),
                         lue.get().production().statut());
-                acquitter(files, e.getValue());
+                e.getValue().forEach(d -> aAcquitter.add(d.id()));
             } else {
                 aEcrire.add(lue.get());
             }
         }
         if (aEcrire.isEmpty()) {
+            acquitter(files, aAcquitter);
             return 0;
         }
         Map<Long, EcritureArchive.Issue> issues = ecrire(aEcrire);
         int archivees = 0;
+        List<ProductionArchivable> aPurger = new ArrayList<>();
+        List<Long> gardes = new ArrayList<>();
         for (ProductionArchivable a : aEcrire) {
             EcritureArchive.Issue issue = issues.get(a.production().id());
             if (issue == null) {
@@ -136,13 +164,25 @@ public class Archiveur {
                 productionsArchivees.increment();
                 runsArchives.increment(a.runs().size());
             }
+            aPurger.add(a);
             // purge APRÈS le commit ; une chaîne disparue n'a plus de raison de garder l'unicité
-            long garde = issue == EcritureArchive.Issue.CHAINE_DISPARUE ? 0 : m.getArchiveGardeS();
-            if (!magasin.purger(a.production().id(), garde)) {
+            gardes.add(issue == EcritureArchive.Issue.CHAINE_DISPARUE ? 0L : m.getArchiveGardeS());
+        }
+        List<Integer> indices = new ArrayList<>();
+        for (int i = 0; i < aPurger.size(); i++) {
+            indices.add(i);
+        }
+        enParallele(indices, i -> {
+            ProductionArchivable a = aPurger.get(i);
+            if (!magasin.purger(a.production().id(), gardes.get(i))) {
                 log.warn("Archive : production {} archivée mais non purgée (reprise concurrente ?)", a.production().id());
             }
-            acquitter(files, parProduction.get(a.production().id()));
+            return Boolean.TRUE;
+        });
+        for (ProductionArchivable a : aPurger) {
+            parProduction.get(a.production().id()).forEach(d -> aAcquitter.add(d.id()));
         }
+        acquitter(files, aAcquitter);
         return archivees;
     }
 
@@ -165,7 +205,42 @@ public class Archiveur {
         return issues;
     }
 
-    private void acquitter(MagasinExecutions files, List<DemandeArchivage> demandes) {
-        demandes.forEach(d -> files.acquitterArchivage(d.id()));
+    /** Accuse toutes les entrées d'un coup (XACK et XDEL sur la liste), après la purge. */
+    private void acquitter(MagasinExecutions files, List<String> entreeIds) {
+        if (!entreeIds.isEmpty()) {
+            files.acquitterArchivages(entreeIds);
+        }
+    }
+
+    /** Applique {@code f} à chaque élément sur le pool d'E/S (l'ordre du résultat est celui de la liste) ; sans pool utile : en séquence. */
+    private <T, R> List<R> enParallele(List<T> elements, Function<T, R> f) {
+        List<R> res = new ArrayList<>(elements.size());
+        if (fils == 1 || elements.size() < 4) {
+            elements.forEach(e -> res.add(f.apply(e)));
+            return res;
+        }
+        List<Future<R>> futurs = new ArrayList<>(elements.size());
+        for (T e : elements) {
+            futurs.add(io.submit(() -> f.apply(e)));
+        }
+        for (Future<R> futur : futurs) {
+            try {
+                res.add(futur.get());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Archive interrompue", e);
+            } catch (ExecutionException e) {
+                if (e.getCause() instanceof RuntimeException re) {
+                    throw re;
+                }
+                throw new IllegalStateException(e.getCause());
+            }
+        }
+        return res;
+    }
+
+    @jakarta.annotation.PreDestroy
+    void arreter() {
+        io.shutdownNow();
     }
 }

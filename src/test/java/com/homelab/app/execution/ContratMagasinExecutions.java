@@ -1478,6 +1478,20 @@ public abstract class ContratMagasinExecutions {
     }
 
     @Test
+    void acquitterArchivagesRetireToutesLesDemandesEnUnAppel() {
+        MagasinExecutions m = magasin();
+        for (int i = 0; i < 6; i++) {
+            m.demanderArchivage(terminee(m, prochainId(), 0, 1));
+        }
+        List<DemandeArchivage> lues = m.aArchiver("pod-a", 10, 0);
+        assertThat(lues).hasSize(6);
+        m.acquitterArchivages(lues.stream().map(DemandeArchivage::id).toList());
+        assertThat(m.archivesEnAttente()).isZero();
+        assertThat(m.aArchiver("pod-b", 10, 0)).isEmpty();
+        m.acquitterArchivages(List.of()); // liste vide : sans effet
+    }
+
+    @Test
     void aArchiverRespecteLeNombreDemande() {
         MagasinExecutions m = magasin();
         for (int i = 0; i < 5; i++) {

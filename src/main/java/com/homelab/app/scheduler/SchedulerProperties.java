@@ -1171,6 +1171,8 @@ public class SchedulerProperties {
         private int instanceTtlS = 10;
         /** Productions terminées archivées en base par lot. */
         private int archiveLot = 500;
+        /** Fils de l'archiveur par réplique pour lire, purger et accuser en parallèle les productions d'un lot. */
+        private int archiveThreads = 8;
         /** Pause (ms) entre deux cycles de l'archiveur (productions terminées du magasin copiées dans postgres). */
         private long archiveMs = 1000;
         /** Délai (s) après lequel une demande d'archivage livrée sans accusé (crash, échec) est reprise par une réplique. */
@@ -1255,6 +1257,8 @@ public class SchedulerProperties {
         public void setInstanceTtlS(int v) { this.instanceTtlS = Math.max(1, v); }
         public int getArchiveLot() { return archiveLot; }
         public void setArchiveLot(int v) { this.archiveLot = Math.max(1, v); }
+        public int getArchiveThreads() { return archiveThreads; }
+        public void setArchiveThreads(int v) { this.archiveThreads = Math.max(1, v); }
         public long getArchiveMs() { return archiveMs; }
         public void setArchiveMs(long v) { this.archiveMs = Math.max(1, v); }
         public int getArchiveReclamationS() { return archiveReclamationS; }

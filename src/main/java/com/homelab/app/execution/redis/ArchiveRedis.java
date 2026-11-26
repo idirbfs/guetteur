@@ -126,6 +126,17 @@ final class ArchiveRedis {
         r.xdel(FLUX_ARCHIVE, entreeId);
     }
 
+    /** Accuse plusieurs entrées en deux commandes (XACK puis XDEL sur la liste d'identifiants). */
+    void acquitter(java.util.Collection<String> entreeIds) {
+        if (entreeIds.isEmpty()) {
+            return;
+        }
+        RedisCommands<String, String> r = redis.get();
+        String[] ids = entreeIds.toArray(String[]::new);
+        r.xack(FLUX_ARCHIVE, GROUPE, ids);
+        r.xdel(FLUX_ARCHIVE, ids);
+    }
+
     long enAttente() {
         return redis.get().xlen(FLUX_ARCHIVE);
     }
