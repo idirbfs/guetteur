@@ -320,4 +320,20 @@ class MagasinRedisTest extends ContratMagasinExecutions {
         assertThat(lus.get(0).tentative()).isEqualTo(1);
         assertThat(lus.get(0).details()).isNull();
     }
+
+    /** Hash de production perdu (flush partiel) : l'entrée disparaît de toutes les actives, sans toucher les productions saines. */
+    @Test
+    void retirerFantomesNeRetireQueLesProductionsSansHash() {
+        MagasinExecutions m = magasin();
+        long fantome = productionPrete(m, JobType.SHELL, 1, null);
+        long saine = productionPrete(m, JobType.SHELL, 1, null);
+        connexionTest.sync().del("app0000:{p" + fantome + "}:prod");
+        assertThat(m.retirerFantomes(List.of(fantome, saine))).containsExactly(fantome);
+        assertThat(m.nombreProductionsActives(fantome)).isZero();
+        assertThat(m.nombreProductionsActives(saine)).isEqualTo(1);
+        assertThat(m.productionsActives("0", 100).ids()).containsExactly(saine);
+        assertThat(m.aEvaluer(Instant.parse("2100-01-01T00:00:00Z"), 100)).doesNotContain(fantome);
+        assertThat(m.retirerFantomes(List.of(fantome, saine))).isEmpty();
+        assertThat(m.retirerFantomes(List.of())).isEmpty();
+    }
 }

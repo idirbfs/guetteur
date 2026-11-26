@@ -197,7 +197,7 @@ public abstract class ContratActionsOperateur {
         MagasinExecutions m = magasin();
         Jeu j = jeu(m, ProductionStatus.DONE_KO, RunStatus.DONE_KO, JobType.SHELL, RunStatus.SKIPPED, JobType.SHELL,
                 RunStatus.SKIPPED, true);
-        assertThat(m.chaineActive(j.chaine)).isFalse();
+        assertThat(m.nombreProductionsActives(j.chaine)).isZero();
 
         ResultatAction res = m.agirSurRun(j.p, j.r(0), ActionRun.FORCER_OK, null, "forcé par alice", T1);
 
@@ -212,7 +212,7 @@ public abstract class ContratActionsOperateur {
         assertThat(m.run(j.p, j.r(1)).orElseThrow().statut()).as("aval de propagation réévalué").isEqualTo(RunStatus.WAITING);
         assertThat(m.run(j.p, j.r(2)).orElseThrow().statut()).as("saut opérateur conservé").isEqualTo(RunStatus.SKIPPED);
         assertThat(m.production(j.p).orElseThrow().statut()).isEqualTo(ProductionStatus.RUNNING);
-        assertThat(m.chaineActive(j.chaine)).isTrue();
+        assertThat(m.nombreProductionsActives(j.chaine)).isPositive();
         assertThat(aEvaluer(m, j.p)).isTrue();
         assertThat(m.epoch(j.p)).as("réouverture d'une production close").isEqualTo(1);
 
@@ -340,7 +340,7 @@ public abstract class ContratActionsOperateur {
         }
         assertThat(m.run(j.p, j.r(3)).orElseThrow().statut()).as("saut opérateur conservé").isEqualTo(RunStatus.SKIPPED);
         assertThat(m.production(j.p).orElseThrow().statut()).isEqualTo(ProductionStatus.RUNNING);
-        assertThat(m.chaineActive(j.chaine)).isTrue();
+        assertThat(m.nombreProductionsActives(j.chaine)).isPositive();
         assertThat(aEvaluer(m, j.p)).isTrue();
         assertThat(m.epoch(j.p)).isEqualTo(1);
     }
@@ -405,7 +405,7 @@ public abstract class ContratActionsOperateur {
         assertThat(p.statut()).isEqualTo(ProductionStatus.PENDING);
         assertThat(p.versionChaine()).isEqualTo(7);
         assertThat(m.enErreur(j.p)).as("la mise en erreur n'est pas effacée").isTrue();
-        assertThat(m.chaineActive(j.chaine)).isTrue();
+        assertThat(m.nombreProductionsActives(j.chaine)).isPositive();
         assertThat(aEvaluer(m, j.p)).isTrue();
         assertThat(m.epoch(j.p)).isEqualTo(1);
     }
@@ -445,7 +445,7 @@ public abstract class ContratActionsOperateur {
             assertThat(r.details()).isEqualTo("ABORTED par opérateur");
         }
         assertThat(m.production(j.p).orElseThrow().statut()).isEqualTo(ProductionStatus.ABORTED);
-        assertThat(m.chaineActive(j.chaine)).isFalse();
+        assertThat(m.nombreProductionsActives(j.chaine)).isZero();
         assertThat(aEvaluer(m, j.p)).isFalse();
         assertThat(m.aArchiver()).contains(j.p);
         assertThat(m.enFile(JobType.SHELL)).doesNotContain(j.r(4));
@@ -497,7 +497,7 @@ public abstract class ContratActionsOperateur {
         assertThat(m.estForce(p, p + 1)).isFalse();
         assertThat(m.epoch(p)).isEqualTo(1);
         assertThat(m.idProduction(p, LocalDate.of(2026, 11, 22), 0)).hasValue(p);
-        assertThat(m.chaineActive(p)).as("production close : pas active").isFalse();
+        assertThat(m.nombreProductionsActives(p)).as("production close : pas active").isZero();
 
         assertThat(m.retirerRechargee(p)).isTrue();
         assertThat(m.production(p)).isEmpty();
@@ -519,6 +519,6 @@ public abstract class ContratActionsOperateur {
         assertThat(m.epoch(p)).isEqualTo(2);
         assertThat(m.retirerRechargee(p)).isFalse();
         assertThat(m.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.RUNNING);
-        assertThat(m.chaineActive(p)).isTrue();
+        assertThat(m.nombreProductionsActives(p)).isPositive();
     }
 }

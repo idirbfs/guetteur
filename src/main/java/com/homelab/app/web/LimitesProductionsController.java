@@ -27,7 +27,7 @@ import java.util.List;
 
 /**
  * Plafonds de productions simultanées (global, par environnement, par application). Lecture = administration READ,
- * écriture = administration WRITE. Ne touche jamais à {@code chain.version} ni à une proposition.
+ * écriture = administration WRITE ; chaque écriture et son audit forment une seule transaction. Ne touche jamais à {@code chain.version} ni à une proposition.
  */
 @RestController
 @RequestMapping({"/api/v1/admin/limites", "/api/admin/limites"})
@@ -84,6 +84,7 @@ public class LimitesProductionsController {
 
     @PutMapping("/global")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     public void fixerGlobal(@RequestBody PlafondRequete req, @RequestHeader(value = "X-Operator", required = false) String who) {
         auth.assertDroitGlobal(TypeDroit.ADMINISTRATION, ActionDroit.WRITE);
         int valeur = valider(req);
@@ -95,6 +96,7 @@ public class LimitesProductionsController {
 
     @PutMapping("/environnements/{code}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     public void fixerEnvironnement(@PathVariable String code, @RequestBody PlafondRequete req,
                                    @RequestHeader(value = "X-Operator", required = false) String who) {
         auth.assertDroitGlobal(TypeDroit.ADMINISTRATION, ActionDroit.WRITE);
@@ -109,6 +111,7 @@ public class LimitesProductionsController {
 
     @DeleteMapping("/environnements/{code}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     public void retirerEnvironnement(@PathVariable String code, @RequestHeader(value = "X-Operator", required = false) String who) {
         auth.assertDroitGlobal(TypeDroit.ADMINISTRATION, ActionDroit.WRITE);
         Environment env = environnement(code);
@@ -123,6 +126,7 @@ public class LimitesProductionsController {
 
     @PutMapping("/applications/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     public void fixerApplication(@PathVariable Long id, @RequestBody PlafondRequete req,
                                  @RequestHeader(value = "X-Operator", required = false) String who) {
         auth.assertDroitGlobal(TypeDroit.ADMINISTRATION, ActionDroit.WRITE);
@@ -137,6 +141,7 @@ public class LimitesProductionsController {
 
     @DeleteMapping("/applications/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     public void retirerApplication(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         auth.assertDroitGlobal(TypeDroit.ADMINISTRATION, ActionDroit.WRITE);
         Chain chaine = application(id);

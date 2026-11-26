@@ -138,7 +138,7 @@ class ShardsRoutageTest {
             assertThat(m.pourShard(shard).idProduction(ids[0], JOUR, 0)).hasValue(ids[0]);
             assertThat(m.pourShard(autre).idProduction(ids[0], JOUR, 0)).isEmpty();
             assertThat(m.production(ids[0])).isPresent();
-            assertThat(m.chaineActive(ids[0])).isTrue();
+            assertThat(m.nombreProductionsActives(ids[0])).isPositive();
         }
         assertThat(m.lireProductions(java.util.Set.of())).hasSize(2);
     }

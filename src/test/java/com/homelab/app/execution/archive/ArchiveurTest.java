@@ -108,7 +108,7 @@ class ArchiveurTest {
                 c.chaine().getId())).isEqualTo(2);
         assertThat(magasin.production(p)).isEmpty();
         assertThat(magasin.runs(p)).isEmpty();
-        assertThat(magasin.chaineActive(c.chaine().getId())).isFalse();
+        assertThat(magasin.nombreProductionsActives(c.chaine().getId())).isZero();
         assertThat(magasin.archivesEnAttente()).isZero();
         // l'unicité reste gardée pendant la fenêtre de garde : un rejeu de création ne recrée pas la production
         assertThat(magasin.idProduction(c.chaine().getId(), dates.get(p), 0)).hasValue(p);

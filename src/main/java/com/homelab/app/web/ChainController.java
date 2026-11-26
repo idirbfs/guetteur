@@ -149,7 +149,7 @@ public class ChainController {
 
     @PostMapping
     @Transactional
-    public Chain create(@Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
+    public ChaineVue create(@Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         if (req.environmentId() == null) {
             throw new RequeteInvalide("environmentId est obligatoire : une application se crée dans un environnement");
         }
@@ -161,12 +161,16 @@ public class ChainController {
         verifierNomLibre(env, req.name(), null);
         chain.setName(req.name());
         chain.setDescription(req.description());
+        if (req.maxProductionsSimultanees() != null) {
+            verifierLimite(chain, req.maxProductionsSimultanees());
+            chain.setMaxProductionsSimultanees(req.maxProductionsSimultanees());
+        }
         Chain saved = chainRepository.save(chain);
         catalogueDroits.chaineCreee(saved); // droits de l'application (APP:<id>), donnés aux profils système
         audit.record("CREATE_CHAIN", chainTarget(saved.getId()), OperatorIdentity.resolve(who),
                 "chaîne « " + saved.getName() + " » créée");
         temps.publier(EvenementTempsReel.chaine(saved.getId(), env.getCode()));
-        return saved;
+        return vue(saved);
     }
 
     @PutMapping("/{id}")
