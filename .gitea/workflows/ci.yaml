@@ -75,7 +75,7 @@ jobs:
                   ],
                   \"resources\": {
                     \"requests\": {\"cpu\": \"2\", \"memory\": \"6Gi\"},
-                    \"limits\": {\"cpu\": \"3\", \"memory\": \"6Gi\"}
+                    \"limits\": {\"cpu\": \"3\", \"memory\": \"8Gi\"}
                   },
                   \"env\": [{
                     \"name\": \"SSL_CERT_FILE\",
