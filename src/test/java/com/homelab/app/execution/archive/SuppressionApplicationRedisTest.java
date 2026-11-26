@@ -81,7 +81,7 @@ class SuppressionApplicationRedisTest {
         assertThat(magasin.runs(p1)).isEmpty();
         assertThat(magasin.productionsDeLaChaine(c.chaine().getId())).isEmpty();
         assertThat(magasin.idProduction(c.chaine().getId(), JOUR, 0)).isEmpty();
-        assertThat(magasin.chaineActive(c.chaine().getId())).isFalse();
+        assertThat(magasin.nombreProductionsActives(c.chaine().getId())).isZero();
         assertThat(jdbc.queryForObject("select count(*) from production where id = ?", Integer.class, archivee)).isZero();
         assertThat(jdbc.queryForObject("select details from audit_log where action = 'DELETE_CHAIN' and target = ? "
                 + "order by id desc limit 1", String.class, "chain " + c.chaine().getId()))

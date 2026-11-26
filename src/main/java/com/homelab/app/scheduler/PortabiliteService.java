@@ -297,7 +297,7 @@ public class PortabiliteService {
         boolean creation = existante == null;
         Chain chain = creation
                 ? chainController.create(new ChainController.ChainRequest(doc.name(), doc.description(),
-                        env.getId()), who)
+                        env.getId()), who).chaine()
                 : existante;
         // verrou et version sont pris par la publication ; la version lue ici n'est qu'un point de départ sous la même transaction
         long version = chainRepository.currentVersion(chain.getId());

@@ -103,8 +103,7 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
     Optional<Production> findFirstByChainIdAndDateProductionAndOccurrenceLessThanEqualOrderByOccurrenceDesc(
             Long chainId, LocalDate dateProduction, int occurrence);
 
-    /** Une production de la chaîne est-elle encore dans un de ces statuts (PENDING/RUNNING : cycle en cours) ? */
-    boolean existsByChainIdAndStatusIn(Long chainId, java.util.Collection<ProductionStatus> statuses);
+    /** Nombre de productions de la chaîne dans l'un de ces statuts (PENDING/RUNNING : limite de productions simultanées). */
     long countByChainIdAndStatusIn(Long chainId, java.util.Collection<ProductionStatus> statuses);
 
     /** Dernière occurrence de chaque (chaîne, date) dans la fenêtre de dates : sert au planning. */

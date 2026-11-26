@@ -230,7 +230,7 @@ class CreationRedisTest {
         cyclique(c);
         calculer(); // créneau T : occurrence 0
         assertThat(magasin.derniereOccurrence(c.getId(), JOUR)).hasValue(0);
-        assertThat(magasin.chaineActive(c.getId())).isTrue();
+        assertThat(magasin.nombreProductionsActives(c.getId())).isPositive();
         double avant = sautes(c);
 
         horloge.fige = T.plusSeconds(31); // créneau T + 30 s passé, première occurrence toujours active

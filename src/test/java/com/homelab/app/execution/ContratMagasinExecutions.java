@@ -154,10 +154,10 @@ public abstract class ContratMagasinExecutions {
     void chaineActiveApresCreation() {
         MagasinExecutions m = magasin();
         long chaine = prochainId();
-        assertThat(m.chaineActive(chaine)).isFalse();
+        assertThat(m.nombreProductionsActives(chaine)).isZero();
         long p = prochainId();
         m.creerProduction(production(p, chaine, 0), runs(p, prochainBloc(), 1));
-        assertThat(m.chaineActive(chaine)).isTrue();
+        assertThat(m.nombreProductionsActives(chaine)).isPositive();
     }
 
     @Test
@@ -875,7 +875,7 @@ public abstract class ContratMagasinExecutions {
         Prise x = enCours(m, JobType.SHELL);
         assertThat(m.cloturer(x.productionId(), ProductionStatus.DONE_OK, T0)).isFalse();
         assertThat(m.production(x.productionId()).orElseThrow().statut()).isEqualTo(ProductionStatus.RUNNING);
-        assertThat(m.chaineActive(x.productionId())).isTrue();
+        assertThat(m.nombreProductionsActives(x.productionId())).isPositive();
     }
 
     @Test
@@ -896,7 +896,7 @@ public abstract class ContratMagasinExecutions {
         m.terminer(x.productionId(), x.runId(), 1, RunStatus.DONE_KO, 1, null, T0);
         assertThat(m.cloturer(x.productionId(), ProductionStatus.DONE_KO, T0.plusSeconds(3))).isTrue();
         assertThat(m.production(x.productionId()).orElseThrow().statut()).isEqualTo(ProductionStatus.DONE_KO);
-        assertThat(m.chaineActive(x.productionId())).isFalse();
+        assertThat(m.nombreProductionsActives(x.productionId())).isZero();
         assertThat(m.aEvaluer(T0, 100)).doesNotContain(x.productionId());
         assertThat(m.aArchiver()).contains(x.productionId());
     }
@@ -1134,7 +1134,7 @@ public abstract class ContratMagasinExecutions {
         }
         assertThat(m.cloturer(p, ProductionStatus.SKIPPED, T0)).isTrue();
         assertThat(m.production(p).orElseThrow().statut()).isEqualTo(ProductionStatus.SKIPPED);
-        assertThat(m.chaineActive(p)).isFalse();
+        assertThat(m.nombreProductionsActives(p)).isZero();
         assertThat(m.aArchiver()).contains(p);
         assertThat(m.cloturer(p, ProductionStatus.DONE_OK, T0)).isFalse();
     }
@@ -1303,7 +1303,7 @@ public abstract class ContratMagasinExecutions {
             assertThat(r.code()).isNull();
             assertThat(r.details()).isNull();
         }
-        assertThat(m.chaineActive(p)).isTrue();
+        assertThat(m.nombreProductionsActives(p)).isPositive();
         assertThat(m.aEvaluer(T0.plusSeconds(10), 1000)).contains(p);
         assertThat(m.aArchiver()).contains(p);
 
@@ -1586,12 +1586,12 @@ public abstract class ContratMagasinExecutions {
         MagasinExecutions m = magasin();
         long chaine = prochainId();
         long p = terminee(m, chaine, 0, 2);
-        assertThat(m.chaineActive(chaine)).isTrue();
+        assertThat(m.nombreProductionsActives(chaine)).isPositive();
         assertThat(m.purger(p, 3600)).isTrue();
         assertThat(m.production(p)).isEmpty();
         assertThat(m.runs(p)).isEmpty();
         assertThat(m.lireArchivable(p)).isEmpty();
-        assertThat(m.chaineActive(chaine)).isFalse();
+        assertThat(m.nombreProductionsActives(chaine)).isZero();
         assertThat(m.aEvaluer(Instant.parse("2030-01-01T00:00:00Z"), 100)).doesNotContain(p);
         assertThat(m.productionsDeLaChaine(chaine)).isEmpty();
     }
@@ -1646,7 +1646,7 @@ public abstract class ContratMagasinExecutions {
         assertThat(m.productionsDeLaChaine(chaine)).isEmpty();
         assertThat(m.production(terminee)).isEmpty();
         assertThat(m.production(active)).isEmpty();
-        assertThat(m.chaineActive(chaine)).isFalse();
+        assertThat(m.nombreProductionsActives(chaine)).isZero();
         assertThat(m.idProduction(chaine, JOUR, 0)).isEmpty();
         assertThat(m.derniereOccurrence(chaine, JOUR)).isEmpty();
         assertThat(m.production(etrangere)).isPresent();

@@ -419,11 +419,6 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     }
 
     @Override
-    public boolean chaineActive(long chaineId) {
-        return redis().scard(cleActives(chaineId)) > 0;
-    }
-
-    @Override
     public long nombreProductionsActives(long chaineId) {
         return redis().scard(cleActives(chaineId));
     }
@@ -597,6 +592,29 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         }
         return scripts.executerListe(redis(), "reinscrire-absentes", new String[]{ACTIVES, A_EVALUER}, args).stream()
                 .map(Long::parseLong).toList();
+    }
+
+    @Override
+    public List<Long> retirerFantomes(java.util.Collection<Long> productionIds) {
+        if (productionIds.isEmpty()) {
+            return List.of();
+        }
+        String[] args = productionIds.stream().map(String::valueOf).toArray(String[]::new);
+        List<Long> retirees = scripts.executerListe(redis(), "retirer-fantomes", new String[]{ACTIVES, A_EVALUER}, args).stream()
+                .map(Long::parseLong).toList();
+        if (!retirees.isEmpty()) {
+            // la chaîne d'une production sans hash est inconnue : retrait dans chaque ensemble d'actives de chaîne (rare)
+            String[] retirer = retirees.stream().map(String::valueOf).toArray(String[]::new);
+            io.lettuce.core.KeyScanCursor<String> page = null;
+            io.lettuce.core.ScanArgs motif = io.lettuce.core.ScanArgs.Builder.matches(PREFIXE + "chaine:*:actives").limit(500);
+            do {
+                page = page == null ? redis().scan(motif) : redis().scan(page, motif);
+                for (String cle : page.getKeys()) {
+                    redis().srem(cle, retirer);
+                }
+            } while (!page.isFinished());
+        }
+        return retirees;
     }
 
     @Override

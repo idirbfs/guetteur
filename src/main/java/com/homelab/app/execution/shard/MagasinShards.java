@@ -190,11 +190,6 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
     }
 
     @Override
-    public boolean chaineActive(long chaineId) {
-        return deChaine(chaineId).chaineActive(chaineId);
-    }
-
-    @Override
     public long nombreProductionsActives(long chaineId) {
         return deChaine(chaineId).nombreProductionsActives(chaineId);
     }
@@ -590,6 +585,11 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
     @Override
     public List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a) {
         throw new UnsupportedOperationException("Réinscription des productions absentes : par shard (pourShard)");
+    }
+
+    @Override
+    public List<Long> retirerFantomes(java.util.Collection<Long> productionIds) {
+        throw new UnsupportedOperationException("Retrait des productions fantômes : par shard (pourShard)");
     }
 
     @Override

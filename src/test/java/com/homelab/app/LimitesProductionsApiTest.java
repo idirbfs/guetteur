@@ -12,6 +12,8 @@ import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import com.homelab.app.scheduler.AuditService;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -19,9 +21,13 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -35,6 +41,7 @@ class LimitesProductionsApiTest extends SubChainTestBase {
     @Autowired ApplicationContext contexte;
     @Autowired MockMvc mvc;
     @Autowired LimitesProductions limites;
+    @MockitoSpyBean AuditService auditSpy;
 
     @AfterEach
     void remettreLeGlobal() {
@@ -172,5 +179,47 @@ class LimitesProductionsApiTest extends SubChainTestBase {
         assertThat(app.stream().map(AuditLog::getDetails).toList()).anyMatch(d -> d.contains("1") && d.contains("3"))
                 .anyMatch(d -> d.contains("3") && d.contains("4"));
         assertThat(chainRepository.currentVersion(c.getId())).isEqualTo(avant);
+    }
+
+    private ResultActions creerApp(Environment e, RequestPostProcessor jeton, String nom, String limite) throws Exception {
+        return mvc.perform(post("/api/v1/chains").with(jeton).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"" + nom + "\",\"environmentId\":" + e.getId()
+                        + (limite == null ? "" : ",\"maxProductionsSimultanees\":" + limite) + "}"));
+    }
+
+    @Test
+    void creationPrendEnCompteLaLimiteEtLaRenvoie() throws Exception {
+        Environment e = app("LIM-C");
+        RequestPostProcessor a = admin("lim-c");
+        RequestPostProcessor ed = utilisateur("lim-c-ed", "ENV:LIM-C:CHAINE:WRITE", "ENV:LIM-C:CHAINE:READ");
+        // défaut : 1, vue de limite renvoyée
+        creerApp(e, ed, "defaut", null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.maxProductionsSimultanees").value(1))
+                .andExpect(jsonPath("$.limiteProductions.effective").value(1));
+        // au-dessus du plafond : 400 et rien de créé
+        creerApp(e, ed, "trop", "3").andExpect(status().isBadRequest()).andExpect(content().string(containsString("plafond")));
+        creerApp(e, ed, "zero", "0").andExpect(status().isBadRequest());
+        ecrire("environnements/LIM-C", a, "{\"plafond\":5}").andExpect(status().isNoContent());
+        creerApp(e, ed, "trois", "3").andExpect(status().isOk())
+                .andExpect(jsonPath("$.maxProductionsSimultanees").value(3))
+                .andExpect(jsonPath("$.limiteProductions.choisie").value(3))
+                .andExpect(jsonPath("$.limiteProductions.plafond").value(5))
+                .andExpect(jsonPath("$.limiteProductions.effective").value(3));
+    }
+
+    /** L'audit et la modification forment une seule transaction : audit en échec = limite inchangée. */
+    @Test
+    void auditEnEchecAnnuleLaModificationDeLaLimite() throws Exception {
+        Environment e = app("LIM-T");
+        Chain c = chain(e, "c");
+        RequestPostProcessor a = admin("lim-t");
+        doThrow(new IllegalStateException("audit indisponible")).when(auditSpy)
+                .record(eq("UPDATE_LIMITE_PRODUCTIONS"), any(), any(), any());
+        ecrire("applications/" + c.getId(), a, "{\"plafond\":4}").andExpect(status().isInternalServerError());
+        ecrire("environnements/LIM-T", a, "{\"plafond\":4}").andExpect(status().isInternalServerError());
+        ecrire("global", a, "{\"plafond\":4}").andExpect(status().isInternalServerError());
+        assertThat(limites.derogationApplication(c.getId())).isNull();
+        assertThat(limites.derogationEnvironnement(e.getId())).isNull();
+        assertThat(limites.global()).isEqualTo(1);
     }
 }
