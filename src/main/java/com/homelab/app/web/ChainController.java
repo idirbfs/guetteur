@@ -34,7 +34,24 @@ public class ChainController {
      * absent = inchangé, différent = déplacement (droit global ENVIRONNEMENT:WRITE, 409 si des liens deviendraient
      * inter-environnements).
      */
-    public record ChainRequest(@NotBlank String name, String description, Long environmentId) {
+    public record ChainRequest(@NotBlank String name, String description, Long environmentId,
+                               Integer maxProductionsSimultanees) {
+        public ChainRequest(String name, String description, Long environmentId) {
+            this(name, description, environmentId, null);
+        }
+    }
+
+    /** Limite de productions simultanées : valeur choisie, plafond applicable, limite réellement appliquée. */
+    public record LimiteProductionsVue(int choisie, int plafond, int effective) {
+    }
+
+    /** Application et sa limite calculée (lecture seule) ; les champs de la chaîne sont inchangés. */
+    public record ChaineVue(@com.fasterxml.jackson.annotation.JsonUnwrapped Chain chaine, LimiteProductionsVue limiteProductions) {
+    }
+
+    private ChaineVue vue(Chain c) {
+        int choisie = c.getMaxProductionsSimultanees() == null ? 1 : c.getMaxProductionsSimultanees();
+        return new ChaineVue(c, new LimiteProductionsVue(choisie, limites.plafond(c), limites.effective(c)));
     }
 
     public record StepRequest(@NotNull Long jobId, @NotBlank String name, Integer orderHint) {
@@ -57,6 +74,7 @@ public class ChainController {
     private final EnvironmentRepository environmentRepository;
     private final com.homelab.app.scheduler.ChainLinkService liensDeLApplication;
     private final AuditService audit;
+    private final com.homelab.app.scheduler.limites.LimitesProductions limites;
     private final SousChaineService sousChaines;
     private final PublicateurTempsReel temps;
     private final com.homelab.app.securite.CatalogueDroits catalogueDroits;
@@ -78,7 +96,9 @@ public class ChainController {
                            PublicateurTempsReel temps, EnvironmentRepository environmentRepository,
                            com.homelab.app.scheduler.ChainLinkService liensDeLApplication,
                            com.homelab.app.securite.CatalogueDroits catalogueDroits,
-                           ProductionRepository productionRepository) {
+                           ProductionRepository productionRepository,
+                           com.homelab.app.scheduler.limites.LimitesProductions limites) {
+        this.limites = limites;
         this.catalogueDroits = catalogueDroits;
         this.productionRepository = productionRepository;
         this.environmentRepository = environmentRepository;
@@ -101,7 +121,7 @@ public class ChainController {
     // ---- Chaînes ----
 
     @GetMapping
-    public List<Chain> list(@RequestParam(required = false) Long environmentId) {
+    public List<ChaineVue> list(@RequestParam(required = false) Long environmentId) {
         AppAuth.Acces lisibles = auth.acces(TypeDroit.CHAINE, ActionDroit.READ);
         if (environmentId != null) {
             Environment env = environmentRepository.findById(environmentId)
@@ -112,18 +132,19 @@ public class ChainController {
             if (lisiblesDeLEnvironnement.isEmpty() && !chaines.isEmpty()) {
                 auth.assertDroit(chaines.get(0), TypeDroit.CHAINE, ActionDroit.READ);
             }
-            return lisiblesDeLEnvironnement;
+            return lisiblesDeLEnvironnement.stream().map(this::vue).collect(Collectors.toList());
         }
         return chainRepository.findAll().stream()
                 .filter(lisibles::permet)
+                .map(this::vue)
                 .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
-    public Chain get(@PathVariable Long id) {
+    public ChaineVue get(@PathVariable Long id) {
         Chain chain = findChain(id);
         auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.READ);
-        return chain;
+        return vue(chain);
     }
 
     @PostMapping
@@ -150,7 +171,7 @@ public class ChainController {
 
     @PutMapping("/{id}")
     @Transactional
-    public Chain update(@PathVariable Long id, @Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
+    public ChaineVue update(@PathVariable Long id, @Valid @RequestBody ChainRequest req, @RequestHeader(value = "X-Operator", required = false) String who) {
         Chain chain = findChain(id);
         auth.assertDroit(chain, TypeDroit.CHAINE, ActionDroit.WRITE);
         String ancienNom = chain.getName();
@@ -170,6 +191,11 @@ public class ChainController {
         if (!Objects.equals(ancienNom, req.name()) || !Objects.equals(chain.getEnvironmentId(), environnementAvant)) {
             verifierNomLibre(chain.getEnvironment(), req.name(), chain.getId());
         }
+        Integer limiteAvant = chain.getMaxProductionsSimultanees();
+        if (req.maxProductionsSimultanees() != null && !req.maxProductionsSimultanees().equals(limiteAvant)) {
+            verifierLimite(chain, req.maxProductionsSimultanees());
+            chain.setMaxProductionsSimultanees(req.maxProductionsSimultanees());
+        }
         chain.setName(req.name());
         chain.setDescription(req.description());
         Chain saved = chainRepository.save(chain);
@@ -180,8 +206,25 @@ public class ChainController {
                 .resume();
         audit.record("UPDATE_CHAIN", chainTarget(id), OperatorIdentity.resolve(who),
                 "chaîne « " + saved.getName() + " » modifiée : " + details);
+        if (!Objects.equals(limiteAvant, saved.getMaxProductionsSimultanees())) {
+            audit.record("UPDATE_LIMITE_PRODUCTIONS", chainTarget(id), OperatorIdentity.resolve(who),
+                    "limite de productions simultanées de « " + saved.getName() + " » " + limiteAvant + " → "
+                            + saved.getMaxProductionsSimultanees());
+        }
         temps.publier(EvenementTempsReel.chaine(id, saved.getEnvironmentCode()));
-        return saved;
+        return vue(saved);
+    }
+
+    /** Entier de 1 à 1 000 et au plus égal au plafond qui s'applique à l'application (400 sinon). */
+    private void verifierLimite(Chain chain, int valeur) {
+        if (valeur < 1 || valeur > 1000) {
+            throw new RequeteInvalide("maxProductionsSimultanees doit être un entier compris entre 1 et 1000");
+        }
+        int plafond = limites.plafond(chain);
+        if (valeur > plafond) {
+            throw new RequeteInvalide("maxProductionsSimultanees (" + valeur + ") dépasse le plafond applicable à « "
+                    + chain.getName() + " » : " + plafond);
+        }
     }
 
     /** Valeur de {@code ?historique=} qui autorise la suppression des productions et runs de l'application. */

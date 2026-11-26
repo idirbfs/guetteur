@@ -5,6 +5,8 @@ import com.homelab.app.scheduler.ClockService;
 import com.homelab.app.scheduler.SchedulerProperties;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -109,13 +111,13 @@ public class LimitesProductions {
     @Transactional
     public void retirerEnvironnement(long environmentId) {
         repository.supprimerParEnvironnement(environmentId);
-        rafraichir();
+        rafraichirApresCommit();
     }
 
     @Transactional
     public void retirerApplication(long chainId) {
         repository.supprimerParApplication(chainId);
-        rafraichir();
+        rafraichirApresCommit();
     }
 
     private void ecrire(LimiteProductions l, int plafond, String auteur) {
@@ -126,7 +128,48 @@ public class LimitesProductions {
         l.setModifiePar(auteur);
         l.setModifieLe(clock.now());
         repository.saveAndFlush(l);
-        rafraichir();
+        rafraichirApresCommit();
+    }
+
+    /**
+     * Relit l'instantané une fois la transaction validée (une relecture avant le commit ne verrait pas l'écriture) ;
+     * tout de suite si aucune transaction n'est active.
+     */
+    private void rafraichirApresCommit() {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    rafraichir();
+                }
+            });
+        } else {
+            rafraichir();
+        }
+    }
+
+    /** Plafond global tel qu'écrit en base (1 si la ligne manque). */
+    @Transactional(readOnly = true)
+    public int global() {
+        return repository.findById(LimiteProductions.ID_GLOBAL).map(LimiteProductions::getPlafond).orElse(1);
+    }
+
+    /** Dérogation de l'environnement, en base ; null si aucune. */
+    @Transactional(readOnly = true)
+    public Integer derogationEnvironnement(long environmentId) {
+        return repository.findByEnvironmentId(environmentId).map(LimiteProductions::getPlafond).orElse(null);
+    }
+
+    /** Dérogation de l'application, en base ; null si aucune. */
+    @Transactional(readOnly = true)
+    public Integer derogationApplication(long chainId) {
+        return repository.findByChainId(chainId).map(LimiteProductions::getPlafond).orElse(null);
+    }
+
+    /** Toutes les lignes de limites, en base. */
+    @Transactional(readOnly = true)
+    public java.util.List<LimiteProductions> lignes() {
+        return repository.findAll();
     }
 
     private Instantane courant() {

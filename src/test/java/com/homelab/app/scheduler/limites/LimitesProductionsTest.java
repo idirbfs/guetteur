@@ -33,6 +33,7 @@ class LimitesProductionsTest {
     @Autowired LimiteProductionsRepository repository;
     @Autowired EnvironmentRepository environments;
     @Autowired ChainRepository chains;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     HorlogeMobile horloge;
     LimitesProductions limites;
@@ -101,5 +102,22 @@ class LimitesProductionsTest {
         assertThat(limites.plafond(app)).isEqualTo(9);
         limites.fixerGlobal(2);
         assertThat(limites.plafond(app)).isEqualTo(2); // immédiat, sans attendre
+    }
+
+    @Test
+    void ecritureDansUneTransactionVisibleSeulementApresLeCommit() {
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        assertThat(limites.plafond(app)).isEqualTo(1);
+        tx.executeWithoutResult(s -> {
+            limites.fixerGlobal(6);
+            assertThat(limites.plafond(app)).isEqualTo(1); // pas de relecture avant le commit
+        });
+        assertThat(limites.plafond(app)).isEqualTo(6);
+        // annulée : l'instantané n'est pas relu avec une valeur jamais validée
+        tx.executeWithoutResult(s -> {
+            limites.fixerGlobal(9);
+            s.setRollbackOnly();
+        });
+        assertThat(limites.plafond(app)).isEqualTo(6);
     }
 }
