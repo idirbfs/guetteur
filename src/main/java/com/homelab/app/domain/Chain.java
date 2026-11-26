@@ -89,6 +89,18 @@ public class Chain {
         return envY;
     }
 
+    /** Nombre de productions simultanées voulu par l'application (borné par le plafond, voir {@code LimitesProductions}). */
+    @Column(name = "max_productions_simultanees", nullable = false)
+    private Integer maxProductionsSimultanees = 1;
+
+    public Integer getMaxProductionsSimultanees() {
+        return maxProductionsSimultanees;
+    }
+
+    public void setMaxProductionsSimultanees(Integer maxProductionsSimultanees) {
+        this.maxProductionsSimultanees = maxProductionsSimultanees;
+    }
+
     public Long getVersion() {
         return version;
     }

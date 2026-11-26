@@ -1101,6 +1101,21 @@ public class SchedulerProperties {
         public void setEtalementCyclique(boolean v) { this.etalementCyclique = v; }
     }
 
+    private final Limites limites = new Limites();
+
+    public Limites getLimites() {
+        return limites;
+    }
+
+    /** Limite de productions simultanées par application (voir {@code LimitesProductions}). */
+    public static class Limites {
+        /** Durée (ms) pendant laquelle les plafonds lus en base sont gardés en mémoire ; une écriture locale rafraîchit tout de suite. */
+        private long cacheMs = 5000;
+
+        public long getCacheMs() { return cacheMs; }
+        public void setCacheMs(long v) { this.cacheMs = Math.max(0, v); }
+    }
+
     private final Message message = new Message();
 
     public Message getMessage() {
