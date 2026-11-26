@@ -494,6 +494,10 @@ public interface MagasinExecutions {
     /**
      * Parcours paginé des productions actives. {@code curseur} vaut {@code "0"} au début ; le curseur renvoyé vaut {@code "0"}
      * quand le parcours est terminé. {@code n} est une indication de taille de page.
+     *
+     * <p>Garanties faibles (ZSCAN) : un identifiant peut être rendu deux fois d'une page à l'autre, et des identifiants peuvent
+     * disparaître (production terminée) pendant le parcours. L'appelant doit tolérer les deux : le filet de réévaluation est
+     * idempotent.
      */
     PageProductions productionsActives(String curseur, int n);
 }

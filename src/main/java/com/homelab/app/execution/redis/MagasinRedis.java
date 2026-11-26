@@ -1022,6 +1022,7 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
         return redis().zcard(ACTIVES);
     }
 
+    /** ZSCAN : un identifiant peut revenir sur deux pages et d'autres disparaître pendant le parcours (l'appelant tolère les deux). */
     @Override
     public com.homelab.app.execution.PageProductions productionsActives(String curseur, int n) {
         io.lettuce.core.ScoredValueScanCursor<String> page = redis().zscan(ACTIVES,

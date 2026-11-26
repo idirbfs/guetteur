@@ -68,6 +68,10 @@ public class EntretienMoteur {
     private volatile Instant dernierBattement;
     /** Dernier balayage de chaque shard (une seule case sans sharding). */
     private final java.util.concurrent.atomic.AtomicReferenceArray<Instant> dernierBalayage;
+    /** Dernier départ de parcours de réévaluation de chaque shard (nul = pas encore armé). */
+    private final java.util.concurrent.atomic.AtomicReferenceArray<Instant> dernierParcours;
+    /** Curseur du parcours en cours de chaque shard ({@code "0"} = aucun parcours en cours). */
+    private final java.util.concurrent.atomic.AtomicReferenceArray<String> curseurs;
     private ScheduledExecutorService fil;
 
     @Autowired
@@ -88,7 +92,10 @@ public class EntretienMoteur {
         this.proprietes = proprietes;
         this.registry = registry;
         this.instance = instance;
-        this.dernierBalayage = new java.util.concurrent.atomic.AtomicReferenceArray<>(Math.max(1, magasin.nombreDeShards()));
+        int shards = Math.max(1, magasin.nombreDeShards());
+        this.dernierBalayage = new java.util.concurrent.atomic.AtomicReferenceArray<>(shards);
+        this.dernierParcours = new java.util.concurrent.atomic.AtomicReferenceArray<>(shards);
+        this.curseurs = new java.util.concurrent.atomic.AtomicReferenceArray<>(shards);
     }
 
     /** Verrou d'entretien d'un shard : le nom d'avant sans sharding, suffixé du shard sinon. */
@@ -177,6 +184,58 @@ public class EntretienMoteur {
         } catch (RuntimeException e) {
             log.error("Balayage des orphelins en échec : {}", e.toString());
         }
+        try {
+            reevaluerActives(shard, maintenant);
+        } catch (RuntimeException e) {
+            log.error("Réévaluation de sécurité en échec : {}", e.toString());
+        }
+    }
+
+    // ---- Filet 1 : réévaluation de sécurité
+
+    /**
+     * Réinscrit les productions actives du shard parmi les productions à évaluer ({@code ZADD LT} : jamais un signal plus
+     * proche repoussé), au plus {@code reevaluation-lot} par appel. Un parcours démarre au plus toutes les
+     * {@code reevaluation-securite-s} (le premier appel arme seulement le minuteur) ; tant que le curseur n'est pas revenu à
+     * {@code "0"}, chaque appel poursuit le parcours sans attendre. Le magasin peut rendre un identifiant deux fois ou en
+     * perdre pendant le parcours : sans conséquence, la réinscription est idempotente.
+     */
+    void reevaluerActives(int shard, Instant maintenant) {
+        String curseur = curseurs.get(shard);
+        boolean enCours = curseur != null && !"0".equals(curseur);
+        if (!enCours) {
+            Instant dernier = dernierParcours.get(shard);
+            if (dernier == null) {
+                dernierParcours.set(shard, maintenant);
+                return;
+            }
+            if (Duration.between(dernier, maintenant).toSeconds() < proprietes.getMoteur().getReevaluationSecuriteS()) {
+                return;
+            }
+            dernierParcours.set(shard, maintenant);
+            curseur = "0";
+        }
+        MagasinExecutions m = deShard(shard);
+        int lot = proprietes.getMoteur().getReevaluationLot();
+        int traitees = 0;
+        try {
+            do {
+                com.homelab.app.execution.PageProductions page = m.productionsActives(curseur, lot - traitees);
+                for (Long id : page.ids()) {
+                    reevaluerProduction(m, id, maintenant);
+                    traitees++;
+                }
+                curseur = page.curseur();
+            } while (!"0".equals(curseur) && traitees < lot);
+        } finally {
+            curseurs.set(shard, curseur);
+        }
+    }
+
+    /** Traitement d'une production active du parcours (point d'extension du filet 2). */
+    private void reevaluerProduction(MagasinExecutions m, long productionId, Instant maintenant) {
+        m.reinscrire(productionId, maintenant);
+        compter("reevaluation");
     }
 
     // ---- Run démarré jamais lancé
