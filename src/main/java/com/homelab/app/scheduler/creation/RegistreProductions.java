@@ -23,8 +23,8 @@ public interface RegistreProductions {
     /** Production par identifiant (rejeu idempotent d'un webhook) ; vide si elle n'existe nulle part. */
     Optional<Production> parId(long productionId);
 
-    /** Vrai si la chaîne a une production PENDING ou RUNNING. */
-    boolean chaineActive(long chaineId);
+    /** Nombre de productions PENDING ou RUNNING de la chaîne. */
+    long nombreActives(long chaineId);
 
     /** Vrai si la production (chaîne, date, occurrence) existe déjà. */
     boolean existe(long chaineId, LocalDate date, int occurrence);

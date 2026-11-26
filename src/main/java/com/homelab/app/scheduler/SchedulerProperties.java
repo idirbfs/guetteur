@@ -1086,19 +1086,25 @@ public class SchedulerProperties {
          */
         private boolean etalementCyclique = false;
 
-        /**
-         * Vrai : un déclencheur CYCLIC crée une nouvelle occurrence à CHAQUE créneau, même si une production de la chaîne est
-         * encore active (les productions se chevauchent). Faux (défaut, comme VTOM) : le créneau est ignoré tant que la
-         * production précédente n'est pas terminée.
-         */
-        private boolean chevauchementCyclique = false;
-
-        public boolean isChevauchementCyclique() { return chevauchementCyclique; }
-        public void setChevauchementCyclique(boolean v) { this.chevauchementCyclique = v; }
         public int getHorizonCycliqueJours() { return horizonCycliqueJours; }
         public void setHorizonCycliqueJours(int v) { this.horizonCycliqueJours = Math.max(1, v); }
         public boolean isEtalementCyclique() { return etalementCyclique; }
         public void setEtalementCyclique(boolean v) { this.etalementCyclique = v; }
+    }
+
+    private final Limites limites = new Limites();
+
+    public Limites getLimites() {
+        return limites;
+    }
+
+    /** Limite de productions simultanées par application (voir {@code LimitesProductions}). */
+    public static class Limites {
+        /** Durée (ms) pendant laquelle les plafonds lus en base sont gardés en mémoire ; une écriture locale rafraîchit tout de suite. */
+        private long cacheMs = 5000;
+
+        public long getCacheMs() { return cacheMs; }
+        public void setCacheMs(long v) { this.cacheMs = Math.max(0, v); }
     }
 
     private final Message message = new Message();
@@ -1227,6 +1233,16 @@ public class SchedulerProperties {
         private int lectureCacheMs = 1000;
         /** Validité (ms) des compteurs d'exploitation calculés depuis le magasin (un parcours de toutes les productions actives). */
         private int compteursCacheMs = 15000;
+
+        /** Période (s) du filet de réévaluation : une production active non évaluée depuis ce délai est remise à évaluer. */
+        private int reevaluationSecuriteS = 300;
+        /** Productions actives examinées au plus par passe du filet de réévaluation. */
+        private int reevaluationLot = 2000;
+
+        public int getReevaluationSecuriteS() { return reevaluationSecuriteS; }
+        public void setReevaluationSecuriteS(int v) { this.reevaluationSecuriteS = Math.max(1, v); }
+        public int getReevaluationLot() { return reevaluationLot; }
+        public void setReevaluationLot(int v) { this.reevaluationLot = Math.max(1, v); }
 
         public int getCompteursCacheMs() { return compteursCacheMs; }
         public void setCompteursCacheMs(int v) { this.compteursCacheMs = Math.max(0, v); }

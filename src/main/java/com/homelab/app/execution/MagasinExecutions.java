@@ -61,6 +61,9 @@ public interface MagasinExecutions {
     /** Vrai si la chaîne a au moins une production active (ajoutée à la création, retirée à la clôture). */
     boolean chaineActive(long chaineId);
 
+    /** Nombre de productions actives (non terminales) de la chaîne. */
+    long nombreProductionsActives(long chaineId);
+
     Optional<EtatProduction> production(long productionId);
 
     Optional<EtatRun> run(long productionId, long runId);
@@ -102,6 +105,13 @@ public interface MagasinExecutions {
 
     /** Inscrit (ou déplace) la production parmi les productions à évaluer, à évaluer à partir de {@code a} (reprise après une erreur). */
     void reinscrire(long productionId, Instant a);
+
+    /**
+     * Réinscrit à évaluer, à partir de {@code a}, celles des productions données qui sont ACTIVES et absentes de la file
+     * d'évaluation, en une opération atomique (une production terminée n'est jamais ressuscitée, un score existant jamais
+     * touché). Renvoie les identifiants réinscrits.
+     */
+    List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a);
 
     /** Runs de la file de prêts du type, dans l'ordre de sortie (lecture : tests et diagnostic). */
     List<Long> enFile(JobType type);
@@ -490,4 +500,14 @@ public interface MagasinExecutions {
 
     /** Productions actives (non terminées) : lecture O(1). */
     long productionsActives();
+
+    /**
+     * Parcours paginé des productions actives. {@code curseur} vaut {@code "0"} au début ; le curseur renvoyé vaut {@code "0"}
+     * quand le parcours est terminé. {@code n} est une indication de taille de page.
+     *
+     * <p>Garanties faibles (ZSCAN) : un identifiant peut être rendu deux fois d'une page à l'autre, et des identifiants peuvent
+     * disparaître (production terminée) pendant le parcours. L'appelant doit tolérer les deux : le filet de réévaluation est
+     * idempotent.
+     */
+    PageProductions productionsActives(String curseur, int n);
 }

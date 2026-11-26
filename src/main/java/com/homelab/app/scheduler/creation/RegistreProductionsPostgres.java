@@ -54,8 +54,8 @@ public class RegistreProductionsPostgres implements RegistreProductions {
     }
 
     @Override
-    public boolean chaineActive(long chaineId) {
-        return productionRepository.existsByChainIdAndStatusIn(chaineId,
+    public long nombreActives(long chaineId) {
+        return productionRepository.countByChainIdAndStatusIn(chaineId,
                 List.of(ProductionStatus.PENDING, ProductionStatus.RUNNING));
     }
 

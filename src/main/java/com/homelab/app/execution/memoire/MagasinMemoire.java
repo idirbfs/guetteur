@@ -209,6 +209,11 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
     }
 
     @Override
+    public long nombreProductionsActives(long chaineId) {
+        return actives.getOrDefault(chaineId, Set.of()).size();
+    }
+
+    @Override
     public Optional<EtatProduction> production(long productionId) {
         return Optional.ofNullable(productions.get(productionId));
     }
@@ -310,6 +315,18 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
     @Override
     public void reinscrire(long productionId, Instant a) {
         aEvaluer.merge(productionId, a.toEpochMilli(), Math::min);
+    }
+
+    @Override
+    public List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a) {
+        List<Long> faits = new ArrayList<>();
+        Set<Long> vivantes = actives.values().stream().flatMap(Set::stream).collect(java.util.stream.Collectors.toSet());
+        for (Long id : productionIds) {
+            if (vivantes.contains(id) && aEvaluer.putIfAbsent(id, a.toEpochMilli()) == null) {
+                faits.add(id);
+            }
+        }
+        return faits;
     }
 
     @Override
@@ -936,6 +953,16 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
     @Override
     public long productionsActives() {
         return actives.values().stream().mapToLong(Set::size).sum();
+    }
+
+    /** Parcours par rang dans l'ordre des identifiants ; le curseur est le nombre d'identifiants déjà rendus. */
+    @Override
+    public com.homelab.app.execution.PageProductions productionsActives(String curseur, int n) {
+        List<Long> tous = actives.values().stream().flatMap(Set::stream).distinct().sorted().toList();
+        int debut = Math.min(tous.size(), Integer.parseInt(curseur));
+        int fin = Math.min(tous.size(), debut + Math.max(1, n));
+        return new com.homelab.app.execution.PageProductions(new ArrayList<>(tous.subList(debut, fin)),
+                fin >= tous.size() ? "0" : String.valueOf(fin));
     }
 
     /** L'index se déduit de l'état des runs : toujours exact, aucun membre périmé. */

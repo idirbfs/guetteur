@@ -161,6 +161,26 @@ public abstract class ContratMagasinExecutions {
     }
 
     @Test
+    void nombreProductionsActivesCompteLesActivesSeulement() {
+        MagasinExecutions m = magasin();
+        long chaine = prochainId();
+        assertThat(m.nombreProductionsActives(chaine)).isZero();
+        long p1 = prochainId();
+        m.creerProduction(production(p1, chaine, 0), runs(p1, prochainBloc(), 1));
+        long p2 = prochainId();
+        m.creerProduction(production(p2, chaine, 1), runs(p2, prochainBloc(), 1));
+        assertThat(m.nombreProductionsActives(chaine)).isEqualTo(2);
+        assertThat(m.nombreProductionsActives(prochainId())).isZero();
+        long q = productionPrete(m, JobType.SHELL, 2, null); // chaîne = id de la production
+        assertThat(m.nombreProductionsActives(q)).isEqualTo(1);
+        for (EtatRun r : m.runs(q)) {
+            m.transition(q, r.id(), RunStatus.WAITING, RunStatus.SKIPPED, Map.of("fin", T0.toString()));
+        }
+        assertThat(m.cloturer(q, ProductionStatus.SKIPPED, T0)).isTrue();
+        assertThat(m.nombreProductionsActives(q)).as("terminale : non comptée").isZero();
+    }
+
+    @Test
     void runSauteParOperateurConserve() {
         MagasinExecutions m = magasin();
         long p = prochainId();
@@ -326,6 +346,22 @@ public abstract class ContratMagasinExecutions {
         }
         m.creerProduction(new EtatProduction(p, p, LocalDate.of(2026, 11, 23), 0, ProductionStatus.PENDING, 3, prevueLe), liste);
         return p;
+    }
+
+    @Test
+    public void reinscrireAbsentesNeToucheQueLesActivesAbsentesDeLaFile() {
+        MagasinExecutions m = magasin();
+        long absente = productionPrete(m, JobType.SHELL, 1, null);
+        long tardive = productionPrete(m, JobType.SHELL, 1, T0.plusSeconds(3600));
+        long close = productionPrete(m, JobType.SHELL, 1, null);
+        m.evaluee(absente);
+        m.evaluee(close);
+        m.transition(close, m.runs(close).get(0).id(), RunStatus.WAITING, RunStatus.SKIPPED, Map.of());
+        assertThat(m.cloturer(close, ProductionStatus.DONE_OK, T0)).isTrue();
+        assertThat(m.reinscrireAbsentes(List.of(absente, tardive, close), T0)).containsExactly(absente);
+        assertThat(m.aEvaluer(T0, 1000)).contains(absente).doesNotContain(tardive, close);
+        assertThat(m.aEvaluer(T0.plusSeconds(3600), 1000)).contains(tardive);
+        assertThat(m.reinscrireAbsentes(List.of(), T0)).isEmpty();
     }
 
     @Test
@@ -805,6 +841,32 @@ public abstract class ContratMagasinExecutions {
         MagasinExecutions m = magasin();
         Prise x = enCours(m, JobType.SHELL);
         assertThat(m.production(x.productionId()).orElseThrow().statut()).isEqualTo(ProductionStatus.RUNNING);
+    }
+
+    @Test
+    public void productionsActivesParcourtToutesLesProductionsParPages() {
+        MagasinExecutions m = magasin();
+        List<Long> creees = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            long p = prochainId();
+            m.creerProduction(production(p, p, 0), runs(p, prochainBloc(), 1));
+            creees.add(p);
+        }
+        long close = productionPrete(m, JobType.SHELL, 1, null);
+        m.transition(close, m.runs(close).get(0).id(), RunStatus.WAITING, RunStatus.SKIPPED, Map.of());
+        assertThat(m.cloturer(close, ProductionStatus.DONE_OK, T0)).isTrue();
+
+        List<Long> vues = new ArrayList<>();
+        String curseur = "0";
+        int pages = 0;
+        do {
+            PageProductions page = m.productionsActives(curseur, 3);
+            vues.addAll(page.ids());
+            curseur = page.curseur();
+            assertThat(++pages).isLessThan(10_000);
+        } while (!"0".equals(curseur));
+
+        assertThat(vues).containsAll(creees).doesNotHaveDuplicates().doesNotContain(close);
     }
 
     @Test

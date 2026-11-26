@@ -68,6 +68,10 @@ public class EntretienMoteur {
     private volatile Instant dernierBattement;
     /** Dernier balayage de chaque shard (une seule case sans sharding). */
     private final java.util.concurrent.atomic.AtomicReferenceArray<Instant> dernierBalayage;
+    /** Dernier départ de parcours de réévaluation de chaque shard (nul = pas encore armé). */
+    private final java.util.concurrent.atomic.AtomicReferenceArray<Instant> dernierParcours;
+    /** Curseur du parcours en cours de chaque shard ({@code "0"} = aucun parcours en cours). */
+    private final java.util.concurrent.atomic.AtomicReferenceArray<String> curseurs;
     private ScheduledExecutorService fil;
 
     @Autowired
@@ -88,7 +92,10 @@ public class EntretienMoteur {
         this.proprietes = proprietes;
         this.registry = registry;
         this.instance = instance;
-        this.dernierBalayage = new java.util.concurrent.atomic.AtomicReferenceArray<>(Math.max(1, magasin.nombreDeShards()));
+        int shards = Math.max(1, magasin.nombreDeShards());
+        this.dernierBalayage = new java.util.concurrent.atomic.AtomicReferenceArray<>(shards);
+        this.dernierParcours = new java.util.concurrent.atomic.AtomicReferenceArray<>(shards);
+        this.curseurs = new java.util.concurrent.atomic.AtomicReferenceArray<>(shards);
     }
 
     /** Verrou d'entretien d'un shard : le nom d'avant sans sharding, suffixé du shard sinon. */
@@ -176,6 +183,91 @@ public class EntretienMoteur {
             balayerOrphelins(shard, maintenant);
         } catch (RuntimeException e) {
             log.error("Balayage des orphelins en échec : {}", e.toString());
+        }
+        try {
+            reevaluerActives(shard, maintenant);
+        } catch (RuntimeException e) {
+            log.error("Réévaluation de sécurité en échec : {}", e.toString());
+        }
+    }
+
+    // ---- Filet 1 : réévaluation de sécurité
+
+    /**
+     * Réinscrit, parmi les productions à évaluer, les productions actives du shard qui en sont ABSENTES (jamais un signal
+     * existant touché, jamais une production terminée ressuscitée), au plus {@code reevaluation-lot} par appel. Un parcours démarre au plus toutes les
+     * {@code reevaluation-securite-s} (le premier appel arme seulement le minuteur) ; tant que le curseur n'est pas revenu à
+     * {@code "0"}, chaque appel poursuit le parcours sans attendre. Le magasin peut rendre un identifiant deux fois ou en
+     * perdre pendant le parcours : sans conséquence, la réinscription est idempotente.
+     */
+    void reevaluerActives(int shard, Instant maintenant) {
+        String curseur = curseurs.get(shard);
+        boolean enCours = curseur != null && !"0".equals(curseur);
+        if (!enCours) {
+            Instant dernier = dernierParcours.get(shard);
+            if (dernier == null) {
+                dernierParcours.set(shard, maintenant);
+                return;
+            }
+            if (Duration.between(dernier, maintenant).toSeconds() < proprietes.getMoteur().getReevaluationSecuriteS()) {
+                return;
+            }
+            dernierParcours.set(shard, maintenant);
+            curseur = "0";
+        }
+        MagasinExecutions m = deShard(shard);
+        int lot = proprietes.getMoteur().getReevaluationLot();
+        int traitees = 0;
+        try {
+            do {
+                com.homelab.app.execution.PageProductions page = m.productionsActives(curseur, lot - traitees);
+                // filet 2, pour TOUTE production de la page : runs RUNNING d'une instance morte (index par instance perdu)
+                Map<String, Boolean> vivantes = new HashMap<>();
+                for (long id : page.ids()) {
+                    try {
+                        reprendreRunsDInstanceMorte(m, id, maintenant, vivantes);
+                    } catch (RuntimeException e) {
+                        log.warn("Production {} : reprise des runs d'instance morte en échec ({})", id, e.toString());
+                    }
+                }
+                // seules les productions actives ABSENTES de la file sont réinscrites (signal perdu), et comptées
+                for (long perdue : m.reinscrireAbsentes(page.ids(), maintenant)) {
+                    reevaluerProduction(perdue);
+                }
+                traitees += page.ids().size();
+                curseur = page.curseur();
+            } while (!"0".equals(curseur) && traitees < lot);
+        } finally {
+            curseurs.set(shard, curseur);
+        }
+    }
+
+    /** Production dont le signal était perdu et vient d'être réinscrite. */
+    private void reevaluerProduction(long productionId) {
+        compter("reevaluation_periodique");
+    }
+
+    /**
+     * Reprend les runs RUNNING d'une instance ni courante ni vivante, même absents de l'index par instance : un run qui tient
+     * un thread de la JVM morte est échoué (retries appliqués) ; un run sondé reçoit une échéance de timeout immédiate, conclue
+     * par {@link #traiterTimeout}. AGENT, K8S_JOB et SUB_CHAIN ne sont jamais touchés. {@code vivantes} mémorise la vie de
+     * chaque instance sur la page (un seul appel par instance).
+     */
+    private void reprendreRunsDInstanceMorte(MagasinExecutions m, long productionId, Instant maintenant,
+                                             Map<String, Boolean> vivantes) {
+        for (EtatRun run : m.runs(productionId)) {
+            String morte = run.instance();
+            if (run.statut() != RunStatus.RUNNING || morte == null || morte.isEmpty() || morte.equals(instance)
+                    || JAMAIS_RECONCILIES.contains(run.type()) || !executeurs.containsKey(run.type())
+                    || vivantes.computeIfAbsent(morte, i -> m.instanceVivante(i, maintenant))) {
+                continue;
+            }
+            // tient un thread de la JVM morte ou sondé : l'instance qui l'a pris est perdue, échec avec retries dans les deux cas
+            if (garde.echouer(run.id(), run.tentative(), 500,
+                    "Réconcilié : l'instance " + morte + " s'est arrêtée pendant l'exécution")) {
+                compter("instance_morte");
+                log.warn("Run {} : instance {} arrêtée -> échec (retries appliqués)", run.id(), morte);
+            }
         }
     }
 

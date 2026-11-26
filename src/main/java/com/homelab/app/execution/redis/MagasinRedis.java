@@ -424,6 +424,11 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     }
 
     @Override
+    public long nombreProductionsActives(long chaineId) {
+        return redis().scard(cleActives(chaineId));
+    }
+
+    @Override
     public Optional<EtatProduction> production(long productionId) {
         return etatProduction(productionId, redis().hgetall(clePro(productionId)));
     }
@@ -577,6 +582,21 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     public void reinscrire(long productionId, Instant a) {
         // LT : ne repousse jamais une évaluation déjà plus proche (une fin concurrente l'a inscrite à 0)
         redis().zadd(A_EVALUER, io.lettuce.core.ZAddArgs.Builder.lt(), a.toEpochMilli(), String.valueOf(productionId));
+    }
+
+    @Override
+    public List<Long> reinscrireAbsentes(java.util.Collection<Long> productionIds, Instant a) {
+        if (productionIds.isEmpty()) {
+            return List.of();
+        }
+        String[] args = new String[productionIds.size() + 1];
+        args[0] = String.valueOf(a.toEpochMilli());
+        int i = 1;
+        for (Long id : productionIds) {
+            args[i++] = String.valueOf(id);
+        }
+        return scripts.executerListe(redis(), "reinscrire-absentes", new String[]{ACTIVES, A_EVALUER}, args).stream()
+                .map(Long::parseLong).toList();
     }
 
     @Override
@@ -1020,6 +1040,16 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
     @Override
     public long productionsActives() {
         return redis().zcard(ACTIVES);
+    }
+
+    /** ZSCAN : un identifiant peut revenir sur deux pages et d'autres disparaître pendant le parcours (l'appelant tolère les deux). */
+    @Override
+    public com.homelab.app.execution.PageProductions productionsActives(String curseur, int n) {
+        io.lettuce.core.ScoredValueScanCursor<String> page = redis().zscan(ACTIVES,
+                io.lettuce.core.ScanCursor.of(curseur), io.lettuce.core.ScanArgs.Builder.limit(Math.max(1, n)));
+        List<Long> ids = new ArrayList<>();
+        page.getValues().forEach(v -> ids.add(Long.parseLong(v.getValue())));
+        return new com.homelab.app.execution.PageProductions(ids, page.getCursor());
     }
 
     @Override

@@ -105,6 +105,7 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
 
     /** Une production de la chaîne est-elle encore dans un de ces statuts (PENDING/RUNNING : cycle en cours) ? */
     boolean existsByChainIdAndStatusIn(Long chainId, java.util.Collection<ProductionStatus> statuses);
+    long countByChainIdAndStatusIn(Long chainId, java.util.Collection<ProductionStatus> statuses);
 
     /** Dernière occurrence de chaque (chaîne, date) dans la fenêtre de dates : sert au planning. */
     @Query("select p from Production p where p.dateProduction >= :debut and p.dateProduction <= :fin "
