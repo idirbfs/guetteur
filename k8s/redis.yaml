@@ -53,6 +53,12 @@ spec:
             - "1024"
             # Entrées-sorties réseau sur 4 fils (l'exécution des commandes reste sur un seul) : à ~130 000 ops/s le fil unique
             # passait l'essentiel de son temps dans les appels système (essai de charge du 2026-11-25).
+            # Réécriture de l'AOF dès qu'il dépasse de 50 % sa base (et 256 Mo) : à 100 % / 64 Mo par défaut, un arriéré de
+            # plusieurs millions de clés avait fait grossir le fichier jusqu'à remplir le volume (MISCONF, moteur arrêté, 2026-11-26).
+            - --auto-aof-rewrite-percentage
+            - "50"
+            - --auto-aof-rewrite-min-size
+            - 256mb
             - --io-threads
             - "4"
             - --io-threads-do-reads
@@ -93,7 +99,7 @@ spec:
         accessModes: ["ReadWriteOnce"]
         resources:
           requests:
-            storage: 5Gi
+            storage: 20Gi
 ---
 apiVersion: v1
 kind: Service
