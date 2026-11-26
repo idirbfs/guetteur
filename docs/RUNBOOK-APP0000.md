@@ -693,3 +693,12 @@ tiré au sort puis réussit ou échoue. Tout le reste du moteur (déclencheurs, 
 - **Réglage coupé** : création refusée (400) ; un run `SIMULE` déjà en base échoue (« Aucun exécuteur disponible »).
 - **Jeu de données** : `scripts/seed-100k/seed_simule.py generer|nettoyer` (README du dossier).
 
+## Répartition du moteur Redis (N instances, #247)
+
+- **Principe** : `scheduler.moteur.redis-hotes` liste les N Redis (`hôte:port[/base]`, séparés par des virgules ; vide = un seul Redis, `redis-hote`). Le shard d'une production est dans son identifiant (`id mod N`). Voir `docs/superpowers/specs/2026-11-25-sharding-redis-design.md`.
+- **Déployer N = 2** : `k8s/redis.yaml` (StatefulSet `redis-moteur` à 2 réplicas + un Service par pod `redis-moteur-0`, `redis-moteur-1`), puis dans le Deployment `SCHEDULER_MOTEUR_REDISHOTES=redis-moteur-0:6379/1,redis-moteur-1:6379/1`.
+- **Changer N, l'ordre de la liste, `redis-coordinateur` ou la fonction de hachage = vider TOUS les Redis** : (1) `kubectl -n app0000 scale deploy app --replicas=0` et attendre la disparition des pods (jamais `--force` : les sessions PostgreSQL restent ouvertes et bloquent la création) ; (2) `redis-cli -n 1 flushdb` sur **chaque** Redis ; (3) changer la configuration ; (4) relancer. La clé `app0000:shards` mémorise `shard=<i>/<N>;coord=<c>;hash=…` par instance : un écart refuse le démarrage avec « vider Redis ». Vider un seul des N Redis n'est pas détecté.
+- **Panne d'un Redis** : les chaînes de ce shard ne progressent plus, les autres continuent (battement et prise isolés par shard) ; AOF `everysec` reste la durabilité.
+- **Redis injoignable à N = 1 au démarrage** : le pod démarre, la garde est retentée en arrière-plan ; à N > 1 le démarrage est refusé en nommant l'instance.
+- **Tests** : `mvn test -Dtest='*Shards*,MagasinRedisTest,Ressources*Test,MoteurRedis*Test,ArchiveModeRedisTest' -Dsurefire.forkCount=1 -Dtest.redis.url=redis://hote:6379/15` (bases 15 et 14 vidées). Non exécutés par la CI par défaut.
+- **Réglages par shard** : `prise-boucles`, `fins-threads`, `evaluation-threads` s'appliquent à chaque shard (N = 2 : fils ×2, vérifier le pool Hikari) ; `relais-barriere-lot`, `balayage-ressources-plafond`, `reexamen-jetons-ms`, `secours-ressources-ms`.

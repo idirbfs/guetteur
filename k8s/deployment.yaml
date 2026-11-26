@@ -96,6 +96,33 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # --- Moteur d'exécution Redis (#148, #237, #247). Réglages posés jusqu'ici par `kubectl set env` : ils vivent
+            # désormais dans le manifeste. Deux Redis (un par shard) : changer cette liste exige de vider tous les Redis
+            # (docs/RUNBOOK-APP0000.md « Répartition du moteur Redis »). Un seul Redis : remplacer REDISHOTES par REDISHOTE.
+            - name: SCHEDULER_MOTEUR_MODE
+              value: "redis"
+            - name: SCHEDULER_MOTEUR_REDISHOTES
+              value: "redis-moteur-0:6379/1,redis-moteur-1:6379/1"
+            - name: SCHEDULER_MOTEUR_WAITREPLICAS
+              value: "0"
+            - name: SCHEDULER_MOTEUR_PRISEMS
+              value: "10"
+            - name: SCHEDULER_MOTEUR_PRISELOT
+              value: "200"
+            - name: SCHEDULER_MOTEUR_EVALUATIONTHREADS
+              value: "32"
+            - name: SCHEDULER_MOTEUR_LANCEMENTTHREADS
+              value: "48"
+            - name: SCHEDULER_MOTEUR_PRISEBOUCLES
+              value: "2"
+            - name: SCHEDULER_MOTEUR_CONFIGVALIDITEMS
+              value: "7200000"
+            - name: SCHEDULER_MOTEUR_CONFIGBORNE
+              value: "1000000"
+            - name: SCHEDULER_CRENEAUX_ANTICIPATIONMS
+              value: "4000"
+            - name: SCHEDULER_CRENEAUX_ETALEMENTCYCLIQUE
+              value: "true"
             # --- Relais temps réel entre répliques par Redis Pub/Sub (#152) ; "base" = table realtime_event (V12).
             # Sans Redis joignable, chaque lot repart par la table : passer à "base" n'est utile que pour couper Redis.
             - name: SCHEDULER_REALTIME_RELAIS
