@@ -221,6 +221,15 @@ public class EntretienMoteur {
         try {
             do {
                 com.homelab.app.execution.PageProductions page = m.productionsActives(curseur, lot - traitees);
+                // filet 2, pour TOUTE production de la page : runs RUNNING d'une instance morte (index par instance perdu)
+                Map<String, Boolean> vivantes = new HashMap<>();
+                for (long id : page.ids()) {
+                    try {
+                        reprendreRunsDInstanceMorte(m, id, maintenant, vivantes);
+                    } catch (RuntimeException e) {
+                        log.warn("Production {} : reprise des runs d'instance morte en échec ({})", id, e.toString());
+                    }
+                }
                 // seules les productions actives ABSENTES de la file sont réinscrites (signal perdu), et comptées
                 for (long perdue : m.reinscrireAbsentes(page.ids(), maintenant)) {
                     reevaluerProduction(perdue);
@@ -233,9 +242,34 @@ public class EntretienMoteur {
         }
     }
 
-    /** Production dont le signal était perdu et vient d'être réinscrite (point d'extension du filet 2). */
+    /** Production dont le signal était perdu et vient d'être réinscrite. */
     private void reevaluerProduction(long productionId) {
         compter("reevaluation");
+    }
+
+    /**
+     * Reprend les runs RUNNING d'une instance ni courante ni vivante, même absents de l'index par instance : un run qui tient
+     * un thread de la JVM morte est échoué (retries appliqués) ; un run sondé reçoit une échéance de timeout immédiate, conclue
+     * par {@link #traiterTimeout}. AGENT, K8S_JOB et SUB_CHAIN ne sont jamais touchés. {@code vivantes} mémorise la vie de
+     * chaque instance sur la page (un seul appel par instance).
+     */
+    private void reprendreRunsDInstanceMorte(MagasinExecutions m, long productionId, Instant maintenant,
+                                             Map<String, Boolean> vivantes) {
+        for (EtatRun run : m.runs(productionId)) {
+            String morte = run.instance();
+            if (run.statut() != RunStatus.RUNNING || morte == null || morte.isEmpty() || morte.equals(instance)
+                    || JAMAIS_RECONCILIES.contains(run.type()) || !executeurs.containsKey(run.type())
+                    || vivantes.computeIfAbsent(morte, i -> m.instanceVivante(i, maintenant))) {
+                continue;
+            }
+            if (tientUnThread(run)) {
+                reconcilier(m, morte, new RefRun(run.productionId(), run.id()));
+            } else {
+                m.programmerEcheances(Map.of(Echeance.timeout(run.productionId(), run.id(), run.tentative()), maintenant));
+                compter("instance_morte");
+                log.warn("Run {} : instance {} arrêtée, échéance de timeout immédiate", run.id(), morte);
+            }
+        }
     }
 
     // ---- Run démarré jamais lancé
