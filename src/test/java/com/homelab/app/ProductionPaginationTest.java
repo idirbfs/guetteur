@@ -81,7 +81,7 @@ class ProductionPaginationTest {
                 .andExpect(jsonPath("$.total").value(121))
                 .andExpect(jsonPath("$.page").value(0))
                 .andExpect(jsonPath("$.size").value(50));
-        mockMvc.perform(get("/api/productions?environmentId="+appId+"&page=0&size=100000"))
+        mockMvc.perform(get("/api/v1/productions?environmentId="+appId+"&page=0&size=100000"))
                 .andExpect(jsonPath("$.size").value(200))
                 .andExpect(jsonPath("$.items.length()").value(121));
         mockMvc.perform(get("/api/v1/productions?environmentId="+appId+"&page=0"))

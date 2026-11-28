@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** Lecture des versions : liste paginée, détail, 404, double mapping des routes, numérotation à trous. */
+/** Lecture des versions : liste paginée, détail, 404, numérotation à trous. */
 class ChainVersionReadTest extends AbstractVersionsTest {
 
     @Test
@@ -175,7 +175,7 @@ class ChainVersionReadTest extends AbstractVersionsTest {
         Chain chain = chaine(app, "mapping");
         publierABC(chain, job);
 
-        for (String prefixe : List.of("/api/v1/chains/", "/api/chains/")) {
+        for (String prefixe : List.of("/api/v1/chains/")) {
             lire(prefixe + chain.getId() + "/versions").andExpect(status().isOk())
                     .andExpect(jsonPath("$.total").value(1));
             lire(prefixe + chain.getId() + "/versions/1").andExpect(status().isOk())

@@ -36,14 +36,14 @@ du chart `monitoring-kube-prometheus` (pattern : `receivers → routes(match: ap
 ## Actions explosement opérateur (API + UI)
 | Action | Endpoint |
 |---|---|
-| relancer un run | `POST /api/runs/{id}/rerun` |
-| maintenir / libérer | `POST /api/runs/{id}/hold` · `release` |
-| arrêter un run (kill réel) | `POST /api/runs/{id}/abort` |
-| relancer / arrêter une production | `POST /api/productions/{id}/rerun` · `abort` |
-| lancement manuel | `POST /api/triggers/{id}/fire` |
-| sauter une étape (WAITING/PENDING/HELD) : comptée comme terminée OK pour la suite | `POST /api/runs/{id}/skip` |
-| prévoir / lister / annuler le saut d'une étape pour une date de production à venir | `POST` · `GET /api/chain-steps/{id}/planned-skips`, `DELETE .../{date}` |
-| simulation « et si férié / ouvert » du planning (lecture seule) | `GET /api/planning/simulation?jours=14&ferie=AAAA-MM-JJ&ouvert=AAAA-MM-JJ` |
+| relancer un run | `POST /api/v1/runs/{id}/rerun` |
+| maintenir / libérer | `POST /api/v1/runs/{id}/hold` · `release` |
+| arrêter un run (kill réel) | `POST /api/v1/runs/{id}/abort` |
+| relancer / arrêter une production | `POST /api/v1/productions/{id}/rerun` · `abort` |
+| lancement manuel | `POST /api/v1/triggers/{id}/fire` |
+| sauter une étape (WAITING/PENDING/HELD) : comptée comme terminée OK pour la suite | `POST /api/v1/runs/{id}/skip` |
+| prévoir / lister / annuler le saut d'une étape pour une date de production à venir | `POST` · `GET /api/v1/chain-steps/{id}/planned-skips`, `DELETE .../{date}` |
+| simulation « et si férié / ouvert » du planning (lecture seule) | `GET /api/v1/planning/simulation?jours=14&ferie=AAAA-MM-JJ&ouvert=AAAA-MM-JJ` |
 
 Header optionnel `X-Operator: <nom>` pour la traçabilité (audit).
 
@@ -53,7 +53,7 @@ Un job peut consommer des ressources de son environnement : **mutex** (un seul r
 passe `PENDING → RUNNING` que s'il obtient tous ses jetons (tout ou rien) ; sinon il reste `PENDING` et son motif est visible
 (« en attente de la ressource X (u/c utilisés, n demandés) ») dans l'exploitation et sur `GET /ressources/{id}`
 (détenteurs et runs en attente).
-- **Voir l'occupation** : page « Ressources » de l'interface, ou `GET /api/ressources?environmentId=`. Métriques :
+- **Voir l'occupation** : page « Ressources » de l'interface, ou `GET /api/v1/ressources?environmentId=`. Métriques :
   `scheduler_ressource_jetons_utilises{ressource,environnement}`, `scheduler_ressource_attente_runs`,
   `scheduler_ressource_refus_total{ressource}`, `scheduler_ressource_acquisitions_total`.
 - **Libération** : à la fin du run (tout statut final) et au retour en `PENDING` pour une relance ; le moteur balaie aussi à chaque
@@ -232,7 +232,7 @@ les liens symboliques locaux ne correspondent jamais à un fichier surveillé ; 
 ## Canal temps réel (WebSocket)
 
 L'interface reçoit des **indices** (« ce run / cette production / cette chaîne a changé ») et relit alors en REST ;
-elle ne fait plus de polling toutes les 5 s. Point d'entrée : `/api/v1/ws/events` et `/api/ws/events` (WebSocket
+elle ne fait plus de polling toutes les 5 s. Point d'entrée : `/api/v1/ws/events` et `/api/v1/ws/events` (WebSocket
 texte). Conception : `docs/superpowers/specs/2026-11-09-temps-reel-design.md`.
 
 Trames serveur : `HELLO` (à la connexion : le client relit tout), `RUN_UPDATED` / `PRODUCTION_UPDATED` /
@@ -316,8 +316,8 @@ Un agent est un petit processus installé sur une machine distante : il se conne
 `AGENT` qui le visent.
 
 ### Déclarer un agent
-- UI : écran Agents, bouton de création ; ou API : `POST /api/agents` avec `{"nom": "srv-compta", "description": "...", "runsMax": 10}`.
-- Le **jeton** n'est affiché qu'à la création (réponse de `POST /api/agents`) : le copier immédiatement, il n'est ni
+- UI : écran Agents, bouton de création ; ou API : `POST /api/v1/agents` avec `{"nom": "srv-compta", "description": "...", "runsMax": 10}`.
+- Le **jeton** n'est affiché qu'à la création (réponse de `POST /api/v1/agents`) : le copier immédiatement, il n'est ni
   stocké en clair ni relisible (seule son empreinte SHA-256 est en base).
 - Un job de type `AGENT` désigne ensuite l'agent (`agentId`) et son script (`taskPayload`).
 
@@ -327,7 +327,7 @@ systemd). Il faut y renseigner l'URL du serveur (`wss://app0000.homelab.local/ap
 Après démarrage, l'agent passe `EN_LIGNE` dans l'écran Agents (dernier contact mis à jour toutes les 10 s).
 
 ### Régénérer un jeton
-`POST /api/agents/{id}/jeton` (ou bouton de l'écran Agents). L'ancien jeton est refusé immédiatement (401) et la session
+`POST /api/v1/agents/{id}/jeton` (ou bouton de l'écran Agents). L'ancien jeton est refusé immédiatement (401) et la session
 ouverte est fermée : mettre à jour le jeton dans la configuration de l'agent puis le redémarrer. Les runs en cours
 continuent côté agent et seront repris à sa reconnexion.
 
@@ -365,8 +365,8 @@ le ping serveur (20 s) et les battements agent (10 s) la maintiennent active.
   À la reconnexion, l'agent déclare ses lancements en cours et renvoie les résultats mis de côté ; un `LANCER` sans
   `RECU` est renvoyé avec le même identifiant.
 - Options de l'opérateur : (1) attendre le retour de l'agent (cas normal : redémarrage, coupure réseau) ;
-  (2) « arrêter » le run (`POST /api/runs/{id}/abort`) : le run passe `ABORTED` tout de suite et l'ordre `ARRETER` est
-  transmis à l'agent dès qu'il se reconnecte ; (3) suspendre l'agent (`POST /api/agents/{id}/suspendre`) pour ne plus lui
+  (2) « arrêter » le run (`POST /api/v1/runs/{id}/abort`) : le run passe `ABORTED` tout de suite et l'ordre `ARRETER` est
+  transmis à l'agent dès qu'il se reconnecte ; (3) suspendre l'agent (`POST /api/v1/agents/{id}/suspendre`) pour ne plus lui
   remettre de nouveaux runs pendant une intervention.
 - Relancer après un « arrêter » : le run étant `ABORTED` tout de suite, la relance est autorisée aussitôt, alors que
   l'ancien script peut encore être en train d'être tué (SIGTERM puis SIGKILL après 10 s, ou agent hors ligne qui n'a pas
@@ -386,7 +386,7 @@ le ping serveur (20 s) et les battements agent (10 s) la maintiennent active.
    (la JVM doit faire confiance à la CA mkcert), et `scheduler.security.admins-initiaux=<identifiant>[,<identifiant>]`.
    Autres réglages : `groupe-requis`, `groups-claim`, `client-id` (validation `azp`), `console-utilisateurs-url`.
 3. Se connecter avec un compte listé dans `admins-initiaux` : il reçoit le profil `ADMIN` ; créer ensuite les profils et
-   attribuer les droits dans l'écran Administration (`/api/admin/*`). Sécurité activée avec `admins-initiaux` vide : l'application **refuse de démarrer**.
+   attribuer les droits dans l'écran Administration (`/api/v1/admin/*`). Sécurité activée avec `admins-initiaux` vide : l'application **refuse de démarrer**.
 4. Retour arrière immédiat : `scheduler.security.enabled=false` (tout redevient ouvert, aucun écran de connexion).
 
 ### Prérequis dans le cluster (créés hors dépôt, avant de fusionner)
@@ -503,7 +503,7 @@ Une tâche `PurgeRetention` (thread `retention`, hors pool `@Scheduled`) supprim
 | `lot-taille`, `max-lots-par-passage`, `pause-entre-lots-ms`, `intervalle-minutes` | 500, 200, 50, 60 | cadence |
 | `enabled` | true | passage automatique |
 
-Valeur <= 0 : catégorie conservée sans limite. API (droit ADMINISTRATION) : `GET /api/admin/retention` (réglages et dernier passage, quelle que soit la réplique), `POST /api/admin/retention/run` (passage immédiat ; 409 si déjà en cours sur cette réplique ; audit `PURGE_RETENTION`, compteurs seulement). Métriques : `scheduler_retention_purged_total{categorie}`, `scheduler_retention_errors_total`, `scheduler_retention_duration_seconds`. Un lot en échec est annulé et compté en erreur : surveiller `scheduler_retention_errors_total`.
+Valeur <= 0 : catégorie conservée sans limite. API (droit ADMINISTRATION) : `GET /api/v1/admin/retention` (réglages et dernier passage, quelle que soit la réplique), `POST /api/v1/admin/retention/run` (passage immédiat ; 409 si déjà en cours sur cette réplique ; audit `PURGE_RETENTION`, compteurs seulement). Métriques : `scheduler_retention_purged_total{categorie}`, `scheduler_retention_errors_total`, `scheduler_retention_duration_seconds`. Un lot en échec est annulé et compté en erreur : surveiller `scheduler_retention_errors_total`.
 
 ## Exécution cyclique (occurrences de production)
 
@@ -699,8 +699,8 @@ tiré au sort puis réussit ou échoue. Tout le reste du moteur (déclencheurs, 
 - **Déployer N = 2** : `k8s/redis.yaml` (StatefulSet `redis-moteur` à 2 réplicas + un Service par pod `redis-moteur-0`, `redis-moteur-1`), puis dans le Deployment `SCHEDULER_MOTEUR_REDISHOTES=redis-moteur-0:6379/1,redis-moteur-1:6379/1`.
 - **Changer N, l'ordre de la liste, `redis-coordinateur` ou la fonction de hachage = vider TOUS les Redis** : (1) `kubectl -n app0000 scale deploy app --replicas=0` et attendre la disparition des pods (jamais `--force` : les sessions PostgreSQL restent ouvertes et bloquent la création) ; (2) `redis-cli -n 1 flushdb` sur **chaque** Redis ; (3) changer la configuration ; (4) relancer. La clé `app0000:shards` mémorise `shard=<i>/<N>;coord=<c>;hash=…` par instance : un écart refuse le démarrage avec « vider Redis ». Vider un seul des N Redis n'est pas détecté.
 - **3 shards** (#253, essai du 2026-11-26) : à périodes ×0,5, 2 shards ≈ 72 000 à 90 000 fins/min (latence moyenne d'un PING Redis 2,2 ms, thread principal à 86 %) contre ≈ 120 000 à 3 shards (p95 démarrage 0,22 s, PING 1,2 ms). Le thread principal de Redis (scripts Lua `preparer`, `demarrer`, `terminer`, ~60 % de son temps) reste le facteur limitant ; ajouter un shard exige de vider tous les Redis et de relever `redis-hotes`. Un réplica ajouté a besoin de `fsGroup: 999` (volume neuf).
-- **Limite de productions simultanées** (#256) : `GET /api/admin/limites` donne le plafond global et les dérogations ; `PUT /api/admin/limites/global {"plafond":3}` le règle à chaud (effet en ≤ 5 s sur toutes les répliques, sans redémarrage), `PUT|DELETE /api/admin/limites/environnements/{code}` et `/applications/{id}` posent ou retirent une dérogation (valeur libre : elle peut relever ou abaisser le plafond de sa portée). Chaque application choisit sa valeur (`PUT /api/chains/{id}` avec `maxProductionsSimultanees`, 1 par défaut, refusée au-dessus du plafond qui s'applique). Abaisser un plafond ne touche pas aux productions déjà actives : elles se terminent, aucune nouvelle n'est créée au-delà. Symptôme d'un plafond trop bas : `scheduler_cycles_sautes_total` monte. La somme des limites n'est PAS bornée par la capacité du moteur (≈ 150 000 fins/min mesurées) : relever un plafond global se fait par paliers en surveillant `scheduler_runs_en_cours` et le p95 de démarrage.
-- **Contre-pression globale** (#259, spec `docs/superpowers/specs/2026-11-26-contre-pression-moteur-design.md`, **désactivée par défaut**) : quand le moteur est en retard, les créneaux `CYCLIC` (et eux seuls : jamais CRON, manuel, webhook, sous-chaîne) sont ignorés jusqu'au retour à la normale. Activation : `SCHEDULER_MOTEUR_CONTREPRESSION_ENABLED=true` dans le Deployment (redémarrage). Elle s'active quand le retard moyen de démarrage observé par la réplique qui détient le lease (runs démarrés sur la fenêtre courante et la précédente, `fenetre-ms` = 10 s, hors K8S_JOB) atteint `retard-entree-ms` (60 s), ou quand un plafond réglé est atteint : `plafond-runs-actifs` (runs `RUNNING` + prêts en file, tous shards) ou `plafond-productions-actives` (0 = ignoré). Elle cesse après `duree-minimale-ms` (60 s) quand le retard est sous `retard-sortie-ms` (15 s) ET chaque plafond sous `sortie-pourcent` (80 %). **Régler au moins un plafond** : un moteur totalement bloqué (aucun démarrage) a un retard observé nul. Point de départ suggéré (capacité ≈ 150 000 fins/min mesurée à 3 shards) : `plafond-productions-actives` ≈ 2 à 3 fois le nombre de productions actives d'un régime sain, à affiner en campagne. Supervision : `max(scheduler_contre_pression_active)` (1 sur la réplique qui détient le lease quand elle est active), `scheduler_contre_pression_retard_demarrage_ms`, `sum by (motif) (rate(scheduler_cycles_sautes_total[5m]))` (`motif="contre_pression"` ou `"limite"`) ; journaux WARN « Contre-pression du moteur ACTIVE (motif) » et « levée après N s ». Une activation fréquente signifie que la somme des limites dépasse la capacité : baisser les plafonds de productions simultanées (`/api/admin/limites`) ou ajouter un shard. Mode `postgres` : sans effet.
+- **Limite de productions simultanées** (#256) : `GET /api/v1/admin/limites` donne le plafond global et les dérogations ; `PUT /api/v1/admin/limites/global {"plafond":3}` le règle à chaud (effet en ≤ 5 s sur toutes les répliques, sans redémarrage), `PUT|DELETE /api/v1/admin/limites/environnements/{code}` et `/applications/{id}` posent ou retirent une dérogation (valeur libre : elle peut relever ou abaisser le plafond de sa portée). Chaque application choisit sa valeur (`PUT /api/v1/chains/{id}` avec `maxProductionsSimultanees`, 1 par défaut, refusée au-dessus du plafond qui s'applique). Abaisser un plafond ne touche pas aux productions déjà actives : elles se terminent, aucune nouvelle n'est créée au-delà. Symptôme d'un plafond trop bas : `scheduler_cycles_sautes_total` monte. La somme des limites n'est PAS bornée par la capacité du moteur (≈ 150 000 fins/min mesurées) : relever un plafond global se fait par paliers en surveillant `scheduler_runs_en_cours` et le p95 de démarrage.
+- **Contre-pression globale** (#259, spec `docs/superpowers/specs/2026-11-26-contre-pression-moteur-design.md`, **désactivée par défaut**) : quand le moteur est en retard, les créneaux `CYCLIC` (et eux seuls : jamais CRON, manuel, webhook, sous-chaîne) sont ignorés jusqu'au retour à la normale. Activation : `SCHEDULER_MOTEUR_CONTREPRESSION_ENABLED=true` dans le Deployment (redémarrage). Elle s'active quand le retard moyen de démarrage observé par la réplique qui détient le lease (runs démarrés sur la fenêtre courante et la précédente, `fenetre-ms` = 10 s, hors K8S_JOB) atteint `retard-entree-ms` (60 s), ou quand un plafond réglé est atteint : `plafond-runs-actifs` (runs `RUNNING` + prêts en file, tous shards) ou `plafond-productions-actives` (0 = ignoré). Elle cesse après `duree-minimale-ms` (60 s) quand le retard est sous `retard-sortie-ms` (15 s) ET chaque plafond sous `sortie-pourcent` (80 %). **Régler au moins un plafond** : un moteur totalement bloqué (aucun démarrage) a un retard observé nul. Point de départ suggéré (capacité ≈ 150 000 fins/min mesurée à 3 shards) : `plafond-productions-actives` ≈ 2 à 3 fois le nombre de productions actives d'un régime sain, à affiner en campagne. Supervision : `max(scheduler_contre_pression_active)` (1 sur la réplique qui détient le lease quand elle est active), `scheduler_contre_pression_retard_demarrage_ms`, `sum by (motif) (rate(scheduler_cycles_sautes_total[5m]))` (`motif="contre_pression"` ou `"limite"`) ; journaux WARN « Contre-pression du moteur ACTIVE (motif) » et « levée après N s ». Une activation fréquente signifie que la somme des limites dépasse la capacité : baisser les plafonds de productions simultanées (`/api/v1/admin/limites`) ou ajouter un shard. Mode `postgres` : sans effet.
 - **Filets de reprise** (#256) : toutes les `reevaluation-securite-s` (300 s) le moteur réévalue périodiquement les productions actives (réinscription seulement si elles sont absentes de la file d'évaluation ; ce n'est PAS une détection de signaux perdus) et reprend les runs d'instances mortes (compteur `scheduler_moteur_orphelins_total{motif="reevaluation_periodique"|"instance_morte"|"timeout"}`, `reevaluation_periodique` est élevé sur un système sain : une production qui attend des runs ou une barrière de liens est normalement absente de la file). Après un redémarrage, le premier passage a lieu 300 s plus tard. Incident à l'origine (2026-11-26) : nœud en `MemoryPressure`, pods évincés, Redis plein puis rechargé → 8 690 productions et 2 774 runs figés ; remède manuel équivalent : remettre les productions actives dans `app0000:aEvaluer` (ZADD NX).
 - **Archivage** (#253) : un fil par shard, lectures/purges/accusés d'un lot en parallèle sur `scheduler.moteur.archive-threads` (8) fils et accusés groupés (XACK/XDEL multi-identifiants) ; les cumuls `run_stat_*` d'un lot sont écrits dans un ordre déterministe (pas d'interblocage entre transactions d'archive concurrentes). Avant : un seul fil séquentiel, ~12 échanges Redis par production, ≈ 920 runs/s et un arriéré qui remplissait Redis. `archive-garde-s` à 600 dans le Deployment (défaut 172800).
 - **Disque AOF** (#251) : volumes `redis-moteur` de 20 Gi, réécriture automatique à +50 % (min. 256 Mo). Un arriéré de millions de clés avait rempli 5 Gi (MISCONF, moteur à l'arrêt) ; surveiller `df -h /data`. Remise en route d'un volume plein : supprimer les fichiers de `/data/appendonlydir`, supprimer le pod (suppression normale), vider le magasin des deux instances, redémarrer les pods app. Le `volumeClaimTemplates` d'un StatefulSet existant est immuable : agrandir les PVC avec `kubectl patch pvc`.

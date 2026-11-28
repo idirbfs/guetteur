@@ -101,7 +101,7 @@ class StatutRunDirectDroitsTest extends AbstractPostgresTest {
         Run r = run(code);
         var operateur = new DroitsDeTest(contexte).utilisateur("operateur-" + code, "APP:" + r.getProduction().getChain().getId() + ":PRODUCTION:EXECUTE");
 
-        mvc.perform(post("/api/runs/{id}/statut", r.getId()).with(operateur)
+        mvc.perform(post("/api/v1/runs/{id}/statut", r.getId()).with(operateur)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"statut\":\"DONE_OK\"}"))
                 .andExpect(status().isOk());
 

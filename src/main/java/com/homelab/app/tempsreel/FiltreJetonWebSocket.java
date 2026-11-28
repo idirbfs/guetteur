@@ -32,7 +32,7 @@ public class FiltreJetonWebSocket extends OncePerRequestFilter {
 
     static final String PARAMETRE = "access_token";
 
-    private static final Set<String> CHEMINS = Set.of("/api/v1/ws/events", "/api/ws/events");
+    private static final Set<String> CHEMINS = Set.of("/api/v1/ws/events");
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {

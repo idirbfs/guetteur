@@ -144,7 +144,7 @@ class LimitesProductionsApiTest extends SubChainTestBase {
         ecrire("global", a, "{\"plafond\":2}").andExpect(status().isNoContent());
         ecrire("environnements/LIM-L", a, "{\"plafond\":3}").andExpect(status().isNoContent());
         ecrire("applications/" + c.getId(), a, "{\"plafond\":4}").andExpect(status().isNoContent());
-        mvc.perform(get("/api/admin/limites").with(a)).andExpect(status().isOk())
+        mvc.perform(get("/api/v1/admin/limites").with(a)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.global").value(2))
                 .andExpect(jsonPath("$.environnements[?(@.code=='LIM-L')].plafond").value(3))
                 .andExpect(jsonPath("$.applications[?(@.id==" + c.getId() + ")].nom").value("c"))

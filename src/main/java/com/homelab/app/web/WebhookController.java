@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.scheduler.AppelWebhookRefuse;
 import com.homelab.app.scheduler.WebhookService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -20,12 +21,13 @@ import java.util.Map;
  * Appel d'un déclencheur WEBHOOK. Ouverte sans OIDC (voir {@code SecurityConfig}) : l'authentification est le jeton du
  * déclencheur, en-tête {@code X-Hook-Token} (pas {@code Authorization}, lu comme un JWT quand l'OIDC est activé).
  */
+@Tag(name = "Webhooks", description = "Déclenchement par webhook")
 @RestController
-@RequestMapping({"/api/v1/hooks", "/api/hooks"})
+@RequestMapping("/api/v1/hooks")
 public class WebhookController {
 
     /** Préfixes de la route, ouverts sans OIDC par la configuration de sécurité. */
-    public static final String[] CHEMINS = {"/api/v1/hooks/*", "/api/hooks/*"};
+    public static final String[] CHEMINS = {"/api/v1/hooks/*"};
 
     private final WebhookService webhooks;
 

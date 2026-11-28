@@ -58,7 +58,7 @@ class SubChainDesignTest extends SubChainTestBase {
         shell(cible, "c1", "true");
         Chain a = chain(app, "parent");
 
-        publier("/api", a, 0, List.of(etapeSousChaine("s", "lancer", app, payload(cible))))
+        publier("/api/v1", a, 0, List.of(etapeSousChaine("s", "lancer", app, payload(cible))))
                 .andExpect(status().isOk());
     }
 
@@ -321,7 +321,7 @@ class SubChainDesignTest extends SubChainTestBase {
         Chain b = chain(app, "b");
         Job jobVersB = jobRepository.save(jobSubChain(app, "vers-b", payload(b)));
 
-        mvc.perform(post("/api/chains/" + a.getId() + "/steps").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/v1/chains/" + a.getId() + "/steps").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("jobId", jobVersB.getId(), "name", "vers-b"))))
                 .andExpect(status().isOk());
     }

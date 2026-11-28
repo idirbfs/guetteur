@@ -276,10 +276,10 @@ class ChainDesignSectionsTest {
                 .andExpect(jsonPath("$.total").value(2))
                 .andExpect(jsonPath("$.items[0].target").value("chain " + chain.getId()))
                 .andExpect(jsonPath("$.items[1].target").value("chain " + chain.getId()));
-        mvc.perform(get("/api/audit").param("page", "0").param("target", "chain " + chain.getId())
+        mvc.perform(get("/api/v1/audit").param("page", "0").param("target", "chain " + chain.getId())
                         .param("action", "UPDATE_ALERT_RULE"))
                 .andExpect(jsonPath("$.total").value(0));
-        mvc.perform(get("/api/audit").param("page", "0").param("target", "chain " + autre.getId())
+        mvc.perform(get("/api/v1/audit").param("page", "0").param("target", "chain " + autre.getId())
                         .param("action", "PUBLISH_CHAIN_DESIGN"))
                 .andExpect(jsonPath("$.total").value(1));
         // sans pagination (ancien format) : le filtre s'applique aussi

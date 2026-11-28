@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.Chain;
@@ -17,8 +18,9 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+@Tag(name = "Variables", description = "Variables d'application")
 @RestController
-@RequestMapping({"/api/v1/variables", "/api/variables"})
+@RequestMapping("/api/v1/variables")
 public class VariableController {
 
     /** Valeur renvoyée à la place d'un secret. */

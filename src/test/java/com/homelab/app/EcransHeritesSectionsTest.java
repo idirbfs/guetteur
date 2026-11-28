@@ -51,7 +51,7 @@ class EcransHeritesSectionsTest {
         long id = ((Number) com.jayway.jsonpath.JsonPath.read(reponse, "$.id")).longValue();
         assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(1L);
 
-        mvc.perform(put("/api/triggers/" + id).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/v1/triggers/" + id).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"targetId\":" + chain.getId() + ",\"scheduleType\":\"CYCLIC\",\"cycleSeconds\":120}"))
                 .andExpect(status().isOk());
         assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(2L);
@@ -116,7 +116,7 @@ class EcransHeritesSectionsTest {
                 .andExpect(status().isOk());
         assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(2L);
 
-        mvc.perform(delete("/api/variables/" + id)).andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/variables/" + id)).andExpect(status().isOk());
         assertThat(chainRepository.currentVersion(chain.getId())).isEqualTo(3L);
 
         List<AuditLog> logs = audits("chain " + chain.getId());

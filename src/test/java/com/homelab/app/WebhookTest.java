@@ -82,7 +82,7 @@ class WebhookTest extends SubChainTestBase {
                 .andExpect(jsonPath("$.rejoue").value(false)).andExpect(jsonPath("$.productionId").isNumber());
         assertThat(productionsDe(chainRepository.findById(h.chainId()).orElseThrow())).hasSize(1);
         // la production existe déjà pour la date : 409 avec son id
-        mockMvc.perform(post("/api/hooks/" + h.triggerId()).header("X-Hook-Token", h.jeton()))
+        mockMvc.perform(post("/api/v1/hooks/" + h.triggerId()).header("X-Hook-Token", h.jeton()))
                 .andExpect(status().isConflict());
     }
 

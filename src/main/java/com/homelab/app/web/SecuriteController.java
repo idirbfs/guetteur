@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.scheduler.SchedulerProperties;
 import com.homelab.app.securite.CatalogueDroits;
 import com.homelab.app.securite.CodeDroit;
@@ -19,8 +20,9 @@ import java.util.Comparator;
 import java.util.List;
 
 /** Configuration publique de la sécurité (pour l'interface) et identité de l'utilisateur courant. */
+@Tag(name = "Sécurité", description = "Configuration de sécurité publique et identité courante")
 @RestController
-@RequestMapping({"/api/v1", "/api"})
+@RequestMapping("/api/v1")
 public class SecuriteController {
 
     public record ConfigPublique(boolean enabled, String issuer, String clientId) {

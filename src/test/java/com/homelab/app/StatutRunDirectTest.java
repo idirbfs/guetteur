@@ -251,14 +251,14 @@ class StatutRunDirectTest extends AbstractPostgresTest {
         for (String mauvaise : new String[] {"PENDING", "ABORTED", "SKIPPED", "HELD", "nimporte", ""}) {
             statut(runA, mauvaise).andExpect(status().isBadRequest());
         }
-        mockMvc.perform(post("/api/runs/{id}/statut", runA.getId()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+        mockMvc.perform(post("/api/v1/runs/{id}/statut", runA.getId()).contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest());
         assertThat(relire(runA).getStatus()).isEqualTo(RunStatus.WAITING);
     }
 
     @Test
     void runInconnu404() throws Exception {
-        mockMvc.perform(post("/api/runs/{id}/statut", 987654321L).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/api/v1/runs/{id}/statut", 987654321L).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"statut\":\"DONE_OK\"}"))
                 .andExpect(status().isNotFound());
     }

@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Environment;
 import com.homelab.app.repository.ChainRepository;
@@ -29,8 +30,9 @@ import java.util.List;
  * Plafonds de productions simultanées (global, par environnement, par application). Lecture = administration READ,
  * écriture = administration WRITE ; chaque écriture et son audit forment une seule transaction. Ne touche jamais à {@code chain.version} ni à une proposition.
  */
+@Tag(name = "Administration", description = "Profils, droits, utilisateurs, rétention et limites de productions")
 @RestController
-@RequestMapping({"/api/v1/admin/limites", "/api/admin/limites"})
+@RequestMapping("/api/v1/admin/limites")
 public class LimitesProductionsController {
 
     public record PlafondRequete(Integer plafond) {

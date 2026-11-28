@@ -226,7 +226,7 @@ class ChainRestoreTest extends AbstractVersionsTest {
         Chain chain = chaine(app, "mapping");
         publierABC(chain, job(app, "j"));
 
-        mvc.perform(post("/api/chains/" + chain.getId() + "/versions/1/restore")
+        mvc.perform(post("/api/v1/chains/" + chain.getId() + "/versions/1/restore")
                         .contentType("application/json").content("{\"version\":1}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
         mvc.perform(post("/api/v1/chains/" + chain.getId() + "/versions/1/restore")

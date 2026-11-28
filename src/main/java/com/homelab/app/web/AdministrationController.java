@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
 import org.springframework.http.HttpStatus;
@@ -16,8 +17,9 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /** Administration des profils, de leurs droits et de leur attribution (GLOBAL:ADMINISTRATION lecture / écriture). */
+@Tag(name = "Administration", description = "Profils, droits, utilisateurs, rétention et limites de productions")
 @RestController
-@RequestMapping({"/api/v1/admin", "/api/admin"})
+@RequestMapping("/api/v1/admin")
 public class AdministrationController {
 
     public record ProfilRequete(String code, String libelle, String description) {

@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.ProductionStatus;
@@ -25,8 +26,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+@Tag(name = "Environnements", description = "Environnements et graphe de leurs applications")
 @RestController
-@RequestMapping({"/api/v1/environments", "/api/environments"})
+@RequestMapping("/api/v1/environments")
 public class EnvironmentController {
 
     /** Limite des positions (même plage que les étapes, V10). */

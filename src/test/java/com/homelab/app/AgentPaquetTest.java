@@ -173,7 +173,7 @@ class AgentPaquetTest {
         assertThat(versions.indexOf("1.10.0")).isLessThan(versions.indexOf("1.9.0"));
         assertThat(service.plusRecente()).isPresent();
         HttpResponse<String> r = HttpClient.newHttpClient().send(HttpRequest.newBuilder(
-                URI.create("http://localhost:" + port + "/api/agents/paquets")).GET().build(),
+                URI.create("http://localhost:" + port + "/api/v1/agents/paquets")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(r.statusCode()).isEqualTo(200);
         assertThat(r.body()).contains("\"1.10.0\"");

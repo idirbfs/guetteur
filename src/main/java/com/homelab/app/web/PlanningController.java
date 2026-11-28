@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Set;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
@@ -11,8 +12,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+@Tag(name = "Exploitation", description = "Compteurs d'exploitation, planning et simulation, vidange des instances")
 @RestController
-@RequestMapping({"/api/v1/planning", "/api/planning"})
+@RequestMapping("/api/v1/planning")
 public class PlanningController {
 
     private final PlanningService planningService;

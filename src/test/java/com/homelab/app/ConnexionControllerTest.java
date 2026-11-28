@@ -105,7 +105,7 @@ class ConnexionControllerTest {
     void doubleMapping() throws Exception {
         long id = creer(environnement(), "prod");
         mockMvc.perform(get("/api/v1/connexions/" + id)).andExpect(status().isOk());
-        mockMvc.perform(get("/api/connexions/" + id)).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/connexions/" + id)).andExpect(status().isOk());
     }
 
     @Test

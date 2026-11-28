@@ -249,7 +249,7 @@ class ForceOkTest extends AbstractPostgresTest {
         ChainStep a = f.step("A", "true");
         Run runA = f.run(a, RunStatus.DONE_OK, 1, 0);
 
-        mockMvc.perform(post("/api/runs/{id}/force-ok", runA.getId()))
+        mockMvc.perform(post("/api/v1/runs/{id}/force-ok", runA.getId()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").isNotEmpty());
 

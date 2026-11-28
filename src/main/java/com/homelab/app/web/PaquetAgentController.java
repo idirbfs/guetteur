@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.agent.PaquetAgentService;
 import com.homelab.app.agent.PaquetAgentService.PaquetVue;
 import com.homelab.app.securite.ActionDroit;
@@ -13,8 +14,9 @@ import java.io.IOException;
 import java.util.List;
 
 /** Paquets de l'agent : dépôt d'un jar (version lue dans son manifeste) et liste. */
+@Tag(name = "Agents", description = "Agents d'exécution distants : déclaration, jeton, suspension, paquets, mises à jour")
 @RestController
-@RequestMapping({"/api/v1/agents/paquets", "/api/agents/paquets"})
+@RequestMapping("/api/v1/agents/paquets")
 public class PaquetAgentController {
 
     private final PaquetAgentService service;

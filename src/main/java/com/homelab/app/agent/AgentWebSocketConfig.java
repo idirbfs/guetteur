@@ -11,7 +11,7 @@ import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
 
 /**
- * Point d'entrée WebSocket des agents d'exécution, sous les deux préfixes du projet. Avec
+ * Point d'entrée WebSocket des agents d'exécution (préfixe unique {@code /api/v1}). Avec
  * {@code scheduler.agents.enabled=false}, il n'existe pas (aucune connexion possible) ; l'API de déclaration des agents
  * reste disponible.
  * Origine : pas d'en-tête {@code Origin} (client JDK de l'agent) ou même origine seulement (règle par défaut).
@@ -22,7 +22,7 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 public class AgentWebSocketConfig implements WebSocketConfigurer {
 
     /** Routes de connexion des agents (aussi ouvertes dans {@code SecurityConfig} : authentification propre). */
-    public static final String[] CHEMINS = {"/api/v1/agents/connexion", "/api/agents/connexion"};
+    public static final String[] CHEMINS = {"/api/v1/agents/connexion"};
 
     private final AgentRegistry registre;
     private final RemiseDesRuns remise;

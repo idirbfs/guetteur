@@ -55,7 +55,7 @@ class JobPaginationTest {
                 .andExpect(jsonPath("$.items.length()").value(50))
                 .andExpect(jsonPath("$.total").value(61))
                 .andExpect(jsonPath("$.items[0].name").value("job-00"));
-        mockMvc.perform(get("/api/jobs?page=1&size=50&chainId=" + chainId))
+        mockMvc.perform(get("/api/v1/jobs?page=1&size=50&chainId=" + chainId))
                 .andExpect(jsonPath("$.items.length()").value(11))
                 .andExpect(jsonPath("$.items[10].name").value("Sauvegarde-nocturne"));
         mockMvc.perform(get("/api/v1/jobs?page=0&size=100000&chainId=" + chainId))

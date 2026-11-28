@@ -73,7 +73,7 @@ class ChainCrudAuditTest {
     void sansEnTeteLAuteurEstConsole() throws Exception {
         Fixture f = fixture("CA-CONSOLE");
 
-        mvc.perform(post("/api/chains/" + f.chain.getId() + "/steps")
+        mvc.perform(post("/api/v1/chains/" + f.chain.getId() + "/steps")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"jobId\":" + f.job.getId() + ",\"name\":\"Charger\"}"))
                 .andExpect(status().isOk());

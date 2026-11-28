@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.repository.JobRepository;
 import com.homelab.app.domain.Job;
 import java.util.Set;
@@ -29,8 +30,9 @@ import java.time.LocalTime;
 import java.util.List;
 import java.util.TreeSet;
 
+@Tag(name = "Déclencheurs", description = "Déclencheurs CRON, CYCLIC et MANUAL")
 @RestController
-@RequestMapping({"/api/v1/triggers", "/api/triggers"})
+@RequestMapping("/api/v1/triggers")
 public class TriggerController {
 
     /**

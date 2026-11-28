@@ -155,7 +155,7 @@ class PlanningSimulationTest {
     void endpointSimulationDoubleMapping() throws Exception {
         Cadre c = cadre("SIM-HTTP", 0, null);
         String ferie = aujourdhui().plusDays(2).toString();
-        for (String base : List.of("/api/v1/planning/simulation", "/api/planning/simulation")) {
+        for (String base : List.of("/api/v1/planning/simulation")) {
             mvc.perform(get(base).param("jours", "14").param("ferie", ferie).param("ferie", aujourdhui().plusDays(5).toString()))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.planning").isArray())

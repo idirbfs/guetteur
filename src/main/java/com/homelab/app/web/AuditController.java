@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Set;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.CodeDroit;
@@ -21,8 +22,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+@Tag(name = "Audit", description = "Journal d'audit")
 @RestController
-@RequestMapping({"/api/v1/audit", "/api/audit"})
+@RequestMapping("/api/v1/audit")
 public class AuditController {
 
     private final AuditLogRepository repository;

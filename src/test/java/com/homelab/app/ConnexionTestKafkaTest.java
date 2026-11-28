@@ -143,6 +143,6 @@ class ConnexionTestKafkaTest {
     @Test
     void doubleMappingDuTest() throws Exception {
         Connexion c = connexion(null, "{\"securityProtocol\":\"PLAINTEXT\"}", null);
-        mockMvc.perform(post("/api/connexions/" + c.getId() + "/test")).andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/connexions/" + c.getId() + "/test")).andExpect(status().isOk());
     }
 }

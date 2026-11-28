@@ -119,7 +119,7 @@ class AgentSupervisionOrdreTest {
                 .andExpect(jsonPath("$.versionAgentEnLigne").doesNotExist());
         // préfixe court, sans version cible : paquet nul
         Machine n = machine();
-        mvc.perform(avec(get("/api/agents/supervision/ordre"), n)).andExpect(status().isOk())
+        mvc.perform(avec(get("/api/v1/agents/supervision/ordre"), n)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.versionCible").doesNotExist())
                 .andExpect(jsonPath("$.paquet").doesNotExist());
     }
@@ -156,7 +156,7 @@ class AgentSupervisionOrdreTest {
         mvc.perform(avec(get("/api/v1/agents/supervision/paquets/" + autre), m)).andExpect(status().isNotFound());
         // aucune version cible : 404
         Machine n = machine();
-        mvc.perform(avec(get("/api/agents/supervision/paquets/" + v), n)).andExpect(status().isNotFound());
+        mvc.perform(avec(get("/api/v1/agents/supervision/paquets/" + v), n)).andExpect(status().isNotFound());
     }
 
     @Test

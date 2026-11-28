@@ -46,9 +46,9 @@ class AuditPaginationTest {
                 .andExpect(jsonPath("$.page").value(0))
                 .andExpect(jsonPath("$.size").value(50))
                 .andExpect(jsonPath("$.items[0].target").value("cible-59"));
-        mockMvc.perform(get("/api/audit?page=1&size=50&action=" + actionA))
+        mockMvc.perform(get("/api/v1/audit?page=1&size=50&action=" + actionA))
                 .andExpect(jsonPath("$.items.length()").value(10));
-        mockMvc.perform(get("/api/audit?page=0&size=100000&action=" + actionA))
+        mockMvc.perform(get("/api/v1/audit?page=0&size=100000&action=" + actionA))
                 .andExpect(jsonPath("$.size").value(200));
     }
 

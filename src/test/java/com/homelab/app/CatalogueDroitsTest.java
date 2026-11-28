@@ -115,7 +115,7 @@ class CatalogueDroitsTest {
     @Test
     void creationEtSuppressionDEnvironnementParApiTiennentLeCatalogueEtLaVersion() throws Exception {
         long avant = versionRepository.lire();
-        String id = mockMvc.perform(post("/api/environments").contentType("application/json")
+        String id = mockMvc.perform(post("/api/v1/environments").contentType("application/json")
                         .content("{\"code\":\"CDVERS\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").exists())
                 .andReturn().getResponse().getContentAsString().replaceAll(".*\"id\":(\\d+).*", "$1");
@@ -126,7 +126,7 @@ class CatalogueDroitsTest {
         assertThat(codesDuProfil("LECTURE_GLOBALE", "ENV:CDVERS")).contains("ENV:CDVERS:JOB:READ").doesNotContain("ENV:CDVERS:JOB:WRITE");
         long apresCreation = versionRepository.lire();
 
-        mockMvc.perform(delete("/api/environments/" + id)).andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/environments/" + id)).andExpect(status().isOk());
 
         assertThat(versionRepository.lire()).isGreaterThan(apresCreation);
         assertThat(droitsDe("ENV:CDVERS")).isEmpty();

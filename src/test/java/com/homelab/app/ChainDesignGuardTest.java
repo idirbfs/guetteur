@@ -73,7 +73,7 @@ class ChainDesignGuardTest {
     void doubleMappingDeLaPublication() throws Exception {
         Chain chain = chaine(application("DG-MAPPING"), "mapping");
 
-        mvc.perform(put("/api/chains/" + chain.getId() + "/design")
+        mvc.perform(put("/api/v1/chains/" + chain.getId() + "/design")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"version\":0,\"steps\":[],\"dependencies\":[]}"))
                 .andExpect(status().isOk())
@@ -256,7 +256,7 @@ class ChainDesignGuardTest {
         mvc.perform(get("/api/v1/jobs/" + partage.getId() + "/usage"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.chains").value(2));
-        mvc.perform(get("/api/jobs/" + partage.getId() + "/usage"))
+        mvc.perform(get("/api/v1/jobs/" + partage.getId() + "/usage"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.chains").value(2));
     }

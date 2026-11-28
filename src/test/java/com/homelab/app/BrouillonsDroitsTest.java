@@ -76,13 +76,13 @@ class BrouillonsDroitsTest extends SubChainTestBase {
         RequestPostProcessor jeton = utilisateur("bd-" + s, "APP:" + c.getId() + ":CHAINE:WRITE", "APP:" + c.getId() + ":CHAINE:READ");
         deposer(c, jeton);
 
-        mvc.perform(get("/api/brouillons").with(jeton)).andExpect(status().isOk())
+        mvc.perform(get("/api/v1/brouillons").with(jeton)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].chainName").value("c" + s));
     }
 
     @Test
     void sansJeton401() throws Exception {
         mvc.perform(get("/api/v1/brouillons")).andExpect(status().isUnauthorized());
-        mvc.perform(get("/api/brouillons")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/brouillons")).andExpect(status().isUnauthorized());
     }
 }

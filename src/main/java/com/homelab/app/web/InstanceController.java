@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.instance.InstancesServeur;
 import com.homelab.app.repository.EngineLeaseRepository;
 import com.homelab.app.scheduler.AuditService;
@@ -22,8 +23,9 @@ import java.util.Map;
  * est écrite en base et appliquée par l'instance visée à son battement (quelques secondes) : la réponse rend l'état
  * demandé, pas encore l'état atteint.
  */
+@Tag(name = "Exploitation", description = "Compteurs d'exploitation, planning et simulation, vidange des instances")
 @RestController
-@RequestMapping({"/api/v1/instances", "/api/instances"})
+@RequestMapping("/api/v1/instances")
 public class InstanceController {
 
     public record InstanceView(String id, String pod, boolean leader, boolean vivante, InstancesServeur.Etat etat,

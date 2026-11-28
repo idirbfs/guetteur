@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.AlertRule;
@@ -18,8 +19,9 @@ import java.math.BigDecimal;
  * échecs notifiés au webhook global ({@code onFailure = true}), pas d'alerte de dépassement.
  * PUT crée ou remplace la règle.
  */
+@Tag(name = "Alertes", description = "Règles d'alerte d'une application")
 @RestController
-@RequestMapping({"/api/v1/chains", "/api/chains"})
+@RequestMapping("/api/v1/chains")
 public class AlertRuleController {
 
     /** Champs absents : {@code false}, facteur 2.0, webhook global. */

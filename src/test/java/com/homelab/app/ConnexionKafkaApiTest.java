@@ -95,7 +95,7 @@ class ConnexionKafkaApiTest {
         assertThat(vue.fieldNames()).toIterable().doesNotContain("password", "secret", "motDePasse");
         long id = vue.get("id").asLong();
         mockMvc.perform(get("/api/v1/connexions/" + id)).andExpect(status().isOk());
-        mockMvc.perform(get("/api/connexions/" + id)).andExpect(status().isOk()); // double mapping inchangé
+        mockMvc.perform(get("/api/v1/connexions/" + id)).andExpect(status().isOk());
     }
 
     @Test
