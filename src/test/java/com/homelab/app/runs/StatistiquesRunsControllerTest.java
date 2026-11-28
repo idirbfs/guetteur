@@ -145,11 +145,11 @@ class StatistiquesRunsControllerTest {
     }
 
     @Test
-    void memeReponseSurLesDeuxPrefixes() throws Exception {
+    void reponseSousApiV1() throws Exception {
         var c = fixtures.contexte("SCT", JobType.SHELL);
         termine(c, RunStatus.DONE_OK);
         cumul.passer();
-        mvc.perform(get("/api/runs/statistiques?" + periode() + "&chaines=" + c.chaine().getId()).with(admin()))
+        mvc.perform(get("/api/v1/runs/statistiques?" + periode() + "&chaines=" + c.chaine().getId()).with(admin()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.indicateurs.total").value(1));
     }
 

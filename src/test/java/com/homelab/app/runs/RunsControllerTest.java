@@ -82,8 +82,7 @@ class RunsControllerTest {
                 .andExpect(jsonPath("$.lignes[0].agent").value((Object) null))
                 .andExpect(jsonPath("$.lignes[0].instance").value("app-1"))
                 .andExpect(jsonPath("$.lignes[0].extrait").value("ok"));
-        // double préfixe
-        mvc.perform(get("/api/runs?" + periode() + "&chaines=" + c.chaine().getId()).with(droits))
+        mvc.perform(get("/api/v1/runs?" + periode() + "&chaines=" + c.chaine().getId()).with(droits))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.lignes.length()").value(1));
     }
 

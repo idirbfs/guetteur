@@ -77,7 +77,7 @@ class EnvironnementsApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.code=='EA-ENV-LIST')].applicationCount", contains(2)))
                 .andExpect(jsonPath("$[?(@.code=='EA-ENV-LIST')].id", contains(e.getId().intValue())));
-        mvc.perform(get("/api/environments")).andExpect(status().isOk()); // double mapping
+        mvc.perform(get("/api/v1/environments")).andExpect(status().isOk());
     }
 
     @Test
@@ -186,7 +186,7 @@ class EnvironnementsApiTest {
                 .andExpect(jsonPath("$.items", hasSize(1)))
                 .andExpect(jsonPath("$.items[0].name").value("zebre"))
                 .andExpect(jsonPath("$.page").value(1)).andExpect(jsonPath("$.size").value(2)).andExpect(jsonPath("$.total").value(3));
-        mvc.perform(get("/api/chains/" + c.getId() + "/jobs?q=ecrit")) // casse ignorée, description
+        mvc.perform(get("/api/v1/chains/" + c.getId() + "/jobs?q=ecrit")) // casse ignorée, description
                 .andExpect(jsonPath("$.items[*].name", contains("load")));
         mvc.perform(get("/api/v1/chains/" + c.getId() + "/jobs?q=EXTRACT"))
                 .andExpect(jsonPath("$.total").value(1));

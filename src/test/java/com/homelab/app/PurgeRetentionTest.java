@@ -204,7 +204,7 @@ class PurgeRetentionTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.declencheur").value("MANUEL"))
                 .andExpect(jsonPath("$.productions").isNumber());
-        mvc.perform(get("/api/admin/retention"))
+        mvc.perform(get("/api/v1/admin/retention"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reglages.productionsJours").value(prodJours))
                 .andExpect(jsonPath("$.reglages.logsJours").value(logsJours))

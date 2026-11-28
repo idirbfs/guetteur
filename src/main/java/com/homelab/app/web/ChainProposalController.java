@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.homelab.app.scheduler.ChainProposalService;
 import org.springframework.http.HttpStatus;
@@ -18,8 +19,9 @@ import java.util.List;
  * Propositions de mise en production : « prêt pour la production » (éditeur), liste « à publier » (titulaires du droit MEP),
  * retrait (auteur), refus avec motif (MEP). La publication se fait par {@code PUT /chains/{id}/design?proposalId=…}.
  */
+@Tag(name = "Propositions (MEP)", description = "Propositions de mise en production et vérifications externes")
 @RestController
-@RequestMapping({"/api/v1", "/api"})
+@RequestMapping("/api/v1")
 public class ChainProposalController {
 
     public record PropositionRequete(Long baseVersion, JsonNode state, String comment) {

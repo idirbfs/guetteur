@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.domain.ChainLink;
 import com.homelab.app.domain.DependencyCondition;
 import com.homelab.app.scheduler.ChainLinkService;
@@ -12,8 +13,9 @@ import java.util.List;
 import java.util.Set;
 
 /** Liens exécutables entre applications (chaînes) : contrat consommé par le graphe d'environnement. */
+@Tag(name = "Liens entre applications", description = "Liens exécutables entre applications d'un environnement")
 @RestController
-@RequestMapping({"/api/v1/links", "/api/links"})
+@RequestMapping("/api/v1/links")
 public class ChainLinkController {
 
     public record LinkRequest(@NotNull Long fromId, @NotNull Long toId, @NotNull DependencyCondition condition) {

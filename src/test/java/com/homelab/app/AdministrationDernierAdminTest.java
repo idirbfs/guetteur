@@ -37,16 +37,16 @@ class AdministrationDernierAdminTest {
         long a1 = id("a1");
         long a2 = id("a2");
         // deux détenteurs : on peut en retirer un
-        mvc.perform(put("/api/admin/utilisateurs/" + a1 + "/profils").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/v1/admin/utilisateurs/" + a1 + "/profils").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"profils\":[]}")).andExpect(status().isOk());
         // le dernier : refusé
-        mvc.perform(put("/api/admin/utilisateurs/" + a2 + "/profils").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/v1/admin/utilisateurs/" + a2 + "/profils").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"profils\":[]}")).andExpect(status().isConflict());
     }
 
     @Test
     void meSecuriteDesactivee() throws Exception {
-        mvc.perform(get("/api/me")).andExpect(status().isOk())
+        mvc.perform(get("/api/v1/me")).andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
                         .jsonPath("$.identifiant").value("homelab"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
@@ -55,13 +55,13 @@ class AdministrationDernierAdminTest {
                         .jsonPath("$.droits[?(@ == 'GLOBAL:ADMINISTRATION:WRITE')]").exists())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
                         .jsonPath("$.consoleUtilisateursUrl").doesNotExist());
-        mvc.perform(get("/api/config/securite")).andExpect(status().isOk())
+        mvc.perform(get("/api/v1/config/securite")).andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
                         .jsonPath("$.enabled").value(false));
     }
 
     private long id(String identifiant) throws Exception {
-        JsonNode liste = json.readTree(mvc.perform(get("/api/admin/utilisateurs")).andExpect(status().isOk())
+        JsonNode liste = json.readTree(mvc.perform(get("/api/v1/admin/utilisateurs")).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString());
         for (JsonNode u : liste) {
             if (identifiant.equals(u.get("identifiant").asText())) return u.get("id").asLong();

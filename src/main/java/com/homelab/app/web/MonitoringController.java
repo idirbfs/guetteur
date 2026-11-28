@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Set;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
@@ -27,8 +28,9 @@ import java.util.Locale;
 import java.util.Map;
 
 /** Consultation seule pour l'instant : la création est réservée au moteur (dashboard). */
+@Tag(name = "Productions", description = "Productions et leurs runs")
 @RestController
-@RequestMapping({"/api/v1", "/api"})
+@RequestMapping("/api/v1")
 public class MonitoringController {
 
     private final ProductionRepository productionRepository;

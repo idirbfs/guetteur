@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Poignée de main, HELLO, ping/pong et messages invalides, avec un vrai client WebSocket sur un vrai port.
- * Les deux préfixes du projet ({@code /api/v1} et {@code /api}) sont servis.
+ * Seul le préfixe {@code /api/v1} est servi.
  */
 class ConnexionTempsReelTest extends AbstractTempsReelTest {
 
@@ -41,7 +41,7 @@ class ConnexionTempsReelTest extends AbstractTempsReelTest {
 
     @Test
     void helloSurLePrefixeSansVersion() throws Exception {
-        ClientWs client = ClientWs.connecter(url("/api"));
+        ClientWs client = ClientWs.connecter(url("/api/v1"));
         try {
             JsonNode hello = client.suivante(5000);
             assertThat(hello.get("type").asText()).isEqualTo("HELLO");
@@ -86,7 +86,7 @@ class ConnexionTempsReelTest extends AbstractTempsReelTest {
     void lesSessionsSontComptees() throws Exception {
         int avant = sessions.nombre();
         ClientWs a = ClientWs.connecter(url("/api/v1"));
-        ClientWs b = ClientWs.connecter(url("/api"));
+        ClientWs b = ClientWs.connecter(url("/api/v1"));
         a.suivante(5000);
         b.suivante(5000);
         assertThat(sessions.nombre()).isEqualTo(avant + 2);

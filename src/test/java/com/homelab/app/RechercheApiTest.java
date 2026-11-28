@@ -124,7 +124,7 @@ class RechercheApiTest {
                 .andExpect(jsonPath("$.triggers[0].environmentId", is(e.getId().intValue())))
                 .andExpect(jsonPath("$.triggers[0].label", containsString("cron 0 0 5 * * *")))
                 .andExpect(content().string(not(containsString("0 0 5 * * *\"" + "cronExpression"))));
-        mvc.perform(get("/api/search").param("q", m)).andExpect(status().isOk()); // double mapping
+        mvc.perform(get("/api/v1/search").param("q", m)).andExpect(status().isOk());
     }
 
     @Test
@@ -204,7 +204,7 @@ class RechercheApiTest {
         mvc.perform(get("/api/v1/connexions").param("environmentId", e1.getId().toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].name", is("cx-" + e1.getCode())));
-        mvc.perform(get("/api/connexions").param("environmentId", e2.getId().toString()))
+        mvc.perform(get("/api/v1/connexions").param("environmentId", e2.getId().toString()))
                 .andExpect(jsonPath("$[0].name", is("cx-" + e2.getCode())));
         mvc.perform(get("/api/v1/connexions")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/v1/calendars").param("environmentId", e1.getId().toString()))

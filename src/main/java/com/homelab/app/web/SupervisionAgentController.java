@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.agent.AuthentificationSupervision;
 import com.homelab.app.agent.SupervisionNonAuthentifie;
 import com.homelab.app.agent.SupervisionOrdre;
@@ -25,8 +26,9 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
  * ({@link AuthentificationSupervision}) : l'identité vient de l'attribut de requête, jamais d'un paramètre. Pas de
  * droits OIDC (routes ouvertes dans {@code SecurityConfig}).
  */
+@Tag(name = "Agents — superviseur", description = "Routes appelées par le superviseur d'un agent (authentification par le jeton de l'agent)")
 @RestController
-@RequestMapping({"/api/v1/agents/supervision", "/api/agents/supervision"})
+@RequestMapping("/api/v1/agents/supervision")
 public class SupervisionAgentController {
 
     private final SupervisionOrdre ordres;

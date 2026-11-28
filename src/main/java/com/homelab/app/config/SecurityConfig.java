@@ -61,7 +61,7 @@ public class SecurityConfig {
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/error").permitAll()
                         // l'interface se configure seule avant toute connexion
-                        .requestMatchers("/api/config/securite", "/api/v1/config/securite").permitAll()
+                        .requestMatchers("/api/v1/config/securite").permitAll()
                         // connexion des agents : authentifiée par le jeton de l'agent (AuthentificationAgent), pas OIDC
                         .requestMatchers(AgentWebSocketConfig.CHEMINS).permitAll()
                         // superviseur des agents : authentifié par le jeton de l'agent (AuthentificationSupervision)

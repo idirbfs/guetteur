@@ -55,7 +55,7 @@ class RetiredStepReadsTest {
                 .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].name").value("A"))
                 .andExpect(jsonPath("$[1].name").value("C"));
-        mvc.perform(get("/api/chains/" + f.chain.getId() + "/dependencies"))
+        mvc.perform(get("/api/v1/chains/" + f.chain.getId() + "/dependencies"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
     }

@@ -37,7 +37,7 @@ class FiltreJetonWebSocketTest {
 
     @Test
     void leJetonPasseEnEnTeteEtDisparaitDeLaRequete() throws Exception {
-        for (String chemin : new String[]{"/api/v1/ws/events", "/api/ws/events"}) {
+        for (String chemin : new String[]{"/api/v1/ws/events"}) {
             HttpServletRequest vue = filtrer(ouverture(chemin, "access_token=abc.def&autre=1"),
                     new MockHttpServletResponse());
             assertThat(vue.getHeader("Authorization")).isEqualTo("Bearer abc.def");

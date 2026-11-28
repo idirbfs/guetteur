@@ -25,7 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AgentSupervisionSecuriteTest {
 
     private static final AtomicInteger SEQ = new AtomicInteger();
-    private static final String[] ROUTES = {"/api/v1/agents/supervision/ordre", "/api/agents/supervision/ordre"};
+    private static final String[] ROUTES = {"/api/v1/agents/supervision/ordre"};
 
     @Autowired MockMvc mvc;
     @Autowired AgentService agentService;
@@ -71,7 +71,7 @@ class AgentSupervisionSecuriteTest {
     void agentSupprime401() throws Exception {
         AgentService.AgentCree c = creer();
         agents.deleteById(c.agent().getId());
-        mvc.perform(get(ROUTES[1]).header("Authorization", "Bearer " + c.jeton()))
+        mvc.perform(get(ROUTES[0]).header("Authorization", "Bearer " + c.jeton()))
                 .andExpect(status().isUnauthorized()).andExpect(content().string(""));
     }
 

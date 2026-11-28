@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.Production;
@@ -17,8 +18,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Actions opérateur sur runs / productions (journalisées dans l'audit). */
+@Tag(name = "Opérations", description = "Actions opérateur sur les runs et productions : relance, reprise, arrêt, forcer OK, sauts")
 @RestController
-@RequestMapping({"/api/v1", "/api"})
+@RequestMapping("/api/v1")
 public class OperatorController {
 
     private final OperatorService operatorService;

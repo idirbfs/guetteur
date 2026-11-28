@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.scheduler.ChainDesignService;
 import com.homelab.app.scheduler.ChainProposalService;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -11,8 +12,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Publication atomique de la conception d'une chaîne (éditeur graphique). */
+@Tag(name = "Conception et versions", description = "Publication d'une conception, versions, comparaison et restauration")
 @RestController
-@RequestMapping({"/api/v1/chains", "/api/chains"})
+@RequestMapping("/api/v1/chains")
 public class ChainDesignController {
 
     private final ChainDesignService designService;

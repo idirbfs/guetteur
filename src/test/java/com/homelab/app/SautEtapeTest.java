@@ -90,8 +90,8 @@ class SautEtapeTest extends AbstractPostgresTest {
         ChainStep a = f.step("A", "true");
         Run fini = f.run(a, RunStatus.DONE_KO);
         assertThatThrownBy(() -> operatorService.skipRun(fini.getId(), "alice")).isInstanceOf(ConflictException.class);
-        mockMvc.perform(post("/api/runs/{id}/skip", fini.getId())).andExpect(status().isConflict());
-        mockMvc.perform(post("/api/runs/{id}/skip", 987654321L)).andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/runs/{id}/skip", fini.getId())).andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/runs/{id}/skip", 987654321L)).andExpect(status().isNotFound());
     }
 
     @Test
@@ -153,10 +153,10 @@ class SautEtapeTest extends AbstractPostgresTest {
                         .contentType(APPLICATION_JSON).content("{\"dateProduction\":\"" + date + "\"}"))
                 .andExpect(status().isOk());
         // idempotent
-        mockMvc.perform(post("/api/chain-steps/{id}/planned-skips", a.getId())
+        mockMvc.perform(post("/api/v1/chain-steps/{id}/planned-skips", a.getId())
                         .contentType(APPLICATION_JSON).content("{\"dateProduction\":\"" + date + "\"}"))
                 .andExpect(status().isOk());
-        mockMvc.perform(get("/api/chain-steps/{id}/planned-skips", a.getId()))
+        mockMvc.perform(get("/api/v1/chain-steps/{id}/planned-skips", a.getId()))
                 .andExpect(jsonPath("$.length()").value(1));
 
         // la production de cette date est créée par le moteur : le run de A naît sauté, B n'attend pas
@@ -165,17 +165,17 @@ class SautEtapeTest extends AbstractPostgresTest {
         Run runA = runs.stream().filter(r -> r.getChainStep().getId().equals(a.getId())).findFirst().orElseThrow();
         assertThat(runA.getStatus()).isEqualTo(RunStatus.SKIPPED);
         assertThat(runA.isSkippedByOperator()).isTrue();
-        mockMvc.perform(get("/api/chain-steps/{id}/planned-skips", a.getId())).andExpect(jsonPath("$.length()").value(0));
+        mockMvc.perform(get("/api/v1/chain-steps/{id}/planned-skips", a.getId())).andExpect(jsonPath("$.length()").value(0));
         runScheduler.advance();
         Run runB = runRepository.findByProductionId(p.getId()).stream()
                 .filter(r -> r.getChainStep().getId().equals(b.getId())).findFirst().orElseThrow();
         assertThat(runB.getStatus()).isIn(RunStatus.PENDING, RunStatus.RUNNING, RunStatus.DONE_OK);
 
         // production existante : saut prévu refusé ; annulation d'un saut absent : 404
-        mockMvc.perform(post("/api/chain-steps/{id}/planned-skips", a.getId())
+        mockMvc.perform(post("/api/v1/chain-steps/{id}/planned-skips", a.getId())
                         .contentType(APPLICATION_JSON).content("{\"dateProduction\":\"" + date + "\"}"))
                 .andExpect(status().isConflict());
-        mockMvc.perform(delete("/api/chain-steps/{id}/planned-skips/{d}", a.getId(), date.plusDays(1)))
+        mockMvc.perform(delete("/api/v1/chain-steps/{id}/planned-skips/{d}", a.getId(), date.plusDays(1)))
                 .andExpect(status().isNotFound());
     }
 

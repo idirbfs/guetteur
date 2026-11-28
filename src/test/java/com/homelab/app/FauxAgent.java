@@ -38,7 +38,7 @@ public final class FauxAgent implements AutoCloseable {
     /** Route de connexion (préfixe {@code /api/v1}). */
     public static final String CHEMIN = "/api/v1/agents/connexion";
     /** Route de connexion (préfixe court). */
-    public static final String CHEMIN_COURT = "/api/agents/connexion";
+    public static final String CHEMIN_COURT = "/api/v1/agents/connexion";
 
     private final Object verrou = new Object();
     private final Object envoi = new Object();

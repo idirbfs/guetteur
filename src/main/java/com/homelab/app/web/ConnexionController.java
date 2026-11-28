@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.Environment;
@@ -25,8 +26,9 @@ import java.util.Objects;
  * Connexions JDBC / SSH / SMTP / KAFKA d'un environnement (nom unique par environnement). Ne manipule que la RÉFÉRENCE du secret ({@code secretRef}),
  * jamais sa valeur ; l'audit ne contient ni la référence ni les options.
  */
+@Tag(name = "Connexions", description = "Connexions JDBC, SSH, SMTP et Kafka d'environnement")
 @RestController
-@RequestMapping({"/api/v1/connexions", "/api/connexions"})
+@RequestMapping("/api/v1/connexions")
 public class ConnexionController {
 
     public record ConnexionRequest(@NotNull Long environmentId, @NotBlank String name, @NotNull ConnexionType type,

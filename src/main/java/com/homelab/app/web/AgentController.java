@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.agent.AgentService;
@@ -34,8 +35,9 @@ import java.util.Map;
  * {@link Agent} (qui porte l'empreinte du jeton) n'est jamais sérialisée, et le jeton en clair n'est rendu que par la
  * création et la régénération (réponses {@code no-store}).
  */
+@Tag(name = "Agents", description = "Agents d'exécution distants : déclaration, jeton, suspension, paquets, mises à jour")
 @RestController
-@RequestMapping({"/api/v1/agents", "/api/agents"})
+@RequestMapping("/api/v1/agents")
 public class AgentController {
 
     /** Runs AGENT du magasin (mode redis seulement) : ajoutés aux compteurs de la table run. */

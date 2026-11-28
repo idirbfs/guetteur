@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Set;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
@@ -31,8 +32,9 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.Objects;
 
+@Tag(name = "Jobs", description = "Catalogue des jobs")
 @RestController
-@RequestMapping({"/api/v1/jobs", "/api/jobs"})
+@RequestMapping("/api/v1/jobs")
 public class JobController {
 
     /** Ressource consommée par un job : {@code quantite} jetons (absente : 1). */

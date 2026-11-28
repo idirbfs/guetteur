@@ -327,13 +327,13 @@ class PlacementApiTest extends PlacementTestBase {
         Job job = job(app, "j");
         Chain chain = chaine(app, "routes");
 
-        mvc.perform(put("/api/chains/" + chain.getId() + "/design")
+        mvc.perform(put("/api/v1/chains/" + chain.getId() + "/design")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("version", 0, "steps",
                                 List.of(etapeNouvelle("a", "A", job, 7.0, 8.0))))))
                 .andExpect(status().isOk());
 
-        mvc.perform(get("/api/chains/" + chain.getId() + "/steps"))
+        mvc.perform(get("/api/v1/chains/" + chain.getId() + "/steps"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].x").value(7.0));
         mvc.perform(get("/api/v1/chains/" + chain.getId() + "/steps"))

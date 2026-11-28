@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.agent.MajEtat;
 import com.homelab.app.agent.SupervisionAgents;
 import com.homelab.app.agent.SupervisionSuperviseur;
@@ -20,8 +21,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Demandes de l'administrateur : mise à jour, désactivation, réactivation, désinstallation d'un agent. */
+@Tag(name = "Agents", description = "Agents d'exécution distants : déclaration, jeton, suspension, paquets, mises à jour")
 @RestController
-@RequestMapping({"/api/v1/agents", "/api/agents"})
+@RequestMapping("/api/v1/agents")
 public class SupervisionAdminController {
 
     public record MiseAJourRequest(@NotBlank String version) {

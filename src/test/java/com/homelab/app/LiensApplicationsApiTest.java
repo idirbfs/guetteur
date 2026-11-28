@@ -75,18 +75,18 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
         assertThat(lien.get("condition").asText()).isEqualTo("ON_SUCCESS");
         creer(u, b, c, "ALWAYS");
         // doublon
-        mvc.perform(post("/api/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
+        mvc.perform(post("/api/v1/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
                 .andExpect(status().isBadRequest());
         // cycle direct et indirect
-        mvc.perform(post("/api/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(b, a, "ALWAYS")))
+        mvc.perform(post("/api/v1/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(b, a, "ALWAYS")))
                 .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(c, a, "ALWAYS")))
+        mvc.perform(post("/api/v1/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(c, a, "ALWAYS")))
                 .andExpect(status().isBadRequest());
         // auto-lien
-        mvc.perform(post("/api/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(a, a, "ALWAYS")))
+        mvc.perform(post("/api/v1/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(a, a, "ALWAYS")))
                 .andExpect(status().isBadRequest());
         // condition inconnue
-        mvc.perform(post("/api/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(a, c, "PEUT_ETRE")))
+        mvc.perform(post("/api/v1/links").with(u).contentType(MediaType.APPLICATION_JSON).content(corps(a, c, "PEUT_ETRE")))
                 .andExpect(status().isBadRequest());
         // un lien acyclique reste possible (a -> c)
         creer(u, a, c, "ON_FAILURE");
@@ -96,9 +96,9 @@ class LiensApplicationsApiTest extends AbstractVersionsTest {
     void ecritureExigeLesDeuxExtremites() throws Exception {
         Environment app = application("LK");
         Chain a = chaine(app, "a"), b = chaine(app, "b");
-        mvc.perform(post("/api/links").with(ecrivain(a)).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
+        mvc.perform(post("/api/v1/links").with(ecrivain(a)).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/links").with(ecrivain(b)).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
+        mvc.perform(post("/api/v1/links").with(ecrivain(b)).contentType(MediaType.APPLICATION_JSON).content(corps(a, b, "ALWAYS")))
                 .andExpect(status().isForbidden());
         creer(ecrivain(a, b), a, b, "ALWAYS");
     }

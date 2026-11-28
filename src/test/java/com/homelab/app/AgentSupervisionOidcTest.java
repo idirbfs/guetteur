@@ -41,7 +41,7 @@ class AgentSupervisionOidcTest {
         String corps = rest.get().uri("/api/v1/agents/supervision/ordre").header("Authorization", "Bearer " + jeton)
                 .retrieve().body(String.class);
         assertThat(corps).contains("\"ordreId\":0");
-        assertThatThrownBy(() -> rest.get().uri("/api/agents/supervision/ordre")
+        assertThatThrownBy(() -> rest.get().uri("/api/v1/agents/supervision/ordre")
                 .header("Authorization", "Bearer inconnu").retrieve().toBodilessEntity())
                 .isInstanceOfSatisfying(HttpClientErrorException.class,
                         e -> assertThat(e.getStatusCode().value()).isEqualTo(401));

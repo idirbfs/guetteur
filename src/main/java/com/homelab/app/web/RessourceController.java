@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.domain.Environment;
 import com.homelab.app.domain.JobRessource;
 import com.homelab.app.domain.Ressource;
@@ -36,8 +37,9 @@ import java.util.stream.Collectors;
  * Ressources partagées (mutex / quotas) d'un environnement, avec leur occupation courante. Les jetons ne s'écrivent
  * jamais ici : seul le moteur les acquiert et les libère. Aucune valeur sensible : l'audit porte noms et nombres.
  */
+@Tag(name = "Ressources", description = "Ressources MUTEX et QUOTA")
 @RestController
-@RequestMapping({"/api/v1/ressources", "/api/ressources"})
+@RequestMapping("/api/v1/ressources")
 public class RessourceController {
 
     private static final int NOM_MAX = 128;

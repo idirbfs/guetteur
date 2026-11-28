@@ -110,7 +110,7 @@ class ConnexionSmtpApiTest {
                 .andExpect(jsonPath("$.host").value("smtp.homelab.local"))
                 .andExpect(jsonPath("$.port").value(587))
                 .andExpect(jsonPath("$.secretRef").value(app.getCode() + "-smtp/pwd"));
-        mockMvc.perform(get("/api/connexions/" + id)).andExpect(status().isOk()); // double mapping
+        mockMvc.perform(get("/api/v1/connexions/" + id)).andExpect(status().isOk());
     }
 
     @Test

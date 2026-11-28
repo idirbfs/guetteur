@@ -165,7 +165,7 @@ class VariableApiTest {
         assertThat(variableService.secretValues(run)).containsExactly("nouveau");
 
         mockMvc.perform(delete("/api/v1/variables/" + id)).andExpect(status().isOk());
-        mockMvc.perform(get("/api/variables/" + id)).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/variables/" + id)).andExpect(status().isNotFound());
     }
 
     private MvcResult maj(long id, String scope, long scopeId, String nom, String valeur, boolean secret) throws Exception {

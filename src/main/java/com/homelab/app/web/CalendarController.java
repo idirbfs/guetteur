@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Set;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
@@ -15,8 +16,9 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Collectors;
 
+@Tag(name = "Calendriers", description = "Calendriers d'environnement")
 @RestController
-@RequestMapping({"/api/v1/calendars", "/api/calendars"})
+@RequestMapping("/api/v1/calendars")
 public class CalendarController {
 
     public record CalendarRequest(@NotNull Long environmentId, @NotBlank String name, CalendarKind kind,

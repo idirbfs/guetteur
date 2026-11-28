@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** API des ressources : CRUD, unicité par environnement, garde-fous de suppression, audit, double mapping. */
+/** API des ressources : CRUD, unicité par environnement, garde-fous de suppression, audit. */
 @SpringBootTest
 @AutoConfigureMockMvc
 class RessourceApiTest {
@@ -61,7 +61,7 @@ class RessourceApiTest {
     }
 
     @Test
-    void creationLectureModificationEtSuppressionAvecLesDeuxPrefixes() throws Exception {
+    void creationLectureModificationEtSuppressionSousApiV1() throws Exception {
         Environment env = env();
         ResultActions c = creer("/api/v1", env, "licence-sas", "QUOTA", 4, 120)
                 .andExpect(status().isOk())
@@ -71,14 +71,14 @@ class RessourceApiTest {
                 .andExpect(jsonPath("$.utilise").value(0));
         long id = id(c);
 
-        mvc.perform(get("/api/ressources").param("environmentId", env.getId().toString()))
+        mvc.perform(get("/api/v1/ressources").param("environmentId", env.getId().toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].name").value("licence-sas"))
                 .andExpect(jsonPath("$[0].enAttente").value(0));
         mvc.perform(get("/api/v1/ressources/" + id)).andExpect(status().isOk());
 
-        mvc.perform(put("/api/ressources/" + id).header("X-Operator", "alice").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/v1/ressources/" + id).header("X-Operator", "alice").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"environmentId\":" + env.getId() + ",\"name\":\"licence-sas2\",\"type\":\"QUOTA\",\"capacite\":6}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.capacite").value(6))

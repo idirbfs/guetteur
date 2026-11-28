@@ -44,7 +44,7 @@ class WebhookSecuriteTest {
                     assertThat(e.getResponseHeaders().getContentType().toString()).contains("application/json");
                     assertThat(e.getResponseHeaders().containsHeader("WWW-Authenticate")).isFalse();
                 });
-        assertThatThrownBy(() -> rest().post().uri("/api/hooks/12345").retrieve().toBodilessEntity())
+        assertThatThrownBy(() -> rest().post().uri("/api/v1/hooks/12345").retrieve().toBodilessEntity())
                 .isInstanceOfSatisfying(HttpClientErrorException.class, e -> {
                     assertThat(e.getStatusCode().value()).isEqualTo(401);
                     assertThat(e.getResponseHeaders().containsHeader("WWW-Authenticate")).isFalse();

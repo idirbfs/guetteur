@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.homelab.app.domain.Chain;
@@ -28,8 +29,9 @@ import java.time.Instant;
  * d'écriture sur les chaînes de l'application exigé (c'est celui de la conception). Auteur : l'identité authentifiée ;
  * sécurité coupée : l'en-tête {@code X-Operator} (« console » par défaut), comme l'audit.
  */
+@Tag(name = "Brouillons", description = "Brouillons de conception par utilisateur")
 @RestController
-@RequestMapping({"/api/v1/chains", "/api/chains"})
+@RequestMapping("/api/v1/chains")
 public class ChainDraftController {
 
     /** Taille maximale du contenu (caractères JSON) : un brouillon d'éditeur reste très en deçà. */

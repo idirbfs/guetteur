@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.scheduler.PortabiliteService;
 import com.homelab.app.web.PortabiliteDto.PromotionRequest;
 import com.homelab.app.web.PortabiliteDto.Rapport;
@@ -18,8 +19,9 @@ import org.springframework.web.bind.annotation.RestController;
  * Export/import YAML de la conception et promotion d'un environnement à l'autre (CLI {@code schedctl}).
  * Les droits sont vérifiés par {@link PortabiliteService} et les services de conception qu'il réutilise.
  */
+@Tag(name = "Portabilité", description = "Export, import et promotion")
 @RestController
-@RequestMapping({"/api/v1", "/api"})
+@RequestMapping("/api/v1")
 public class PortabiliteController {
 
     private static final MediaType YAML = MediaType.parseMediaType("application/yaml;charset=UTF-8");

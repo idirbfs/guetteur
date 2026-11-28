@@ -30,8 +30,8 @@ public class AuthentificationSupervision extends OncePerRequestFilter {
     /** Attribut de requête : identifiant de l'agent authentifié ({@link Long}). */
     public static final String ATTRIBUT_AGENT_ID = "supervision.agent.id";
 
-    /** Routes du superviseur, sous les deux préfixes du projet (ouvertes dans {@code SecurityConfig}). */
-    public static final String[] CHEMINS = {"/api/v1/agents/supervision/**", "/api/agents/supervision/**"};
+    /** Routes du superviseur, sous {@code /api/v1} (ouvertes dans {@code SecurityConfig}). */
+    public static final String[] CHEMINS = {"/api/v1/agents/supervision/**"};
 
     /**
      * Même mécanisme de correspondance que le {@code permitAll} de {@code SecurityConfig} (chemin de servlet décodé et

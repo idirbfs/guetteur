@@ -187,7 +187,7 @@ class ResumeProductionTest extends AbstractPostgresTest {
         ChainStep a = f.step("A", "true");
         f.run(a, RunStatus.DONE_OK, 1, 0);
 
-        mockMvc.perform(post("/api/productions/{id}/resume", f.production.getId()))
+        mockMvc.perform(post("/api/v1/productions/{id}/resume", f.production.getId()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").isNotEmpty());
         assertThat(productionRepository.findById(f.production.getId()).orElseThrow().getStatus())

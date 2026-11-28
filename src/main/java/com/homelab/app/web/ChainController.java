@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.securite.ActionDroit;
 import com.homelab.app.securite.TypeDroit;
 import com.homelab.app.domain.*;
@@ -25,8 +26,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@Tag(name = "Applications", description = "Applications (chaînes) : lecture, modification, étapes et dépendances")
 @RestController
-@RequestMapping({"/api/v1/chains", "/api/chains"})
+@RequestMapping("/api/v1/chains")
 public class ChainController {
 
     /**

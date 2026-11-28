@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.scheduler.AuditService;
 import com.homelab.app.scheduler.PurgeRetention;
 import com.homelab.app.scheduler.SchedulerProperties;
@@ -11,8 +12,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Rétention des données : réglages, dernier passage et passage immédiat (droit global ADMINISTRATION). */
+@Tag(name = "Administration", description = "Profils, droits, utilisateurs, rétention et limites de productions")
 @RestController
-@RequestMapping({"/api/v1/admin/retention", "/api/admin/retention"})
+@RequestMapping("/api/v1/admin/retention")
 public class RetentionController {
 
     public record Reglages(boolean automatique, int productionsJours, int logsJours, int auditJours, int propositionsJours,

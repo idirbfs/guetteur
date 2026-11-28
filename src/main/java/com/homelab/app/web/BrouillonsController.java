@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,8 +31,9 @@ import java.util.Set;
  * reste inchangé. Le contenu du brouillon, les {@code taskPayload} et les secrets ne sont jamais renvoyés : les étapes
  * modifiées ne sont pas calculées ici (comparaison profonde), l'écran « Comparer » les montre.
  */
+@Tag(name = "Brouillons", description = "Brouillons de conception par utilisateur")
 @RestController
-@RequestMapping({"/api/v1/brouillons", "/api/brouillons"})
+@RequestMapping("/api/v1/brouillons")
 public class BrouillonsController {
 
     public record Resume(int etapesAjoutees, int etapesSupprimees, int liens, int declencheurs) {

@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.runs.FiltresRuns;
 import com.homelab.app.runs.ListeRuns;
 import com.homelab.app.runs.ListeRuns.PageRuns;
@@ -18,8 +19,9 @@ import java.util.List;
 import java.util.Map;
 
 /** Page Runs : liste filtrable des runs (droit {@code PRODUCTION:READ}, filtré par les portées lisibles). */
+@Tag(name = "Runs", description = "Liste et statistiques des runs")
 @RestController
-@RequestMapping({"/api/v1/runs", "/api/runs"})
+@RequestMapping("/api/v1/runs")
 public class RunsController {
 
     /** Réponse de la liste : {@code lignes} et {@code suivant} (curseur opaque, nul s'il n'y a plus de page). */

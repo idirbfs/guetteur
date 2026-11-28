@@ -22,7 +22,7 @@ import org.springframework.web.socket.server.HandshakeInterceptor;
 import java.util.Map;
 
 /**
- * Enregistre le point d'entrée WebSocket sous les deux préfixes du projet. Avec
+ * Enregistre le point d'entrée WebSocket sous le préfixe {@code /api/v1}. Avec
  * {@code scheduler.realtime.enabled=false} le point d'entrée n'existe pas (404).
  */
 @Configuration
@@ -30,7 +30,7 @@ import java.util.Map;
 @ConditionalOnProperty(prefix = "scheduler.realtime", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class TempsReelWebSocketConfig implements WebSocketConfigurer {
 
-    static final String[] CHEMINS = {"/api/v1/ws/events", "/api/ws/events"};
+    static final String[] CHEMINS = {"/api/v1/ws/events"};
 
     private final ConcentrateurSessions concentrateur;
     private final AppAuth auth;

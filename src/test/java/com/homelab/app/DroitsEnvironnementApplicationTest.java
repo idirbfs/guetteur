@@ -74,8 +74,8 @@ class DroitsEnvironnementApplicationTest extends AbstractVersionsTest {
     void droitApplicationNeDonneQueCetteApplication() throws Exception {
         RequestPostProcessor jeton = droits.utilisateur("u1-" + suffixe,
                 CodeDroit.porteeApplication(chaineA.getId()) + ":CHAINE:READ");
-        mvc.perform(get("/api/chains/" + chaineA.getId()).with(jeton)).andExpect(status().isOk());
-        mvc.perform(get("/api/chains/" + chaineB.getId()).with(jeton)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/chains/" + chaineA.getId()).with(jeton)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/chains/" + chaineB.getId()).with(jeton)).andExpect(status().isForbidden());
     }
 
     @Test
@@ -87,7 +87,7 @@ class DroitsEnvironnementApplicationTest extends AbstractVersionsTest {
         String codeEnv = chaineA.getEnvironmentCode();
         RequestPostProcessor jeton = droits.utilisateur("u2-" + suffixe,
                 CodeDroit.porteeEnvironnement(codeEnv) + ":CHAINE:READ");
-        mvc.perform(get("/api/chains/" + chaineA.getId()).with(jeton)).andExpect(status().isOk());
-        mvc.perform(get("/api/chains/" + horsEnv.getId()).with(jeton)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/chains/" + chaineA.getId()).with(jeton)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/chains/" + horsEnv.getId()).with(jeton)).andExpect(status().isForbidden());
     }
 }

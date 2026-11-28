@@ -225,7 +225,7 @@ class ExpectedDurationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.expectedSeconds").value(17))
                 .andExpect(jsonPath("$.samples").value(10));
-        mvc.perform(get("/api/jobs/" + job.getId() + "/stats")).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/jobs/" + job.getId() + "/stats")).andExpect(status().isOk());
     }
 
     @Test

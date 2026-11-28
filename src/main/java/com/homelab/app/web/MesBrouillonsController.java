@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.domain.Chain;
 import com.homelab.app.domain.ChainDraft;
 import com.homelab.app.repository.ChainDraftRepository;
@@ -22,8 +23,9 @@ import java.util.Set;
  * brouillon par chaîne et par auteur : il n'y a pas de limite au nombre de chaînes. Les chaînes dont la personne n'a plus le
  * droit d'écriture ne sont pas listées. Le contenu n'est pas renvoyé (c'est {@code GET /chains/{id}/draft}).
  */
+@Tag(name = "Brouillons", description = "Brouillons de conception par utilisateur")
 @RestController
-@RequestMapping({"/api/v1/drafts", "/api/drafts"})
+@RequestMapping("/api/v1/drafts")
 public class MesBrouillonsController {
 
     public record BrouillonResume(long chainId, String chainName, String environmentCode, long baseVersion, Instant savedAt,

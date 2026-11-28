@@ -57,7 +57,7 @@ class AlertRuleApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.onFailure").value(true))
                 .andExpect(jsonPath("$.overrunFactor").value(3.5));
-        mvc.perform(get("/api/chains/" + chainId + "/alert-rule"))
+        mvc.perform(get("/api/v1/chains/" + chainId + "/alert-rule"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.configured").value(true))
                 .andExpect(jsonPath("$.onFailure").value(true))
@@ -65,8 +65,8 @@ class AlertRuleApiTest {
                 .andExpect(jsonPath("$.overrunFactor").value(3.5))
                 .andExpect(jsonPath("$.webhookUrl").value("https://hooks.example.org/alerte"));
 
-        // mise à jour (double préfixe) ; facteur absent -> 2.0 ; webhook vide -> null (repli global)
-        mvc.perform(put("/api/chains/" + chainId + "/alert-rule").contentType("application/json")
+        // mise à jour ; facteur absent -> 2.0 ; webhook vide -> null (repli global)
+        mvc.perform(put("/api/v1/chains/" + chainId + "/alert-rule").contentType("application/json")
                         .content("{\"onFailure\":false,\"onOverrun\":true,\"webhookUrl\":\"  \"}"))
                 .andExpect(status().isOk());
         mvc.perform(get("/api/v1/chains/" + chainId + "/alert-rule"))

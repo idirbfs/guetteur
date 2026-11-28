@@ -1,5 +1,6 @@
 package com.homelab.app.web;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.homelab.app.scheduler.ChainDesignService;
 import com.homelab.app.scheduler.ChainVersionService;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,8 +13,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Versions de conception d'une chaîne : lecture, comparaison et retour arrière. */
+@Tag(name = "Conception et versions", description = "Publication d'une conception, versions, comparaison et restauration")
 @RestController
-@RequestMapping({"/api/v1/chains", "/api/chains"})
+@RequestMapping("/api/v1/chains")
 public class ChainVersionController {
 
     private final ChainVersionService versionService;

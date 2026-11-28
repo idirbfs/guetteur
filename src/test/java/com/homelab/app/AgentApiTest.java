@@ -332,13 +332,13 @@ class AgentApiTest {
     }
 
     @Test
-    void routesSousLesDeuxPrefixes() throws Exception {
+    void routesSousApiV1() throws Exception {
         String nom = nom("srv-prefixes");
-        MvcResult r = mockMvc.perform(post("/api/agents").contentType("application/json").content(corps(nom, null, 2)))
+        MvcResult r = mockMvc.perform(post("/api/v1/agents").contentType("application/json").content(corps(nom, null, 2)))
                 .andExpect(status().isCreated()).andReturn();
         long id = MAPPER.readTree(r.getResponse().getContentAsString()).get("agent").get("id").asLong();
 
-        for (String prefixe : List.of("/api/v1/agents", "/api/agents")) {
+        for (String prefixe : List.of("/api/v1/agents")) {
             mockMvc.perform(get(prefixe)).andExpect(status().isOk());
             mockMvc.perform(get(prefixe + "/" + id)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.agent.nom").value(nom));
@@ -348,7 +348,7 @@ class AgentApiTest {
                     .andExpect(status().isOk());
             mockMvc.perform(post(prefixe + "/" + id + "/jeton")).andExpect(status().isOk());
         }
-        mockMvc.perform(delete("/api/agents/" + id)).andExpect(status().isNoContent());
+        mockMvc.perform(delete("/api/v1/agents/" + id)).andExpect(status().isNoContent());
     }
 
     @Test
