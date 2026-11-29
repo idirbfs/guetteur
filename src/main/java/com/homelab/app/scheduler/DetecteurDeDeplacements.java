@@ -53,7 +53,7 @@ class DetecteurDeDeplacements {
             if (step == null || !idsActifs.contains(step.getId()) || !vus.add(step.getId())) {
                 return false;
             }
-            if (!e.nom().equals(step.getName()) || !jobInchange(e.job(), step)) {
+            if (!e.nom().equals(step.getName()) || !jobInchange(e.job(), step) || consigneChangee(e, step)) {
                 return false;
             }
             idParRef.put(e.ref(), step.getId());
@@ -63,6 +63,13 @@ class DetecteurDeDeplacements {
             }
         }
         return deplace && liensInchanges(chain, plan.liens(), idParRef);
+    }
+
+    /** Consigne ou geste conseillé modifiés : publication normale (instantané), pas un simple déplacement. */
+    private static boolean consigneChangee(EtapeVoulue e, ChainStep step) {
+        return (e.consigne() != null && !java.util.Objects.equals(e.consigne().isEmpty() ? null : e.consigne(), step.getConsigne()))
+                || (e.action() != null
+                && !java.util.Objects.equals(e.action().isEmpty() ? null : e.action(), step.getActionConseillee()));
     }
 
     /** Job désigné tel quel (ou à champs identiques : le validateur l'a déjà ramené à « utiliser ») et déjà celui de l'étape. */

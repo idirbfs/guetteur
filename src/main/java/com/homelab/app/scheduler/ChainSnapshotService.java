@@ -82,7 +82,8 @@ public class ChainSnapshotService {
         racine.put("chain", objet("id", chain.getId(), "name", chain.getName()));
         racine.put("steps", etapes.stream()
                 .map(s -> objet("id", s.getId(), "name", s.getName(), "jobId", s.getJob().getId(),
-                        "x", s.getPosX(), "y", s.getPosY()))
+                        "x", s.getPosX(), "y", s.getPosY(), "consigne", s.getConsigne(),
+                        "actionConseillee", s.getActionConseillee()))
                 .toList());
         racine.put("jobs", jobs.values().stream().map(this::job).toList());
         racine.put("dependencies", liens.stream()

@@ -398,7 +398,8 @@ public class ChainDesignService {
                             existant.getTaskPayload(), f.timeoutSeconds(), f.retryCount(), f.retryDelaySeconds(),
                             f.enabled(), f.agentId(), f.propagerErreur(), f.priorite(), f.ressources(), f.sorties());
                     s = new StepDesign(s.ref(), s.id(), s.name(),
-                            new JobDesign(j.id(), garde, j.confirmShared(), j.duplicate()), s.x(), s.y());
+                            new JobDesign(j.id(), garde, j.confirmShared(), j.duplicate()), s.x(), s.y(), s.consigne(),
+                            s.actionConseillee());
                     change = true;
                 }
             }

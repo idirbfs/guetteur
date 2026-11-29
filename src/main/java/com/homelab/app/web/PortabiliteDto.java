@@ -26,7 +26,8 @@ public final class PortabiliteDto {
                             List<VariableDoc> variables, AlerteDoc alertRule) {
     }
 
-    public record EtapeDoc(String ref, String name, Double x, Double y, JobDoc job) {
+    /** {@code consigne}, {@code actionConseillee} (#274) : absents d'un ancien document = inchangés à l'import. */
+    public record EtapeDoc(String ref, String name, Double x, Double y, JobDoc job, String consigne, String actionConseillee) {
     }
 
     /** {@code agent} = NOM de l'agent (résolu dans l'environnement cible). */

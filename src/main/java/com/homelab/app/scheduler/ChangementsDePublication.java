@@ -49,6 +49,10 @@ final class ChangementsDePublication {
         libelles.add("étape renommée : " + ancien + " → " + nouveau);
     }
 
+    void consigneModifiee(String etape) {
+        libelles.add("consigne d'exploitation modifiée : " + etape);
+    }
+
     void jobDeLEtapeChange(String etape, String ancienJob, String nouveauJob) {
         libelles.add("job de l'étape changé : " + etape + " (" + ancienJob + " → " + nouveauJob + ")");
     }

@@ -219,7 +219,8 @@ public class PortabiliteService {
                     payloads ? j.getTaskPayload() : null, j.getTimeoutSeconds(), j.getRetryCount(),
                     j.getRetryDelaySeconds(), j.getEnabled(), j.getPropagerErreur(),
                     j.getAgent() == null ? null : j.getAgent().getNom());
-            return new EtapeDoc(refs.get(s.getId()), s.getName(), s.getPosX(), s.getPosY(), jd);
+            return new EtapeDoc(refs.get(s.getId()), s.getName(), s.getPosX(), s.getPosY(), jd, s.getConsigne(),
+                    s.getActionConseillee());
         }).toList();
         List<LienDoc> liens = dependencyRepository.findActiveByChainId(chain.getId()).stream()
                 .sorted(Comparator.comparing((ChainDependency d) -> d.getStep().getId())
@@ -375,6 +376,8 @@ public class PortabiliteService {
                 e.put("x", s.x());
                 e.put("y", s.y());
             }
+            ecrire(e, "consigne", s.consigne());
+            ecrire(e, "actionConseillee", s.actionConseillee());
         }
         ArrayNode liens = etat.putArray("edges");
         for (DependencyDesign d : req.dependencies()) {
@@ -515,7 +518,8 @@ public class PortabiliteService {
             ChainStep etape = etapesActives.get(e.name());
             Job jobExistant = miseAJour ? (etape != null ? etape.getJob() : jobsConnus.get(j.name())) : null;
             steps.add(new StepDesign(ref, etape == null ? null : etape.getId(), e.name(),
-                    new JobDesign(jobExistant == null ? null : jobExistant.getId(), champs, null, null), e.x(), e.y()));
+                    new JobDesign(jobExistant == null ? null : jobExistant.getId(), champs, null, null), e.x(), e.y(),
+                    e.consigne(), e.actionConseillee()));
         }
         List<DependencyDesign> liens = new ArrayList<>();
         for (LienDoc l : nonNul(doc.dependencies())) {
