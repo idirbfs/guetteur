@@ -121,6 +121,10 @@ class PriseEnChargeJournalTest {
         mvc.perform(delete(url, j.run().getId()).header("X-Operator", "bob")).andExpect(status().isNoContent());
         mvc.perform(delete(url, j.run().getId()).header("X-Operator", "bob")).andExpect(status().isNotFound());
         mvc.perform(put(url, 987654321L).header("X-Operator", "bob")).andExpect(status().isNotFound());
+        // un run qui tourne normalement n'est pas un incident (#271)
+        Jeu enCours = jeu("PEC-RUN", RunStatus.RUNNING, 0);
+        mvc.perform(put(url, enCours.run().getId()).header("X-Operator", "bob"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
 
         mvc.perform(get("/api/v1/exploitation/journal").param("chainId", j.chaine().getId().toString()))
                 .andExpect(status().isOk())
@@ -136,25 +140,28 @@ class PriseEnChargeJournalTest {
     @Test
     void journalDesGestesAvecMotifEtPagination() throws Exception {
         Jeu j = jeu("JRN", RunStatus.DONE_KO, 0);
+        mvc.perform(put("/api/v1/exploitation/incidents/{id}/prise-en-charge", j.run().getId()).header("X-Operator", "carole"))
+                .andExpect(status().isOk());
         mvc.perform(post("/api/v1/runs/{id}/force-ok", j.run().getId()).header("X-Operator", "carole")
                         .contentType("application/json").content("{\"motif\":\"fichier rejoué à la main\"}"))
                 .andExpect(status().isOk());
-        mvc.perform(put("/api/v1/exploitation/incidents/{id}/prise-en-charge", j.run().getId()).header("X-Operator", "carole"))
-                .andExpect(status().isOk());
+        // le run n'est plus un incident : plus de prise en charge possible (#271)
+        mvc.perform(put("/api/v1/exploitation/incidents/{id}/prise-en-charge", j.run().getId()).header("X-Operator", "dan"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
 
         String premiere = mvc.perform(get("/api/v1/exploitation/journal").param("chainId", j.chaine().getId().toString())
                         .param("taille", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.entrees", hasSize(1)))
-                .andExpect(jsonPath("$.entrees[0].action").value("PRISE_EN_CHARGE"))
+                .andExpect(jsonPath("$.entrees[0].action").value("FORCAGE_OK"))
+                .andExpect(jsonPath("$.entrees[0].motif").value("fichier rejoué à la main"))
+                .andExpect(jsonPath("$.entrees[0].cible.jobId").value(j.run().getJob().getId()))
                 .andExpect(jsonPath("$.suivant").isNotEmpty())
                 .andReturn().getResponse().getContentAsString();
         String curseur = com.jayway.jsonpath.JsonPath.read(premiere, "$.suivant");
         mvc.perform(get("/api/v1/exploitation/journal").param("chainId", j.chaine().getId().toString())
                         .param("taille", "1").param("curseur", curseur))
-                .andExpect(jsonPath("$.entrees[0].action").value("FORCAGE_OK"))
-                .andExpect(jsonPath("$.entrees[0].motif").value("fichier rejoué à la main"))
-                .andExpect(jsonPath("$.entrees[0].cible.jobId").value(j.run().getJob().getId()))
+                .andExpect(jsonPath("$.entrees[0].action").value("PRISE_EN_CHARGE"))
                 .andExpect(jsonPath("$.suivant").isEmpty());
         // avant le début de la journée : rien
         mvc.perform(get("/api/v1/exploitation/journal").param("chainId", j.chaine().getId().toString())

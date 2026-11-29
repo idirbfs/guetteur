@@ -192,6 +192,52 @@ class IncidentsTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
     }
 
+    /** Dépassement de durée (#271) : au-delà de 2 × la durée prévue, ou de 4 h sans durée prévue. */
+    @Test
+    void depassementDeDuree() throws Exception {
+        Jeu ref = new Jeu("INC-DEP", ProductionStatus.RUNNING, Duration.ofHours(3));
+        ChainStep e = ref.etape("NETTOYAGE", 0);
+        for (int i = 0; i < 3; i++) {
+            Jeu passe = new Jeu("INC-DEP-" + i, ProductionStatus.DONE_OK, Duration.ofDays(i + 1));
+            Run ok = new Run();
+            ok.setProduction(passe.production);
+            ok.setChainStep(e);
+            ok.setJob(e.getJob());
+            ok.setStatus(RunStatus.DONE_OK);
+            ok.setAttempt(1);
+            ok.setStartedAt(Instant.now().minus(Duration.ofDays(i + 1)));
+            ok.setEndedAt(Instant.now().minus(Duration.ofDays(i + 1)).plusSeconds(60));
+            runs.save(ok);
+        }
+        Run long1 = enCours(ref, e, Duration.ofHours(3));
+        mvc.perform(get("/api/v1/exploitation/incidents").param("chainId", ref.chaine.getId().toString()))
+                .andExpect(jsonPath("$.incidents", hasSize(1)))
+                .andExpect(jsonPath("$.incidents[0].runId").value(long1.getId()))
+                .andExpect(jsonPath("$.incidents[0].statut").value("RUNNING"))
+                .andExpect(jsonPath("$.incidents[0].dureePrevueMs").value(60000))
+                .andExpect(jsonPath("$.incidents[0].gestes[?(@.action=='ARRETER')].permis").value(true));
+
+        // sans durée prévue : incident au-delà de 4 h seulement
+        Jeu sans = new Jeu("INC-DEP-SANS", ProductionStatus.RUNNING, Duration.ofHours(6));
+        Run tresLong = enCours(sans, sans.etape("A", 0), Duration.ofHours(5));
+        enCours(sans, sans.etape("B", 0), Duration.ofHours(1));
+        mvc.perform(get("/api/v1/exploitation/incidents").param("chainId", sans.chaine.getId().toString()))
+                .andExpect(jsonPath("$.incidents", hasSize(1)))
+                .andExpect(jsonPath("$.incidents[0].runId").value(tresLong.getId()))
+                .andExpect(jsonPath("$.incidents[0].dureePrevueMs").value(0));
+    }
+
+    private Run enCours(Jeu j, ChainStep e, Duration depuis) {
+        Run r = new Run();
+        r.setProduction(j.production);
+        r.setChainStep(e);
+        r.setJob(e.getJob());
+        r.setStatus(RunStatus.RUNNING);
+        r.setAttempt(1);
+        r.setStartedAt(Instant.now().minus(depuis));
+        return runs.save(r);
+    }
+
     /** Une relance en mode postgres crée un nouveau run : seul le dernier run de l'étape compte. */
     @Test
     void seulLeDernierRunDeLEtapeCompte() throws Exception {
