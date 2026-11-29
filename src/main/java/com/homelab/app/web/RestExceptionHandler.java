@@ -32,25 +32,26 @@ public class RestExceptionHandler {
 
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<Map<String, String>> conflict(ConflictException e) {
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", e.getMessage()));
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getCode() == null ? Map.of("error", e.getMessage())
+                : Map.of("error", e.getMessage(), "code", e.getCode()));
     }
 
     /** Droit manquant : 403 avec le code du droit dans le message (« Droit manquant : A:JOB:WRITE »). */
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<Map<String, String>> refuse(AccessDeniedException e) {
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", String.valueOf(e.getMessage())));
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", String.valueOf(e.getMessage()), "code", "DROIT_MANQUANT"));
     }
 
     /** Conception refusée : message du premier problème + liste détaillée {ref, field, message}. */
     @ExceptionHandler(DesignValidationException.class)
     public ResponseEntity<Map<String, Object>> designInvalide(DesignValidationException e) {
-        return ResponseEntity.badRequest().body(Map.of("error", e.getMessage(), "problems", e.getProblems()));
+        return ResponseEntity.badRequest().body(Map.of("error", e.getMessage(), "problems", e.getProblems(), "code", "INVALIDE"));
     }
 
     /** Requête invalide signalée par l'application : 400, le message s'adresse à l'utilisateur. */
     @ExceptionHandler(RequeteInvalide.class)
     public ResponseEntity<Map<String, String>> badRequest(RequeteInvalide e) {
-        return ResponseEntity.badRequest().body(Map.of("error", String.valueOf(e.getMessage())));
+        return ResponseEntity.badRequest().body(Map.of("error", String.valueOf(e.getMessage()), "code", e.getCode()));
     }
 
     /**
@@ -59,7 +60,7 @@ public class RestExceptionHandler {
      */
     @ExceptionHandler({NumberFormatException.class, DateTimeParseException.class})
     public ResponseEntity<Map<String, String>> valeurMalFormee(RuntimeException e) {
-        return ResponseEntity.badRequest().body(Map.of("error", "Valeur mal formée : " + e.getMessage()));
+        return ResponseEntity.badRequest().body(Map.of("error", "Valeur mal formée : " + e.getMessage(), "code", "INVALIDE"));
     }
 
     /**
@@ -99,7 +100,7 @@ public class RestExceptionHandler {
                 .map(err -> err.getField() + ": " + err.getDefaultMessage())
                 .findFirst()
                 .orElse("Requête invalide");
-        return ResponseEntity.badRequest().body(Map.of("error", message));
+        return ResponseEntity.badRequest().body(Map.of("error", message, "code", "INVALIDE"));
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)

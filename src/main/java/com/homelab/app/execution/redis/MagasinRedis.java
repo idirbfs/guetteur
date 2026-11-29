@@ -1482,14 +1482,15 @@ public class MagasinRedis implements MagasinExecutions, com.homelab.app.executio
 
     @Override
     public ResultatAction agirSurRun(long productionId, long runId, ActionRun action, RunStatus cible, String trace,
-                                     Instant maintenant) {
+                                     Instant maintenant, RunStatus attendu) {
         if (action == ActionRun.DEFINIR && cible != RunStatus.DONE_OK && cible != RunStatus.DONE_KO
                 && cible != RunStatus.RUNNING && cible != RunStatus.WAITING) {
             throw new IllegalArgumentException("Statut non modifiable : " + cible);
         }
         return resultat(scripts.executerListe(redis(), "operateur", clesOperateur(productionId),
                 new String[]{"RUN", action.name(), cible == null ? "" : cible.name(), texte(trace), maintenant.toString(),
-                        String.valueOf(maintenant.toEpochMilli()), String.valueOf(productionId), String.valueOf(runId)}));
+                        String.valueOf(maintenant.toEpochMilli()), String.valueOf(productionId), String.valueOf(runId),
+                        attendu == null ? "" : attendu.name()}));
     }
 
     @Override

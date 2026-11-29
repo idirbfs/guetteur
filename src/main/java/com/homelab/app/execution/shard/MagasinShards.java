@@ -383,8 +383,8 @@ public class MagasinShards implements MagasinExecutions, MagasinAgents {
 
     @Override
     public ResultatAction agirSurRun(long productionId, long runId, ActionRun action, RunStatus cible, String trace,
-                                     Instant maintenant) {
-        return deId(productionId).agirSurRun(productionId, runId, action, cible, trace, maintenant);
+                                     Instant maintenant, RunStatus attendu) {
+        return deId(productionId).agirSurRun(productionId, runId, action, cible, trace, maintenant, attendu);
     }
 
     @Override

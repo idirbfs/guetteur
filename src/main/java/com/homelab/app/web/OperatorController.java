@@ -36,6 +36,45 @@ public class OperatorController {
         this.productionRepository = productionRepository;
     }
 
+    /**
+     * Corps facultatif d'un geste d'exploitation : motif (≤ 500 caractères, écrit dans l'audit) et statut attendu (le geste
+     * n'a d'effet que si le run, ou la production pour une reprise, est encore dans ce statut ; sinon 409 ETAT_CHANGE).
+     */
+    public record GesteDemande(String motif, String statutAttendu) {
+    }
+
+    static final int MOTIF_MAX = 500;
+
+    /** Valide le corps ; {@code motifObligatoire} : 400 MOTIF_OBLIGATOIRE sans motif. */
+    private static com.homelab.app.scheduler.Geste geste(GesteDemande d, String who, String nomGeste, boolean motifObligatoire,
+                                                         Class<? extends Enum<?>> statuts) {
+        String motif = d == null || d.motif() == null || d.motif().isBlank() ? null : d.motif().strip();
+        if (motif == null && motifObligatoire) {
+            throw RequeteInvalide.motifObligatoire(nomGeste);
+        }
+        if (motif != null && motif.length() > MOTIF_MAX) {
+            throw new RequeteInvalide("Motif trop long (" + MOTIF_MAX + " caractères au plus)");
+        }
+        String attendu = d == null || d.statutAttendu() == null || d.statutAttendu().isBlank() ? null : d.statutAttendu();
+        if (attendu != null && java.util.Arrays.stream(statuts.getEnumConstants()).noneMatch(e -> e.name().equals(attendu))) {
+            throw new RequeteInvalide("Statut attendu inconnu : " + attendu);
+        }
+        return new com.homelab.app.scheduler.Geste(OperatorIdentity.resolve(who), motif, attendu);
+    }
+
+    /** Un refus 409 d'un geste porte sur l'état du run ou de la production : code ETAT_CHANGE (le front relit). */
+    private static <T> T etat(java.util.function.Supplier<T> action) {
+        try {
+            return action.get();
+        } catch (ConflictException e) {
+            throw e.getCode() != null ? e : ConflictException.etatChange(e.getMessage());
+        }
+    }
+
+    private static com.homelab.app.scheduler.Geste gesteRun(GesteDemande d, String who, String nom, boolean motifObligatoire) {
+        return geste(d, who, nom, motifObligatoire, com.homelab.app.domain.RunStatus.class);
+    }
+
     /** L'application visée est résolue depuis la production du run (magasin d'exécution ou base). */
     private void assertOperateRun(Long runId) {
         auth.assertDroit(operatorService.chaineDuRun(runId), TypeDroit.PRODUCTION, ActionDroit.EXECUTE);
@@ -46,39 +85,44 @@ public class OperatorController {
     }
 
     @PostMapping("/runs/{id}/rerun")
-    public Run rerunRun(@PathVariable Long id,
+    public Run rerunRun(@PathVariable Long id, @RequestBody(required = false) GesteDemande demande,
                         @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
-        return operatorService.rerunRun(id, OperatorIdentity.resolve(who));
+        var geste = gesteRun(demande, who, "la relance", false);
+        return etat(() -> operatorService.rerunRun(id, geste));
     }
 
     @PostMapping("/runs/{id}/hold")
-    public Run holdRun(@PathVariable Long id,
+    public Run holdRun(@PathVariable Long id, @RequestBody(required = false) GesteDemande demande,
                        @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
-        return operatorService.holdRun(id, OperatorIdentity.resolve(who));
+        var geste = gesteRun(demande, who, "le maintien", false);
+        return etat(() -> operatorService.holdRun(id, geste));
     }
 
     @PostMapping("/runs/{id}/release")
-    public Run releaseRun(@PathVariable Long id,
+    public Run releaseRun(@PathVariable Long id, @RequestBody(required = false) GesteDemande demande,
                           @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
-        return operatorService.releaseRun(id, OperatorIdentity.resolve(who));
+        var geste = gesteRun(demande, who, "la libération", false);
+        return etat(() -> operatorService.releaseRun(id, geste));
     }
 
     @PostMapping("/runs/{id}/abort")
-    public Run abortRun(@PathVariable Long id,
+    public Run abortRun(@PathVariable Long id, @RequestBody(required = false) GesteDemande demande,
                         @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
-        return operatorService.abortRun(id, OperatorIdentity.resolve(who));
+        var geste = gesteRun(demande, who, "l'arrêt", false);
+        return etat(() -> operatorService.abortRun(id, geste));
     }
 
     /** Force OK un run DONE_KO / ABORTED (409 sinon). */
     @PostMapping("/runs/{id}/force-ok")
-    public Run forceOkRun(@PathVariable Long id,
+    public Run forceOkRun(@PathVariable Long id, @RequestBody(required = false) GesteDemande demande,
                           @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
-        return operatorService.forceOk(id, OperatorIdentity.resolve(who));
+        var geste = gesteRun(demande, who, "forcer à OK", true);
+        return etat(() -> operatorService.forceOk(id, geste));
     }
 
     public record StatutDemande(String statut) {}
@@ -103,10 +147,11 @@ public class OperatorController {
 
     /** Saute un run WAITING / PENDING / HELD (409 sinon) : compté comme terminé pour la suite. */
     @PostMapping("/runs/{id}/skip")
-    public Run skipRun(@PathVariable Long id,
+    public Run skipRun(@PathVariable Long id, @RequestBody(required = false) GesteDemande demande,
                        @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateRun(id);
-        return operatorService.skipRun(id, OperatorIdentity.resolve(who));
+        var geste = gesteRun(demande, who, "sauter", true);
+        return etat(() -> operatorService.skipRun(id, geste));
     }
 
     public record SautPrevuDemande(java.time.LocalDate dateProduction) {}
@@ -151,10 +196,11 @@ public class OperatorController {
 
     /** Reprise à partir des runs en échec (409 si un run tourne ou si rien n'a échoué). */
     @PostMapping("/productions/{id}/resume")
-    public Production resumeProduction(@PathVariable Long id,
+    public Production resumeProduction(@PathVariable Long id, @RequestBody(required = false) GesteDemande demande,
                                        @RequestHeader(value = "X-Operator", required = false) String who) {
         assertOperateProduction(id);
-        return operatorService.resumeProduction(id, OperatorIdentity.resolve(who));
+        var geste = geste(demande, who, "la reprise", false, com.homelab.app.domain.ProductionStatus.class);
+        return etat(() -> operatorService.resumeProduction(id, geste));
     }
 
     @PostMapping("/productions/{id}/abort")

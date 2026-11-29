@@ -88,8 +88,19 @@ public class OperatorService {
     /** Relance un run : nouveau run identique dans la même production. */
     @Transactional
     public Run rerunRun(Long runId, String who) {
+        return rerunRun(runId, Geste.de(who));
+    }
+
+    /** Relance d'un run (mode redis : le run repart comme neuf, voir {@code OperateursRedis.relancerRun}). */
+    @Transactional
+    public Run rerunRun(Long runId, Geste geste) {
+        if (redis != null) {
+            return redis.relancerRun(runId, geste);
+        }
+        String who = geste.who();
         verrouillerLaChaineDuRun(runId);
         Run source = findRun(runId);
+        geste.verifier(source.getStatus(), "Le run " + runId);
         Long etapeId = source.getChainStep() == null ? null : source.getChainStep().getId();
         refuserSiRunAgentEnCours(source.getProduction().getId(),
                 r -> etapeId == null ? r.getId().equals(runId)
@@ -102,7 +113,7 @@ public class OperatorService {
         fresh.setAttempt(0);
         fresh.setScheduledAt(source.getScheduledAt());
         Run saved = runRepository.save(fresh);
-        wakeProduction(source.getProduction(), who, "RERUN_RUN", "run " + runId);
+        wakeProduction(source.getProduction(), who, "RERUN_RUN", geste.details("run " + runId));
         annoncerRun(source.getProduction(), saved);
         log.info("Relance du run {} -> nouveau run {}", runId, saved.getId());
         runScheduler.advanceAfterCommit();
@@ -112,16 +123,23 @@ public class OperatorService {
     /** Maintien : stoppe un run WAITING / PENDING (à l'exécuteur près). */
     @Transactional
     public Run holdRun(Long runId, String who) {
+        return holdRun(runId, Geste.de(who));
+    }
+
+    @Transactional
+    public Run holdRun(Long runId, Geste geste) {
         if (redis != null) {
-            return redis.maintenir(runId, who);
+            return redis.maintenir(runId, geste);
         }
+        String who = geste.who();
         Run run = findRun(runId);
+        geste.verifier(run.getStatus(), "Le run " + runId);
         if (run.getStatus() != RunStatus.WAITING && run.getStatus() != RunStatus.PENDING) {
             throw new RequeteInvalide(
                     "Le maintien n'est possible que sur les runs WAITING/PENDING (statut actuel : " + run.getStatus() + ")");
         }
         transiter(runId, run.getStatus(), RunStatus.HELD, null);
-        audit.record("HOLD_RUN", "run " + runId, who, null); // l'événement temps réel part du CAS (aspect)
+        audit.record("HOLD_RUN", "run " + runId, who, geste.details(null)); // l'événement temps réel part du CAS (aspect)
         runScheduler.advanceAfterCommit();
         return findRun(runId);
     }
@@ -135,9 +153,15 @@ public class OperatorService {
      */
     @Transactional
     public Run skipRun(Long runId, String who) {
+        return skipRun(runId, Geste.de(who));
+    }
+
+    @Transactional
+    public Run skipRun(Long runId, Geste geste) {
         if (redis != null) {
-            return redis.sauter(runId, who);
+            return redis.sauter(runId, geste);
         }
+        String who = geste.who();
         verrouillerLaChaineDuRun(runId);
         Long productionId = findRun(runId).getProduction().getId();
         // verrou de ligne sur la production : sérialise le saut avec une reprise ou un forçage
@@ -145,6 +169,7 @@ public class OperatorService {
                 .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + productionId));
         Run run = findRun(runId);
         RunStatus avant = run.getStatus();
+        geste.verifier(avant, "Le run " + runId);
         if (avant != RunStatus.WAITING && avant != RunStatus.PENDING && avant != RunStatus.HELD) {
             throw new ConflictException("Saut impossible : seul un run WAITING, PENDING ou HELD peut être sauté"
                     + " (run " + runId + " au statut " + avant + ")");
@@ -154,7 +179,7 @@ public class OperatorService {
         String trace = "sauté par l'opérateur " + who + " le " + clock.now();
         runRepository.updateDetails(runId,
                 (run.getDetails() == null || run.getDetails().isBlank() ? "" : run.getDetails() + " | ") + trace);
-        audit.record("SKIP_RUN", "run " + runId, who, "statut précédent : " + avant);
+        audit.record("SKIP_RUN", "run " + runId, who, geste.details("statut précédent : " + avant));
         log.info("Run {} sauté par {} (précédemment {})", runId, who, avant);
         runScheduler.advanceAfterCommit();
         return findRun(runId);
@@ -222,15 +247,22 @@ public class OperatorService {
     /** Libère un run HELD (retour WAITING). */
     @Transactional
     public Run releaseRun(Long runId, String who) {
+        return releaseRun(runId, Geste.de(who));
+    }
+
+    @Transactional
+    public Run releaseRun(Long runId, Geste geste) {
         if (redis != null) {
-            return redis.liberer(runId, who);
+            return redis.liberer(runId, geste);
         }
+        String who = geste.who();
         Run run = findRun(runId);
+        geste.verifier(run.getStatus(), "Le run " + runId);
         if (run.getStatus() != RunStatus.HELD) {
             throw new RequeteInvalide("Seuls les runs HELD peuvent être libérés (statut actuel : " + run.getStatus() + ")");
         }
         transiter(runId, RunStatus.HELD, RunStatus.WAITING, null);
-        audit.record("RELEASE_RUN", "run " + runId, who, null); // événement temps réel : voir le CAS (aspect)
+        audit.record("RELEASE_RUN", "run " + runId, who, geste.details(null)); // événement temps réel : voir le CAS (aspect)
         runScheduler.advanceAfterCommit();
         return findRun(runId);
     }
@@ -238,17 +270,25 @@ public class OperatorService {
     /** Arrêt : interrompt réellement l'exécution en cours et clos le run ABORTED. */
     @Transactional
     public Run abortRun(Long runId, String who) {
+        return abortRun(runId, Geste.de(who));
+    }
+
+    @Transactional
+    public Run abortRun(Long runId, Geste geste) {
         if (redis != null) {
-            return redis.arreter(runId, who);
+            return redis.arreter(runId, geste);
         }
+        String who = geste.who();
         Run run = findRun(runId);
+        geste.verifier(run.getStatus(), "Le run " + runId);
         RunExecutor executor = executors.get(run.getJob().getType());
         boolean killed = executor != null && executor.abort(run);
-        if (!abandonner(run, killed, executor)) {
-            throw new ConflictException("Arrêt impossible : le run " + runId + " s'est terminé entre-temps");
+        if (!abandonner(run, killed, executor, geste.strict())) {
+            throw geste.strict() ? ConflictException.etatChange("Le run " + runId + " a changé d'état entre-temps")
+                    : new ConflictException("Arrêt impossible : le run " + runId + " s'est terminé entre-temps");
         }
         metrics.runAborted();
-        audit.record("ABORT_RUN", "run " + runId, who, killed ? "process interrompu réellement" : null);
+        audit.record("ABORT_RUN", "run " + runId, who, geste.details(killed ? "process interrompu réellement" : null));
         log.info("Run {} ABORTED par {} (killed={})", runId, who, killed);
         runScheduler.advanceAfterCommit();
         return findRun(runId);
@@ -322,12 +362,19 @@ public class OperatorService {
      */
     @Transactional
     public Production resumeProduction(Long productionId, String who) {
+        return resumeProduction(productionId, Geste.de(who));
+    }
+
+    @Transactional
+    public Production resumeProduction(Long productionId, Geste geste) {
         if (redis != null) {
-            return redis.reprendre(productionId, who);
+            return redis.reprendre(productionId, geste);
         }
+        String who = geste.who();
         verrouillerLaChaine(productionId);
         Production production = productionRepository.findByIdForUpdate(productionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + productionId));
+        geste.verifier(production.getStatus(), "La production " + productionId);
         List<Run> runs = runRepository.findByProductionId(productionId);
         if (runs.stream().anyMatch(r -> r.getStatus() == RunStatus.RUNNING)) {
             throw new ConflictException("Reprise impossible : un run de la production " + productionId
@@ -362,7 +409,7 @@ public class OperatorService {
             productionRepository.effacerErreur(productionId);
         }
         audit.record("RESUME_PRODUCTION", "production " + productionId, who,
-                repris + " run(s) repris dont " + enEchec + " en échec");
+                geste.details(repris + " run(s) repris dont " + enEchec + " en échec"));
         annoncerProduction(production);
         log.info("Reprise de la production {} par {} : {} run(s) remis en WAITING", productionId, who, repris);
         runScheduler.advanceAfterCommit();
@@ -380,9 +427,15 @@ public class OperatorService {
      */
     @Transactional
     public Run forceOk(Long runId, String who) {
+        return forceOk(runId, Geste.de(who));
+    }
+
+    @Transactional
+    public Run forceOk(Long runId, Geste geste) {
         if (redis != null) {
-            return redis.forcerOk(runId, who);
+            return redis.forcerOk(runId, geste);
         }
+        String who = geste.who();
         verrouillerLaChaineDuRun(runId);
         Long productionId = findRun(runId).getProduction().getId();
         // verrou de ligne sur la production avant les CAS : sérialise avec une reprise ou un autre forçage
@@ -390,16 +443,17 @@ public class OperatorService {
                 .orElseThrow(() -> new ResourceNotFoundException("Production introuvable : " + productionId));
         Run run = findRun(runId);
         RunStatus avant = run.getStatus();
+        geste.verifier(avant, "Le run " + runId);
         if (avant != RunStatus.DONE_KO && avant != RunStatus.ABORTED) {
             throw new ConflictException("Forçage impossible : seul un run DONE_KO ou ABORTED peut être forcé OK"
                     + " (run " + runId + " au statut " + avant + ")");
         }
         // deux tentatives : le statut a pu passer de DONE_KO à ABORTED (ou l'inverse) entre la lecture et le CAS
         boolean force = runState.casRun(runId, avant, RunStatus.DONE_OK)
-                || runState.casRun(runId, avant == RunStatus.DONE_KO ? RunStatus.ABORTED : RunStatus.DONE_KO,
+                || !geste.strict() && runState.casRun(runId, avant == RunStatus.DONE_KO ? RunStatus.ABORTED : RunStatus.DONE_KO,
                         RunStatus.DONE_OK);
         if (!force) {
-            throw new ConflictException("Forçage impossible : le run " + runId + " a changé d'état entre-temps");
+            throw ConflictException.etatChange("Forçage impossible : le run " + runId + " a changé d'état entre-temps");
         }
         runRepository.setEndedAtIfNull(runId, clock.now());
         runRepository.markForced(runId);
@@ -422,7 +476,7 @@ public class OperatorService {
         String trace = "forcé par " + who + " le " + clock.now();
         runRepository.updateDetails(runId,
                 (fresh.getDetails() == null || fresh.getDetails().isBlank() ? "" : fresh.getDetails() + " | ") + trace);
-        audit.record("FORCE_OK_RUN", "run " + runId, who, "statut précédent : " + avant);
+        audit.record("FORCE_OK_RUN", "run " + runId, who, geste.details("statut précédent : " + avant));
         log.info("Run {} forcé OK par {} (précédemment {})", runId, who, avant);
         runScheduler.advanceAfterCommit();
         return findRun(runId);
@@ -520,7 +574,7 @@ public class OperatorService {
                     || run.getStatus() == RunStatus.WAITING || run.getStatus() == RunStatus.HELD) {
                 RunExecutor executor = executors.get(run.getJob().getType());
                 boolean killed = executor != null && executor.abort(run);
-                if (abandonner(run, killed, executor)) {
+                if (abandonner(run, killed, executor, false)) {
                     metrics.runAborted();
                 } // sinon : terminé entre-temps, rien à arrêter (son résultat est conservé)
             }
@@ -544,7 +598,7 @@ public class OperatorService {
      */
     private void transiter(Long runId, RunStatus attendu, RunStatus cible, Instant fin) {
         if (runRepository.cas(runId, attendu, cible, null, fin) != 1) {
-            throw new ConflictException("Le run " + runId + " a changé d'état entre-temps (attendu : " + attendu
+            throw ConflictException.etatChange("Le run " + runId + " a changé d'état entre-temps (attendu : " + attendu
                     + ") ; relire son état et recommencer");
         }
     }
@@ -558,16 +612,18 @@ public class OperatorService {
      * transmis : il est refait sur le run frais, pour que l'{@code ARRETER} parte (après commit) et que le script
      * ne reste pas en cours d'exécution.
      *
+     * @param strict un seul essai, sur le statut lu (statut attendu par l'opérateur)
      * @return faux si le run est devenu terminal entre-temps : il n'y a plus rien à arrêter et son résultat
      *         n'est pas écrasé
      */
-    private boolean abandonner(Run lu, boolean processTue, RunExecutor executor) {
+    private boolean abandonner(Run lu, boolean processTue, RunExecutor executor, boolean strict) {
         Long runId = lu.getId();
         RunStatus statut = lu.getStatus();
         String details = (lu.getDetails() == null ? "" : lu.getDetails() + " | ")
                 + "ABORTED par opérateur" + (processTue ? " (process tué)" : "");
         Run frais = null;
-        for (int essai = 0; essai < 3; essai++) {
+        // strict : statut attendu par l'opérateur, pas de nouvel essai sur un statut qui a bougé
+        for (int essai = 0; essai < (strict ? 1 : 3); essai++) {
             if (runRepository.cas(runId, statut, RunStatus.ABORTED, null, Instant.now()) == 1) {
                 runRepository.updateDetails(runId, details);
                 if (frais != null && executor != null && statut == RunStatus.RUNNING) {

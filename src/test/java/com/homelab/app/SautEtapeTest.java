@@ -71,7 +71,7 @@ class SautEtapeTest extends AbstractPostgresTest {
         Run runB = f.run(b, RunStatus.WAITING);
         Run runC = f.run(c, RunStatus.WAITING);
 
-        mockMvc.perform(post("/api/v1/runs/{id}/skip", runA.getId()).header("X-Operator", "alice"))
+        mockMvc.perform(post("/api/v1/runs/{id}/skip", runA.getId()).contentType("application/json").content("{\"motif\":\"test\"}").header("X-Operator", "alice"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SKIPPED"))
                 .andExpect(jsonPath("$.skippedByOperator").value(true));
@@ -90,8 +90,8 @@ class SautEtapeTest extends AbstractPostgresTest {
         ChainStep a = f.step("A", "true");
         Run fini = f.run(a, RunStatus.DONE_KO);
         assertThatThrownBy(() -> operatorService.skipRun(fini.getId(), "alice")).isInstanceOf(ConflictException.class);
-        mockMvc.perform(post("/api/v1/runs/{id}/skip", fini.getId())).andExpect(status().isConflict());
-        mockMvc.perform(post("/api/v1/runs/{id}/skip", 987654321L)).andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/runs/{id}/skip", fini.getId()).contentType("application/json").content("{\"motif\":\"test\"}")).andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/runs/{id}/skip", 987654321L).contentType("application/json").content("{\"motif\":\"test\"}")).andExpect(status().isNotFound());
     }
 
     @Test
