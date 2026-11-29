@@ -218,6 +218,25 @@ class OperateursRedisTest {
         assertThat(j.audit("PRISE_EN_CHARGE")).singleElement().satisfies(l -> assertThat(l.getProductionId()).isEqualTo(j.p));
     }
 
+    /** #267 : le plan et l'historique lisent les productions du magasin. */
+    @Test
+    void planEtHistoriqueDuMagasin() throws Exception {
+        Jeu j = new Jeu("OPR-PLAN", ProductionStatus.DONE_KO, RunStatus.DONE_KO, RunStatus.SKIPPED);
+        mvc.perform(get("/api/v1/exploitation/plan").param("date", "2026-11-23")
+                        .param("environmentId", j.chaine.getEnvironmentId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.voies[0].productionId").value(j.p))
+                .andExpect(jsonPath("$.voies[0].statut").value("DONE_KO"));
+        mvc.perform(get("/api/v1/exploitation/historique").param("du", "2026-11-23").param("au", "2026-11-23")
+                        .param("chainId", j.chaine.getId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].ko").value(1))
+                .andExpect(jsonPath("$[0].etat").value("KO"));
+        mvc.perform(get("/api/v1/exploitation/historique").param("du", "2026-11-23").param("au", "2026-11-23")
+                        .param("jobId", j.a.getJob().getId().toString()))
+                .andExpect(jsonPath("$[0].ko").value(1));
+    }
+
     /** #265 : relancer un run en mode redis (il n'existait que le chemin postgres) : il repart comme neuf et le moteur le joue. */
     @Test
     void relancerUnRun() throws Exception {

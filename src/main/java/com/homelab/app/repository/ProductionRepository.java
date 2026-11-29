@@ -276,4 +276,16 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
     /** Productions mises en erreur par une étape « erreur d'application » (#265), hors SKIPPED. */
     @Query("select p.id from Production p where p.enErreur = true and p.status <> com.homelab.app.domain.ProductionStatus.SKIPPED")
     List<Long> enErreurApplication();
+
+    /** Productions d'une date (plan de la journée, #267) : {@code [id, chainId, occurrence, status, scheduledAt, startedAt, endedAt]}. */
+    @Query("select p.id, p.chain.id, p.occurrence, p.status, p.scheduledAt, p.startedAt, p.endedAt from Production p"
+            + " where p.dateProduction = :date")
+    List<Object[]> duJour(@Param("date") LocalDate date);
+
+    /** Productions d'une période par date et statut (historique, #267) : {@code [date, status, nombre]}, ids exclus écartés. */
+    @Query("select p.dateProduction, p.status, count(p) from Production p where p.dateProduction between :du and :au"
+            + " and p.chain.id in :chaines and p.id not in :exclus group by p.dateProduction, p.status")
+    List<Object[]> parJourEtStatut(@Param("du") LocalDate du, @Param("au") LocalDate au,
+                                   @Param("chaines") java.util.Collection<Long> chaines,
+                                   @Param("exclus") java.util.Collection<Long> exclus);
 }

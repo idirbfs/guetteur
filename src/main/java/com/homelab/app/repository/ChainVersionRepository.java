@@ -32,4 +32,11 @@ public interface ChainVersionRepository extends JpaRepository<ChainVersion, Long
 
     /** Page de métadonnées ; le tri est celui de {@code pageable} (par numéro). */
     Page<Resume> findResumesByChainId(Long chainId, Pageable pageable);
+
+    /** Versions publiées entre deux instants pour ces chaînes : {@code [chainId, numero, createdAt, comment]} (#267). */
+    @org.springframework.data.jpa.repository.Query("select v.chainId, v.numero, v.createdAt, v.comment from ChainVersion v"
+            + " where v.createdAt >= :debut and v.createdAt < :fin and v.chainId in :chaines order by v.createdAt")
+    List<Object[]> publieesEntre(@org.springframework.data.repository.query.Param("debut") java.time.Instant debut,
+                                 @org.springframework.data.repository.query.Param("fin") java.time.Instant fin,
+                                 @org.springframework.data.repository.query.Param("chaines") java.util.Collection<Long> chaines);
 }
