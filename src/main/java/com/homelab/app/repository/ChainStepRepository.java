@@ -10,13 +10,16 @@ import java.util.List;
 
 public interface ChainStepRepository extends JpaRepository<ChainStep, Long> {
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"chain", "chain.environment", "job"})
     List<ChainStep> findByChainIdOrderByOrderHintAscNameAsc(Long chainId);
 
     /**
      * Étapes actives uniquement : les étapes retirées restent en base pour l'historique. Chaîne et job chargés dans la même
-     * requête (#147 : sinon un SELECT du job par étape à chaque création de production, soit un par run créé).
+     * requête (#147 : sinon un SELECT du job par étape à chaque création de production, soit un par run créé). L'environnement
+     * de la chaîne en fait partie (#279) : un graphe d'entité rend paresseuse toute association qu'il ne nomme pas, et le JSON
+     * d'une étape lit {@code chain.environmentCode} après la fermeture de la session.
      */
-    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"chain", "job"})
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"chain", "chain.environment", "job"})
     List<ChainStep> findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(Long chainId);
 
     /** Chaînes distinctes ayant au moins une étape non retirée sur ce job. */
