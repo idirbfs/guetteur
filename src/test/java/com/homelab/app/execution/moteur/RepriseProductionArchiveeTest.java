@@ -106,7 +106,7 @@ class RepriseProductionArchiveeTest {
         Production p = archivee("ARCH-REFUS", RunStatus.DONE_OK);
         Long runId = runs.findByProductionId(p.getId()).get(0).getId();
 
-        mvc.perform(post("/api/v1/runs/{id}/force-ok", runId)).andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/runs/{id}/force-ok", runId).contentType("application/json").content("{\"motif\":\"test\"}")).andExpect(status().isConflict());
         mvc.perform(post("/api/v1/productions/{id}/resume", p.getId())).andExpect(status().isConflict());
 
         assertThat(magasin.production(p.getId())).as("rechargée puis retirée").isEmpty();
@@ -118,7 +118,7 @@ class RepriseProductionArchiveeTest {
         Production p = archivee("ARCH-FORCE", RunStatus.DONE_KO);
         Long runId = runs.findByProductionId(p.getId()).get(0).getId();
 
-        mvc.perform(post("/api/v1/runs/{id}/force-ok", runId).header("X-Operator", "bob"))
+        mvc.perform(post("/api/v1/runs/{id}/force-ok", runId).contentType("application/json").content("{\"motif\":\"test\"}").header("X-Operator", "bob"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE_OK"));
 
         assertThat(magasin.production(p.getId()).orElseThrow().statut()).isEqualTo(ProductionStatus.RUNNING);

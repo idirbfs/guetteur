@@ -7,7 +7,7 @@
 -- KEYS[8] = zset des prises, KEYS[9] = zset des productions actives, KEYS[10] = flux d'archivage
 -- ARGV[1] = portée (RUN | PRODUCTION), ARGV[2] = action, ARGV[3] = statut cible (DEFINIR), ARGV[4] = trace ('' = aucune),
 -- ARGV[5] = maintenant (ISO-8601), ARGV[6] = maintenant (ms), ARGV[7] = id de production,
--- RUN : ARGV[8] = id du run ; PRODUCTION RELANCER : ARGV[8] = version de la chaîne (0 = inchangée), ARGV[9] = nombre de runs
+-- RUN : ARGV[8] = id du run, ARGV[9] = statut attendu ('' = aucun : sinon STATUT_REFUSE s'il diffère) ; PRODUCTION RELANCER : ARGV[8] = version de la chaîne (0 = inchangée), ARGV[9] = nombre de runs
 -- ajoutés puis, pour chacun, id, étape, job, type.
 -- Retour : {code, statut du run avant, statut de la production, nombre de runs touchés}.
 local DETAILS_MAX = 500
@@ -143,6 +143,9 @@ if portee == 'RUN' then
   local ouvrir = false
   local function refus()
     return reponse('STATUT_REFUSE', avant, ps, 0)
+  end
+  if (ARGV[9] or '') ~= '' and avant ~= ARGV[9] then
+    return refus()
   end
   if action == 'MAINTENIR' then
     if avant ~= 'WAITING' and avant ~= 'PENDING' then

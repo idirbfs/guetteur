@@ -10,11 +10,29 @@ package com.homelab.app.web;
  */
 public class RequeteInvalide extends IllegalArgumentException {
 
+    /** Code d'erreur stable lu par le front ; {@code INVALIDE} par défaut. */
+    private final String code;
+
     public RequeteInvalide(String message) {
+        this(message, (String) null);
+    }
+
+    public RequeteInvalide(String message, String code) {
         super(message);
+        this.code = code == null ? "INVALIDE" : code;
     }
 
     public RequeteInvalide(String message, Throwable cause) {
         super(message, cause);
+        this.code = "INVALIDE";
+    }
+
+    /** Motif obligatoire absent pour un geste d'exploitation. */
+    public static RequeteInvalide motifObligatoire(String geste) {
+        return new RequeteInvalide("Motif obligatoire pour " + geste, "MOTIF_OBLIGATOIRE");
+    }
+
+    public String getCode() {
+        return code;
     }
 }

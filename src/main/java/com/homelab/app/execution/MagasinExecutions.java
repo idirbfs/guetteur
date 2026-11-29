@@ -393,7 +393,17 @@ public interface MagasinExecutions {
      * {@code cible} ne sert qu'à {@link ActionRun#DEFINIR}. {@code trace} (jamais de secret) est ajoutée aux détails, bornée à
      * {@link EtatRun#DETAILS_MAX} (fin conservée) ; pour {@code DEFINIR} elle est placée en tête.
      */
-    ResultatAction agirSurRun(long productionId, long runId, ActionRun action, RunStatus cible, String trace, Instant maintenant);
+    default ResultatAction agirSurRun(long productionId, long runId, ActionRun action, RunStatus cible, String trace,
+                                      Instant maintenant) {
+        return agirSurRun(productionId, runId, action, cible, trace, maintenant, null);
+    }
+
+    /**
+     * Même action, refusée ({@code STATUT_REFUSE}, rien n'est modifié) si {@code attendu} est non nul et diffère du statut du run
+     * au moment du script : l'opérateur n'agit que sur l'état qu'il a vu.
+     */
+    ResultatAction agirSurRun(long productionId, long runId, ActionRun action, RunStatus cible, String trace, Instant maintenant,
+                              RunStatus attendu);
 
     /**
      * Action d'opérateur sur une production, atomique. {@code nouveauxRuns} (runs {@code WAITING} des étapes ajoutées à la chaîne

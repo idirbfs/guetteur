@@ -52,6 +52,30 @@ class ForceOkTest extends AbstractPostgresTest {
     @Autowired ProductionRepository productionRepository;
     @Autowired AuditLogRepository auditRepository;
 
+    /** #265 (mode postgres) : motif obligatoire, statut attendu vérifié avant tout effet, motif dans l'audit. */
+    @Test
+    void forceOkStatutAttenduEtMotif() throws Exception {
+        Fixture f = new Fixture("FORCE-GESTE", ProductionStatus.RUNNING);
+        Run runB = f.run(f.step("B", "exit 1"), RunStatus.DONE_KO, 1, 1);
+        mockMvc.perform(post("/api/v1/runs/{id}/force-ok", runB.getId()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MOTIF_OBLIGATOIRE"));
+        mockMvc.perform(post("/api/v1/runs/{id}/force-ok", runB.getId()).contentType("application/json")
+                        .content("{\"motif\":\"x\",\"statutAttendu\":\"ABORTED\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
+        assertThat(runRepository.findById(runB.getId()).orElseThrow().getStatus()).isEqualTo(RunStatus.DONE_KO);
+        mockMvc.perform(post("/api/v1/runs/{id}/force-ok", runB.getId()).contentType("application/json")
+                        .content("{\"motif\":\"rejoué à la main\",\"statutAttendu\":\"DONE_KO\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE_OK"));
+        assertThat(auditRepository.findAll()).anySatisfy(l -> {
+            assertThat(l.getAction()).isEqualTo("FORCE_OK_RUN");
+            assertThat(l.getTarget()).isEqualTo("run " + runB.getId());
+            assertThat(l.getDetails()).contains("motif : rejoué à la main");
+        });
+        mockMvc.perform(post("/api/v1/runs/{id}/hold", runB.getId()).contentType("application/json")
+                        .content("{\"motif\":\"" + "m".repeat(501) + "\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALIDE"));
+    }
+
     @Test
     void forceOkDebloqueLAval() throws Exception {
         Fixture f = new Fixture("FORCE-AVAL", ProductionStatus.RUNNING);
@@ -61,7 +85,7 @@ class ForceOkTest extends AbstractPostgresTest {
         Run runB = f.run(b, RunStatus.DONE_KO, 1, 1);
         Run runC = f.run(c, RunStatus.WAITING, 0, null);
 
-        mockMvc.perform(post("/api/v1/runs/{id}/force-ok", runB.getId()).header("X-Operator", "alice"))
+        mockMvc.perform(post("/api/v1/runs/{id}/force-ok", runB.getId()).contentType("application/json").content("{\"motif\":\"test\"}").header("X-Operator", "alice"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DONE_OK"));
 
@@ -249,7 +273,7 @@ class ForceOkTest extends AbstractPostgresTest {
         ChainStep a = f.step("A", "true");
         Run runA = f.run(a, RunStatus.DONE_OK, 1, 0);
 
-        mockMvc.perform(post("/api/v1/runs/{id}/force-ok", runA.getId()))
+        mockMvc.perform(post("/api/v1/runs/{id}/force-ok", runA.getId()).contentType("application/json").content("{\"motif\":\"test\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").isNotEmpty());
 

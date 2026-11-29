@@ -1425,6 +1425,29 @@ public class SchedulerProperties {
         public void setStatsCacheMs(long v) { this.statsCacheMs = Math.max(0, v); }
     }
 
+    private final Exploitation exploitation = new Exploitation();
+
+    public Exploitation getExploitation() {
+        return exploitation;
+    }
+
+    /** Écran Exploitation (#265) : file des incidents ({@code IncidentsService}). */
+    public static class Exploitation {
+        /** Retard (ms) au-delà du créneau de la production après lequel un run en attente ou retenu devient un incident. */
+        private long seuilAttenteMs = 900000;
+        /** Validité (ms) de la lecture d'ensemble du magasin (mode redis) pour la file ; 0 = pas de cache. */
+        private long incidentsCacheMs = 2000;
+        /** Incidents renvoyés au plus (les plus anciens d'abord). */
+        private int incidentsMax = 500;
+
+        public long getSeuilAttenteMs() { return seuilAttenteMs; }
+        public void setSeuilAttenteMs(long v) { this.seuilAttenteMs = Math.max(0, v); }
+        public long getIncidentsCacheMs() { return incidentsCacheMs; }
+        public void setIncidentsCacheMs(long v) { this.incidentsCacheMs = Math.max(0, v); }
+        public int getIncidentsMax() { return incidentsMax; }
+        public void setIncidentsMax(int v) { this.incidentsMax = Math.max(1, v); }
+    }
+
     private final DureePrevue dureePrevue = new DureePrevue();
 
     public DureePrevue getDureePrevue() {

@@ -1,0 +1,535 @@
+package com.homelab.app.scheduler;
+
+import com.homelab.app.domain.Chain;
+import com.homelab.app.domain.ChainLink;
+import com.homelab.app.domain.DependencyCondition;
+import com.homelab.app.domain.Job;
+import com.homelab.app.domain.JobType;
+import com.homelab.app.domain.Production;
+import com.homelab.app.domain.ProductionStatus;
+import com.homelab.app.domain.Run;
+import com.homelab.app.domain.RunStatus;
+import com.homelab.app.execution.lecture.LecteurExecutions;
+import com.homelab.app.execution.lecture.ProductionVue;
+import com.homelab.app.repository.AuditLogRepository;
+import com.homelab.app.repository.ChainDependencyRepository;
+import com.homelab.app.repository.ChainLinkRepository;
+import com.homelab.app.repository.ChainRepository;
+import com.homelab.app.repository.JobRepository;
+import com.homelab.app.repository.ProductionRepository;
+import com.homelab.app.repository.RunRepository;
+import com.homelab.app.scheduler.run.DependanceLegere;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+
+/**
+ * File « À traiter » de l'écran Exploitation (#265, contrat jordo-ui {@code docs/api/exploitation.openapi.yaml}). Un incident est
+ * le dernier run d'une étape qui demande une décision humaine :
+ * <ul>
+ *     <li>{@code DONE_KO} (dernière tentative épuisée : un nouvel essai prévu laisse le run hors de cet état) ou {@code ABORTED} ;</li>
+ *     <li>le run {@code DONE_OK} d'une étape « erreur d'application » qui a mis sa production en erreur ;</li>
+ *     <li>{@code HELD}, {@code WAITING} ou {@code PENDING} dans une production active dont le créneau est dépassé de plus de
+ *     {@code scheduler.exploitation.seuil-attente-ms}. Un run qui attend encore un prérequis non terminé de sa chaîne, ou dont
+ *     la production attend une application amont elle-même en incident, n'est pas un incident à part : il figure dans les
+ *     impacts de l'amont.</li>
+ * </ul>
+ * Lecture : magasin d'exécution (mode redis, lecture d'ensemble gardée {@code incidents-cache-ms}) puis archive postgres, le
+ * magasin l'emportant ; en mode postgres, les tables seules. Aucune écriture, jamais de payload ni de secret (la sortie est
+ * déjà masquée par les exécuteurs).
+ */
+@Service
+public class IncidentsService {
+
+    /** Gestes de l'écran, dans l'ordre d'affichage. */
+    public enum Action { PRENDRE, RENDRE, RELANCER, LANCER, REPRENDRE, FORCER, SAUTER, RETENIR, LIBERER, ARRETER }
+
+    public record Personne(String login, String nom) {
+    }
+
+    public record Reference(Long environnementId, String environnement, long chaineId, String application, long jobId,
+                            String job, long productionId, LocalDate dateProduction) {
+    }
+
+    public record Impact(String type, boolean menace, List<String> jobs, List<String> applications) {
+    }
+
+    public record Attente(String type, boolean satisfaite, String libelle, Long runBloquantId) {
+    }
+
+    public record GestePossible(Action action, boolean permis, String raison) {
+    }
+
+    public record Incident(long runId, RunStatus statut, Reference reference, Instant depuis, Instant creneau, Long retardMs,
+                           int tentative, int tentativesMax, Integer codeSortie, String message, boolean erreurApplication,
+                           Personne arretePar, String consigne, Action actionConseillee, Object priseEnCharge,
+                           List<Impact> impacts, List<Attente> attentes, List<GestePossible> gestes) {
+    }
+
+    public record Reponse(Instant miseAJour, List<Incident> incidents) {
+    }
+
+    /** Ce que l'appelant peut lire et faire : décidé par la couche web (droits), le service ne lit pas la sécurité. */
+    public record Droits(Predicate<Chain> lire, Predicate<Chain> executer) {
+    }
+
+    public record Filtres(Long environmentId, Long chainId, Long jobId) {
+    }
+
+    static final int MESSAGE_MAX = 300;
+    private static final Set<RunStatus> TERMINE_SANS_INCIDENT = EnumSet.of(RunStatus.DONE_OK, RunStatus.SKIPPED);
+    private static final Set<RunStatus> EN_ATTENTE = EnumSet.of(RunStatus.WAITING, RunStatus.PENDING, RunStatus.HELD);
+
+    // ---- Vue commune du magasin et des tables ----
+
+    private record R(long id, long etapeId, long jobId, JobType type, RunStatus statut, int tentative, Instant debut,
+                     Instant fin, Integer code, String motif, Long retardMs, String sortie, String details) {
+    }
+
+    private record P(long id, long chaineId, LocalDate date, ProductionStatus statut, Instant creneau, boolean enErreur,
+                     String messageErreur, List<R> runs) {
+    }
+
+    /** Incident brut, avant droits et filtres. */
+    private record Brut(P production, R run, boolean erreurApplication, List<Long> etapesEnAval) {
+    }
+
+    private record Instantane(long expireNs, List<P> productions) {
+    }
+
+    private final LecteurExecutions lecteur;
+    private final RunRepository runs;
+    private final ProductionRepository productions;
+    private final ChainRepository chaines;
+    private final ChainDependencyRepository dependances;
+    private final ChainLinkRepository liens;
+    private final JobRepository jobs;
+    private final AuditLogRepository audit;
+    private final ClockService clock;
+    private final SchedulerProperties.Exploitation reglages;
+    private final Object verrouCache = new Object();
+    private volatile Instantane instantane;
+
+    public IncidentsService(LecteurExecutions lecteur, RunRepository runs, ProductionRepository productions,
+                            ChainRepository chaines, ChainDependencyRepository dependances, ChainLinkRepository liens,
+                            JobRepository jobs, AuditLogRepository audit, ClockService clock, SchedulerProperties proprietes) {
+        this.lecteur = lecteur;
+        this.runs = runs;
+        this.productions = productions;
+        this.chaines = chaines;
+        this.dependances = dependances;
+        this.liens = liens;
+        this.jobs = jobs;
+        this.audit = audit;
+        this.clock = clock;
+        this.reglages = proprietes.getExploitation();
+    }
+
+    @Transactional(readOnly = true)
+    public Reponse lister(Droits droits, Filtres filtres) {
+        Instant maintenant = clock.now();
+        Instant limite = maintenant.minusMillis(reglages.getSeuilAttenteMs());
+        List<P> candidates = candidates(limite);
+
+        Map<Long, Chain> parChaine = new HashMap<>();
+        chaines.findAllById(candidates.stream().map(P::chaineId).collect(Collectors.toSet()))
+                .forEach(c -> parChaine.put(c.getId(), c));
+        // droits et filtres de portée avant tout calcul : on ne calcule que ce que l'appelant verra
+        candidates = candidates.stream().filter(p -> {
+            Chain c = parChaine.get(p.chaineId());
+            return c != null && droits.lire().test(c)
+                    && (filtres.environmentId() == null || filtres.environmentId().equals(c.getEnvironmentId()))
+                    && (filtres.chainId() == null || filtres.chainId() == p.chaineId());
+        }).toList();
+
+        Map<Long, Map<Long, List<Long>>> prerequisParChaine = prerequis(parChaine.keySet());
+        List<Brut> bruts = new ArrayList<>();
+        Set<String> enIncident = new HashSet<>(); // chaîne:date des productions qui ont un incident d'échec
+        for (P p : candidates) {
+            Map<Long, List<Long>> pre = prerequisParChaine.getOrDefault(p.chaineId(), Map.of());
+            for (R r : derniersRuns(p)) {
+                boolean erreurApp = r.type() == JobType.ERREUR_APPLICATION && r.statut() == RunStatus.DONE_OK && p.enErreur();
+                if (r.statut() == RunStatus.DONE_KO || r.statut() == RunStatus.ABORTED || erreurApp) {
+                    bruts.add(new Brut(p, r, erreurApp, enAval(r.etapeId(), pre)));
+                    enIncident.add(p.chaineId() + ":" + p.date());
+                }
+            }
+        }
+        Map<Long, List<ChainLink>> amonts = new HashMap<>();
+        liens.findByToChainIdIn(parChaine.keySet()).forEach(l -> amonts.computeIfAbsent(l.getToChainId(),
+                k -> new ArrayList<>()).add(l));
+        for (P p : candidates) {
+            if ((p.statut() != ProductionStatus.PENDING && p.statut() != ProductionStatus.RUNNING) || p.creneau() == null
+                    || !p.creneau().isBefore(limite)) {
+                continue;
+            }
+            boolean amontEnIncident = amonts.getOrDefault(p.chaineId(), List.of()).stream()
+                    .anyMatch(l -> enIncident.contains(l.getFromChainId() + ":" + p.date()));
+            Map<Long, List<Long>> pre = prerequisParChaine.getOrDefault(p.chaineId(), Map.of());
+            Map<Long, R> parEtape = new HashMap<>();
+            derniersRuns(p).forEach(r -> parEtape.put(r.etapeId(), r));
+            for (R r : parEtape.values()) {
+                if (!EN_ATTENTE.contains(r.statut())) {
+                    continue;
+                }
+                boolean prerequisTermines = pre.getOrDefault(r.etapeId(), List.of()).stream()
+                        .map(parEtape::get).allMatch(x -> x == null || TERMINE_SANS_INCIDENT.contains(x.statut()));
+                if (r.statut() == RunStatus.HELD || (prerequisTermines && !amontEnIncident)) {
+                    bruts.add(new Brut(p, r, false, enAval(r.etapeId(), pre)));
+                }
+            }
+        }
+
+        Map<Long, Job> parJob = new HashMap<>();
+        Set<Long> idsJobs = new HashSet<>();
+        bruts.forEach(b -> {
+            idsJobs.add(b.run().jobId());
+            b.etapesEnAval().forEach(e -> b.production().runs().stream().filter(r -> r.etapeId() == e)
+                    .forEach(r -> idsJobs.add(r.jobId())));
+        });
+        jobs.findAllById(idsJobs).forEach(j -> parJob.put(j.getId(), j));
+        if (filtres.jobId() != null) {
+            bruts = bruts.stream().filter(b -> filtres.jobId() == b.run().jobId()).toList();
+        }
+        bruts = bruts.stream()
+                .sorted(Comparator.comparing((Brut b) -> depuis(b), Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparingLong(b -> b.run().id()))
+                .limit(reglages.getIncidentsMax()).toList();
+
+        Map<String, String> arretes = arretesPar(bruts);
+        Map<Long, List<String>> applicationsEnAval = new HashMap<>();
+        List<Incident> incidents = new ArrayList<>();
+        for (Brut b : bruts) {
+            Chain c = parChaine.get(b.production().chaineId());
+            incidents.add(incident(b, c, parJob, arretes, amonts.getOrDefault(c.getId(), List.of()),
+                    applicationsEnAval.computeIfAbsent(c.getId(), this::applicationsEnAval), droits.executer().test(c)));
+        }
+        return new Reponse(maintenant, incidents);
+    }
+
+    // ---- Lecture ----
+
+    private List<P> candidates(Instant limite) {
+        List<P> resultat = new ArrayList<>();
+        Set<Long> masquees = new HashSet<>();
+        if (lecteur.actif()) {
+            for (P p : magasin()) {
+                masquees.add(p.id());
+                resultat.add(p);
+            }
+        }
+        Set<Long> ids = new TreeSet<>(runs.productionsAvecEchec());
+        ids.addAll(productions.enErreurApplication());
+        ids.addAll(runs.productionsEnRetard(limite));
+        ids.removeAll(masquees);
+        if (!ids.isEmpty()) {
+            Map<Long, List<Run>> parProduction = new HashMap<>();
+            for (Run r : runs.findByProductionIdIn(ids)) {
+                parProduction.computeIfAbsent(r.getProduction().getId(), k -> new ArrayList<>()).add(r);
+            }
+            parProduction.values().forEach(l -> resultat.add(depuisTables(l)));
+        }
+        return resultat;
+    }
+
+    /** Productions du magasin, lecture d'ensemble une seule à la fois et gardée {@code incidents-cache-ms} (lecture coûteuse). */
+    private List<P> magasin() {
+        long cacheMs = reglages.getIncidentsCacheMs();
+        if (cacheMs <= 0) {
+            return lecteur.productions(Set.of()).stream().map(IncidentsService::depuisMagasin).toList();
+        }
+        Instantane i = instantane;
+        if (i == null || System.nanoTime() - i.expireNs() >= 0) {
+            synchronized (verrouCache) {
+                i = instantane;
+                if (i == null || System.nanoTime() - i.expireNs() >= 0) {
+                    i = new Instantane(System.nanoTime() + cacheMs * 1_000_000L,
+                            lecteur.productions(Set.of()).stream().map(IncidentsService::depuisMagasin).toList());
+                    instantane = i;
+                }
+            }
+        }
+        return i.productions();
+    }
+
+    private static P depuisMagasin(ProductionVue v) {
+        return new P(v.id(), v.chaineId(), v.date(), v.statut(), v.prevueLe(), v.enErreur(), v.messageErreur(),
+                v.runs().stream().map(r -> new R(r.id(), r.etapeId(), r.jobId(), r.type(), r.statut(), r.tentative(), r.debut(),
+                        r.fin(), r.code(), r.motif(), r.retardMs(), r.sortie(), r.details())).toList());
+    }
+
+    private static P depuisTables(List<Run> l) {
+        Production p = l.get(0).getProduction();
+        return new P(p.getId(), p.getChain().getId(), p.getDateProduction(), p.getStatus(), p.getScheduledAt(), p.isEnErreur(),
+                p.getMessageErreur(), l.stream().map(r -> new R(r.getId(),
+                        r.getChainStep() == null ? -r.getId() : r.getChainStep().getId(), r.getJob().getId(),
+                        r.getJob().getType(), r.getStatus(), r.getAttempt() == null ? 0 : r.getAttempt(), r.getStartedAt(),
+                        r.getEndedAt(), r.getExitCode(), r.getMotifAttente(), r.getRetardMs(), r.getOutputRef(), r.getDetails()))
+                .toList());
+    }
+
+    /** Dernier run de chaque étape (une relance en mode postgres crée un nouveau run pour la même étape). */
+    private static List<R> derniersRuns(P p) {
+        Map<Long, R> parEtape = new HashMap<>();
+        for (R r : p.runs()) {
+            parEtape.merge(r.etapeId(), r, (a, b) -> a.id() >= b.id() ? a : b);
+        }
+        return parEtape.values().stream().sorted(Comparator.comparingLong(R::id)).toList();
+    }
+
+    /** Prérequis de chaque étape (prérequis retirés exclus), par chaîne. */
+    private Map<Long, Map<Long, List<Long>>> prerequis(Set<Long> idsChaines) {
+        Map<Long, Map<Long, List<Long>>> m = new HashMap<>();
+        if (idsChaines.isEmpty()) {
+            return m;
+        }
+        for (DependanceLegere d : dependances.dependancesLegeresDesChaines(idsChaines)) {
+            if (!d.prerequisRetire()) {
+                m.computeIfAbsent(d.chaineId(), k -> new HashMap<>()).computeIfAbsent(d.etapeId(), k -> new ArrayList<>())
+                        .add(d.prerequisId());
+            }
+        }
+        return m;
+    }
+
+    /** Étapes en aval (transitivement) d'une étape. */
+    private static List<Long> enAval(long etape, Map<Long, List<Long>> prerequis) {
+        Map<Long, List<Long>> successeurs = new HashMap<>();
+        prerequis.forEach((e, pres) -> pres.forEach(pr -> successeurs.computeIfAbsent(pr, k -> new ArrayList<>()).add(e)));
+        Set<Long> vus = new LinkedHashSet<>();
+        ArrayDeque<Long> file = new ArrayDeque<>(successeurs.getOrDefault(etape, List.of()));
+        while (!file.isEmpty()) {
+            Long e = file.poll();
+            if (vus.add(e)) {
+                file.addAll(successeurs.getOrDefault(e, List.of()));
+            }
+        }
+        return List.copyOf(vus);
+    }
+
+    /** Applications en aval par les liens entre applications (transitivement), triées par nom. */
+    private List<String> applicationsEnAval(long chaine) {
+        Set<Long> vues = new HashSet<>(Set.of(chaine));
+        Set<Long> front = Set.of(chaine);
+        while (!front.isEmpty()) {
+            Set<Long> suivant = new HashSet<>();
+            for (ChainLink l : liens.findByFromChainIdIn(front)) {
+                if (vues.add(l.getToChainId())) {
+                    suivant.add(l.getToChainId());
+                }
+            }
+            front = suivant;
+        }
+        vues.remove(chaine);
+        if (vues.isEmpty()) {
+            return List.of();
+        }
+        Set<String> noms = new TreeSet<>();
+        chaines.findAllById(vues).forEach(c -> noms.add(c.getName()));
+        return List.copyOf(noms);
+    }
+
+    /** Auteur de l'arrêt des runs ABORTED (audit ABORT_RUN sur le run, ou ABORT_PRODUCTION sur sa production). */
+    private Map<String, String> arretesPar(List<Brut> bruts) {
+        Set<String> cibles = new HashSet<>();
+        bruts.stream().filter(b -> b.run().statut() == RunStatus.ABORTED).forEach(b -> {
+            cibles.add("run " + b.run().id());
+            cibles.add("production " + b.production().id());
+        });
+        Map<String, String> m = new HashMap<>();
+        if (!cibles.isEmpty()) {
+            audit.auteurs(List.of("ABORT_RUN", "ABORT_PRODUCTION"), cibles).forEach(l -> m.put((String) l[0], (String) l[1]));
+        }
+        return m;
+    }
+
+    // ---- Construction ----
+
+    private static Instant depuis(Brut b) {
+        R r = b.run();
+        if (EN_ATTENTE.contains(r.statut())) {
+            return b.production().creneau();
+        }
+        return r.fin() != null ? r.fin() : r.debut() != null ? r.debut() : b.production().creneau();
+    }
+
+    private Incident incident(Brut b, Chain c, Map<Long, Job> parJob, Map<String, String> arretes, List<ChainLink> amonts,
+                              List<String> applicationsEnAval, boolean peutExecuter) {
+        P p = b.production();
+        R r = b.run();
+        Job job = parJob.get(r.jobId());
+        Reference ref = new Reference(c.getEnvironmentId(), c.getEnvironmentCode(), c.getId(), c.getName(), r.jobId(),
+                job == null ? null : job.getName(), p.id(), p.date());
+        int max = job == null || job.getRetryCount() == null ? 1 : job.getRetryCount() + 1;
+
+        List<Impact> impacts = new ArrayList<>();
+        Map<Long, R> parEtape = new HashMap<>();
+        derniersRuns(p).forEach(x -> parEtape.put(x.etapeId(), x));
+        List<String> bloques = b.etapesEnAval().stream().map(parEtape::get)
+                .filter(x -> x != null && x.statut() != RunStatus.DONE_OK)
+                .map(x -> parJob.containsKey(x.jobId()) ? parJob.get(x.jobId()).getName() : null)
+                .filter(n -> n != null).distinct().sorted().toList();
+        if (!bloques.isEmpty()) {
+            impacts.add(new Impact("BLOQUE_JOBS", false, bloques, null));
+        }
+        if (!applicationsEnAval.isEmpty()) {
+            impacts.add(new Impact("BLOQUE_APPLICATIONS", false, null, applicationsEnAval));
+        }
+
+        Personne arretePar = null;
+        if (r.statut() == RunStatus.ABORTED) {
+            String who = arretes.getOrDefault("run " + r.id(), arretes.get("production " + p.id()));
+            arretePar = who == null ? null : new Personne(who, who);
+        }
+        String message = b.erreurApplication() ? p.messageErreur() : message(r);
+        Action conseillee = r.statut() == RunStatus.DONE_KO || b.erreurApplication() ? Action.REPRENDRE
+                : r.statut() == RunStatus.ABORTED ? Action.RELANCER : null;
+        return new Incident(r.id(), r.statut(), ref, depuis(b), p.creneau(), r.retardMs(), r.tentative(), max, r.code(),
+                message, b.erreurApplication(), arretePar, null, conseillee, null, impacts, attentes(p, r, amonts),
+                gestes(p, r, c, peutExecuter));
+    }
+
+    /** Dernière ligne non vide de la sortie, à défaut le dernier segment des détails ; bornée à 300 caractères. */
+    static String message(R r) {
+        String texte = derniereLigne(r.sortie());
+        if (texte == null && r.details() != null) {
+            String[] segments = r.details().split(" \\| ");
+            texte = derniereLigne(segments[segments.length - 1]);
+        }
+        if (texte == null) {
+            return null;
+        }
+        return texte.length() <= MESSAGE_MAX ? texte : texte.substring(texte.length() - MESSAGE_MAX);
+    }
+
+    private static String derniereLigne(String s) {
+        if (s == null) {
+            return null;
+        }
+        String[] lignes = s.split("\\R");
+        for (int i = lignes.length - 1; i >= 0; i--) {
+            if (!lignes[i].isBlank()) {
+                return lignes[i].strip();
+            }
+        }
+        return null;
+    }
+
+    private List<Attente> attentes(P p, R r, List<ChainLink> amonts) {
+        if (!EN_ATTENTE.contains(r.statut())) {
+            return List.of();
+        }
+        List<Attente> a = new ArrayList<>();
+        if (r.statut() == RunStatus.HELD) {
+            a.add(new Attente("RETENU", false, "Retenu par un opérateur : à libérer pour qu'il parte.", null));
+        }
+        if (p.statut() == ProductionStatus.PENDING) {
+            for (ChainLink l : amonts) {
+                a.add(attenteDeLien(l, p.date()));
+            }
+        }
+        if (r.motif() != null && !r.motif().isBlank()) {
+            String motif = r.motif().strip();
+            String type = r.type() == JobType.AGENT ? "AGENT" : "RESSOURCE";
+            a.add(new Attente(type, false, Character.toUpperCase(motif.charAt(0)) + motif.substring(1) + ".", null));
+        } else if (r.type() == JobType.AGENT && r.statut() == RunStatus.PENDING) {
+            a.add(new Attente("AGENT", false, "En attente de remise à l'agent.", null));
+        }
+        return a;
+    }
+
+    private Attente attenteDeLien(ChainLink l, LocalDate date) {
+        Chain amont = chaines.findById(l.getFromChainId()).orElse(null);
+        if (amont == null) {
+            return new Attente("LIEN", false, "Attend une application supprimée.", null);
+        }
+        String attendu = switch (l.getCondition() == null ? DependencyCondition.ON_SUCCESS : l.getCondition()) {
+            case ON_SUCCESS -> "terminée OK";
+            case ON_FAILURE -> "terminée en échec";
+            case ALWAYS -> "terminée";
+        };
+        String base = "Attend " + amont.getName() + " du " + date + " " + attendu + ".";
+        ProductionStatus st = productionDe(amont.getId(), date);
+        if (st == null) {
+            return new Attente("LIEN", false, base + " Elle n'a pas encore de production.", null);
+        }
+        boolean finie = st == ProductionStatus.DONE_OK || st == ProductionStatus.DONE_KO || st == ProductionStatus.ABORTED
+                || st == ProductionStatus.SKIPPED;
+        boolean satisfaite = finie && switch (l.getCondition() == null ? DependencyCondition.ON_SUCCESS : l.getCondition()) {
+            case ON_SUCCESS -> st == ProductionStatus.DONE_OK;
+            case ON_FAILURE -> st == ProductionStatus.DONE_KO || st == ProductionStatus.ABORTED;
+            case ALWAYS -> true;
+        };
+        return new Attente("LIEN", satisfaite, base + " Elle est " + libelle(st) + ".", null);
+    }
+
+    private ProductionStatus productionDe(long chaine, LocalDate date) {
+        if (lecteur.actif()) {
+            ProductionStatus st = magasin().stream().filter(v -> v.chaineId() == chaine && v.date().equals(date))
+                    .max(Comparator.comparingLong(P::id)).map(P::statut).orElse(null);
+            if (st != null) {
+                return st;
+            }
+        }
+        return productions.findByChainIdAndDateProduction(chaine, date).map(Production::getStatus).orElse(null);
+    }
+
+    private static String libelle(ProductionStatus st) {
+        return switch (st) {
+            case PENDING -> "en attente";
+            case RUNNING -> "en cours";
+            case DONE_OK -> "terminée OK";
+            case DONE_KO -> "en échec";
+            case ABORTED -> "arrêtée";
+            case SKIPPED -> "sautée";
+        };
+    }
+
+    /** Tous les gestes, chacun permis ou non avec sa raison (le front n'en recalcule aucun). */
+    private static List<GestePossible> gestes(P p, R r, Chain c, boolean peutExecuter) {
+        String droit = peutExecuter ? null : "Droit PRODUCTION:EXECUTE manquant sur " + c.getName();
+        RunStatus s = r.statut();
+        boolean fermee = p.statut() == ProductionStatus.DONE_KO || p.statut() == ProductionStatus.ABORTED;
+        boolean unRunTourne = p.runs().stream().anyMatch(x -> x.statut() == RunStatus.RUNNING);
+        List<GestePossible> g = new ArrayList<>();
+        g.add(new GestePossible(Action.PRENDRE, false, "Prise en charge pas encore disponible"));
+        g.add(new GestePossible(Action.RENDRE, false, "Prise en charge pas encore disponible"));
+        g.add(geste(Action.RELANCER, droit, s != RunStatus.RUNNING, "Le run est en cours d'exécution"));
+        boolean evalueParLeMoteur = r.type() == JobType.GATE || r.type() == JobType.ERREUR_APPLICATION;
+        g.add(geste(Action.LANCER, droit, s == RunStatus.WAITING && !evalueParLeMoteur, evalueParLeMoteur
+                ? "Une porte ou une erreur d'application est évaluée par le moteur"
+                : s == RunStatus.PENDING ? "Le run est déjà prêt : il attend une place d'exécution, une ressource ou son agent"
+                : "Seul un run en attente se lance sans attendre"));
+        g.add(geste(Action.REPRENDRE, droit, fermee && !unRunTourne,
+                unRunTourne ? "Un run de la production est en cours" : "La production n'est ni en échec ni arrêtée"));
+        g.add(geste(Action.FORCER, droit, s == RunStatus.DONE_KO || s == RunStatus.ABORTED,
+                "Seul un run en échec ou arrêté se force à OK"));
+        g.add(geste(Action.SAUTER, droit, EN_ATTENTE.contains(s), "Seul un run en attente ou retenu se saute"));
+        g.add(geste(Action.RETENIR, droit, s == RunStatus.WAITING || s == RunStatus.PENDING, "Seul un run en attente se retient"));
+        g.add(geste(Action.LIBERER, droit, s == RunStatus.HELD, "Le run n'est pas retenu"));
+        g.add(geste(Action.ARRETER, droit, EN_ATTENTE.contains(s) || s == RunStatus.RUNNING, "Le run est déjà terminé"));
+        return g;
+    }
+
+    private static GestePossible geste(Action a, String droit, boolean etatPermet, String raisonEtat) {
+        if (droit != null) {
+            return new GestePossible(a, false, droit);
+        }
+        return new GestePossible(a, etatPermet, etatPermet ? null : raisonEtat);
+    }
+}

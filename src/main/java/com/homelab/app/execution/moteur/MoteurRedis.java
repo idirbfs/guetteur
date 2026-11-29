@@ -709,6 +709,21 @@ public class MoteurRedis {
         }
     }
 
+    /**
+     * Geste « lancer sans attendre » (#265) : un run WAITING est mis en file comme s'il était prêt, sans évaluer ses prérequis
+     * (ressources, agent et places d'exécution restent exigés). La production démarre avec lui : la barrière des liens ne la
+     * retient plus. Faux si le run n'est plus WAITING.
+     */
+    public boolean lancerSansPrerequis(long productionId, long runId, Instant maintenant) {
+        EtatProduction production = magasin.production(productionId).orElse(null);
+        EtatRun run = magasin.run(productionId, runId).orElse(null);
+        if (production == null || run == null || run.statut() != RunStatus.WAITING) {
+            return false;
+        }
+        source.preparerConfigs(List.of(run.jobId()));
+        return preparer(production, run, maintenant);
+    }
+
     private boolean preparer(EtatProduction production, EtatRun run, Instant maintenant) {
         if (run.type() == JobType.AGENT) {
             return preparerAgent(production, run, maintenant);

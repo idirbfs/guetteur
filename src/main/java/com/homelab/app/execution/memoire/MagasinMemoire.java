@@ -1536,7 +1536,7 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
 
     @Override
     public ResultatAction agirSurRun(long productionId, long runId, ActionRun action, RunStatus cible, String trace,
-                                     Instant maintenant) {
+                                     Instant maintenant, RunStatus attendu) {
         if (action == ActionRun.DEFINIR && cible != RunStatus.DONE_OK && cible != RunStatus.DONE_KO
                 && cible != RunStatus.RUNNING && cible != RunStatus.WAITING) {
             throw new IllegalArgumentException("Statut non modifiable : " + cible);
@@ -1553,6 +1553,9 @@ public class MagasinMemoire implements MagasinExecutions, com.homelab.app.execut
                 }
                 RunStatus avant = r.statut();
                 ProductionStatus ps = p.statut();
+                if (attendu != null && attendu != avant) {
+                    return ResultatAction.refus(ResultatAction.Code.STATUT_REFUSE, avant, ps);
+                }
                 boolean rouvrir = false;
                 switch (action) {
                     case MAINTENIR -> {

@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -144,12 +145,90 @@ class OperateursRedisTest {
         }
     }
 
+    /** #265 : statut attendu vérifié par le script (409 ETAT_CHANGE, rien n'est modifié), motif obligatoire, motif dans l'audit. */
+    @Test
+    void gesteAvecStatutAttenduEtMotif() throws Exception {
+        Jeu j = new Jeu("OPR-GESTE", ProductionStatus.DONE_KO, RunStatus.DONE_KO, RunStatus.SKIPPED);
+        mvc.perform(post("/api/v1/runs/{id}/force-ok", j.ra))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MOTIF_OBLIGATOIRE"));
+        mvc.perform(post("/api/v1/runs/{id}/force-ok", j.ra).contentType("application/json")
+                        .content("{\"motif\":\"x\",\"statutAttendu\":\"ABORTED\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
+        assertThat(magasin.run(j.p, j.ra).orElseThrow().statut()).isEqualTo(RunStatus.DONE_KO);
+        mvc.perform(post("/api/v1/runs/{id}/force-ok", j.ra).contentType("application/json")
+                        .content("{\"statutAttendu\":\"NIMPORTE\",\"motif\":\"x\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALIDE"));
+        mvc.perform(post("/api/v1/runs/{id}/force-ok", j.ra).contentType("application/json")
+                        .content("{\"motif\":\"fichier rejoué à la main\",\"statutAttendu\":\"DONE_KO\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE_OK"));
+        assertThat(j.audit("FORCE_OK_RUN")).singleElement()
+                .satisfies(l -> assertThat(l.getDetails()).contains("motif : fichier rejoué à la main"));
+        // reprise : statut attendu sur la production
+        mvc.perform(post("/api/v1/productions/{id}/resume", j.p).contentType("application/json")
+                        .content("{\"statutAttendu\":\"DONE_KO\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
+    }
+
+    /** #265 : lancer sans attendre ; le prérequis en échec est ignoré pour ce run, que le moteur joue. */
+    @Test
+    void lancerSansAttendre() throws Exception {
+        Jeu j = new Jeu("OPR-LANCER", ProductionStatus.PENDING, RunStatus.DONE_KO, RunStatus.WAITING);
+        mvc.perform(post("/api/v1/runs/{id}/start-now", j.rb))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MOTIF_OBLIGATOIRE"));
+        mvc.perform(post("/api/v1/runs/{id}/start-now", j.ra).contentType("application/json").content("{\"motif\":\"x\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
+        mvc.perform(post("/api/v1/runs/{id}/start-now", j.rb).header("X-Operator", "alice").contentType("application/json")
+                        .content("{\"motif\":\"amont rejoué ailleurs\",\"statutAttendu\":\"WAITING\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"));
+        assertThat(j.audit("START_RUN_NOW")).singleElement()
+                .satisfies(l -> assertThat(l.getDetails()).contains("motif : amont rejoué ailleurs"));
+        long limite = System.currentTimeMillis() + 15_000;
+        while (System.currentTimeMillis() < limite && magasin.run(j.p, j.rb).orElseThrow().statut() != RunStatus.DONE_OK) {
+            moteur.cycle();
+            Thread.sleep(30);
+        }
+        assertThat(magasin.run(j.p, j.rb).orElseThrow().statut()).isEqualTo(RunStatus.DONE_OK);
+    }
+
+    /** #265 : la file d'incidents lit le magasin ; un incident sort de la file dès que son run est forcé. */
+    @Test
+    void fileDIncidentsDuMagasin() throws Exception {
+        Jeu j = new Jeu("OPR-INC", ProductionStatus.DONE_KO, RunStatus.DONE_KO, RunStatus.SKIPPED);
+        mvc.perform(get("/api/v1/exploitation/incidents").param("chainId", j.chaine.getId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.incidents.length()").value(1))
+                .andExpect(jsonPath("$.incidents[0].runId").value(j.ra))
+                .andExpect(jsonPath("$.incidents[0].reference.productionId").value(j.p))
+                .andExpect(jsonPath("$.incidents[0].impacts[0].jobs[0]").value("b"));
+        mvc.perform(post("/api/v1/runs/{id}/force-ok", j.ra).contentType("application/json").content("{\"motif\":\"x\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/exploitation/incidents").param("chainId", j.chaine.getId().toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.incidents.length()").value(0));
+    }
+
+    /** #265 : relancer un run en mode redis (il n'existait que le chemin postgres) : il repart comme neuf et le moteur le joue. */
+    @Test
+    void relancerUnRun() throws Exception {
+        Jeu j = new Jeu("OPR-RERUN", ProductionStatus.DONE_KO, RunStatus.DONE_KO, RunStatus.SKIPPED);
+        long avant = runs.count();
+        mvc.perform(post("/api/v1/runs/{id}/rerun", j.ra).contentType("application/json")
+                        .content("{\"statutAttendu\":\"WAITING\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
+        mvc.perform(post("/api/v1/runs/{id}/rerun", j.ra).header("X-Operator", "alice").contentType("application/json")
+                        .content("{\"motif\":\"réseau revenu\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("WAITING"));
+        assertThat(j.audit("RERUN_RUN")).singleElement()
+                .satisfies(l -> assertThat(l.getDetails()).contains("run " + j.ra).contains("motif : réseau revenu"));
+        j.jusquA(ProductionStatus.DONE_OK);
+        assertThat(runs.count()).isEqualTo(avant);
+    }
+
     @Test
     void forcerOkRouvreLaProductionEtLeMoteurLaTermine() throws Exception {
         Jeu j = new Jeu("OPR-FORCE", ProductionStatus.DONE_KO, RunStatus.DONE_KO, RunStatus.SKIPPED);
         long avant = runs.count();
 
-        mvc.perform(post("/api/v1/runs/{id}/force-ok", j.ra).header("X-Operator", "alice"))
+        mvc.perform(post("/api/v1/runs/{id}/force-ok", j.ra).contentType("application/json").content("{\"motif\":\"test\"}").header("X-Operator", "alice"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE_OK"));
 
         assertThat(magasin.estForce(j.p, j.ra)).isTrue();
@@ -161,7 +240,7 @@ class OperateursRedisTest {
         assertThat(magasin.run(j.p, j.rb).orElseThrow().statut()).isEqualTo(RunStatus.DONE_OK);
         assertThat(runs.count()).as("rien dans la table run").isEqualTo(avant);
         // un second forçage est refusé : 409
-        mvc.perform(post("/api/v1/runs/{id}/force-ok", j.ra).header("X-Operator", "alice")).andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/runs/{id}/force-ok", j.ra).contentType("application/json").content("{\"motif\":\"test\"}").header("X-Operator", "alice")).andExpect(status().isConflict());
     }
 
     @Test
@@ -196,11 +275,11 @@ class OperateursRedisTest {
                 .andExpect(jsonPath("$.status").value("WAITING"));
         mvc.perform(post("/api/v1/runs/{id}/release", j.ra)).andExpect(status().isBadRequest());
 
-        mvc.perform(post("/api/v1/runs/{id}/skip", j.ra).header("X-Operator", "alice"))
+        mvc.perform(post("/api/v1/runs/{id}/skip", j.ra).contentType("application/json").content("{\"motif\":\"test\"}").header("X-Operator", "alice"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SKIPPED"))
                 .andExpect(jsonPath("$.skippedByOperator").value(true));
         assertThat(magasin.run(j.p, j.ra).orElseThrow().details()).contains("sauté par l'opérateur alice");
-        mvc.perform(post("/api/v1/runs/{id}/skip", j.ra)).andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/runs/{id}/skip", j.ra).contentType("application/json").content("{\"motif\":\"test\"}")).andExpect(status().isConflict());
 
         mvc.perform(post("/api/v1/runs/{id}/statut", j.rb).contentType("application/json").content("{\"statut\":\"DONE_OK\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE_OK"));

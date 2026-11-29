@@ -638,4 +638,23 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     @org.springframework.data.jpa.repository.Modifying
     @Query("delete from Run r where r.production.id = :productionId and r.status in :statuts")
     int supprimerNonDemarres(@Param("productionId") Long productionId, @Param("statuts") java.util.Collection<RunStatus> statuts);
+
+    /**
+     * Identifiants des productions qui ont un run en échec ou arrêté (écran Exploitation, #265), hors productions SKIPPED.
+     * La retenue des seuls derniers runs de chaque étape se fait en mémoire.
+     */
+    @Query("select distinct r.production.id from Run r where r.status in (com.homelab.app.domain.RunStatus.DONE_KO,"
+            + " com.homelab.app.domain.RunStatus.ABORTED) and r.production.status <> com.homelab.app.domain.ProductionStatus.SKIPPED")
+    List<Long> productionsAvecEchec();
+
+    /** Productions actives dont le créneau est passé avant {@code limite} et qui ont un run en attente ou retenu (#265). */
+    @Query("select distinct r.production.id from Run r where r.status in (com.homelab.app.domain.RunStatus.WAITING,"
+            + " com.homelab.app.domain.RunStatus.PENDING, com.homelab.app.domain.RunStatus.HELD)"
+            + " and r.production.status in (com.homelab.app.domain.ProductionStatus.PENDING, com.homelab.app.domain.ProductionStatus.RUNNING)"
+            + " and r.production.scheduledAt < :limite")
+    List<Long> productionsEnRetard(@Param("limite") Instant limite);
+
+    /** Runs de ces productions avec leur job et leur étape (une requête). */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "chainStep", "production"})
+    List<Run> findByProductionIdIn(java.util.Collection<Long> productionIds);
 }
