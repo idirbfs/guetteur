@@ -146,7 +146,7 @@ public class CatalogueDroits {
     private List<Droit> manquantsGlobaux(Set<String> existants) {
         List<Droit> manquants = new ArrayList<>();
         for (TypeDroit type : TypeDroit.values()) {
-            if (!type.global()) {
+            if (!type.pourGlobal()) {
                 continue;
             }
             for (ActionDroit action : type.actions()) {

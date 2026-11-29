@@ -223,9 +223,9 @@ public class VerificationExterne {
             if (nom.isBlank()) {
                 return fin(e, "", false, "Aucune connexion désignée dans le payload", debut);
             }
-            Connexion c = connexions.findByEnvironment_IdAndName(e.environnementId(), nom).orElse(null);
+            Connexion c = connexions.utilisablePar(nom, e.environnementId()).orElse(null);
             if (c == null) {
-                return fin(e, nom, false, "Connexion « " + nom + " » introuvable dans l'environnement de la chaîne", debut);
+                return fin(e, nom, false, "Connexion « " + nom + " » introuvable ou non utilisable par l'environnement de la chaîne", debut);
             }
             ConnexionTester.Resultat r = testeur.tester(c);
             return fin(e, nom + " (" + c.getType() + ")", r.ok(), r.message(), debut);

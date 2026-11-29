@@ -175,11 +175,12 @@ class RechercheApiTest {
     }
 
     @Test
-    void rechercheTropCourteOuAbsente400() throws Exception {
+    void rechercheVideOuAbsente400UneLettreSuffit() throws Exception {
         mvc.perform(get("/api/v1/search")).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error", containsString("au moins 2")));
+                .andExpect(jsonPath("$.error", containsString("au moins 1")));
         mvc.perform(get("/api/v1/search").param("q", "")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/v1/search").param("q", " a ")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/search").param("q", "   ")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/search").param("q", " a ")).andExpect(status().isOk()); // suggestions à la frappe (#283)
         mvc.perform(get("/api/v1/search").param("q", "ab")).andExpect(status().isOk());
     }
 
@@ -206,7 +207,7 @@ class RechercheApiTest {
                 .andExpect(jsonPath("$[0].name", is("cx-" + e1.getCode())));
         mvc.perform(get("/api/v1/connexions").param("environmentId", e2.getId().toString()))
                 .andExpect(jsonPath("$[0].name", is("cx-" + e2.getCode())));
-        mvc.perform(get("/api/v1/connexions")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/connexions")).andExpect(status().isOk()); // sans paramètre : toutes (#281)
         mvc.perform(get("/api/v1/calendars").param("environmentId", e1.getId().toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].name", is("cal-" + e1.getCode())));

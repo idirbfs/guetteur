@@ -16,13 +16,36 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Collectors;
 
-@Tag(name = "Calendriers", description = "Calendriers d'environnement")
+@Tag(name = "Calendriers", description = "Calendriers : d'un environnement, partagés entre environnements, ou globaux")
 @RestController
 @RequestMapping("/api/v1/calendars")
 public class CalendarController {
 
-    public record CalendarRequest(@NotNull Long environmentId, @NotBlank String name, CalendarKind kind,
-                                  Long baseCalendarId, String description) {
+    /**
+     * {@code environmentId} : environnement propriétaire, facultatif depuis #281 (absent = calendrier global ou partagé ; il ne
+     * change jamais après la création, et à la modification il est ignoré pour un calendrier sans propriétaire).
+     * {@code partageAvec} : environnements autorisés en plus du propriétaire (absent = inchangé, liste vide = aucun).
+     */
+    public record CalendarRequest(Long environmentId, @NotBlank String name, CalendarKind kind,
+                                  Long baseCalendarId, String description, List<Long> partageAvec) {
+        public CalendarRequest(Long environmentId, String name, CalendarKind kind, Long baseCalendarId, String description) {
+            this(environmentId, name, kind, baseCalendarId, description, null);
+        }
+    }
+
+    /** Calendrier tel que l'interface le lit (mêmes champs qu'avant #281, plus {@code global} et {@code partageAvec}). */
+    public record CalendarView(Long id, Long environmentId, String environmentCode, String name, CalendarKind kind,
+                               CalendarView baseCalendar, String description, boolean global,
+                               List<EnvironnementPartage> partageAvec, com.homelab.app.scheduler.UtilisationsService.Resume utilisePar) {
+        static CalendarView de(Calendar c, com.homelab.app.scheduler.UtilisationsService.Resume utilisePar) {
+            return de(c, true, utilisePar);
+        }
+
+        private static CalendarView de(Calendar c, boolean avecBase, com.homelab.app.scheduler.UtilisationsService.Resume utilisePar) {
+            return new CalendarView(c.getId(), c.getEnvironmentId(), c.getEnvironmentCode(), c.getName(), c.getKind(),
+                    avecBase && c.getBaseCalendar() != null ? de(c.getBaseCalendar(), false, null) : null, c.getDescription(),
+                    c.global(), EnvironnementPartage.de(c.getPartages()), utilisePar);
+        }
     }
 
     public record CalendarDayRequest(@NotNull LocalDate dayDate, @NotNull CalendarDayStatus status, String label) {
@@ -33,10 +56,13 @@ public class CalendarController {
     private final EnvironmentRepository environmentRepository;
     private final AppAuth auth;
     private final com.homelab.app.scheduler.material.CalendarMaterializationService materializer;
+    private final com.homelab.app.scheduler.UtilisationsService utilisations;
 
     public CalendarController(CalendarRepository calendarRepository, CalendarDayRepository dayRepository,
                               EnvironmentRepository environmentRepository, AppAuth auth,
-                              com.homelab.app.scheduler.material.CalendarMaterializationService materializer) {
+                              com.homelab.app.scheduler.material.CalendarMaterializationService materializer,
+                              com.homelab.app.scheduler.UtilisationsService utilisations) {
+        this.utilisations = utilisations;
         this.calendarRepository = calendarRepository;
         this.dayRepository = dayRepository;
         this.environmentRepository = environmentRepository;
@@ -46,29 +72,49 @@ public class CalendarController {
 
     // ---- Calendriers ----
 
+    /** Sans paramètre : tous les calendriers lisibles ; {@code environmentId} : ceux que l'environnement peut utiliser. */
     @GetMapping
-    public List<Calendar> list(@RequestParam(required = false) Long environmentId) {
-        AppAuth.Acces lisibles = auth.acces(TypeDroit.CALENDRIER, ActionDroit.READ);
-        var stream = environmentId != null
-                ? calendarRepository.findByEnvironment_IdOrderByName(environmentId).stream()
-                : calendarRepository.findAll().stream();
-        return stream.filter(c -> lisibles.permet(c.getEnvironment()))
+    @Transactional(readOnly = true)
+    public List<CalendarView> list(@RequestParam(required = false) Long environmentId) {
+        AppAuth.LectureObjets lisibles = auth.lectureObjets(TypeDroit.CALENDRIER);
+        var resumes = utilisations.resumes(com.homelab.app.scheduler.UtilisationsService.Type.CALENDRIER, applicationsLisibles());
+        return (environmentId != null ? calendarRepository.utilisablesPar(environmentId) : calendarRepository.findAllByOrderByName())
+                .stream().filter(c -> lisibles.permet(c.getEnvironment(), c.getPartages()))
+                .map(c -> CalendarView.de(c, resumes.getOrDefault(c.getId(), com.homelab.app.scheduler.UtilisationsService.Resume.VIDE)))
                 .collect(Collectors.toList());
     }
 
     @GetMapping("/{id}")
-    public Calendar get(@PathVariable Long id) {
+    @Transactional(readOnly = true)
+    public CalendarView get(@PathVariable Long id) {
         Calendar calendar = find(id);
-        auth.assertDroit(calendar.getEnvironment(), TypeDroit.CALENDRIER, ActionDroit.READ);
-        return calendar;
+        if (!auth.lectureObjets(TypeDroit.CALENDRIER).permet(calendar.getEnvironment(), calendar.getPartages())) {
+            throw new org.springframework.security.access.AccessDeniedException("Droit manquant : lecture du calendrier " + id);
+        }
+        return CalendarView.de(calendar, utilisations.resume(com.homelab.app.scheduler.UtilisationsService.Type.CALENDRIER, id, applicationsLisibles()));
+    }
+
+    /** Qui utilise ce calendrier (déclencheurs, échéances, calendriers dérivés) : environnements, applications, jobs (#282). */
+    @GetMapping("/{id}/utilisations")
+    @Transactional(readOnly = true)
+    public List<com.homelab.app.scheduler.UtilisationsService.ArbreEnv> utilisations(@PathVariable Long id) {
+        cal(find(id), ActionDroit.READ);
+        return utilisations.arbre(com.homelab.app.scheduler.UtilisationsService.Type.CALENDRIER, id, applicationsLisibles());
+    }
+
+    /** Applications dont l'appelant peut lire la chaîne : les seuls liens comptés et détaillés. */
+    private java.util.function.BiPredicate<Long, String> applicationsLisibles() {
+        AppAuth.Acces chaines = auth.acces(TypeDroit.CHAINE, ActionDroit.READ);
+        return (chaine, code) -> chaines.permet(chaine, code);
     }
 
     @PostMapping
-    public Calendar create(@Valid @RequestBody CalendarRequest req) {
-        Environment environnement = environmentRepository.findById(req.environmentId())
+    @Transactional
+    public CalendarView create(@Valid @RequestBody CalendarRequest req) {
+        Environment environnement = req.environmentId() == null ? null : environmentRepository.findById(req.environmentId())
                 .orElseThrow(() -> new ResourceNotFoundException("Environnement introuvable : " + req.environmentId()));
-        auth.assertDroit(environnement, TypeDroit.CALENDRIER, ActionDroit.WRITE);
-        if (calendarRepository.existsByEnvironment_IdAndName(environnement.getId(), req.name())) {
+        auth.assertEcritureObjet(TypeDroit.CALENDRIER, environnement);
+        if (calendarRepository.existsByName(req.name())) {
             throw new ConflictException("Calendrier déjà défini : " + req.name());
         }
         Calendar calendar = new Calendar();
@@ -76,19 +122,21 @@ public class CalendarController {
         calendar.setName(req.name());
         calendar.setKind(req.kind() != null ? req.kind() : CalendarKind.STANDARD);
         applyBase(calendar, req);
+        appliquerPartage(calendar, req);
         calendar.setDescription(req.description());
-        return calendarRepository.save(calendar);
+        return CalendarView.de(calendarRepository.save(calendar), com.homelab.app.scheduler.UtilisationsService.Resume.VIDE);
     }
 
     @PutMapping("/{id}")
-    public Calendar update(@PathVariable Long id, @Valid @RequestBody CalendarRequest req) {
+    @Transactional
+    public CalendarView update(@PathVariable Long id, @Valid @RequestBody CalendarRequest req) {
         Calendar calendar = find(id);
-        auth.assertDroit(calendar.getEnvironment(), TypeDroit.CALENDRIER, ActionDroit.WRITE);
-        if (!calendar.getEnvironment().getId().equals(req.environmentId())) {
-            throw new RequeteInvalide("L'environnement d'un calendrier ne peut pas être modifié");
+        auth.assertEcritureObjet(TypeDroit.CALENDRIER, calendar.getEnvironment());
+        if (calendar.getEnvironment() != null && req.environmentId() != null
+                && !calendar.getEnvironment().getId().equals(req.environmentId())) {
+            throw new RequeteInvalide("L'environnement propriétaire d'un calendrier ne peut pas être modifié");
         }
-        if (!calendar.getName().equals(req.name())
-                && calendarRepository.existsByEnvironment_IdAndName(calendar.getEnvironment().getId(), req.name())) {
+        if (!calendar.getName().equals(req.name()) && calendarRepository.existsByName(req.name())) {
             throw new ConflictException("Calendrier déjà défini : " + req.name());
         }
         calendar.setName(req.name());
@@ -96,8 +144,17 @@ public class CalendarController {
             calendar.setKind(req.kind());
         }
         applyBase(calendar, req);
+        appliquerPartage(calendar, req);
         calendar.setDescription(req.description());
-        return calendarRepository.save(calendar);
+        Calendar saved = calendarRepository.save(calendar);
+        return CalendarView.de(saved, utilisations.resume(com.homelab.app.scheduler.UtilisationsService.Type.CALENDRIER, saved.getId(), applicationsLisibles()));
+    }
+
+    private void appliquerPartage(Calendar calendar, CalendarRequest req) {
+        if (req.partageAvec() != null) {
+            calendar.getPartages().clear();
+            calendar.getPartages().addAll(EnvironnementPartage.resoudre(environmentRepository, req.partageAvec()));
+        }
     }
 
     @DeleteMapping("/{id}")
@@ -108,9 +165,14 @@ public class CalendarController {
         calendarRepository.deleteById(id);
     }
 
-    /** Droit sur un calendrier : son environnement. */
+    /** Droit sur un calendrier (#281) : lecture selon propriétaire, partage et globalité ; écriture selon le propriétaire. */
     private void cal(Calendar calendar, ActionDroit action) {
-        auth.assertDroit(calendar.getEnvironment(), TypeDroit.CALENDRIER, action);
+        if (action == ActionDroit.WRITE) {
+            auth.assertEcritureObjet(TypeDroit.CALENDRIER, calendar.getEnvironment());
+        } else if (!auth.lectureObjets(TypeDroit.CALENDRIER).permet(calendar.getEnvironment(), calendar.getPartages())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Droit manquant : lecture du calendrier " + calendar.getId());
+        }
     }
 
     private void applyBase(Calendar calendar, CalendarRequest req) {
@@ -124,6 +186,7 @@ public class CalendarController {
     // ---- Jours ----
 
     @GetMapping("/{id}/days")
+    @Transactional(readOnly = true)
     public List<CalendarDay> days(@PathVariable Long id, @RequestParam(required = false) Integer year) {
         cal(find(id), ActionDroit.READ);
         if (year != null) {

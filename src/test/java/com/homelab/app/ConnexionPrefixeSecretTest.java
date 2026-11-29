@@ -16,12 +16,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Préfixe des secrets : code de l'environnement, ou préfixe hérité de l'ancien regroupement ; environnement obligatoire. */
 @SpringBootTest
 @AutoConfigureMockMvc
 class ConnexionPrefixeSecretTest {
+
+    /** Le nom d'une connexion est unique globalement (#281) : chaque test repart d'une table vide. */
+    @org.springframework.beans.factory.annotation.Autowired
+    com.homelab.app.repository.ConnexionRepository depotPourNettoyage;
+
+    @org.junit.jupiter.api.BeforeEach
+    void viderLesConnexions() {
+        depotPourNettoyage.deleteAll();
+    }
 
     @Autowired EnvironmentRepository environnements;
     @Autowired ConnexionRepository connexions;
@@ -65,20 +75,32 @@ class ConnexionPrefixeSecretTest {
         service.verifierPourUsage(c);
     }
 
+    /** #281 : le propriétaire est facultatif (objet global) ; sans paramètre, les listes renvoient tout. */
     @Test
-    void environnementObligatoireEtListeParEnvironnement() throws Exception {
+    void proprietaireFacultatifEtListesSansParametre() throws Exception {
+        String nom = "glob" + System.nanoTime();
         mvc.perform(post("/api/v1/connexions").contentType("application/json")
-                        .content("{\"name\":\"x\",\"type\":\"JDBC\",\"options\":\"{}\"}"))
-                .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/v1/calendars").contentType("application/json").content("{\"name\":\"x\"}"))
-                .andExpect(status().isBadRequest());
-        mvc.perform(get("/api/v1/connexions")).andExpect(status().isBadRequest());
+                        .content("{\"name\":\"" + nom + "\",\"type\":\"JDBC\",\"options\":\"{\\\"url\\\":\\\"jdbc:postgresql://h/b\\\"}\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.global").value(true))
+                .andExpect(jsonPath("$.environmentId").doesNotExist());
+        mvc.perform(post("/api/v1/calendars").contentType("application/json").content("{\"name\":\"" + nom + "\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.global").value(true));
+        mvc.perform(get("/api/v1/connexions")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.name=='" + nom + "')]").exists());
+        mvc.perform(get("/api/v1/calendars")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.name=='" + nom + "')]").exists());
+        // objets globaux : visibles de tous les environnements, donc retirés pour ne pas fausser les autres tests
+        connexions.findByName(nom).ifPresent(connexions::delete);
+        calendriersPourNettoyage.findByName(nom).ifPresent(calendriersPourNettoyage::delete);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    com.homelab.app.repository.CalendarRepository calendriersPourNettoyage;
+
     @Test
-    void calendrierEnDoublonDansLEnvironnementDonne409() throws Exception {
+    void calendrierEnDoublonDonne409() throws Exception {
         Environment env = environnements.save(new Environment("CD" + System.nanoTime() % 1_000_000_000L));
-        String corps = "{\"environmentId\":" + env.getId() + ",\"name\":\"ouvres\"}";
+        String corps = "{\"environmentId\":" + env.getId() + ",\"name\":\"ouvres" + System.nanoTime() + "\"}";
         mvc.perform(post("/api/v1/calendars").contentType("application/json").content(corps)).andExpect(status().isOk());
         mvc.perform(post("/api/v1/calendars").contentType("application/json").content(corps)).andExpect(status().isConflict());
     }

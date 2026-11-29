@@ -65,8 +65,8 @@ public class LiensRessourcesJob {
                 problemes.add("Ressource introuvable : " + v.ressourceId());
                 continue;
             }
-            if (environnementId != null && !environnementId.equals(r.getEnvironmentId())) {
-                problemes.add("La ressource « " + r.getName() + " » appartient à un autre environnement que la chaîne");
+            if (environnementId != null && !ressources.utilisablePar(r.getId(), environnementId)) {
+                problemes.add("La ressource « " + r.getName() + " » n'est pas utilisable par l'environnement de la chaîne (autre propriétaire, sans partage)");
             }
             int q = quantite(v);
             if (q < 1) {
@@ -151,11 +151,11 @@ public class LiensRessourcesJob {
         return sortie;
     }
 
-    /** Ressource d'un environnement par son nom (retour arrière d'une version), insensible à la casse. */
+    /** Ressource par son nom (retour arrière d'une version), insensible à la casse, si l'environnement peut l'utiliser. */
     @Transactional(readOnly = true)
     public Ressource parNom(Long environnementId, String nom) {
         return environnementId == null || nom == null ? null
-                : ressources.findByEnvironment_IdAndNameIgnoreCase(environnementId, nom).orElse(null);
+                : ressources.utilisablePar(nom, environnementId).orElse(null);
     }
 
     private static int quantite(RessourceJob v) {

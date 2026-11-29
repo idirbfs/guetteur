@@ -47,13 +47,19 @@ public class ConnexionService {
         return resoudre(environnement, name);
     }
 
-    /** @throws IllegalArgumentException si l'environnement n'a pas de connexion de ce nom */
+    /** @throws IllegalArgumentException si l'environnement ne peut pas utiliser de connexion de ce nom (propriétaire, partage ou globale) */
     @Transactional(readOnly = true)
     public Connexion resoudre(Long environmentId, String name) {
-        Connexion c = repository.findByEnvironment_IdAndName(environmentId, name)
-                .orElseThrow(() -> new RequeteInvalide("Connexion introuvable : " + name));
+        Connexion c = repository.utilisablePar(name, environmentId)
+                .orElseThrow(() -> new RequeteInvalide("Connexion introuvable : " + name + " (inexistante, ou non utilisable par l'environnement)"));
         org.hibernate.Hibernate.initialize(c.getEnvironment()); // code de l'environnement lu hors transaction
         return c;
+    }
+
+    /** Vrai si l'environnement peut utiliser une connexion de ce nom (propriétaire, partage ou globale). */
+    @Transactional(readOnly = true)
+    public boolean utilisable(Long environmentId, String name) {
+        return repository.utilisablePar(name, environmentId).isPresent();
     }
 
     /**
@@ -295,7 +301,7 @@ public class ConnexionService {
                     connexion.getUsername(), connexion.getSecretRef(), connexion.getOptions());
         }
         if (probleme == null) {
-            probleme = problemeDeReference(connexion.getEnvironment().getCode(), connexion.getPrefixeSecretHerite(),
+            probleme = problemeDeReference(prefixeDeSecret(connexion), connexion.getPrefixeSecretHerite(),
                     connexion.getSecretRef());
         }
         if (probleme == null) {
@@ -311,11 +317,18 @@ public class ConnexionService {
     private static final java.util.Set<JobType> TYPES_A_CONNEXION = java.util.EnumSet.of(JobType.SQL_SCRIPT,
             JobType.SSH, JobType.MESSAGE, JobType.EMAIL, JobType.SFTP, JobType.FILE_WATCH);
 
-    /** Noms des jobs à connexion (SQL_SCRIPT, SSH, MESSAGE, EMAIL, SFTP, FILE_WATCH) de l'environnement dont le payload JSON désigne cette connexion. */
+    /**
+     * Préfixe obligatoire du nom du secret : le code de l'environnement propriétaire ; une connexion globale ou partagée
+     * (sans propriétaire) porte le sien, son nom (#281) : aucun environnement ne peut lire le secret d'un autre.
+     */
+    public static String prefixeDeSecret(Connexion connexion) {
+        return connexion.getEnvironment() != null ? connexion.getEnvironment().getCode() : connexion.getName();
+    }
+
+    /** Noms des jobs à connexion (SQL_SCRIPT, SSH, MESSAGE, EMAIL, SFTP, FILE_WATCH), de tous les environnements, dont le payload JSON désigne cette connexion. */
     @Transactional(readOnly = true)
     public List<String> jobsReferencant(Connexion connexion) {
-        return jobRepository.findDeLEnvironnement(connexion.getEnvironment().getId()).stream()
-                .filter(j -> TYPES_A_CONNEXION.contains(j.getType()))
+        return jobRepository.findByTypeIn(TYPES_A_CONNEXION).stream()
                 .filter(j -> reference(j, connexion.getName()))
                 .map(Job::getName)
                 .toList();

@@ -255,9 +255,9 @@ class ReconstructeurDeConception {
         try {
             JsonNode payload = json.readTree(champs.taskPayload());
             String nom = payload.path("connexion").asText("");
-            if (!nom.isBlank() && !connexionRepository.existsByEnvironment_IdAndName(environnement, nom)) {
+            if (!nom.isBlank() && connexionRepository.utilisablePar(nom, environnement).isEmpty()) {
                 avertissements.add("Le job « " + champs.name() + " » référence la connexion « " + nom
-                        + " », qui n'existe pas dans l'environnement : à (re)créer avant la prochaine exécution");
+                        + " », qui n'existe pas ou que l'environnement ne peut pas utiliser : à (re)créer ou à partager avant la prochaine exécution");
             }
         } catch (Exception e) {
             // payload illisible : rien à signaler ici, le moteur le refusera à l'exécution

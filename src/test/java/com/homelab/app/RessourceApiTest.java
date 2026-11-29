@@ -102,11 +102,12 @@ class RessourceApiTest {
     }
 
     @Test
-    void lNomEstUniqueParEnvironnementSansTenirCompteDeLaCasse() throws Exception {
+    void lNomEstUniqueGlobalementSansTenirCompteDeLaCasse() throws Exception {
         Environment env = env();
-        creer("/api/v1", env, "Base-Prod", "MUTEX", null, null).andExpect(status().isOk());
-        creer("/api/v1", env, "base-prod", "MUTEX", null, null).andExpect(status().isConflict());
-        creer("/api/v1", env(), "Base-Prod", "MUTEX", null, null).andExpect(status().isOk());
+        String base = "Base-Prod-" + System.nanoTime();
+        creer("/api/v1", env, base, "MUTEX", null, null).andExpect(status().isOk());
+        creer("/api/v1", env, base.toLowerCase(), "MUTEX", null, null).andExpect(status().isConflict());
+        creer("/api/v1", env(), base, "MUTEX", null, null).andExpect(status().isConflict()); // autre environnement : refusé aussi
     }
 
     @Test

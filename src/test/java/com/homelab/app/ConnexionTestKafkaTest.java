@@ -62,7 +62,7 @@ class ConnexionTestKafkaTest {
         a = environmentRepository.save(a);
         Connexion c = new Connexion();
         c.setEnvironment(environnementD(a));
-        c.setName("cluster");
+        c.setName("cluster" + System.nanoTime());
         c.setType(ConnexionType.KAFKA);
         c.setHost("kafka.homelab.local");
         c.setPort(9092);

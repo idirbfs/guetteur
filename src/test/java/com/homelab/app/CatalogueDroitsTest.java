@@ -76,13 +76,13 @@ class CatalogueDroitsTest {
                 .contains(app + ":CHAINE:READ", app + ":CHAINE:WRITE", app + ":PRODUCTION:EXECUTE", app + ":PLANNING:READ", app + ":MEP:EXECUTE")
                 .doesNotContain(app + ":PLANNING:WRITE", app + ":AUDIT:WRITE", app + ":CONNEXION:READ");
         assertThat(droitsDe("ENV:CDENV")).hasSize((int) pourEnv);
-        assertThat(droitsDe("GLOBAL")).hasSize(8);
+        assertThat(droitsDe("GLOBAL")).hasSize(droitsGlobauxAttendus());
         assertThat(codesDuProfil("ADMIN", app)).hasSize((int) pourApp);
         assertThat(codesDuProfil("ADMIN", "ENV:CDENV")).hasSize((int) pourEnv);
         assertThat(codesDuProfil("LECTURE_GLOBALE", app)).hasSize((int) nombreDroits(TypeDroit::pourApplication, true))
                 .allMatch(code -> code.endsWith(":READ"));
-        assertThat(codesDuProfil("ADMIN", "GLOBAL")).hasSize(8);
-        assertThat(codesDuProfil("LECTURE_GLOBALE", "GLOBAL")).hasSize(4);
+        assertThat(codesDuProfil("ADMIN", "GLOBAL")).hasSize(droitsGlobauxAttendus());
+        assertThat(codesDuProfil("LECTURE_GLOBALE", "GLOBAL")).hasSize(7);
     }
 
     @Test
@@ -105,11 +105,11 @@ class CatalogueDroitsTest {
             Profil admin = profilRepository.findByCode("ADMIN").orElseThrow();
             admin.getDroits().removeIf(d -> d.getPortee().equals("GLOBAL") && d.getType() == TypeDroit.AGENT);
         });
-        assertThat(codesDuProfil("ADMIN", "GLOBAL")).hasSize(6);
+        assertThat(codesDuProfil("ADMIN", "GLOBAL")).hasSize(droitsGlobauxAttendus() - 2);
 
         catalogue.reconcilier();
 
-        assertThat(codesDuProfil("ADMIN", "GLOBAL")).hasSize(8);
+        assertThat(codesDuProfil("ADMIN", "GLOBAL")).hasSize(droitsGlobauxAttendus());
     }
 
     @Test
@@ -131,5 +131,11 @@ class CatalogueDroitsTest {
         assertThat(versionRepository.lire()).isGreaterThan(apresCreation);
         assertThat(droitsDe("ENV:CDVERS")).isEmpty();
         assertThat(codesDuProfil("ADMIN", "ENV:CDVERS")).isEmpty();
+    }
+
+    /** Droits globaux du catalogue : types globaux, et connexions, ressources et calendriers partageables (#281). */
+    private static int droitsGlobauxAttendus() {
+        return java.util.Arrays.stream(TypeDroit.values()).filter(TypeDroit::pourGlobal)
+                .mapToInt(t -> t.actions().size()).sum();
     }
 }

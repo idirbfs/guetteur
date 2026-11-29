@@ -39,7 +39,7 @@ class ConnexionTestDesactiveTest {
         a = environmentRepository.save(a);
         Connexion c = new Connexion();
         c.setEnvironment(environnementD(a));
-        c.setName("cible");
+        c.setName("cible" + System.nanoTime());
         c.setType(type);
         c.setOptions(switch (type) {
             case JDBC -> "{\"url\":\"jdbc:h2:mem:x\"}";

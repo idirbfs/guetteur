@@ -49,6 +49,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(Doubles.class)
 class MessageExecutorTest {
 
+    /** Le nom d'une connexion est unique globalement (#281) : chaque test rend la table vide. */
+    @org.springframework.beans.factory.annotation.Autowired
+    com.homelab.app.repository.ConnexionRepository depotPourNettoyage;
+
+    @org.junit.jupiter.api.AfterEach
+    void viderLesConnexions() {
+        depotPourNettoyage.deleteAll();
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     private com.homelab.app.repository.EnvironmentRepository envRepoD;
 

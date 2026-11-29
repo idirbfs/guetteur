@@ -65,7 +65,7 @@ class ConnexionTestEndpointTest {
         a = environmentRepository.save(a);
         Connexion c = new Connexion();
         c.setEnvironment(environnementD(a));
-        c.setName("cible");
+        c.setName("cible" + System.nanoTime());
         c.setType(type);
         c.setUsername(type == ConnexionType.JDBC ? "sa" : "scheduler");
         c.setHost("127.0.0.1");

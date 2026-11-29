@@ -115,7 +115,7 @@ public class EcheancesService {
             throw new RequeteInvalide(MAX_PAR_APPLICATION + " échéances au plus par application");
         }
         Map<String, Calendar> parNom = new HashMap<>();
-        calendriers.findByEnvironment_IdOrderByName(chaine.getEnvironmentId()).forEach(c -> parNom.put(c.getName(), c));
+        calendriers.utilisablesPar(chaine.getEnvironmentId()).forEach(c -> parNom.put(c.getName(), c));
         List<EcheanceApplication> nouvelles = new ArrayList<>();
         for (int i = 0; i < voulues.size(); i++) {
             nouvelles.add(valider(chaineId, voulues.get(i), i, parNom));

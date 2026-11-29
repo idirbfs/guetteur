@@ -18,10 +18,38 @@ public class Ressource {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
-    @JoinColumn(name = "environment_id", nullable = false, updatable = false)
+    /** Environnement propriétaire (facultatif depuis V55) ; le nom est unique globalement. Nul = ressource globale ou partagée. */
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "environment_id", updatable = false)
     @JsonIgnore
     private Environment environment;
+    /**
+     * Environnements autorisés en plus du propriétaire (#281, table ressource_partage). Sans propriétaire ni partage, l'objet
+     * est global : utilisable par tous les environnements.
+     */
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(name = "ressource_partage", joinColumns = @JoinColumn(name = "ressource_id"),
+            inverseJoinColumns = @JoinColumn(name = "environment_id"))
+    @JsonIgnore
+    private java.util.Set<Environment> partages = new java.util.LinkedHashSet<>();
+
+    public java.util.Set<Environment> getPartages() {
+        return partages;
+    }
+
+    /** Vrai si l'environnement peut utiliser l'objet : propriétaire, partagé, ou objet global. */
+    public boolean utilisablePar(Long environmentId) {
+        if (environment == null) {
+            return partages.isEmpty() || partages.stream().anyMatch(e -> e.getId().equals(environmentId));
+        }
+        return environment.getId().equals(environmentId) || partages.stream().anyMatch(e -> e.getId().equals(environmentId));
+    }
+
+    /** Vrai si l'objet n'a ni propriétaire ni partage : utilisable partout. */
+    public boolean global() {
+        return environment == null && partages.isEmpty();
+    }
+
 
     @Column(nullable = false, length = 128)
     private String name;
