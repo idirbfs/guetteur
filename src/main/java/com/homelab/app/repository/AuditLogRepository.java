@@ -19,4 +19,9 @@ public interface AuditLogRepository extends JpaRepository<AuditLog, Long>, JpaSp
     /** Auteurs des actions données sur ces cibles : {@code [target, who]}, les plus récentes en dernier. */
     @Query("select a.target, a.who from AuditLog a where a.action in :actions and a.target in :targets order by a.id")
     List<Object[]> auteurs(@Param("actions") Collection<String> actions, @Param("targets") Collection<String> targets);
+
+    /** Reprises et relances d'une période : {@code [ts, target, productionId]} (historique, #267). */
+    @Query("select a.ts, a.target, a.productionId from AuditLog a where a.action in :actions and a.ts >= :debut and a.ts < :fin")
+    List<Object[]> reprisesEntre(@Param("actions") Collection<String> actions, @Param("debut") java.time.Instant debut,
+                                 @Param("fin") java.time.Instant fin);
 }

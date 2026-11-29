@@ -662,4 +662,9 @@ public interface RunRepository extends JpaRepository<Run, Long> {
     /** Runs de ces productions avec leur job et leur étape (une requête). */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "chainStep", "production"})
     List<Run> findByProductionIdIn(java.util.Collection<Long> productionIds);
+
+    /** Runs d'un job sur une période de dates de production (historique filtré par job, #267). */
+    @Query("select r.id, r.production.id, r.production.dateProduction, r.chainStep.id, r.status from Run r"
+            + " where r.job.id = :job and r.production.dateProduction between :du and :au")
+    List<Object[]> duJobEntre(@Param("job") Long job, @Param("du") java.time.LocalDate du, @Param("au") java.time.LocalDate au);
 }

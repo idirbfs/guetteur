@@ -71,8 +71,14 @@ public class IncidentsService {
                             String job, Long productionId, LocalDate dateProduction) {
     }
 
-    public record Impact(String type, boolean menace, List<String> jobs, List<String> applications) {
+    /** VERSION_RECENTE : version publiée depuis moins de {@link #VERSION_RECENTE_JOURS} jours (piste pour l'opérateur). */
+    public record VersionRecente(String version, Instant publieeLe, String resume) {
     }
+
+    public record Impact(String type, boolean menace, List<String> jobs, List<String> applications, VersionRecente version) {
+    }
+
+    static final int VERSION_RECENTE_JOURS = 7;
 
     public record Attente(String type, boolean satisfaite, String libelle, Long runBloquantId) {
     }
@@ -115,9 +121,6 @@ public class IncidentsService {
     private record Brut(P production, R run, boolean erreurApplication, List<Long> etapesEnAval, Long dureePrevueMs) {
     }
 
-    private record Instantane(long expireNs, List<P> productions) {
-    }
-
     private final LecteurExecutions lecteur;
     private final RunRepository runs;
     private final ProductionRepository productions;
@@ -128,16 +131,20 @@ public class IncidentsService {
     private final AuditLogRepository audit;
     private final com.homelab.app.repository.PriseEnChargeRepository prises;
     private final ExpectedDurationService durees;
+    private final com.homelab.app.repository.ChainVersionRepository versions;
     private final ClockService clock;
     private final SchedulerProperties.Exploitation reglages;
-    private final Object verrouCache = new Object();
-    private volatile Instantane instantane;
+    private final com.homelab.app.execution.lecture.InstantaneMagasin instantane;
 
     public IncidentsService(LecteurExecutions lecteur, RunRepository runs, ProductionRepository productions,
                             ChainRepository chaines, ChainDependencyRepository dependances, ChainLinkRepository liens,
                             JobRepository jobs, AuditLogRepository audit,
                             com.homelab.app.repository.PriseEnChargeRepository prises, ExpectedDurationService durees,
-                            ClockService clock, SchedulerProperties proprietes) {
+                            ClockService clock, SchedulerProperties proprietes,
+                            com.homelab.app.execution.lecture.InstantaneMagasin instantane,
+                            com.homelab.app.repository.ChainVersionRepository versions) {
+        this.versions = versions;
+        this.instantane = instantane;
         this.durees = durees;
         this.prises = prises;
         this.lecteur = lecteur;
@@ -235,12 +242,14 @@ public class IncidentsService {
         prises.findAllById(bruts.stream().map(b -> b.run().id()).toList())
                 .forEach(p -> prisesParRun.put(p.getRunId(), PriseEnChargeService.Vue.de(p)));
         Map<Long, List<String>> applicationsEnAval = new HashMap<>();
+        Map<Long, VersionRecente> recentes = versionsRecentes(bruts.stream().map(b -> b.production().chaineId())
+                .collect(Collectors.toSet()), maintenant);
         List<Incident> incidents = new ArrayList<>();
         for (Brut b : bruts) {
             Chain c = parChaine.get(b.production().chaineId());
             incidents.add(incident(b, c, parJob, arretes, amonts.getOrDefault(c.getId(), List.of()),
                     applicationsEnAval.computeIfAbsent(c.getId(), this::applicationsEnAval), droits.executer().test(c),
-                    prisesParRun.get(b.run().id()), droits.login()));
+                    prisesParRun.get(b.run().id()), droits.login(), recentes.get(c.getId())));
         }
         return new Reponse(maintenant, incidents);
     }
@@ -259,6 +268,18 @@ public class IncidentsService {
         }
         long max = reglages.getDureeMaxSansReferenceMs();
         return max > 0 && ecouleMs > max ? 0L : null;
+    }
+
+    /** Dernière version publiée de chaque chaîne dans les {@link #VERSION_RECENTE_JOURS} derniers jours. */
+    private Map<Long, VersionRecente> versionsRecentes(Set<Long> idsChaines, Instant maintenant) {
+        Map<Long, VersionRecente> m = new HashMap<>();
+        if (!idsChaines.isEmpty()) {
+            for (Object[] l : versions.publieesEntre(maintenant.minus(java.time.Duration.ofDays(VERSION_RECENTE_JOURS)),
+                    maintenant.plusSeconds(1), idsChaines)) {
+                m.put(((Number) l[0]).longValue(), new VersionRecente("V" + l[1], (Instant) l[2], (String) l[3]));
+            }
+        }
+        return m;
     }
 
     /** Vrai si le run est aujourd'hui un incident de la file (sans filtre de droits). */
@@ -294,24 +315,9 @@ public class IncidentsService {
         return resultat;
     }
 
-    /** Productions du magasin, lecture d'ensemble une seule à la fois et gardée {@code incidents-cache-ms} (lecture coûteuse). */
+    /** Productions du magasin (lecture d'ensemble partagée avec le plan et l'historique). */
     private List<P> magasin() {
-        long cacheMs = reglages.getIncidentsCacheMs();
-        if (cacheMs <= 0) {
-            return lecteur.productions(Set.of()).stream().map(IncidentsService::depuisMagasin).toList();
-        }
-        Instantane i = instantane;
-        if (i == null || System.nanoTime() - i.expireNs() >= 0) {
-            synchronized (verrouCache) {
-                i = instantane;
-                if (i == null || System.nanoTime() - i.expireNs() >= 0) {
-                    i = new Instantane(System.nanoTime() + cacheMs * 1_000_000L,
-                            lecteur.productions(Set.of()).stream().map(IncidentsService::depuisMagasin).toList());
-                    instantane = i;
-                }
-            }
-        }
-        return i.productions();
+        return instantane.productions().stream().map(IncidentsService::depuisMagasin).toList();
     }
 
     private static P depuisMagasin(ProductionVue v) {
@@ -417,7 +423,7 @@ public class IncidentsService {
 
     private Incident incident(Brut b, Chain c, Map<Long, Job> parJob, Map<String, String> arretes, List<ChainLink> amonts,
                               List<String> applicationsEnAval, boolean peutExecuter, PriseEnChargeService.Vue prise,
-                              String login) {
+                              String login, VersionRecente recente) {
         P p = b.production();
         R r = b.run();
         Job job = parJob.get(r.jobId());
@@ -433,10 +439,13 @@ public class IncidentsService {
                 .map(x -> parJob.containsKey(x.jobId()) ? parJob.get(x.jobId()).getName() : null)
                 .filter(n -> n != null).distinct().sorted().toList();
         if (!bloques.isEmpty()) {
-            impacts.add(new Impact("BLOQUE_JOBS", false, bloques, null));
+            impacts.add(new Impact("BLOQUE_JOBS", false, bloques, null, null));
         }
         if (!applicationsEnAval.isEmpty()) {
-            impacts.add(new Impact("BLOQUE_APPLICATIONS", false, null, applicationsEnAval));
+            impacts.add(new Impact("BLOQUE_APPLICATIONS", false, null, applicationsEnAval, null));
+        }
+        if (recente != null) {
+            impacts.add(new Impact("VERSION_RECENTE", false, null, null, recente));
         }
 
         Personne arretePar = null;
