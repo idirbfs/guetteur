@@ -75,7 +75,8 @@ public class IncidentsService {
     public record VersionRecente(String version, Instant publieeLe, String resume) {
     }
 
-    public record Impact(String type, boolean menace, List<String> jobs, List<String> applications, VersionRecente version) {
+    public record Impact(String type, boolean menace, List<String> jobs, List<String> applications, VersionRecente version,
+                         EcheancesService.Etat echeance) {
     }
 
     static final int VERSION_RECENTE_JOURS = 7;
@@ -132,6 +133,7 @@ public class IncidentsService {
     private final com.homelab.app.repository.PriseEnChargeRepository prises;
     private final ExpectedDurationService durees;
     private final com.homelab.app.repository.ChainVersionRepository versions;
+    private final EcheancesService echeances;
     private final ClockService clock;
     private final SchedulerProperties.Exploitation reglages;
     private final com.homelab.app.execution.lecture.InstantaneMagasin instantane;
@@ -142,7 +144,8 @@ public class IncidentsService {
                             com.homelab.app.repository.PriseEnChargeRepository prises, ExpectedDurationService durees,
                             ClockService clock, SchedulerProperties proprietes,
                             com.homelab.app.execution.lecture.InstantaneMagasin instantane,
-                            com.homelab.app.repository.ChainVersionRepository versions) {
+                            com.homelab.app.repository.ChainVersionRepository versions, EcheancesService echeances) {
+        this.echeances = echeances;
         this.versions = versions;
         this.instantane = instantane;
         this.durees = durees;
@@ -244,13 +247,18 @@ public class IncidentsService {
         Map<Long, List<String>> applicationsEnAval = new HashMap<>();
         Map<Long, VersionRecente> recentes = versionsRecentes(bruts.stream().map(b -> b.production().chaineId())
                 .collect(Collectors.toSet()), maintenant);
+        Map<String, List<EcheancesService.Etat>> echeancesDuJour = new HashMap<>();
         List<Incident> incidents = new ArrayList<>();
         for (Brut b : bruts) {
             Chain c = parChaine.get(b.production().chaineId());
+            List<EcheancesService.Etat> ech = echeancesDuJour.computeIfAbsent(c.getId() + ":" + b.production().date(),
+                    k -> this.echeances.etats(b.production().date(), Map.of(c.getId(), c)));
             incidents.add(incident(b, c, parJob, arretes, amonts.getOrDefault(c.getId(), List.of()),
                     applicationsEnAval.computeIfAbsent(c.getId(), this::applicationsEnAval), droits.executer().test(c),
-                    prisesParRun.get(b.run().id()), droits.login(), recentes.get(c.getId())));
+                    prisesParRun.get(b.run().id()), droits.login(), recentes.get(c.getId()), ech));
         }
+        // menace d'échéance d'abord, puis ancienneté (ordre déjà établi)
+        incidents.sort(Comparator.comparing((Incident i) -> i.impacts().stream().noneMatch(Impact::menace)));
         return new Reponse(maintenant, incidents);
     }
 
@@ -423,7 +431,7 @@ public class IncidentsService {
 
     private Incident incident(Brut b, Chain c, Map<Long, Job> parJob, Map<String, String> arretes, List<ChainLink> amonts,
                               List<String> applicationsEnAval, boolean peutExecuter, PriseEnChargeService.Vue prise,
-                              String login, VersionRecente recente) {
+                              String login, VersionRecente recente, List<EcheancesService.Etat> echeances) {
         P p = b.production();
         R r = b.run();
         Job job = parJob.get(r.jobId());
@@ -432,6 +440,13 @@ public class IncidentsService {
         int max = job == null || job.getRetryCount() == null ? 1 : job.getRetryCount() + 1;
 
         List<Impact> impacts = new ArrayList<>();
+        // échéances de l'application à la date de la production qui ne sont pas encore tenues (#268)
+        boolean menace = echeances.stream().anyMatch(EcheancesService.Etat::menacee);
+        for (EcheancesService.Etat e : echeances) {
+            if (!"TENUE".equals(e.etat())) {
+                impacts.add(new Impact("ECHEANCE", e.menacee(), null, null, null, e));
+            }
+        }
         Map<Long, R> parEtape = new HashMap<>();
         derniersRuns(p).forEach(x -> parEtape.put(x.etapeId(), x));
         List<String> bloques = b.etapesEnAval().stream().map(parEtape::get)
@@ -439,13 +454,13 @@ public class IncidentsService {
                 .map(x -> parJob.containsKey(x.jobId()) ? parJob.get(x.jobId()).getName() : null)
                 .filter(n -> n != null).distinct().sorted().toList();
         if (!bloques.isEmpty()) {
-            impacts.add(new Impact("BLOQUE_JOBS", false, bloques, null, null));
+            impacts.add(new Impact("BLOQUE_JOBS", menace, bloques, null, null, null));
         }
         if (!applicationsEnAval.isEmpty()) {
-            impacts.add(new Impact("BLOQUE_APPLICATIONS", false, null, applicationsEnAval, null));
+            impacts.add(new Impact("BLOQUE_APPLICATIONS", menace, null, applicationsEnAval, null, null));
         }
         if (recente != null) {
-            impacts.add(new Impact("VERSION_RECENTE", false, null, null, recente));
+            impacts.add(new Impact("VERSION_RECENTE", false, null, null, recente, null));
         }
 
         Personne arretePar = null;

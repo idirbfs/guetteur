@@ -81,13 +81,15 @@ public class PlanJourneeService {
     private final ExpectedDurationService durees;
     private final InstantaneMagasin magasin;
     private final ClockService clock;
+    private final com.homelab.app.repository.EcheanceApplicationRepository echeances;
     // shortcut: cache sans borne de taille (un job = une entrée), à borner si le nombre de jobs explose
     private final Map<Long, DureeEnCache> cacheDurees = new ConcurrentHashMap<>();
 
     public PlanJourneeService(ChainRepository chaines, ChainStepRepository etapes, ChainDependencyRepository dependances,
                               JobTriggerRepository declencheurs, ProductionRepository productions, TriggerScheduler creneaux,
                               CalendarService calendriers, ExpectedDurationService durees, InstantaneMagasin magasin,
-                              ClockService clock) {
+                              ClockService clock, com.homelab.app.repository.EcheanceApplicationRepository echeances) {
+        this.echeances = echeances;
         this.chaines = chaines;
         this.etapes = etapes;
         this.dependances = dependances;
@@ -120,6 +122,7 @@ public class PlanJourneeService {
             }
         }
         Map<Long, List<Prod>> prods = productionsDuJour(date, ids);
+        Map<Long, Instant> limites = heuresLimites(date, ids);
 
         List<Voie> voies = new ArrayList<>();
         for (Chain c : portee) {
@@ -148,11 +151,49 @@ public class PlanJourneeService {
                     .sorted(Comparator.comparingInt(Prod::occurrence))
                     .map(p -> new Occurrence(p.debut() != null ? p.debut() : p.prevueLe(), p.statut().name())).toList());
             voies.add(new Voie(c.getId(), c.getName(), c.getEnvironmentCode(), derniere == null ? null : derniere.id(),
-                    derniere == null ? "WAITING" : derniere.statut().name(), prevu, reel, null, cycle));
+                    derniere == null ? "WAITING" : derniere.statut().name(), prevu, reel, limites.get(c.getId()), cycle));
         }
         voies.sort(Comparator.comparing((Voie v) -> v.prevu() == null ? null : v.prevu().debut(),
                 Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Voie::application));
         return new Plan(date, new Fenetre(debutJour, finJour), clock.now(), voies);
+    }
+
+    /** Premier créneau CRON/CYCLIC de l'application à cette date (calendrier ouvert), {@code null} sans créneau. */
+    public Instant premierCreneau(long chaine, LocalDate date) {
+        ZoneId zone = clock.zone();
+        Instant debutJour = date.atStartOfDay(zone).toInstant();
+        Instant finJour = date.plusDays(1).atStartOfDay(zone).toInstant();
+        Instant premier = null;
+        for (JobTrigger t : declencheurs.findByTargetTypeAndTargetId(TargetType.CHAIN, chaine)) {
+            if (!Boolean.TRUE.equals(t.getEnabled())
+                    || (t.getScheduleType() != ScheduleType.CRON && t.getScheduleType() != ScheduleType.CYCLIC)
+                    || (t.getCalendar() != null && !calendriers.isOpen(t.getCalendar(), date))) {
+                continue;
+            }
+            Instant c = creneaux.prochainCreneau(t, debutJour.minusNanos(1), zone);
+            if (c != null && c.isBefore(finJour) && (premier == null || c.isBefore(premier))) {
+                premier = c;
+            }
+        }
+        return premier;
+    }
+
+    /** Heure limite HEURE la plus proche de chaque application pour la date (champ {@code echeance} des voies). */
+    private Map<Long, Instant> heuresLimites(LocalDate date, Set<Long> idsChaines) {
+        Map<Long, Instant> m = new HashMap<>();
+        if (idsChaines.isEmpty()) {
+            return m;
+        }
+        for (com.homelab.app.domain.EcheanceApplication e : echeances.findByChainIdInOrderById(idsChaines)) {
+            if (e.getType() != com.homelab.app.domain.EcheanceApplication.Type.HEURE
+                    || (e.getCalendrier() != null && !calendriers.isOpen(e.getCalendrier(), date))) {
+                continue;
+            }
+            Instant limite = date.plusDays(e.getDecalageJours()).atTime(java.time.LocalTime.parse(e.getHeure()))
+                    .atZone(clock.zone()).toInstant();
+            m.merge(e.getChainId(), limite, (a, b) -> a.isBefore(b) ? a : b);
+        }
+        return m;
     }
 
     /** Productions de la date par chaîne : tables, puis magasin qui l'emporte (même id). */
@@ -176,6 +217,14 @@ public class PlanJourneeService {
 
     /** Chemin le plus long des étapes actives, chaque étape comptant la durée prévue de son job (0 si inconnue), en secondes. */
     private long dureeHabituelle(long chaine) {
+        return cheminCritique(chaine, (etape, job) -> dureePrevue(job));
+    }
+
+    /** Étapes actives d'une application : job de chaque étape et prérequis (actifs). */
+    public record Graphe(Map<Long, Long> jobDeLEtape, Map<Long, List<Long>> prerequis) {
+    }
+
+    public Graphe graphe(long chaine) {
         Map<Long, Long> jobDeLEtape = new HashMap<>();
         etapes.findByChainIdAndRetiredFalseOrderByOrderHintAscNameAsc(chaine)
                 .forEach(e -> jobDeLEtape.put(e.getId(), e.getJob().getId()));
@@ -185,15 +234,27 @@ public class PlanJourneeService {
                 prerequis.computeIfAbsent(d.etapeId(), k -> new ArrayList<>()).add(d.prerequisId());
             }
         }
+        return new Graphe(jobDeLEtape, prerequis);
+    }
+
+    /**
+     * Chemin le plus long (secondes) des étapes actives de l'application, chaque étape pesant {@code duree(etape, job)} :
+     * durée habituelle pour le plan, durée restante pour l'estimation d'une échéance.
+     */
+    public long cheminCritique(long chaine, java.util.function.BiFunction<Long, Long, Long> duree) {
+        return cheminCritique(graphe(chaine), duree);
+    }
+
+    public long cheminCritique(Graphe g, java.util.function.BiFunction<Long, Long, Long> duree) {
         Map<Long, Long> fin = new HashMap<>();
         long max = 0;
-        for (Long e : jobDeLEtape.keySet()) {
-            max = Math.max(max, finAuPlusTot(e, jobDeLEtape, prerequis, fin, new java.util.HashSet<>()));
+        for (Long e : g.jobDeLEtape().keySet()) {
+            max = Math.max(max, finAuPlusTot(e, g, duree, fin, new java.util.HashSet<>()));
         }
         return max;
     }
 
-    private long finAuPlusTot(Long etape, Map<Long, Long> jobDeLEtape, Map<Long, List<Long>> prerequis, Map<Long, Long> fin,
+    private long finAuPlusTot(Long etape, Graphe g, java.util.function.BiFunction<Long, Long, Long> duree, Map<Long, Long> fin,
                               Set<Long> enCours) {
         Long connue = fin.get(etape);
         if (connue != null) {
@@ -203,18 +264,18 @@ public class PlanJourneeService {
             return 0; // cycle (refusé à la conception) : on ne boucle pas
         }
         long debut = 0;
-        for (Long p : prerequis.getOrDefault(etape, List.of())) {
-            if (jobDeLEtape.containsKey(p)) {
-                debut = Math.max(debut, finAuPlusTot(p, jobDeLEtape, prerequis, fin, enCours));
+        for (Long p : g.prerequis().getOrDefault(etape, List.of())) {
+            if (g.jobDeLEtape().containsKey(p)) {
+                debut = Math.max(debut, finAuPlusTot(p, g, duree, fin, enCours));
             }
         }
-        Long job = jobDeLEtape.get(etape);
-        long resultat = debut + (job == null ? 0 : dureePrevue(job));
+        long resultat = debut + Math.max(0, duree.apply(etape, g.jobDeLEtape().get(etape)));
         fin.put(etape, resultat);
         return resultat;
     }
 
-    private long dureePrevue(long job) {
+    /** Durée prévue d'un job en secondes (0 si inconnue), gardée 5 min en mémoire. */
+    public long dureePrevue(long job) {
         long maintenant = System.nanoTime();
         DureeEnCache c = cacheDurees.get(job);
         if (c == null || maintenant - c.expireNs() >= 0) {
