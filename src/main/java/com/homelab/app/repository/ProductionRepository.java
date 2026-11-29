@@ -272,4 +272,8 @@ public interface ProductionRepository extends JpaRepository<Production, Long>, J
     @Query(value = "select count(*) from run where production_id in (select id from production where chain_id = :chainId)",
             nativeQuery = true)
     long compterLesRunsDeLaChaine(@Param("chainId") Long chainId);
+
+    /** Productions mises en erreur par une étape « erreur d'application » (#265), hors SKIPPED. */
+    @Query("select p.id from Production p where p.enErreur = true and p.status <> com.homelab.app.domain.ProductionStatus.SKIPPED")
+    List<Long> enErreurApplication();
 }

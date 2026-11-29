@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -166,6 +167,22 @@ class OperateursRedisTest {
         mvc.perform(post("/api/v1/productions/{id}/resume", j.p).contentType("application/json")
                         .content("{\"statutAttendu\":\"DONE_KO\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
+    }
+
+    /** #265 : la file d'incidents lit le magasin ; un incident sort de la file dès que son run est forcé. */
+    @Test
+    void fileDIncidentsDuMagasin() throws Exception {
+        Jeu j = new Jeu("OPR-INC", ProductionStatus.DONE_KO, RunStatus.DONE_KO, RunStatus.SKIPPED);
+        mvc.perform(get("/api/v1/exploitation/incidents").param("chainId", j.chaine.getId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.incidents.length()").value(1))
+                .andExpect(jsonPath("$.incidents[0].runId").value(j.ra))
+                .andExpect(jsonPath("$.incidents[0].reference.productionId").value(j.p))
+                .andExpect(jsonPath("$.incidents[0].impacts[0].jobs[0]").value("b"));
+        mvc.perform(post("/api/v1/runs/{id}/force-ok", j.ra).contentType("application/json").content("{\"motif\":\"x\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/exploitation/incidents").param("chainId", j.chaine.getId().toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.incidents.length()").value(0));
     }
 
     /** #265 : relancer un run en mode redis (il n'existait que le chemin postgres) : il repart comme neuf et le moteur le joue. */
