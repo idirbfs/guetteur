@@ -39,6 +39,14 @@ public class GardeRedis {
     private static final Logger log = LoggerFactory.getLogger(GardeRedis.class);
 
     private final MagasinExecutions magasin;
+
+    /** Journal d'exploitation (#266) ; absent des montages de test qui n'en ont pas besoin. */
+    private com.homelab.app.scheduler.JournalSysteme journal;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setJournal(com.homelab.app.scheduler.JournalSysteme journal) {
+        this.journal = journal;
+    }
     private final LeaseService lease;
     private final ClockService clock;
     private final SourceConfiguration source;
@@ -134,7 +142,11 @@ public class GardeRedis {
             }
             return false;
         }
-        return terminer(runId, run.tentative(), RunStatus.DONE_KO, code, details);
+        boolean fait = terminer(runId, run.tentative(), RunStatus.DONE_KO, code, details);
+        if (fait && journal != null && fin.retries() > 0) {
+            magasin.production(run.productionId()).ifPresent(p -> journal.abandon(p.chaineId(), p.id(), runId, run.tentative()));
+        }
+        return fait;
     }
 
     /** Fins par lot (succès) ; renvoie les runs effectivement conclus. */

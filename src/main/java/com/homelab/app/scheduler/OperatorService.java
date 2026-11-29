@@ -113,7 +113,8 @@ public class OperatorService {
         fresh.setAttempt(0);
         fresh.setScheduledAt(source.getScheduledAt());
         Run saved = runRepository.save(fresh);
-        wakeProduction(source.getProduction(), who, "RERUN_RUN", geste.details("run " + runId));
+        wakeProduction(source.getProduction(), who, "RERUN_RUN", "run " + runId,
+                AuditService.Exploitation.geste(runId, source.getProduction().getId(), geste.motif()));
         annoncerRun(source.getProduction(), saved);
         log.info("Relance du run {} -> nouveau run {}", runId, saved.getId());
         runScheduler.advanceAfterCommit();
@@ -139,7 +140,7 @@ public class OperatorService {
                     "Le maintien n'est possible que sur les runs WAITING/PENDING (statut actuel : " + run.getStatus() + ")");
         }
         transiter(runId, run.getStatus(), RunStatus.HELD, null);
-        audit.record("HOLD_RUN", "run " + runId, who, geste.details(null)); // l'événement temps réel part du CAS (aspect)
+        tracer("HOLD_RUN", "run " + runId, geste, null, runId, run.getProduction().getId()); // l'événement temps réel part du CAS (aspect)
         runScheduler.advanceAfterCommit();
         return findRun(runId);
     }
@@ -179,7 +180,7 @@ public class OperatorService {
         String trace = "sauté par l'opérateur " + who + " le " + clock.now();
         runRepository.updateDetails(runId,
                 (run.getDetails() == null || run.getDetails().isBlank() ? "" : run.getDetails() + " | ") + trace);
-        audit.record("SKIP_RUN", "run " + runId, who, geste.details("statut précédent : " + avant));
+        tracer("SKIP_RUN", "run " + runId, geste, "statut précédent : " + avant, runId, productionId);
         log.info("Run {} sauté par {} (précédemment {})", runId, who, avant);
         runScheduler.advanceAfterCommit();
         return findRun(runId);
@@ -234,6 +235,12 @@ public class OperatorService {
         return redis != null ? redis.chaineDuRun(runId) : findRun(runId).getProduction().getChain();
     }
 
+    /** Production d'un run (magasin d'exécution ou base) ; 404 si le run est inconnu. */
+    public long productionDuRun(Long runId) {
+        return redis != null ? redis.productionDuRun(runId) : runRepository.findProductionIdById(runId)
+                .orElseThrow(() -> new ResourceNotFoundException("Run introuvable : " + runId));
+    }
+
     /** Chaîne d'une production, pour le contrôle de droit. */
     public com.homelab.app.domain.Chain chaineDeLaProduction(Long productionId) {
         return redis != null ? redis.chaineDeLaProduction(productionId) : findProduction(productionId).getChain();
@@ -270,7 +277,7 @@ public class OperatorService {
             runState.casProduction(production.getId(), ProductionStatus.PENDING, ProductionStatus.RUNNING, clock.now(), null);
             annoncerProduction(production);
         }
-        audit.record("START_RUN_NOW", "run " + runId, geste.who(), geste.details("prérequis ignorés"));
+        tracer("START_RUN_NOW", "run " + runId, geste, "prérequis ignorés", runId, production.getId());
         log.info("Run {} lancé sans attendre ses prérequis par {}", runId, geste.who());
         runScheduler.advanceAfterCommit();
         return findRun(runId);
@@ -294,7 +301,7 @@ public class OperatorService {
             throw new RequeteInvalide("Seuls les runs HELD peuvent être libérés (statut actuel : " + run.getStatus() + ")");
         }
         transiter(runId, RunStatus.HELD, RunStatus.WAITING, null);
-        audit.record("RELEASE_RUN", "run " + runId, who, geste.details(null)); // événement temps réel : voir le CAS (aspect)
+        tracer("RELEASE_RUN", "run " + runId, geste, null, runId, run.getProduction().getId()); // événement temps réel : voir le CAS (aspect)
         runScheduler.advanceAfterCommit();
         return findRun(runId);
     }
@@ -320,7 +327,8 @@ public class OperatorService {
                     : new ConflictException("Arrêt impossible : le run " + runId + " s'est terminé entre-temps");
         }
         metrics.runAborted();
-        audit.record("ABORT_RUN", "run " + runId, who, geste.details(killed ? "process interrompu réellement" : null));
+        tracer("ABORT_RUN", "run " + runId, geste, killed ? "process interrompu réellement" : null, runId,
+                run.getProduction().getId());
         log.info("Run {} ABORTED par {} (killed={})", runId, who, killed);
         runScheduler.advanceAfterCommit();
         return findRun(runId);
@@ -369,7 +377,7 @@ public class OperatorService {
         production.setStartedAt(null);
         production.setEndedAt(null);
         productionRepository.save(production);
-        audit.record("RERUN_PRODUCTION", "production " + productionId, who, null);
+        tracer("RERUN_PRODUCTION", "production " + productionId, Geste.de(who), null, null, productionId);
         annoncerProduction(production);
         log.info("Relance complète de la production {}", productionId);
         runScheduler.advanceAfterCommit();
@@ -440,8 +448,8 @@ public class OperatorService {
             runRepository.resetErreursApplicationForResume(productionId, RunStatus.WAITING);
             productionRepository.effacerErreur(productionId);
         }
-        audit.record("RESUME_PRODUCTION", "production " + productionId, who,
-                geste.details(repris + " run(s) repris dont " + enEchec + " en échec"));
+        tracer("RESUME_PRODUCTION", "production " + productionId, geste,
+                repris + " run(s) repris dont " + enEchec + " en échec", null, productionId);
         annoncerProduction(production);
         log.info("Reprise de la production {} par {} : {} run(s) remis en WAITING", productionId, who, repris);
         runScheduler.advanceAfterCommit();
@@ -508,7 +516,7 @@ public class OperatorService {
         String trace = "forcé par " + who + " le " + clock.now();
         runRepository.updateDetails(runId,
                 (fresh.getDetails() == null || fresh.getDetails().isBlank() ? "" : fresh.getDetails() + " | ") + trace);
-        audit.record("FORCE_OK_RUN", "run " + runId, who, geste.details("statut précédent : " + avant));
+        tracer("FORCE_OK_RUN", "run " + runId, geste, "statut précédent : " + avant, runId, productionId);
         log.info("Run {} forcé OK par {} (précédemment {})", runId, who, avant);
         runScheduler.advanceAfterCommit();
         return findRun(runId);
@@ -585,7 +593,7 @@ public class OperatorService {
             }
             productionRepository.save(production);
         }
-        audit.record("RUN_STATUS_SET", "run " + runId, who, avant + " → " + cible);
+        tracer("RUN_STATUS_SET", "run " + runId, Geste.de(who), avant + " → " + cible, runId, productionId);
         Run apres = findRun(runId);
         annoncerRun(production, apres);
         annoncerProduction(production);
@@ -614,7 +622,7 @@ public class OperatorService {
         production.setStatus(ProductionStatus.ABORTED);
         production.setEndedAt(Instant.now());
         productionRepository.save(production);
-        audit.record("ABORT_PRODUCTION", "production " + productionId, who, null);
+        tracer("ABORT_PRODUCTION", "production " + productionId, Geste.de(who), null, null, productionId);
         annoncerProduction(production);
         log.info("Production {} ABORTED par {}", productionId, who);
         runScheduler.advanceAfterCommit();
@@ -687,7 +695,14 @@ public class OperatorService {
     }
 
     /** Redémarre l'ordre quand une production relancée passe au statut RUNNING. */
-    private void wakeProduction(Production production, String who, String action, String detail) {
+    /** Audit d'un geste d'exploitation : run, production et motif dans leurs colonnes (journal, #266). */
+    private void tracer(String action, String cible, Geste geste, String details, Long runId, Long productionId) {
+        audit.record(action, cible, geste.who(), details, null,
+                AuditService.Exploitation.geste(runId, productionId, geste.motif()));
+    }
+
+    private void wakeProduction(Production production, String who, String action, String detail,
+                                AuditService.Exploitation exploitation) {
         if (production.getStatus() == ProductionStatus.DONE_OK || production.getStatus() == ProductionStatus.DONE_KO
                 || production.getStatus() == ProductionStatus.ABORTED) {
             production.setStatus(ProductionStatus.RUNNING);
@@ -695,7 +710,7 @@ public class OperatorService {
             productionRepository.save(production);
             annoncerProduction(production);
         }
-        audit.record(action, "production " + production.getId(), who, detail);
+        audit.record(action, "production " + production.getId(), who, detail, null, exploitation);
     }
 
     /**

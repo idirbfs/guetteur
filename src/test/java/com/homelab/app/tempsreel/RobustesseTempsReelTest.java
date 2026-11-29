@@ -123,6 +123,9 @@ class RobustesseTempsReelTest extends AbstractTempsReelTest {
             List<Long> recus = new ArrayList<>();
             attendre(() -> sain.recus.size() >= attendus.size(), 20_000);
             for (JsonNode trame : sain.videLaFile()) {
+                if (!trame.hasNonNull("chainId")) {
+                    continue; // annonce périodique sans chaîne (INSTANCE_UPDATED, RUNS_UPDATED) : hors du sujet
+                }
                 long chaine = trame.get("chainId").asLong();
                 if (ensembleAttendu.contains(chaine)) {
                     recus.add(chaine);

@@ -40,7 +40,12 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
          * Runs modifiés (cumuls avancés ou nombre de runs en cours changé) : indice sans donnée, la page Runs relit
          * {@code /runs/statistiques}. Diffusé localement par chaque réplique ({@link AnnonceRuns}), jamais par l'outbox.
          */
-        RUNS_UPDATED
+        RUNS_UPDATED,
+        /**
+         * Prise en charge d'un incident de l'écran Exploitation prise ou rendue (#266) : {@code {"type","chainId","runId","ts"}},
+         * l'écran relit {@code /exploitation/incidents}. Même filtre d'accès que les runs de la chaîne.
+         */
+        INCIDENT_UPDATED
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -96,6 +101,11 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
         return new EvenementTempsReel(Type.RUNS_UPDATED, null, null, null, null, null, null, null);
     }
 
+    /** Prise en charge d'un incident modifiée ; contexte connu à l'émission. */
+    public static EvenementTempsReel incident(Long chainId, Long runId, String codeEnvironnement) {
+        return new EvenementTempsReel(Type.INCIDENT_UPDATED, chainId, null, runId, null, null, null, codeEnvironnement);
+    }
+
     public EvenementTempsReel avecTs(Instant instant) {
         return new EvenementTempsReel(type, chainId, productionId, runId, statut, instant, agentId, codeEnvironnement);
     }
@@ -115,6 +125,12 @@ public record EvenementTempsReel(Type type, Long chainId, Long productionId, Lon
         if (type == Type.AGENT_UPDATED) {
             // trame propre aux agents : {"type","agentId","ts"}, rien d'autre
             trame.put("agentId", agentId);
+            trame.put("ts", ts == null ? null : ts.toString());
+            return ecrire(trame);
+        }
+        if (type == Type.INCIDENT_UPDATED) {
+            trame.put("chainId", chainId);
+            trame.put("runId", runId);
             trame.put("ts", ts == null ? null : ts.toString());
             return ecrire(trame);
         }

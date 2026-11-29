@@ -162,7 +162,7 @@ class OperateursRedisTest {
                         .content("{\"motif\":\"fichier rejoué à la main\",\"statutAttendu\":\"DONE_KO\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE_OK"));
         assertThat(j.audit("FORCE_OK_RUN")).singleElement()
-                .satisfies(l -> assertThat(l.getDetails()).contains("motif : fichier rejoué à la main"));
+                .satisfies(l -> assertThat(l.getMotif()).isEqualTo("fichier rejoué à la main"));
         // reprise : statut attendu sur la production
         mvc.perform(post("/api/v1/productions/{id}/resume", j.p).contentType("application/json")
                         .content("{\"statutAttendu\":\"DONE_KO\"}"))
@@ -181,7 +181,7 @@ class OperateursRedisTest {
                         .content("{\"motif\":\"amont rejoué ailleurs\",\"statutAttendu\":\"WAITING\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"));
         assertThat(j.audit("START_RUN_NOW")).singleElement()
-                .satisfies(l -> assertThat(l.getDetails()).contains("motif : amont rejoué ailleurs"));
+                .satisfies(l -> assertThat(l.getMotif()).isEqualTo("amont rejoué ailleurs"));
         long limite = System.currentTimeMillis() + 15_000;
         while (System.currentTimeMillis() < limite && magasin.run(j.p, j.rb).orElseThrow().statut() != RunStatus.DONE_OK) {
             moteur.cycle();
@@ -206,6 +206,18 @@ class OperateursRedisTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.incidents.length()").value(0));
     }
 
+    /** #266 : prise en charge d'un incident du magasin (run absent de la table run). */
+    @Test
+    void priseEnChargeDUnRunDuMagasin() throws Exception {
+        Jeu j = new Jeu("OPR-PEC", ProductionStatus.DONE_KO, RunStatus.DONE_KO, RunStatus.SKIPPED);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .put("/api/v1/exploitation/incidents/{id}/prise-en-charge", j.ra).header("X-Operator", "alice"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.par.login").value("alice"));
+        mvc.perform(get("/api/v1/exploitation/incidents").param("chainId", j.chaine.getId().toString()))
+                .andExpect(jsonPath("$.incidents[0].priseEnCharge.par.login").value("alice"));
+        assertThat(j.audit("PRISE_EN_CHARGE")).singleElement().satisfies(l -> assertThat(l.getProductionId()).isEqualTo(j.p));
+    }
+
     /** #265 : relancer un run en mode redis (il n'existait que le chemin postgres) : il repart comme neuf et le moteur le joue. */
     @Test
     void relancerUnRun() throws Exception {
@@ -218,7 +230,12 @@ class OperateursRedisTest {
                         .content("{\"motif\":\"réseau revenu\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("WAITING"));
         assertThat(j.audit("RERUN_RUN")).singleElement()
-                .satisfies(l -> assertThat(l.getDetails()).contains("run " + j.ra).contains("motif : réseau revenu"));
+                .satisfies(l -> {
+                    assertThat(l.getDetails()).contains("run " + j.ra);
+                    assertThat(l.getMotif()).isEqualTo("réseau revenu");
+                    assertThat(l.getRunId()).isEqualTo(j.ra);
+                    assertThat(l.getProductionId()).isEqualTo(j.p);
+                });
         j.jusquA(ProductionStatus.DONE_OK);
         assertThat(runs.count()).isEqualTo(avant);
     }
