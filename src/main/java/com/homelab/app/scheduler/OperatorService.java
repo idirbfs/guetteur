@@ -244,6 +244,38 @@ public class OperatorService {
                 .orElseThrow(() -> new ResourceNotFoundException("Étape introuvable : " + stepId));
     }
 
+    /**
+     * Lancer sans attendre (#265) : un run WAITING passe PENDING sans que ses prérequis soient évalués ; il part dès qu'une place
+     * (et ses ressources ou son agent) est disponible. Sa production démarre avec lui : la barrière des liens entre applications
+     * ne la retient plus. Refusé (409) pour un autre statut et pour une porte ou une erreur d'application.
+     */
+    @Transactional
+    public Run lancerMaintenant(Long runId, Geste geste) {
+        if (redis != null) {
+            return redis.lancerMaintenant(runId, geste);
+        }
+        verrouillerLaChaineDuRun(runId);
+        Run run = findRun(runId);
+        geste.verifier(run.getStatus(), "Le run " + runId);
+        if (run.getJob().getType() == JobType.GATE || run.getJob().getType() == JobType.ERREUR_APPLICATION) {
+            throw ConflictException.etatChange("Une porte ou une erreur d'application ne se lance pas : le moteur l'évalue");
+        }
+        if (run.getStatus() != RunStatus.WAITING) {
+            throw ConflictException.etatChange("Lancement impossible : seul un run WAITING se lance sans attendre (run "
+                    + runId + " au statut " + run.getStatus() + ")");
+        }
+        transiter(runId, RunStatus.WAITING, RunStatus.PENDING, null);
+        Production production = run.getProduction();
+        if (production.getStatus() == ProductionStatus.PENDING) {
+            runState.casProduction(production.getId(), ProductionStatus.PENDING, ProductionStatus.RUNNING, clock.now(), null);
+            annoncerProduction(production);
+        }
+        audit.record("START_RUN_NOW", "run " + runId, geste.who(), geste.details("prérequis ignorés"));
+        log.info("Run {} lancé sans attendre ses prérequis par {}", runId, geste.who());
+        runScheduler.advanceAfterCommit();
+        return findRun(runId);
+    }
+
     /** Libère un run HELD (retour WAITING). */
     @Transactional
     public Run releaseRun(Long runId, String who) {

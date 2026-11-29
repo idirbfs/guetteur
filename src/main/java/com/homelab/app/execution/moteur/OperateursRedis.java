@@ -72,6 +72,9 @@ public class OperateursRedis {
     private final SchedulerMetrics metrics;
     private final ShardRouter router;
     private final Map<JobType, RunExecutor> executeurs = new EnumMap<>(JobType.class);
+    /** Moteur (lancement sans prérequis) : lu à l'usage, il dépend lui-même de beans que ce composant fournit au web. */
+    @Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<MoteurRedis> moteur;
 
     public OperateursRedis(MagasinExecutions magasin, ArchiveProductions archive, SourceConfiguration source,
                            ChainRepository chaines, ChainStepRepository etapes, AuditService audit, ClockService clock,
@@ -316,6 +319,34 @@ public class OperateursRedis {
             log.info("Relance du run {} par {} (précédemment {})", runId, geste.who(), lu);
             annoncerRun(ctx, runId);
             annoncerProduction(ctx);
+            return entite(ctx, runId);
+        });
+    }
+
+    /**
+     * Lancer sans attendre (#265) : un run WAITING part sans que ses prérequis soient évalués (voir
+     * {@link MoteurRedis#lancerSansPrerequis}). Refusé (409) pour un autre statut et pour les étapes que le moteur évalue seul
+     * (porte, erreur d'application).
+     */
+    public Run lancerMaintenant(long runId, Geste geste) {
+        return agir(productionDuRun(runId), ctx -> {
+            EtatRun lu = magasin.run(ctx.productionId(), runId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Run introuvable : " + runId));
+            geste.verifier(lu.statut(), "Le run " + runId);
+            if (lu.type() == JobType.GATE || lu.type() == JobType.ERREUR_APPLICATION) {
+                throw ConflictException.etatChange("Une porte ou une erreur d'application ne se lance pas : le moteur l'évalue");
+            }
+            if (lu.statut() != RunStatus.WAITING) {
+                throw ConflictException.etatChange("Lancement impossible : seul un run WAITING se lance sans attendre (run "
+                        + runId + " au statut " + lu.statut() + ")");
+            }
+            MoteurRedis m = moteur == null ? null : moteur.getIfAvailable();
+            if (m == null || !m.lancerSansPrerequis(ctx.productionId(), runId, clock.now())) {
+                throw ConflictException.etatChange("Le run " + runId + " a changé d'état entre-temps");
+            }
+            tracer(ctx, "START_RUN_NOW", "run " + runId, geste.who(), geste.details("prérequis ignorés"));
+            log.info("Run {} lancé sans attendre ses prérequis par {}", runId, geste.who());
+            annoncerRun(ctx, runId);
             return entite(ctx, runId);
         });
     }

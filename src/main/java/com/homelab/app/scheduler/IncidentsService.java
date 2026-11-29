@@ -510,7 +510,11 @@ public class IncidentsService {
         g.add(new GestePossible(Action.PRENDRE, false, "Prise en charge pas encore disponible"));
         g.add(new GestePossible(Action.RENDRE, false, "Prise en charge pas encore disponible"));
         g.add(geste(Action.RELANCER, droit, s != RunStatus.RUNNING, "Le run est en cours d'exécution"));
-        g.add(new GestePossible(Action.LANCER, false, "Lancement sans prérequis pas encore disponible"));
+        boolean evalueParLeMoteur = r.type() == JobType.GATE || r.type() == JobType.ERREUR_APPLICATION;
+        g.add(geste(Action.LANCER, droit, s == RunStatus.WAITING && !evalueParLeMoteur, evalueParLeMoteur
+                ? "Une porte ou une erreur d'application est évaluée par le moteur"
+                : s == RunStatus.PENDING ? "Le run est déjà prêt : il attend une place d'exécution, une ressource ou son agent"
+                : "Seul un run en attente se lance sans attendre"));
         g.add(geste(Action.REPRENDRE, droit, fermee && !unRunTourne,
                 unRunTourne ? "Un run de la production est en cours" : "La production n'est ni en échec ni arrêtée"));
         g.add(geste(Action.FORCER, droit, s == RunStatus.DONE_KO || s == RunStatus.ABORTED,

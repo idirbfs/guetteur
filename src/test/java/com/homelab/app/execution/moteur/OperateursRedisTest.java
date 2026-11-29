@@ -169,6 +169,27 @@ class OperateursRedisTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
     }
 
+    /** #265 : lancer sans attendre ; le prérequis en échec est ignoré pour ce run, que le moteur joue. */
+    @Test
+    void lancerSansAttendre() throws Exception {
+        Jeu j = new Jeu("OPR-LANCER", ProductionStatus.PENDING, RunStatus.DONE_KO, RunStatus.WAITING);
+        mvc.perform(post("/api/v1/runs/{id}/start-now", j.rb))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("MOTIF_OBLIGATOIRE"));
+        mvc.perform(post("/api/v1/runs/{id}/start-now", j.ra).contentType("application/json").content("{\"motif\":\"x\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
+        mvc.perform(post("/api/v1/runs/{id}/start-now", j.rb).header("X-Operator", "alice").contentType("application/json")
+                        .content("{\"motif\":\"amont rejoué ailleurs\",\"statutAttendu\":\"WAITING\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"));
+        assertThat(j.audit("START_RUN_NOW")).singleElement()
+                .satisfies(l -> assertThat(l.getDetails()).contains("motif : amont rejoué ailleurs"));
+        long limite = System.currentTimeMillis() + 15_000;
+        while (System.currentTimeMillis() < limite && magasin.run(j.p, j.rb).orElseThrow().statut() != RunStatus.DONE_OK) {
+            moteur.cycle();
+            Thread.sleep(30);
+        }
+        assertThat(magasin.run(j.p, j.rb).orElseThrow().statut()).isEqualTo(RunStatus.DONE_OK);
+    }
+
     /** #265 : la file d'incidents lit le magasin ; un incident sort de la file dès que son run est forcé. */
     @Test
     void fileDIncidentsDuMagasin() throws Exception {

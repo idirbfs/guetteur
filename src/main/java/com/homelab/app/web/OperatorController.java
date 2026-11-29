@@ -116,6 +116,15 @@ public class OperatorController {
         return etat(() -> operatorService.abortRun(id, geste));
     }
 
+    /** Lance un run WAITING sans attendre ses prérequis (#265) ; motif obligatoire. */
+    @PostMapping("/runs/{id}/start-now")
+    public Run lancerMaintenant(@PathVariable Long id, @RequestBody(required = false) GesteDemande demande,
+                                @RequestHeader(value = "X-Operator", required = false) String who) {
+        assertOperateRun(id);
+        var geste = gesteRun(demande, who, "lancer sans attendre", true);
+        return etat(() -> operatorService.lancerMaintenant(id, geste));
+    }
+
     /** Force OK un run DONE_KO / ABORTED (409 sinon). */
     @PostMapping("/runs/{id}/force-ok")
     public Run forceOkRun(@PathVariable Long id, @RequestBody(required = false) GesteDemande demande,

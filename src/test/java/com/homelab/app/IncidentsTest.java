@@ -32,6 +32,7 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -170,6 +171,25 @@ class IncidentsTest {
         recent.run(recent.etape("X", 0), RunStatus.WAITING, null);
         mvc.perform(get("/api/v1/exploitation/incidents").param("chainId", recent.chaine.getId().toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.incidents", hasSize(0)));
+    }
+
+    /** Lancer sans attendre (mode postgres) : WAITING -> PENDING malgré le prérequis, la production démarre. */
+    @Test
+    void lancerSansAttendre() throws Exception {
+        Jeu j = new Jeu("INC-LANCER", ProductionStatus.PENDING, Duration.ofHours(1));
+        ChainStep tete = j.etape("TETE", 0);
+        ChainStep suite = j.etape("SUITE", 0);
+        j.apres(suite, tete);
+        j.run(tete, RunStatus.WAITING, null);
+        Run r = j.run(suite, RunStatus.WAITING, null);
+        mvc.perform(get("/api/v1/exploitation/incidents").param("chainId", j.chaine.getId().toString()))
+                .andExpect(jsonPath("$.incidents[0].gestes[?(@.action=='LANCER')].permis").value(true));
+        mvc.perform(post("/api/v1/runs/{id}/start-now", r.getId()).contentType("application/json").content("{\"motif\":\"m\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"));
+        org.assertj.core.api.Assertions.assertThat(productions.findById(j.production.getId()).orElseThrow().getStatus())
+                .isEqualTo(ProductionStatus.RUNNING);
+        mvc.perform(post("/api/v1/runs/{id}/start-now", r.getId()).contentType("application/json").content("{\"motif\":\"m\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ETAT_CHANGE"));
     }
 
     /** Une relance en mode postgres crée un nouveau run : seul le dernier run de l'étape compte. */
