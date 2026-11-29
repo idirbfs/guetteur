@@ -1437,6 +1437,10 @@ public class SchedulerProperties {
         private long seuilAttenteMs = 900000;
         /** Validité (ms) de la lecture d'ensemble du magasin (mode redis) pour la file ; 0 = pas de cache. */
         private long incidentsCacheMs = 2000;
+        /** Dépassement de durée : un run RUNNING devient un incident au-delà de durée prévue × ce facteur. */
+        private double facteurDepassement = 2.0;
+        /** Sans durée prévue (trop peu d'exécutions) : durée (ms) au-delà de laquelle un run RUNNING est un incident ; 0 = jamais. */
+        private long dureeMaxSansReferenceMs = 14400000;
         /** Incidents renvoyés au plus (les plus anciens d'abord). */
         private int incidentsMax = 500;
 
@@ -1444,6 +1448,10 @@ public class SchedulerProperties {
         public void setSeuilAttenteMs(long v) { this.seuilAttenteMs = Math.max(0, v); }
         public long getIncidentsCacheMs() { return incidentsCacheMs; }
         public void setIncidentsCacheMs(long v) { this.incidentsCacheMs = Math.max(0, v); }
+        public double getFacteurDepassement() { return facteurDepassement; }
+        public void setFacteurDepassement(double v) { this.facteurDepassement = Math.max(1.0, v); }
+        public long getDureeMaxSansReferenceMs() { return dureeMaxSansReferenceMs; }
+        public void setDureeMaxSansReferenceMs(long v) { this.dureeMaxSansReferenceMs = Math.max(0, v); }
         public int getIncidentsMax() { return incidentsMax; }
         public void setIncidentsMax(int v) { this.incidentsMax = Math.max(1, v); }
     }

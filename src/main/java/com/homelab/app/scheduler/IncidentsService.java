@@ -33,6 +33,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Predicate;
@@ -48,6 +49,9 @@ import java.util.stream.Collectors;
  *     {@code scheduler.exploitation.seuil-attente-ms}. Un run qui attend encore un prérequis non terminé de sa chaîne, ou dont
  *     la production attend une application amont elle-même en incident, n'est pas un incident à part : il figure dans les
  *     impacts de l'amont.</li>
+ *     <li>{@code RUNNING} en dépassement de durée (#271) : démarré avant le seuil d'attente et en cours depuis plus que sa
+ *     durée prévue × {@code facteur-depassement} (ou {@code duree-max-sans-reference-ms} sans durée prévue) ;
+ *     {@code dureePrevueMs} est alors renseigné.</li>
  * </ul>
  * Lecture : magasin d'exécution (mode redis, lecture d'ensemble gardée {@code incidents-cache-ms}) puis archive postgres, le
  * magasin l'emportant ; en mode postgres, les tables seules. Aucune écriture, jamais de payload ni de secret (la sortie est
@@ -78,7 +82,8 @@ public class IncidentsService {
 
     public record Incident(long runId, RunStatus statut, Reference reference, Instant depuis, Instant creneau, Long retardMs,
                            int tentative, int tentativesMax, Integer codeSortie, String message, boolean erreurApplication,
-                           Personne arretePar, String consigne, Action actionConseillee, PriseEnChargeService.Vue priseEnCharge,
+                           Long dureePrevueMs, Personne arretePar, String consigne, Action actionConseillee,
+                           PriseEnChargeService.Vue priseEnCharge,
                            List<Impact> impacts, List<Attente> attentes, List<GestePossible> gestes) {
     }
 
@@ -107,7 +112,7 @@ public class IncidentsService {
     }
 
     /** Incident brut, avant droits et filtres. */
-    private record Brut(P production, R run, boolean erreurApplication, List<Long> etapesEnAval) {
+    private record Brut(P production, R run, boolean erreurApplication, List<Long> etapesEnAval, Long dureePrevueMs) {
     }
 
     private record Instantane(long expireNs, List<P> productions) {
@@ -122,6 +127,7 @@ public class IncidentsService {
     private final JobRepository jobs;
     private final AuditLogRepository audit;
     private final com.homelab.app.repository.PriseEnChargeRepository prises;
+    private final ExpectedDurationService durees;
     private final ClockService clock;
     private final SchedulerProperties.Exploitation reglages;
     private final Object verrouCache = new Object();
@@ -130,8 +136,9 @@ public class IncidentsService {
     public IncidentsService(LecteurExecutions lecteur, RunRepository runs, ProductionRepository productions,
                             ChainRepository chaines, ChainDependencyRepository dependances, ChainLinkRepository liens,
                             JobRepository jobs, AuditLogRepository audit,
-                            com.homelab.app.repository.PriseEnChargeRepository prises, ClockService clock,
-                            SchedulerProperties proprietes) {
+                            com.homelab.app.repository.PriseEnChargeRepository prises, ExpectedDurationService durees,
+                            ClockService clock, SchedulerProperties proprietes) {
+        this.durees = durees;
         this.prises = prises;
         this.lecteur = lecteur;
         this.runs = runs;
@@ -164,14 +171,21 @@ public class IncidentsService {
 
         Map<Long, Map<Long, List<Long>>> prerequisParChaine = prerequis(parChaine.keySet());
         List<Brut> bruts = new ArrayList<>();
-        Set<String> enIncident = new HashSet<>(); // chaîne:date des productions qui ont un incident d'échec
+        Map<Long, Optional<Long>> prevues = new HashMap<>(); // durée prévue (s) par job, lue une fois
+        Set<String> enIncident = new HashSet<>(); // chaîne:date des productions qui ont un incident d'échec ou de dépassement
         for (P p : candidates) {
             Map<Long, List<Long>> pre = prerequisParChaine.getOrDefault(p.chaineId(), Map.of());
             for (R r : derniersRuns(p)) {
                 boolean erreurApp = r.type() == JobType.ERREUR_APPLICATION && r.statut() == RunStatus.DONE_OK && p.enErreur();
                 if (r.statut() == RunStatus.DONE_KO || r.statut() == RunStatus.ABORTED || erreurApp) {
-                    bruts.add(new Brut(p, r, erreurApp, enAval(r.etapeId(), pre)));
+                    bruts.add(new Brut(p, r, erreurApp, enAval(r.etapeId(), pre), null));
                     enIncident.add(p.chaineId() + ":" + p.date());
+                } else if (r.statut() == RunStatus.RUNNING && r.debut() != null && r.debut().isBefore(limite)) {
+                    Long prevue = depassement(r, maintenant, prevues);
+                    if (prevue != null) {
+                        bruts.add(new Brut(p, r, false, enAval(r.etapeId(), pre), prevue));
+                        enIncident.add(p.chaineId() + ":" + p.date());
+                    }
                 }
             }
         }
@@ -195,7 +209,7 @@ public class IncidentsService {
                 boolean prerequisTermines = pre.getOrDefault(r.etapeId(), List.of()).stream()
                         .map(parEtape::get).allMatch(x -> x == null || TERMINE_SANS_INCIDENT.contains(x.statut()));
                 if (r.statut() == RunStatus.HELD || (prerequisTermines && !amontEnIncident)) {
-                    bruts.add(new Brut(p, r, false, enAval(r.etapeId(), pre)));
+                    bruts.add(new Brut(p, r, false, enAval(r.etapeId(), pre), null));
                 }
             }
         }
@@ -231,6 +245,29 @@ public class IncidentsService {
         return new Reponse(maintenant, incidents);
     }
 
+    /**
+     * Dépassement de durée d'un run RUNNING : écoulé au-delà de la durée prévue × {@code facteur-depassement} ; sans durée
+     * prévue (trop peu d'exécutions), au-delà de {@code duree-max-sans-reference-ms} (0 = jamais). Renvoie la durée prévue en
+     * millisecondes (0 sans référence), ou {@code null} si le run ne dépasse pas.
+     */
+    private Long depassement(R r, Instant maintenant, Map<Long, Optional<Long>> prevues) {
+        long ecouleMs = java.time.Duration.between(r.debut(), maintenant).toMillis();
+        Optional<Long> prevue = prevues.computeIfAbsent(r.jobId(), durees::expectedSeconds);
+        if (prevue.isPresent() && prevue.get() > 0) {
+            long prevueMs = prevue.get() * 1000L;
+            return ecouleMs > prevueMs * reglages.getFacteurDepassement() ? prevueMs : null;
+        }
+        long max = reglages.getDureeMaxSansReferenceMs();
+        return max > 0 && ecouleMs > max ? 0L : null;
+    }
+
+    /** Vrai si le run est aujourd'hui un incident de la file (sans filtre de droits). */
+    @Transactional(readOnly = true)
+    public boolean estIncident(long runId, Chain chaine) {
+        return lister(new Droits(c -> true, c -> true, null), new Filtres(null, chaine.getId(), null)).incidents().stream()
+                .anyMatch(i -> i.runId() == runId);
+    }
+
     // ---- Lecture ----
 
     private List<P> candidates(Instant limite) {
@@ -245,6 +282,7 @@ public class IncidentsService {
         Set<Long> ids = new TreeSet<>(runs.productionsAvecEchec());
         ids.addAll(productions.enErreurApplication());
         ids.addAll(runs.productionsEnRetard(limite));
+        ids.addAll(runs.productionsAvecRunDepuis(limite));
         ids.removeAll(masquees);
         if (!ids.isEmpty()) {
             Map<Long, List<Run>> parProduction = new HashMap<>();
@@ -410,7 +448,8 @@ public class IncidentsService {
         Action conseillee = r.statut() == RunStatus.DONE_KO || b.erreurApplication() ? Action.REPRENDRE
                 : r.statut() == RunStatus.ABORTED ? Action.RELANCER : null;
         return new Incident(r.id(), r.statut(), ref, depuis(b), p.creneau(), r.retardMs(), r.tentative(), max, r.code(),
-                message, b.erreurApplication(), arretePar, null, conseillee, prise, impacts, attentes(p, r, amonts),
+                message, b.erreurApplication(), b.dureePrevueMs(), arretePar, null, conseillee, prise, impacts,
+                attentes(p, r, amonts),
                 gestes(p, r, c, peutExecuter, prise, login));
     }
 

@@ -654,6 +654,11 @@ public interface RunRepository extends JpaRepository<Run, Long> {
             + " and r.production.scheduledAt < :limite")
     List<Long> productionsEnRetard(@Param("limite") Instant limite);
 
+    /** Productions actives qui ont un run RUNNING démarré avant {@code limite} (dépassements de durée, #271). */
+    @Query("select distinct r.production.id from Run r where r.status = com.homelab.app.domain.RunStatus.RUNNING"
+            + " and r.startedAt < :limite")
+    List<Long> productionsAvecRunDepuis(@Param("limite") Instant limite);
+
     /** Runs de ces productions avec leur job et leur étape (une requête). */
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"job", "chainStep", "production"})
     List<Run> findByProductionIdIn(java.util.Collection<Long> productionIds);
