@@ -71,6 +71,7 @@ class ChainDesignApplier {
             ChainStep step = e.existante() != null ? e.existante() : nouvelleEtape(chain);
             noterEtape(e, step, job, changements);
             appliquerPosition(e, step, changements);
+            appliquerConsigne(e, step, changements);
             step.setName(e.nom());
             step.setJob(job);
             step.setOrderHint(e.ordre());
@@ -161,6 +162,24 @@ class ChainDesignApplier {
         }
         step.setPosX(e.x());
         step.setPosY(e.y());
+    }
+
+    /** Consigne et geste conseillé : absents = inchangés, vides = effacés ; un changement sur une étape existante est noté. */
+    private static void appliquerConsigne(EtapeVoulue e, ChainStep step, ChangementsDePublication changements) {
+        boolean change = false;
+        if (e.consigne() != null) {
+            String voulue = e.consigne().isEmpty() ? null : e.consigne();
+            change = !java.util.Objects.equals(voulue, step.getConsigne());
+            step.setConsigne(voulue);
+        }
+        if (e.action() != null) {
+            String voulue = e.action().isEmpty() ? null : e.action();
+            change |= !java.util.Objects.equals(voulue, step.getActionConseillee());
+            step.setActionConseillee(voulue);
+        }
+        if (change && e.existante() != null) {
+            changements.consigneModifiee(e.nom());
+        }
     }
 
     private Job job(Chain chain, ActionJob action, Map<Long, Job> modifies, ChangementsDePublication changements) {

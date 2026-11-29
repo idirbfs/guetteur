@@ -33,7 +33,9 @@ record PlanDePublication(List<EtapeVoulue> etapes, List<LienVoulu> liens) {
      * {@code existante} nulle = nouvelle étape ; {@code ordre} = rang dans le corps ; {@code x}/{@code y}
      * nuls = position inchangée (les deux, ou aucun).
      */
-    record EtapeVoulue(String ref, ChainStep existante, String nom, int ordre, ActionJob job, Double x, Double y) {
+    /** {@code consigne}, {@code action} : {@code null} = inchangé, chaîne vide = effacé. */
+    record EtapeVoulue(String ref, ChainStep existante, String nom, int ordre, ActionJob job, Double x, Double y,
+                       String consigne, String action) {
     }
 
     /** L'étape {@code toRef} dépend de l'étape {@code fromRef}. */

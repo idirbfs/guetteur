@@ -129,7 +129,10 @@ class ReconstructeurDeConception {
             ChainStep existante = actives.get(idInstantane);
             JobDesign job = reconstruireJob(chain, ref, s.path("jobId").asLong(), jobsInstantane, politique,
                     numeroSource, problemes, avertissements, jobsSignales);
-            etapes.add(new StepDesign(ref, existante == null ? null : existante.getId(), s.path("name").asText(), job));
+            // instantané antérieur à #274 (champ absent) : consigne inchangée ; présent et nul : effacée
+            etapes.add(new StepDesign(ref, existante == null ? null : existante.getId(), s.path("name").asText(), job, null, null,
+                    s.has("consigne") ? s.path("consigne").asText("") : null,
+                    s.has("actionConseillee") ? s.path("actionConseillee").asText("") : null));
         }
         List<DependencyDesign> liens = new ArrayList<>();
         for (JsonNode d : instantane.path("dependencies")) {

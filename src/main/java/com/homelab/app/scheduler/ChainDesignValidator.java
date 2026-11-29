@@ -277,12 +277,26 @@ class ChainDesignValidator {
             boolean positionValide = validerPosition(ref, step.x(), step.y(), problemes);
             ActionJob job = validerJob(chain, ref, step.job(), modifications, nomsDeJobs, renommes, problemes);
             // -0.0 + 0.0 = 0.0 : un zéro négatif ne doit pas passer pour un déplacement
+            String consigne = step.consigne() == null ? null : step.consigne().strip();
+            if (consigne != null && consigne.length() > CONSIGNE_MAX) {
+                problemes.add(new Problem(ref, "consigne", "La consigne dépasse " + CONSIGNE_MAX + " caractères"));
+            }
+            String action = step.actionConseillee() == null ? null : step.actionConseillee().strip();
+            if (action != null && !action.isEmpty() && !ACTIONS_CONSEILLEES.contains(action)) {
+                problemes.add(new Problem(ref, "actionConseillee", "Geste conseillé inconnu : " + action
+                        + " (permis : " + String.join(", ", ACTIONS_CONSEILLEES) + ")"));
+            }
             etapes.add(new EtapeVoulue(ref, existante, nom, i, job,
                     positionValide && step.x() != null ? step.x() + 0.0 : null,
-                    positionValide && step.y() != null ? step.y() + 0.0 : null));
+                    positionValide && step.y() != null ? step.y() + 0.0 : null, consigne, action));
         }
         return etapes;
     }
+
+    static final int CONSIGNE_MAX = 2000;
+    /** Gestes que la conception peut mettre en avant (ceux de l'écran Exploitation, hors prise en charge). */
+    static final List<String> ACTIONS_CONSEILLEES =
+            List.of("RELANCER", "LANCER", "REPRENDRE", "FORCER", "SAUTER", "RETENIR", "LIBERER", "ARRETER");
 
     /**
      * Position d'une boîte : les deux coordonnées absentes (inchangée) ou les deux présentes, finies, de

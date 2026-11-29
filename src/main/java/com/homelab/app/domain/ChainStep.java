@@ -36,6 +36,19 @@ public class ChainStep {
     @Column(name = "pos_y")
     private Double posY;
 
+    /** Consigne d'exploitation (#274), affichée sur l'incident de l'étape ; jamais de secret (texte saisi en conception). */
+    @Column(length = 2000)
+    private String consigne;
+
+    /** Geste conseillé sur l'incident (nom d'action de l'écran Exploitation : REPRENDRE, RELANCER…), nul = par défaut. */
+    @Column(name = "action_conseillee", length = 16)
+    private String actionConseillee;
+
+    public String getConsigne() { return consigne; }
+    public void setConsigne(String consigne) { this.consigne = consigne; }
+    public String getActionConseillee() { return actionConseillee; }
+    public void setActionConseillee(String actionConseillee) { this.actionConseillee = actionConseillee; }
+
     public ChainStep() {
     }
 

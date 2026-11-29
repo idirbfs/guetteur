@@ -78,12 +78,20 @@ public final class DesignDto {
      * Étape voulue : {@code id} nul = nouvelle étape ; {@code ref} unique dans le corps. {@code x} et
      * {@code y} : position de la boîte dans le graphe (nombres finis, valeur absolue au plus 100 000, les deux
      * ensemble) ; les deux absents ou nuls = position inchangée (une nouvelle étape n'en a alors pas).
+     * {@code consigne} (2000 caractères au plus) et {@code actionConseillee} (geste de l'écran Exploitation) : absents = inchangés,
+     * chaîne vide = effacés (#274).
      */
-    public record StepDesign(String ref, Long id, String name, JobDesign job, Double x, Double y) {
+    public record StepDesign(String ref, Long id, String name, JobDesign job, Double x, Double y, String consigne,
+                             String actionConseillee) {
 
         /** Étape sans position (forme d'origine). */
         public StepDesign(String ref, Long id, String name, JobDesign job) {
             this(ref, id, name, job, null, null);
+        }
+
+        /** Étape sans consigne ni geste conseillé : inchangés. */
+        public StepDesign(String ref, Long id, String name, JobDesign job, Double x, Double y) {
+            this(ref, id, name, job, x, y, null, null);
         }
     }
 

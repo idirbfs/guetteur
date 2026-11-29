@@ -134,6 +134,7 @@ public class IncidentsService {
     private final ExpectedDurationService durees;
     private final com.homelab.app.repository.ChainVersionRepository versions;
     private final EcheancesService echeances;
+    private final com.homelab.app.repository.ChainStepRepository etapes;
     private final ClockService clock;
     private final SchedulerProperties.Exploitation reglages;
     private final com.homelab.app.execution.lecture.InstantaneMagasin instantane;
@@ -144,7 +145,9 @@ public class IncidentsService {
                             com.homelab.app.repository.PriseEnChargeRepository prises, ExpectedDurationService durees,
                             ClockService clock, SchedulerProperties proprietes,
                             com.homelab.app.execution.lecture.InstantaneMagasin instantane,
-                            com.homelab.app.repository.ChainVersionRepository versions, EcheancesService echeances) {
+                            com.homelab.app.repository.ChainVersionRepository versions, EcheancesService echeances,
+                            com.homelab.app.repository.ChainStepRepository etapes) {
+        this.etapes = etapes;
         this.echeances = echeances;
         this.versions = versions;
         this.instantane = instantane;
@@ -248,6 +251,9 @@ public class IncidentsService {
         Map<Long, VersionRecente> recentes = versionsRecentes(bruts.stream().map(b -> b.production().chaineId())
                 .collect(Collectors.toSet()), maintenant);
         Map<String, List<EcheancesService.Etat>> echeancesDuJour = new HashMap<>();
+        Map<Long, com.homelab.app.domain.ChainStep> parEtape = new HashMap<>();
+        etapes.findAllById(bruts.stream().map(b -> b.run().etapeId()).filter(id -> id > 0).collect(Collectors.toSet()))
+                .forEach(e -> parEtape.put(e.getId(), e));
         List<Incident> incidents = new ArrayList<>();
         for (Brut b : bruts) {
             Chain c = parChaine.get(b.production().chaineId());
@@ -255,7 +261,8 @@ public class IncidentsService {
                     k -> this.echeances.etats(b.production().date(), Map.of(c.getId(), c)));
             incidents.add(incident(b, c, parJob, arretes, amonts.getOrDefault(c.getId(), List.of()),
                     applicationsEnAval.computeIfAbsent(c.getId(), this::applicationsEnAval), droits.executer().test(c),
-                    prisesParRun.get(b.run().id()), droits.login(), recentes.get(c.getId()), ech));
+                    prisesParRun.get(b.run().id()), droits.login(), recentes.get(c.getId()), ech,
+                    parEtape.get(b.run().etapeId())));
         }
         // menace d'échéance d'abord, puis ancienneté (ordre déjà établi)
         incidents.sort(Comparator.comparing((Incident i) -> i.impacts().stream().noneMatch(Impact::menace)));
@@ -431,7 +438,8 @@ public class IncidentsService {
 
     private Incident incident(Brut b, Chain c, Map<Long, Job> parJob, Map<String, String> arretes, List<ChainLink> amonts,
                               List<String> applicationsEnAval, boolean peutExecuter, PriseEnChargeService.Vue prise,
-                              String login, VersionRecente recente, List<EcheancesService.Etat> echeances) {
+                              String login, VersionRecente recente, List<EcheancesService.Etat> echeances,
+                              com.homelab.app.domain.ChainStep etape) {
         P p = b.production();
         R r = b.run();
         Job job = parJob.get(r.jobId());
@@ -469,10 +477,14 @@ public class IncidentsService {
             arretePar = who == null ? null : new Personne(who, who);
         }
         String message = b.erreurApplication() ? p.messageErreur() : message(r);
-        Action conseillee = r.statut() == RunStatus.DONE_KO || b.erreurApplication() ? Action.REPRENDRE
+        // geste saisi en conception (#274), sinon défaut de l'écran
+        Action conseillee = etape != null && etape.getActionConseillee() != null
+                ? Action.valueOf(etape.getActionConseillee())
+                : r.statut() == RunStatus.DONE_KO || b.erreurApplication() ? Action.REPRENDRE
                 : r.statut() == RunStatus.ABORTED ? Action.RELANCER : null;
         return new Incident(r.id(), r.statut(), ref, depuis(b), p.creneau(), r.retardMs(), r.tentative(), max, r.code(),
-                message, b.erreurApplication(), b.dureePrevueMs(), arretePar, null, conseillee, prise, impacts,
+                message, b.erreurApplication(), b.dureePrevueMs(), arretePar, etape == null ? null : etape.getConsigne(),
+                conseillee, prise, impacts,
                 attentes(p, r, amonts),
                 gestes(p, r, c, peutExecuter, prise, login));
     }
