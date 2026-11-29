@@ -30,6 +30,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ConnexionKafkaApiTest {
 
+    /** Le nom d'une connexion est unique globalement (#281) : chaque test repart d'une table vide. */
+    @org.springframework.beans.factory.annotation.Autowired
+    com.homelab.app.repository.ConnexionRepository depotPourNettoyage;
+
+    @org.junit.jupiter.api.BeforeEach
+    void viderLesConnexions() {
+        depotPourNettoyage.deleteAll();
+    }
+
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String PLAINTEXT = "{\"securityProtocol\":\"PLAINTEXT\"}";

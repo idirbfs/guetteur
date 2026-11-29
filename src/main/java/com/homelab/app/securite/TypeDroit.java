@@ -46,6 +46,15 @@ public enum TypeDroit {
         return actions;
     }
 
+    /**
+     * Applicable à la portée globale : les types globaux, et (#281) connexions, ressources et calendriers, partageables
+     * entre environnements ou sans propriétaire ; leur droit d'environnement ({@code ENV:<code>}) reste valable pour
+     * les objets d'un environnement.
+     */
+    public boolean pourGlobal() {
+        return global || this == CONNEXION || this == RESSOURCE || this == CALENDRIER;
+    }
+
     /** Applicable à une portée d'environnement ({@code ENV:<code>}) : tous les types non globaux. */
     public boolean pourEnvironnement() {
         return !global;

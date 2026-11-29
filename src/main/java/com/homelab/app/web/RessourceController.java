@@ -37,20 +37,29 @@ import java.util.stream.Collectors;
  * Ressources partagées (mutex / quotas) d'un environnement, avec leur occupation courante. Les jetons ne s'écrivent
  * jamais ici : seul le moteur les acquiert et les libère. Aucune valeur sensible : l'audit porte noms et nombres.
  */
-@Tag(name = "Ressources", description = "Ressources MUTEX et QUOTA")
+@Tag(name = "Ressources", description = "Ressources MUTEX et QUOTA : d'un environnement, partagées entre environnements, ou globales")
 @RestController
 @RequestMapping("/api/v1/ressources")
 public class RessourceController {
 
     private static final int NOM_MAX = 128;
 
-    public record RessourceRequest(@NotNull Long environmentId, @NotBlank String name, @NotNull RessourceType type,
-                                   Integer capacite, Integer ttlSecondes) {
+    /**
+     * {@code environmentId} : environnement propriétaire, facultatif depuis #281 (absent = ressource globale ou partagée ;
+     * il ne change jamais après la création, et à la modification il est ignoré pour une ressource sans propriétaire).
+     * {@code partageAvec} : environnements autorisés en plus du propriétaire (absent = inchangé, liste vide = aucun).
+     */
+    public record RessourceRequest(Long environmentId, @NotBlank String name, @NotNull RessourceType type,
+                                   Integer capacite, Integer ttlSecondes, List<Long> partageAvec) {
+        public RessourceRequest(Long environmentId, String name, RessourceType type, Integer capacite, Integer ttlSecondes) {
+            this(environmentId, name, type, capacite, ttlSecondes, null);
+        }
     }
 
     public record RessourceView(Long id, Long environmentId, String environmentCode, String name, RessourceType type,
                                 int capacite, int ttlSecondes, long utilise, long enAttente, List<Detenteur> detenteurs,
-                                List<Attente> attentes) {
+                                List<Attente> attentes, boolean global, List<EnvironnementPartage> partageAvec,
+                                com.homelab.app.scheduler.UtilisationsService.Resume utilisePar) {
     }
 
     /** Run qui détient des jetons. */
@@ -75,10 +84,13 @@ public class RessourceController {
     private final AppAuth auth;
     private final AuditService audit;
     private final MetriquesRessources metriques;
+    private final com.homelab.app.scheduler.UtilisationsService utilisations;
 
     public RessourceController(RessourceRepository repository, EnvironmentRepository environments,
                                JobRessourceRepository liens, RessourceJetonRepository jetons, RunRepository runs,
-                               JobRepository jobs, AppAuth auth, AuditService audit, MetriquesRessources metriques) {
+                               JobRepository jobs, AppAuth auth, AuditService audit, MetriquesRessources metriques,
+                               com.homelab.app.scheduler.UtilisationsService utilisations) {
+        this.utilisations = utilisations;
         this.repository = repository;
         this.environments = environments;
         this.liens = liens;
@@ -90,33 +102,58 @@ public class RessourceController {
         this.metriques = metriques;
     }
 
-    /** Ressources d'un environnement (lisibles par l'utilisateur), avec occupation et nombre de runs en attente. */
+    /**
+     * Ressources lisibles par l'utilisateur, avec occupation et nombre de runs en attente. Sans paramètre : toutes ;
+     * {@code environmentId} : celles que l'environnement peut utiliser (propriétaire, partage ou globales).
+     */
     @GetMapping
     @Transactional(readOnly = true)
-    public List<RessourceView> list(@RequestParam Long environmentId) {
-        Environment env = environment(environmentId);
-        AppAuth.Acces lisibles = auth.acces(TypeDroit.RESSOURCE, ActionDroit.READ);
-        if (!lisibles.permet(env)) {
-            auth.assertDroit(env, TypeDroit.RESSOURCE, ActionDroit.READ);
+    public List<RessourceView> list(@RequestParam(required = false) Long environmentId) {
+        if (environmentId != null) {
+            environment(environmentId); // 404 si inconnu
         }
-        List<Ressource> liste = repository.findByEnvironment_IdOrderByName(environmentId);
-        Map<Long, Long> utilisations = new HashMap<>();
+        AppAuth.LectureObjets lisibles = auth.lectureObjets(TypeDroit.RESSOURCE);
+        List<Ressource> liste = (environmentId == null ? repository.findAllByOrderByName() : repository.utilisablesPar(environmentId))
+                .stream().filter(r -> lisibles.permet(r.getEnvironment(), r.getPartages())).toList();
+        Map<Long, Long> jetonsParRessource = new HashMap<>();
         for (Object[] l : jetons.utilisations()) {
-            utilisations.put((Long) l[0], ((Number) l[1]).longValue());
+            jetonsParRessource.put((Long) l[0], ((Number) l[1]).longValue());
         }
         List<String> motifs = runs.motifsEnAttente();
+        var resumes = utilisations.resumes(com.homelab.app.scheduler.UtilisationsService.Type.RESSOURCE, applicationsLisibles());
         metriques.synchroniser();
-        return liste.stream().map(r -> new RessourceView(r.getId(), environmentId, env.getCode(), r.getName(), r.getType(),
-                r.getCapacite(), r.getTtlSecondes(), utilisations.getOrDefault(r.getId(), 0L),
-                motifs.stream().filter(m -> m.startsWith(prefixeMotif(r))).count(), null, null)).toList();
+        return liste.stream().map(r -> new RessourceView(r.getId(), r.getEnvironmentId(),
+                r.getEnvironment() == null ? null : r.getEnvironment().getCode(), r.getName(), r.getType(),
+                r.getCapacite(), r.getTtlSecondes(), jetonsParRessource.getOrDefault(r.getId(), 0L),
+                motifs.stream().filter(m -> m.startsWith(prefixeMotif(r))).count(), null, null, r.global(),
+                EnvironnementPartage.de(r.getPartages()), resumes.getOrDefault(r.getId(), com.homelab.app.scheduler.UtilisationsService.Resume.VIDE))).toList();
     }
 
     @GetMapping("/{id}")
     @Transactional(readOnly = true)
     public RessourceView get(@PathVariable Long id) {
         Ressource r = find(id);
-        auth.assertDroit(r.getEnvironment(), TypeDroit.RESSOURCE, ActionDroit.READ);
+        if (!auth.lectureObjets(TypeDroit.RESSOURCE).permet(r.getEnvironment(), r.getPartages())) {
+            throw new org.springframework.security.access.AccessDeniedException("Droit manquant : lecture de la ressource " + id);
+        }
         return vueDetaillee(r);
+    }
+
+    /** Qui utilise cette ressource (jobs et quantités) : environnements, applications, jobs (#282). */
+    @GetMapping("/{id}/utilisations")
+    @Transactional(readOnly = true)
+    public List<com.homelab.app.scheduler.UtilisationsService.ArbreEnv> utilisations(@PathVariable Long id) {
+        Ressource r = find(id);
+        if (!auth.lectureObjets(TypeDroit.RESSOURCE).permet(r.getEnvironment(), r.getPartages())) {
+            throw new org.springframework.security.access.AccessDeniedException("Droit manquant : lecture de la ressource " + id);
+        }
+        return utilisations.arbre(com.homelab.app.scheduler.UtilisationsService.Type.RESSOURCE, id, applicationsLisibles());
+    }
+
+    /** Applications dont l'appelant peut lire la chaîne : les seuls liens comptés et détaillés. */
+    private java.util.function.BiPredicate<Long, String> applicationsLisibles() {
+        AppAuth.Acces chaines = auth.acces(TypeDroit.CHAINE, ActionDroit.READ);
+        return (chaine, code) -> chaines.permet(chaine, code);
     }
 
     /** Ressources consommées par des jobs (une requête pour tous les jobs d'une chaîne) : {@code jobId -> [ressource, quantité]}. */
@@ -139,25 +176,26 @@ public class RessourceController {
     @Transactional
     public RessourceView create(@Valid @RequestBody RessourceRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
-        Environment env = environment(req.environmentId());
-        auth.assertDroit(env, TypeDroit.RESSOURCE, ActionDroit.WRITE);
+        Environment env = req.environmentId() == null ? null : environment(req.environmentId());
+        auth.assertEcritureObjet(TypeDroit.RESSOURCE, env);
         Parametres p = verifier(req);
-        if (repository.existsByEnvironment_IdAndNameIgnoreCase(env.getId(), req.name().trim())) {
-            throw new ConflictException("Ressource déjà définie dans l'environnement : " + req.name().trim());
+        if (repository.existsByNameIgnoreCase(req.name().trim())) {
+            throw new ConflictException("Ressource déjà définie : " + req.name().trim());
         }
         Ressource r = new Ressource();
         r.setEnvironment(env);
+        appliquerPartage(r, req);
         appliquer(r, req, p);
         Ressource saved;
         try {
             saved = repository.saveAndFlush(r);
         } catch (DataIntegrityViolationException e) { // deux créations simultanées du même nom
-            throw new ConflictException("Ressource déjà définie dans l'environnement : " + req.name().trim());
+            throw new ConflictException("Ressource déjà définie : " + req.name().trim());
         }
         metriques.enregistrer(saved);
         audit.record("CREATE_RESSOURCE", cible(saved.getId()), OperatorIdentity.resolve(who),
                 "ressource « " + saved.getName() + " » créée (" + saved.getType() + ", capacité " + saved.getCapacite()
-                        + ", environnement " + env.getCode() + ", id " + saved.getId() + ")");
+                        + (env == null ? ", sans propriétaire" : ", environnement " + env.getCode()) + ", id " + saved.getId() + ")");
         return vueDetaillee(saved);
     }
 
@@ -168,15 +206,14 @@ public class RessourceController {
         // verrou de ligne : sérialise les modifications et les acquisitions de jetons (même verrou)
         Ressource r = repository.lockById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Ressource introuvable : " + id));
-        auth.assertDroit(r.getEnvironment(), TypeDroit.RESSOURCE, ActionDroit.WRITE);
-        if (!r.getEnvironment().getId().equals(req.environmentId())) {
-            throw new RequeteInvalide("L'environnement d'une ressource ne peut pas être modifié");
+        auth.assertEcritureObjet(TypeDroit.RESSOURCE, r.getEnvironment());
+        if (r.getEnvironment() != null && req.environmentId() != null && !r.getEnvironment().getId().equals(req.environmentId())) {
+            throw new RequeteInvalide("L'environnement propriétaire d'une ressource ne peut pas être modifié");
         }
         Parametres p = verifier(req);
         String nom = req.name().trim();
-        if (!r.getName().equalsIgnoreCase(nom)
-                && repository.existsByEnvironment_IdAndNameIgnoreCase(r.getEnvironment().getId(), nom)) {
-            throw new ConflictException("Ressource déjà définie dans l'environnement : " + nom);
+        if (!r.getName().equalsIgnoreCase(nom) && repository.existsByNameIgnoreCase(nom)) {
+            throw new ConflictException("Ressource déjà définie : " + nom);
         }
         // un job qui demande plus que la nouvelle capacité ne pourrait plus jamais démarrer
         for (JobRessource l : liens.findByRessourceId(id)) {
@@ -192,6 +229,11 @@ public class RessourceController {
         marquer(champs, "type", r.getType(), req.type());
         marquer(champs, "capacite", r.getCapacite(), p.capacite);
         marquer(champs, "ttlSecondes", r.getTtlSecondes(), p.ttl);
+        if (req.partageAvec() != null
+                && !EnvironnementPartage.resoudre(environments, req.partageAvec()).equals(r.getPartages())) {
+            champs.add("partageAvec");
+        }
+        appliquerPartage(r, req);
         if (!ancienNom.equals(nom)) {
             metriques.retirer(r); // la jauge porte le nom : ré-enregistrée sous le nouveau
         }
@@ -209,7 +251,7 @@ public class RessourceController {
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         Ressource r = repository.lockById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Ressource introuvable : " + id));
-        auth.assertDroit(r.getEnvironment(), TypeDroit.RESSOURCE, ActionDroit.WRITE);
+        auth.assertEcritureObjet(TypeDroit.RESSOURCE, r.getEnvironment());
         List<String> utilisateurs = liens.findByRessourceId(id).stream()
                 .map(l -> jobs.findById(l.getJobId()).map(j -> j.getName()).orElse("job " + l.getJobId()))
                 .distinct().sorted().toList();
@@ -255,6 +297,13 @@ public class RessourceController {
         return new Parametres(capacite, req.ttlSecondes() == null ? 3600 : req.ttlSecondes());
     }
 
+    private void appliquerPartage(Ressource r, RessourceRequest req) {
+        if (req.partageAvec() != null) {
+            r.getPartages().clear();
+            r.getPartages().addAll(EnvironnementPartage.resoudre(environments, req.partageAvec()));
+        }
+    }
+
     private static void appliquer(Ressource r, RessourceRequest req, Parametres p) {
         r.setName(req.name().trim());
         r.setType(req.type());
@@ -290,8 +339,10 @@ public class RessourceController {
                 .map(run -> new Attente(run.getId(), run.getProduction().getId(), run.getProduction().getChain().getName(),
                         run.getJob().getName(), run.getMotifAttente())).toList();
         long utilise = pris.stream().mapToLong(RessourceJeton::getQuantite).sum();
-        return new RessourceView(r.getId(), r.getEnvironment().getId(), r.getEnvironment().getCode(), r.getName(),
-                r.getType(), r.getCapacite(), r.getTtlSecondes(), utilise, attentes.size(), detenteurs, attentes);
+        return new RessourceView(r.getId(), r.getEnvironmentId(), r.getEnvironment() == null ? null : r.getEnvironment().getCode(),
+                r.getName(), r.getType(), r.getCapacite(), r.getTtlSecondes(), utilise, attentes.size(), detenteurs, attentes,
+                r.global(), EnvironnementPartage.de(r.getPartages()),
+                utilisations.resume(com.homelab.app.scheduler.UtilisationsService.Type.RESSOURCE, r.getId(), applicationsLisibles()));
     }
 
     private static String cible(Long id) {

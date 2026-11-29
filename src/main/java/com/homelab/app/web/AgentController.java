@@ -74,7 +74,8 @@ public class AgentController {
                             String superviseurMajMessage, String superviseurVersionDisponible,
                             boolean agentCapableMajSuperviseur, Instant connexionConcurrenteRefuseeLe,
                             String connexionConcurrenteRefuseeHote, boolean connexionConcurrenteRecente,
-                            java.time.Instant vidangeDepuis, boolean enVidange) {
+                            java.time.Instant vidangeDepuis, boolean enVidange,
+                            com.homelab.app.scheduler.UtilisationsService.Resume utilisePar) {
     }
 
     /** Un refus de connexion concurrente est « récent » pendant 15 minutes (3 nouvelles tentatives à 5 minutes). */
@@ -114,10 +115,12 @@ public class AgentController {
     private final SupervisionAgents supervision;
     private final PaquetAgentService paquets;
     private final ClockService horloge;
+    private final com.homelab.app.scheduler.UtilisationsService utilisations;
 
     public AgentController(AgentRepository repository, RunRepository runRepository, AgentService service,
                            AppAuth auth, SupervisionAgents supervision, PaquetAgentService paquets,
-                           ClockService horloge) {
+                           ClockService horloge, com.homelab.app.scheduler.UtilisationsService utilisations) {
+        this.utilisations = utilisations;
         this.horloge = horloge;
         this.supervision = supervision;
         this.paquets = paquets;
@@ -143,10 +146,12 @@ public class AgentController {
         String disponible = versionPaquetRecente();
         Map<Long, Long> enCours = compter(runRepository.compterRunningParAgent());
         Map<Long, Long> enAttente = compter(runRepository.compterPendingParAgent());
+        var resumes = utilisations.resumes(com.homelab.app.scheduler.UtilisationsService.Type.AGENT, applicationsLisibles());
         return repository.findAll().stream()
                 .sorted(java.util.Comparator.comparing(Agent::getNom, String.CASE_INSENSITIVE_ORDER))
                 .map(a -> vue(a, plusHaute, disponible, enCours.getOrDefault(a.getId(), 0L) + enCoursRedis(a.getId()),
-                        enAttente.getOrDefault(a.getId(), 0L) + enAttenteRedis(a.getId())))
+                        enAttente.getOrDefault(a.getId(), 0L) + enAttenteRedis(a.getId()),
+                        resumes.getOrDefault(a.getId(), com.homelab.app.scheduler.UtilisationsService.Resume.VIDE)))
                 .toList();
     }
 
@@ -221,7 +226,23 @@ public class AgentController {
     /** Vue d'un agent isolé : compteurs lus pour lui seul. */
     private AgentView vue(Agent a) {
         return vue(a, service.plusHauteVersion(), versionPaquetRecente(), runRepository.compterRunningDeLAgent(a.getId()) + enCoursRedis(a.getId()),
-                runRepository.compterPendingDeLAgent(a.getId()) + enAttenteRedis(a.getId()));
+                runRepository.compterPendingDeLAgent(a.getId()) + enAttenteRedis(a.getId()),
+                utilisations.resume(com.homelab.app.scheduler.UtilisationsService.Type.AGENT, a.getId(), applicationsLisibles()));
+    }
+
+    /** Qui utilise cet agent (jobs AGENT) : environnements, applications, jobs (#282). */
+    @GetMapping("/{id}/utilisations")
+    @Transactional(readOnly = true)
+    public List<com.homelab.app.scheduler.UtilisationsService.ArbreEnv> utilisations(@PathVariable Long id) {
+        auth.assertDroitGlobal(TypeDroit.AGENT, ActionDroit.READ);
+        trouver(id);
+        return utilisations.arbre(com.homelab.app.scheduler.UtilisationsService.Type.AGENT, id, applicationsLisibles());
+    }
+
+    /** Applications dont l'appelant peut lire la chaîne : les seuls liens comptés et détaillés. */
+    private java.util.function.BiPredicate<Long, String> applicationsLisibles() {
+        AppAuth.Acces chaines = auth.acces(TypeDroit.CHAINE, ActionDroit.READ);
+        return (chaine, code) -> chaines.permet(chaine, code);
     }
 
     private String versionPaquetRecente() {
@@ -229,7 +250,7 @@ public class AgentController {
     }
 
     private AgentView vue(Agent a, String plusHauteVersion, String paquetRecent, long runsEnCours,
-                          long runsEnAttente) {
+                          long runsEnAttente, com.homelab.app.scheduler.UtilisationsService.Resume utilisePar) {
         String disponible = paquetRecent != null
                 && (a.getVersion() == null || AgentService.comparerVersions(a.getVersion(), paquetRecent) < 0)
                 ? paquetRecent : null;
@@ -245,7 +266,7 @@ public class AgentController {
                 a.aCapacite("MAJ_SUPERVISEUR"), a.getConnexionRefuseeLe(), a.getConnexionRefuseeHote(),
                 a.getConnexionRefuseeLe() != null
                         && !a.getConnexionRefuseeLe().isBefore(horloge.now().minusSeconds(REFUS_RECENT_SECONDES)),
-                a.getVidangeDepuis(), a.getVidangeDepuis() != null && runsEnCours > 0);
+                a.getVidangeDepuis(), a.getVidangeDepuis() != null && runsEnCours > 0, utilisePar);
     }
 
     private static Map<Long, Long> compter(List<Object[]> lignes) {

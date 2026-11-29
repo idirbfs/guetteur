@@ -582,7 +582,7 @@ public class PortabiliteService {
 
     private List<TriggerDesign> declencheurs(Chain chain, Environment env, ChaineDoc doc, List<Problem> problemes) {
         List<JobTrigger> existants = new ArrayList<>(triggerRepository.findByTargetTypeAndTargetId(TargetType.CHAIN, chain.getId()));
-        Map<String, Calendar> calendriers = calendarRepository.findByEnvironment_IdOrderByName(env.getId()).stream()
+        Map<String, Calendar> calendriers = calendarRepository.utilisablesPar(env.getId()).stream()
                 .collect(Collectors.toMap(Calendar::getName, Function.identity(), (a, b) -> a));
         List<TriggerDesign> resultat = new ArrayList<>();
         int i = 0;

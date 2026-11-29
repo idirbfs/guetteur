@@ -45,29 +45,66 @@ class ConnexionRepositoryTest {
         return c;
     }
 
-    @Test
-    void enregistreEtRelitParEnvironnementEtNom() {
-        Environment env = environnement();
-        repository.saveAndFlush(connexion(env, "prod"));
+    private static String nom(String base) {
+        return base + "-" + System.nanoTime();
+    }
 
-        Connexion relue = repository.findByEnvironment_IdAndName(env.getId(), "prod").orElseThrow();
+    @Test
+    void enregistreEtRelitParNom() {
+        Environment env = environnement();
+        String nom = nom("prod");
+        repository.saveAndFlush(connexion(env, nom));
+
+        Connexion relue = repository.utilisablePar(nom, env.getId()).orElseThrow();
         assertThat(relue.getSecretRef()).isEqualTo("db-prod/pwd");
         assertThat(relue.getOptions()).contains("jdbc:postgresql");
         assertThat(relue.getType()).isEqualTo(ConnexionType.JDBC);
         assertThat(relue.getCreatedAt()).isNotNull();
         assertThat(relue.getPrefixeSecretHerite()).isNull();
-        assertThat(repository.findByEnvironment_IdOrderByName(env.getId())).hasSize(1);
-        assertThat(repository.existsByEnvironment_IdAndName(env.getId(), "prod")).isTrue();
+        assertThat(repository.utilisablesPar(env.getId())).extracting(Connexion::getName).contains(nom);
+        assertThat(repository.existsByName(nom)).isTrue();
     }
 
     @Test
-    void nomUniqueParEnvironnement() {
+    void nomUniqueGlobalement() {
         Environment a = environnement();
         Environment b = environnement();
-        repository.saveAndFlush(connexion(a, "prod"));
+        String nom = nom("prod");
+        repository.saveAndFlush(connexion(a, nom));
 
-        assertThatThrownBy(() -> repository.saveAndFlush(connexion(a, "prod")))
+        assertThatThrownBy(() -> repository.saveAndFlush(connexion(a, nom)))
                 .isInstanceOf(DataIntegrityViolationException.class);
-        repository.saveAndFlush(connexion(b, "prod")); // autre environnement : accepté
+        assertThatThrownBy(() -> repository.saveAndFlush(connexion(b, nom))) // autre environnement : refusé aussi
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    /** Propriétaire, partage et globale : qui peut utiliser quoi (#281). */
+    @Test
+    void visibiliteProprietairePartageEtGlobale() {
+        Environment a = environnement();
+        Environment b = environnement();
+        Environment c = environnement();
+        String privee = nom("privee");
+        String partagee = nom("partagee");
+        String globale = nom("globale");
+        String partageeSansProprietaire = nom("groupe");
+        repository.saveAndFlush(connexion(a, privee));
+        Connexion p = connexion(a, partagee);
+        p.getPartages().add(b);
+        repository.saveAndFlush(p);
+        repository.saveAndFlush(connexion(null, globale));
+        Connexion g = connexion(null, partageeSansProprietaire);
+        g.getPartages().add(b);
+        repository.saveAndFlush(g);
+
+        assertThat(repository.utilisablePar(privee, a.getId())).isPresent();
+        assertThat(repository.utilisablePar(privee, b.getId())).isEmpty();
+        assertThat(repository.utilisablePar(partagee, b.getId())).isPresent();
+        assertThat(repository.utilisablePar(partagee, c.getId())).isEmpty();
+        assertThat(repository.utilisablePar(globale, c.getId())).isPresent(); // sans propriétaire ni partage : partout
+        assertThat(repository.utilisablePar(partageeSansProprietaire, b.getId())).isPresent();
+        assertThat(repository.utilisablePar(partageeSansProprietaire, c.getId())).isEmpty(); // partagée : pas globale
+        assertThat(repository.utilisablesPar(c.getId())).extracting(Connexion::getName)
+                .contains(globale).doesNotContain(privee, partagee, partageeSansProprietaire);
     }
 }

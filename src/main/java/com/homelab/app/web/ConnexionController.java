@@ -21,25 +21,38 @@ import org.springframework.web.bind.annotation.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Connexions JDBC / SSH / SMTP / KAFKA d'un environnement (nom unique par environnement). Ne manipule que la RÉFÉRENCE du secret ({@code secretRef}),
  * jamais sa valeur ; l'audit ne contient ni la référence ni les options.
  */
-@Tag(name = "Connexions", description = "Connexions JDBC, SSH, SMTP et Kafka d'environnement")
+@Tag(name = "Connexions", description = "Connexions JDBC, SSH, SMTP et Kafka : d'un environnement, partagées entre environnements, ou globales")
 @RestController
 @RequestMapping("/api/v1/connexions")
 public class ConnexionController {
 
-    public record ConnexionRequest(@NotNull Long environmentId, @NotBlank String name, @NotNull ConnexionType type,
-                                   String host, Integer port, String username, String secretRef, String options) {
+    /**
+     * {@code environmentId} : environnement propriétaire, facultatif depuis #281 (absent = connexion globale ou partagée ; il
+     * ne change jamais après la création, et à la modification il est ignoré pour une connexion sans propriétaire).
+     * {@code partageAvec} : environnements autorisés en plus du propriétaire (absent = inchangé, liste vide = aucun).
+     */
+    public record ConnexionRequest(Long environmentId, @NotBlank String name, @NotNull ConnexionType type,
+                                   String host, Integer port, String username, String secretRef, String options,
+                                   List<Long> partageAvec) {
+        public ConnexionRequest(Long environmentId, String name, ConnexionType type, String host, Integer port, String username,
+                                String secretRef, String options) {
+            this(environmentId, name, type, host, port, username, secretRef, options, null);
+        }
     }
 
     public record ConnexionView(Long id, Long environmentId, String environmentCode, String name, ConnexionType type, String host,
-                                Integer port, String username, String secretRef, String options) {
-        static ConnexionView of(Connexion c) {
-            return new ConnexionView(c.getId(), c.getEnvironment().getId(), c.getEnvironment().getCode(), c.getName(), c.getType(), c.getHost(),
-                    c.getPort(), c.getUsername(), c.getSecretRef(), c.getOptions());
+                                Integer port, String username, String secretRef, String options, boolean global,
+                                List<EnvironnementPartage> partageAvec, com.homelab.app.scheduler.UtilisationsService.Resume utilisePar) {
+        static ConnexionView of(Connexion c, com.homelab.app.scheduler.UtilisationsService.Resume utilisePar) {
+            return new ConnexionView(c.getId(), c.getEnvironmentId(), c.getEnvironmentCode(), c.getName(), c.getType(), c.getHost(),
+                    c.getPort(), c.getUsername(), c.getSecretRef(), c.getOptions(), c.global(),
+                    EnvironnementPartage.de(c.getPartages()), utilisePar);
         }
     }
 
@@ -49,10 +62,12 @@ public class ConnexionController {
     private final ConnexionTester connexionTester;
     private final AppAuth auth;
     private final AuditService audit;
+    private final com.homelab.app.scheduler.UtilisationsService utilisations;
 
     public ConnexionController(ConnexionRepository repository, EnvironmentRepository environmentRepository,
                                ConnexionService service, ConnexionTester connexionTester, AppAuth auth,
-                               AuditService audit) {
+                               AuditService audit, com.homelab.app.scheduler.UtilisationsService utilisations) {
+        this.utilisations = utilisations;
         this.repository = repository;
         this.environmentRepository = environmentRepository;
         this.service = service;
@@ -64,36 +79,55 @@ public class ConnexionController {
     @GetMapping
     @Transactional(readOnly = true)
     public List<ConnexionView> list(@RequestParam(required = false) Long environmentId) {
-        if (environmentId == null) {
-            throw new RequeteInvalide("environmentId est obligatoire");
-        }
-        // seules les connexions lisibles : un environnement sans droit de lecture donne une liste vide
-        AppAuth.Acces lisibles = auth.acces(TypeDroit.CONNEXION, ActionDroit.READ);
-        return repository.findByEnvironment_IdOrderByName(environmentId).stream()
-                .filter(c -> lisibles.permet(c.getEnvironment()))
-                .map(ConnexionView::of).toList();
+        // sans paramètre : toutes les connexions lisibles ; environmentId filtre sur celles que l'environnement peut utiliser
+        // (propriétaire, partage ou globales). Seules les connexions lisibles sont renvoyées.
+        AppAuth.LectureObjets lisibles = auth.lectureObjets(TypeDroit.CONNEXION);
+        var resumes = utilisations.resumes(com.homelab.app.scheduler.UtilisationsService.Type.CONNEXION, applicationsLisibles());
+        return (environmentId == null ? repository.findAllByOrderByName() : repository.utilisablesPar(environmentId)).stream()
+                .filter(c -> lisibles.permet(c.getEnvironment(), c.getPartages()))
+                .map(c -> ConnexionView.of(c, resumes.getOrDefault(c.getId(), com.homelab.app.scheduler.UtilisationsService.Resume.VIDE))).toList();
     }
 
     @GetMapping("/{id}")
     @Transactional(readOnly = true)
     public ConnexionView get(@PathVariable Long id) {
         Connexion c = find(id);
-        auth.assertDroit(c.getEnvironment(), TypeDroit.CONNEXION, ActionDroit.READ);
-        return ConnexionView.of(c);
+        if (!auth.lectureObjets(TypeDroit.CONNEXION).permet(c.getEnvironment(), c.getPartages())) {
+            throw new org.springframework.security.access.AccessDeniedException("Droit manquant : lecture de la connexion " + id);
+        }
+        return ConnexionView.of(c, utilisations.resume(com.homelab.app.scheduler.UtilisationsService.Type.CONNEXION, id, applicationsLisibles()));
+    }
+
+    /** Qui utilise cette connexion : environnements, applications et jobs (#282). */
+    @GetMapping("/{id}/utilisations")
+    @Transactional(readOnly = true)
+    public List<com.homelab.app.scheduler.UtilisationsService.ArbreEnv> utilisations(@PathVariable Long id) {
+        Connexion c = find(id);
+        if (!auth.lectureObjets(TypeDroit.CONNEXION).permet(c.getEnvironment(), c.getPartages())) {
+            throw new org.springframework.security.access.AccessDeniedException("Droit manquant : lecture de la connexion " + id);
+        }
+        return utilisations.arbre(com.homelab.app.scheduler.UtilisationsService.Type.CONNEXION, id, applicationsLisibles());
+    }
+
+    /** Applications dont l'appelant peut lire la chaîne : les seuls liens comptés et détaillés. */
+    private java.util.function.BiPredicate<Long, String> applicationsLisibles() {
+        AppAuth.Acces chaines = auth.acces(TypeDroit.CHAINE, ActionDroit.READ);
+        return (chaine, code) -> chaines.permet(chaine, code);
     }
 
     @PostMapping
     @Transactional
     public ConnexionView create(@Valid @RequestBody ConnexionRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
-        Environment environnement = environnement(req.environmentId());
-        auth.assertDroit(environnement, TypeDroit.CONNEXION, ActionDroit.WRITE);
-        verifier(req, environnement);
-        if (repository.existsByEnvironment_IdAndName(environnement.getId(), req.name())) {
+        Environment environnement = req.environmentId() == null ? null : environnement(req.environmentId());
+        auth.assertEcritureObjet(TypeDroit.CONNEXION, environnement);
+        verifier(req, environnement, null);
+        if (repository.existsByName(req.name())) {
             throw new ConflictException("Connexion déjà définie : " + req.name());
         }
         Connexion c = new Connexion();
         c.setEnvironment(environnement);
+        appliquerPartage(c, req);
         appliquer(c, req);
         Connexion saved;
         try {
@@ -103,7 +137,7 @@ public class ConnexionController {
         }
         audit.record("CREATE_CONNEXION", cible(saved.getId()), OperatorIdentity.resolve(who),
                 "connexion « " + saved.getName() + " » créée (" + saved.getType() + ", id " + saved.getId() + ")");
-        return ConnexionView.of(saved);
+        return ConnexionView.of(saved, com.homelab.app.scheduler.UtilisationsService.Resume.VIDE);
     }
 
     @PutMapping("/{id}")
@@ -111,13 +145,13 @@ public class ConnexionController {
     public ConnexionView update(@PathVariable Long id, @Valid @RequestBody ConnexionRequest req,
                                 @RequestHeader(value = "X-Operator", required = false) String who) {
         Connexion c = find(id);
-        auth.assertDroit(c.getEnvironment(), TypeDroit.CONNEXION, ActionDroit.WRITE);
-        if (!c.getEnvironment().getId().equals(req.environmentId())) {
-            throw new RequeteInvalide("L'environnement d'une connexion ne peut pas être modifié");
+        auth.assertEcritureObjet(TypeDroit.CONNEXION, c.getEnvironment());
+        if (c.getEnvironment() != null && req.environmentId() != null && !c.getEnvironment().getId().equals(req.environmentId())) {
+            throw new RequeteInvalide("L'environnement propriétaire d'une connexion ne peut pas être modifié");
         }
-        verifier(req, c.getEnvironment(), c.getPrefixeSecretHerite());
+        verifier(req, c, c.getPrefixeSecretHerite());
         if (!c.getName().equals(req.name())) {
-            if (repository.existsByEnvironment_IdAndName(c.getEnvironment().getId(), req.name())) {
+            if (repository.existsByName(req.name())) {
                 throw new ConflictException("Connexion déjà définie : " + req.name());
             }
             refuserSiReferencee(c, "renommée");
@@ -130,20 +164,24 @@ public class ConnexionController {
         marquer(champs, "username", c.getUsername(), req.username());
         marquer(champs, "secretRef", c.getSecretRef(), req.secretRef());
         marquer(champs, "options", c.getOptions(), req.options());
+        if (req.partageAvec() != null && !partageDe(req).equals(c.getPartages())) {
+            champs.add("partageAvec");
+        }
+        appliquerPartage(c, req);
         appliquer(c, req);
         Connexion saved = repository.saveAndFlush(c);
         // uniquement les NOMS des champs modifiés : ni la référence du secret ni les options
         audit.record("UPDATE_CONNEXION", cible(id), OperatorIdentity.resolve(who),
                 "connexion « " + saved.getName() + " » modifiée (champs : "
                         + (champs.isEmpty() ? "aucun" : String.join(", ", champs)) + ")");
-        return ConnexionView.of(saved);
+        return ConnexionView.of(saved, utilisations.resume(com.homelab.app.scheduler.UtilisationsService.Type.CONNEXION, saved.getId(), applicationsLisibles()));
     }
 
     @DeleteMapping("/{id}")
     @Transactional
     public void delete(@PathVariable Long id, @RequestHeader(value = "X-Operator", required = false) String who) {
         Connexion c = find(id);
-        auth.assertDroit(c.getEnvironment(), TypeDroit.CONNEXION, ActionDroit.WRITE);
+        auth.assertEcritureObjet(TypeDroit.CONNEXION, c.getEnvironment());
         refuserSiReferencee(c, "supprimée");
         String nom = c.getName();
         AuditService.Contexte contexte = audit.contexteDe(cible(id)); // avant la suppression
@@ -159,7 +197,7 @@ public class ConnexionController {
         if (c == null) {
             throw new ResourceNotFoundException("Connexion introuvable : " + id);
         }
-        auth.assertDroit(c.getEnvironment(), TypeDroit.CONNEXION, ActionDroit.WRITE);
+        auth.assertEcritureObjet(TypeDroit.CONNEXION, c.getEnvironment());
         return connexionTester.tester(c);
     }
 
@@ -171,10 +209,22 @@ public class ConnexionController {
         }
     }
 
-    private static void verifier(ConnexionRequest req, Environment environnement) {
-        verifier(req, environnement, null);
+    private static void verifier(ConnexionRequest req, Connexion c, String prefixeHerite) {
+        verifier(req, c.getEnvironment(), prefixeHerite);
     }
 
+    private void appliquerPartage(Connexion c, ConnexionRequest req) {
+        if (req.partageAvec() != null) {
+            c.getPartages().clear();
+            c.getPartages().addAll(partageDe(req));
+        }
+    }
+
+    private Set<Environment> partageDe(ConnexionRequest req) {
+        return EnvironnementPartage.resoudre(environmentRepository, req.partageAvec());
+    }
+
+    /** Sans propriétaire, le préfixe du secret est le nom de la connexion (pas d'environnement à qui le réserver). */
     private static void verifier(ConnexionRequest req, Environment environnement, String prefixeHerite) {
         String probleme = ConnexionService.probleme(req.name(), req.type(), req.options());
         if (probleme == null) {
@@ -182,7 +232,8 @@ public class ConnexionController {
                     req.secretRef(), req.options());
         }
         if (probleme == null) {
-            probleme = ConnexionService.problemeDeReference(environnement.getCode(), prefixeHerite, req.secretRef());
+            probleme = ConnexionService.problemeDeReference(environnement != null ? environnement.getCode() : req.name(),
+                    prefixeHerite, req.secretRef());
         }
         if (probleme == null) {
             probleme = ConnexionService.problemeDeChamps(req.type(), req.host(), req.port(), req.username(),

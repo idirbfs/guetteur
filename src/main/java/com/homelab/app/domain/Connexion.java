@@ -16,9 +16,9 @@ public class Connexion {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /** Environnement propriétaire (V42, obligatoire) : le nom de la connexion y est unique. */
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
-    @JoinColumn(name = "environment_id", nullable = false)
+    /** Environnement propriétaire (facultatif depuis V55) ; le nom est unique globalement. Nul = connexion globale ou partagée. */
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "environment_id", updatable = false)
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Environment environment;
 
@@ -36,6 +36,34 @@ public class Connexion {
 
     public void setPrefixeSecretHerite(String prefixeSecretHerite) {
         this.prefixeSecretHerite = prefixeSecretHerite;
+    }
+
+
+    /**
+     * Environnements autorisés en plus du propriétaire (#281, table connexion_partage). Sans propriétaire ni partage, l'objet
+     * est global : utilisable par tous les environnements.
+     */
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(name = "connexion_partage", joinColumns = @JoinColumn(name = "connexion_id"),
+            inverseJoinColumns = @JoinColumn(name = "environment_id"))
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private java.util.Set<Environment> partages = new java.util.LinkedHashSet<>();
+
+    public java.util.Set<Environment> getPartages() {
+        return partages;
+    }
+
+    /** Vrai si l'environnement peut utiliser l'objet : propriétaire, partagé, ou objet global. */
+    public boolean utilisablePar(Long environmentId) {
+        if (environment == null) {
+            return partages.isEmpty() || partages.stream().anyMatch(e -> e.getId().equals(environmentId));
+        }
+        return environment.getId().equals(environmentId) || partages.stream().anyMatch(e -> e.getId().equals(environmentId));
+    }
+
+    /** Vrai si l'objet n'a ni propriétaire ni partage : utilisable partout. */
+    public boolean global() {
+        return environment == null && partages.isEmpty();
     }
 
     public Environment getEnvironment() {

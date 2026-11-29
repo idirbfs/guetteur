@@ -37,6 +37,9 @@ public interface JobRepository extends JpaRepository<Job, Long> {
 
     boolean existsByChainIdAndNameIgnoreCase(Long chainId, String name);
 
+    /** Jobs de ces types, de tous les environnements (usage des connexions, #281). */
+    List<Job> findByTypeIn(java.util.Collection<com.homelab.app.domain.JobType> types);
+
     /** Verrou de ligne sur le job (SELECT ... FOR UPDATE) jusqu'à la fin de la transaction. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select j from Job j where j.id = :id")

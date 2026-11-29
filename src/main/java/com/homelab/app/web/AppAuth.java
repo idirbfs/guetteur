@@ -186,6 +186,63 @@ public class AppAuth {
         }
     }
 
+    /**
+     * Écriture d'une connexion, d'un calendrier ou d'une ressource (#281) : le droit d'environnement du propriétaire
+     * ({@code ENV:<code>}) ou le droit global ; un objet sans propriétaire (global ou partagé) n'exige que le droit global.
+     */
+    public void assertEcritureObjet(TypeDroit type, Environment proprietaire) {
+        if (!isEnabled() || possedeGlobal(type, ActionDroit.WRITE)
+                || (proprietaire != null && possede(proprietaire, type, ActionDroit.WRITE))) {
+            return;
+        }
+        throw new AccessDeniedException("Droit manquant : " + new CodeDroit(proprietaire == null || proprietaire.getCode() == null
+                ? null : CodeDroit.porteeEnvironnement(proprietaire.getCode()), type, ActionDroit.WRITE).code());
+    }
+
+    /** Lecture, un seul calcul de droits pour toute une liste : voir {@link LectureObjets#permet}. */
+    public LectureObjets lectureObjets(TypeDroit type) {
+        if (!isEnabled() || possedeGlobal(type, ActionDroit.READ)) {
+            return new LectureObjets(true, Acces.TOUT, Acces.TOUT, true);
+        }
+        Acces chaines = acces(TypeDroit.CHAINE, ActionDroit.READ);
+        boolean voitUnEnvironnement = possedeGlobal(TypeDroit.ENVIRONNEMENT, ActionDroit.READ) || !chaines.portees().isEmpty();
+        return new LectureObjets(false, acces(type, ActionDroit.READ), chaines, voitUnEnvironnement);
+    }
+
+    /**
+     * Lecture d'une connexion, d'un calendrier ou d'une ressource (#281). Lisible : avec le droit global de ce type ; par le
+     * droit de ce type sur l'environnement propriétaire ou sur un environnement de partage ; par quiconque voit l'environnement
+     * propriétaire ou un environnement de partage (une application lisible, c'est-à-dire un droit {@code CHAINE:READ}) ;
+     * un objet global (ni propriétaire ni partage) l'est de tout utilisateur qui voit au moins un environnement.
+     */
+    public static final class LectureObjets {
+        private final boolean tout;
+        private final Acces dutype;
+        private final Acces chaines;
+        private final boolean voitUnEnvironnement;
+
+        LectureObjets(boolean tout, Acces dutype, Acces chaines, boolean voitUnEnvironnement) {
+            this.tout = tout;
+            this.dutype = dutype;
+            this.chaines = chaines;
+            this.voitUnEnvironnement = voitUnEnvironnement;
+        }
+
+        public boolean permet(Environment proprietaire, java.util.Collection<Environment> partages) {
+            if (tout) {
+                return true;
+            }
+            if (proprietaire == null && partages.isEmpty()) {
+                return voitUnEnvironnement;
+            }
+            return (proprietaire != null && voit(proprietaire)) || partages.stream().anyMatch(this::voit);
+        }
+
+        private boolean voit(Environment e) {
+            return dutype.permet(e) || chaines.permetEnvironnement(e.getCode());
+        }
+    }
+
     public void assertDroitGlobal(TypeDroit type, ActionDroit action) {
         if (!isEnabled()) {
             return;

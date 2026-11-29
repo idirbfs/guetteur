@@ -51,7 +51,7 @@ class ConnexionTestSmtpSansAutoriteTest {
             a = environmentRepository.save(a);
             Connexion c = new Connexion();
             c.setEnvironment(environnementD(a));
-            c.setName("relais");
+            c.setName("relais" + System.nanoTime());
             c.setType(ConnexionType.SMTP);
             c.setHost("localhost");
             c.setPort(serveur.getSmtps().getPort());

@@ -44,7 +44,7 @@ class ConnexionTestAclTest {
         a = environmentRepository.save(a);
         Connexion c = new Connexion();
         c.setEnvironment(environnementD(a));
-        c.setName("cible");
+        c.setName("cible" + System.nanoTime());
         c.setType(ConnexionType.JDBC);
         c.setOptions("{\"url\":\"jdbc:h2:mem:x\"}");
         c = connexionRepository.save(c);

@@ -10,11 +10,21 @@ import java.util.Optional;
 
 public interface ConnexionRepository extends JpaRepository<Connexion, Long> {
 
-    List<Connexion> findByEnvironment_IdOrderByName(Long environmentId);
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "partages")
+    List<Connexion> findAllByOrderByName();
 
-    Optional<Connexion> findByEnvironment_IdAndName(Long environmentId, String name);
+    Optional<Connexion> findByName(String name);
 
-    boolean existsByEnvironment_IdAndName(Long environmentId, String name);
+    boolean existsByName(String name);
+
+    /** Connexions utilisables par l'environnement : propriétaire, partagées avec lui, ou globales (#281). */
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "partages")
+    @Query("select c from Connexion c where (c.environment.id = :env or exists (select 1 from c.partages p where p.id = :env) or (c.environment is null and not exists (select 1 from c.partages q))) order by c.name")
+    List<Connexion> utilisablesPar(@Param("env") Long environmentId);
+
+    /** Connexion de ce nom, si l'environnement peut l'utiliser (propriétaire, partage ou globale). */
+    @Query("select c from Connexion c where c.name = :name and (c.environment.id = :env or exists (select 1 from c.partages p where p.id = :env) or (c.environment is null and not exists (select 1 from c.partages q)))")
+    Optional<Connexion> utilisablePar(@Param("name") String name, @Param("env") Long environmentId);
 
 
     /** Environnement d'une chaîne. */

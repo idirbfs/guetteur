@@ -112,7 +112,7 @@ class RessourceConceptionTest extends PlacementTestBase {
         publier(chain, 0, List.of(etapeAvecJob(a, app, null, List.of(Map.of("ressourceId", etrangere.getId())))), List.of())
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.problems[0].field").value("job.ressources"))
-                .andExpect(jsonPath("$.problems[0].message").value(containsString("autre environnement")));
+                .andExpect(jsonPath("$.problems[0].message").value(containsString("n'est pas utilisable par l'environnement")));
         publier(chain, 0, List.of(etapeAvecJob(a, app, null, List.of(Map.of("ressourceId", petite.getId(), "quantite", 3)))), List.of())
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.problems[0].message").value(containsString("dépasse la capacité")));

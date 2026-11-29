@@ -30,9 +30,9 @@ public class AuditService {
             "job", CHAINE + "join job j on j.chain_id = c.id where j.id = :id",
             "production", CHAINE + "join production p on p.chain_id = c.id where p.id = :id",
             "run", CHAINE + "join production p on p.chain_id = c.id join run r on r.production_id = p.id where r.id = :id",
-            "connexion", "select null, e.code from connexion o join environment e on e.id = o.environment_id where o.id = :id",
-            "calendar", "select null, e.code from calendar o join environment e on e.id = o.environment_id where o.id = :id",
-            "ressource", "select null, e.code from ressource o join environment e on e.id = o.environment_id where o.id = :id",
+            "connexion", "select null, e.code from connexion o left join environment e on e.id = o.environment_id where o.id = :id",
+            "calendar", "select null, e.code from calendar o left join environment e on e.id = o.environment_id where o.id = :id",
+            "ressource", "select null, e.code from ressource o left join environment e on e.id = o.environment_id where o.id = :id",
             "environment", "select null, e.code from environment e where e.id = :id",
             "variable", CHAINE + "join variable v on v.scope = 'CHAIN' and v.scope_id = c.id where v.id = :id");
 
