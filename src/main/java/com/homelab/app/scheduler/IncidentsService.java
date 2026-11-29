@@ -62,8 +62,9 @@ public class IncidentsService {
     public record Personne(String login, String nom) {
     }
 
-    public record Reference(Long environnementId, String environnement, long chaineId, String application, long jobId,
-                            String job, long productionId, LocalDate dateProduction) {
+    /** Run ou production visés ; dans le journal, un champ inconnu (purgé, supprimé) vaut {@code null}. */
+    public record Reference(Long environnementId, String environnement, Long chaineId, String application, Long jobId,
+                            String job, Long productionId, LocalDate dateProduction) {
     }
 
     public record Impact(String type, boolean menace, List<String> jobs, List<String> applications) {
@@ -77,7 +78,7 @@ public class IncidentsService {
 
     public record Incident(long runId, RunStatus statut, Reference reference, Instant depuis, Instant creneau, Long retardMs,
                            int tentative, int tentativesMax, Integer codeSortie, String message, boolean erreurApplication,
-                           Personne arretePar, String consigne, Action actionConseillee, Object priseEnCharge,
+                           Personne arretePar, String consigne, Action actionConseillee, PriseEnChargeService.Vue priseEnCharge,
                            List<Impact> impacts, List<Attente> attentes, List<GestePossible> gestes) {
     }
 
@@ -85,7 +86,7 @@ public class IncidentsService {
     }
 
     /** Ce que l'appelant peut lire et faire : décidé par la couche web (droits), le service ne lit pas la sécurité. */
-    public record Droits(Predicate<Chain> lire, Predicate<Chain> executer) {
+    public record Droits(Predicate<Chain> lire, Predicate<Chain> executer, String login) {
     }
 
     public record Filtres(Long environmentId, Long chainId, Long jobId) {
@@ -120,6 +121,7 @@ public class IncidentsService {
     private final ChainLinkRepository liens;
     private final JobRepository jobs;
     private final AuditLogRepository audit;
+    private final com.homelab.app.repository.PriseEnChargeRepository prises;
     private final ClockService clock;
     private final SchedulerProperties.Exploitation reglages;
     private final Object verrouCache = new Object();
@@ -127,7 +129,10 @@ public class IncidentsService {
 
     public IncidentsService(LecteurExecutions lecteur, RunRepository runs, ProductionRepository productions,
                             ChainRepository chaines, ChainDependencyRepository dependances, ChainLinkRepository liens,
-                            JobRepository jobs, AuditLogRepository audit, ClockService clock, SchedulerProperties proprietes) {
+                            JobRepository jobs, AuditLogRepository audit,
+                            com.homelab.app.repository.PriseEnChargeRepository prises, ClockService clock,
+                            SchedulerProperties proprietes) {
+        this.prises = prises;
         this.lecteur = lecteur;
         this.runs = runs;
         this.productions = productions;
@@ -212,12 +217,16 @@ public class IncidentsService {
                 .limit(reglages.getIncidentsMax()).toList();
 
         Map<String, String> arretes = arretesPar(bruts);
+        Map<Long, PriseEnChargeService.Vue> prisesParRun = new HashMap<>();
+        prises.findAllById(bruts.stream().map(b -> b.run().id()).toList())
+                .forEach(p -> prisesParRun.put(p.getRunId(), PriseEnChargeService.Vue.de(p)));
         Map<Long, List<String>> applicationsEnAval = new HashMap<>();
         List<Incident> incidents = new ArrayList<>();
         for (Brut b : bruts) {
             Chain c = parChaine.get(b.production().chaineId());
             incidents.add(incident(b, c, parJob, arretes, amonts.getOrDefault(c.getId(), List.of()),
-                    applicationsEnAval.computeIfAbsent(c.getId(), this::applicationsEnAval), droits.executer().test(c)));
+                    applicationsEnAval.computeIfAbsent(c.getId(), this::applicationsEnAval), droits.executer().test(c),
+                    prisesParRun.get(b.run().id()), droits.login()));
         }
         return new Reponse(maintenant, incidents);
     }
@@ -369,7 +378,8 @@ public class IncidentsService {
     }
 
     private Incident incident(Brut b, Chain c, Map<Long, Job> parJob, Map<String, String> arretes, List<ChainLink> amonts,
-                              List<String> applicationsEnAval, boolean peutExecuter) {
+                              List<String> applicationsEnAval, boolean peutExecuter, PriseEnChargeService.Vue prise,
+                              String login) {
         P p = b.production();
         R r = b.run();
         Job job = parJob.get(r.jobId());
@@ -400,8 +410,8 @@ public class IncidentsService {
         Action conseillee = r.statut() == RunStatus.DONE_KO || b.erreurApplication() ? Action.REPRENDRE
                 : r.statut() == RunStatus.ABORTED ? Action.RELANCER : null;
         return new Incident(r.id(), r.statut(), ref, depuis(b), p.creneau(), r.retardMs(), r.tentative(), max, r.code(),
-                message, b.erreurApplication(), arretePar, null, conseillee, null, impacts, attentes(p, r, amonts),
-                gestes(p, r, c, peutExecuter));
+                message, b.erreurApplication(), arretePar, null, conseillee, prise, impacts, attentes(p, r, amonts),
+                gestes(p, r, c, peutExecuter, prise, login));
     }
 
     /** Dernière ligne non vide de la sortie, à défaut le dernier segment des détails ; bornée à 300 caractères. */
@@ -501,14 +511,18 @@ public class IncidentsService {
     }
 
     /** Tous les gestes, chacun permis ou non avec sa raison (le front n'en recalcule aucun). */
-    private static List<GestePossible> gestes(P p, R r, Chain c, boolean peutExecuter) {
+    private static List<GestePossible> gestes(P p, R r, Chain c, boolean peutExecuter, PriseEnChargeService.Vue prise,
+                                              String login) {
         String droit = peutExecuter ? null : "Droit PRODUCTION:EXECUTE manquant sur " + c.getName();
         RunStatus s = r.statut();
         boolean fermee = p.statut() == ProductionStatus.DONE_KO || p.statut() == ProductionStatus.ABORTED;
         boolean unRunTourne = p.runs().stream().anyMatch(x -> x.statut() == RunStatus.RUNNING);
         List<GestePossible> g = new ArrayList<>();
-        g.add(new GestePossible(Action.PRENDRE, false, "Prise en charge pas encore disponible"));
-        g.add(new GestePossible(Action.RENDRE, false, "Prise en charge pas encore disponible"));
+        boolean aMoi = prise != null && prise.par().login().equals(login);
+        // PRENDRE reste permis si un autre l'a : le front propose alors de reprendre la main (forcer)
+        g.add(geste(Action.PRENDRE, droit, !aMoi, "Vous avez déjà pris cet incident en charge"));
+        g.add(geste(Action.RENDRE, droit, aMoi, prise == null ? "Personne n'a pris cet incident en charge"
+                : "Pris en charge par " + prise.par().nom()));
         g.add(geste(Action.RELANCER, droit, s != RunStatus.RUNNING, "Le run est en cours d'exécution"));
         boolean evalueParLeMoteur = r.type() == JobType.GATE || r.type() == JobType.ERREUR_APPLICATION;
         g.add(geste(Action.LANCER, droit, s == RunStatus.WAITING && !evalueParLeMoteur, evalueParLeMoteur

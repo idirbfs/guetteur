@@ -227,6 +227,24 @@ public class AppAuth {
         return codes.contains("*") || codes.contains(code);
     }
 
+    /**
+     * Identifiant de la personne qui agit : {@code preferred_username} du jeton quand la sécurité est activée (l'en-tête
+     * {@code X-Operator} n'est alors pas cru), sinon l'en-tête (« console » sans en-tête).
+     */
+    public String identite(String enTeteOperateur) {
+        return isEnabled() ? operatorName() : OperatorIdentity.resolve(enTeteOperateur);
+    }
+
+    /** Nom affiché (claim {@code name} du jeton), {@code null} sans jeton ou sans ce claim. */
+    public String nomAffiche() {
+        Authentication auth = current();
+        if (auth instanceof JwtAuthenticationToken jwt) {
+            Object nom = jwt.getToken().getClaims().get("name");
+            return nom == null ? null : String.valueOf(nom);
+        }
+        return null;
+    }
+
     public String operatorName() {
         Authentication auth = current();
         if (auth == null) return "homelab";

@@ -120,7 +120,7 @@ class ResolveurContexte {
                 }
             }
             case AGENT_UPDATED, INSTANCE_UPDATED, RUNS_UPDATED -> throw new IllegalStateException("traité plus haut");
-            case CHAIN_UPDATED -> { }
+            case CHAIN_UPDATED, INCIDENT_UPDATED -> { }
         }
         // un CHAIN_UPDATED (conception, déplacement d'environnement ou d'application) invalide l'entrée du cache
         if (evenement.type() == EvenementTempsReel.Type.CHAIN_UPDATED) {

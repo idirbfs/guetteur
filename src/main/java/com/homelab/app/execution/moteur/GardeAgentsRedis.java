@@ -38,6 +38,14 @@ public class GardeAgentsRedis {
     private static final Logger log = LoggerFactory.getLogger(GardeAgentsRedis.class);
 
     private final MagasinExecutions magasin;
+
+    /** Journal d'exploitation (#266) ; absent des montages de test qui n'en ont pas besoin. */
+    private com.homelab.app.scheduler.JournalSysteme journal;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setJournal(com.homelab.app.scheduler.JournalSysteme journal) {
+        this.journal = journal;
+    }
     private final MagasinAgents agents;
     private final ClockService clock;
     private final SourceConfiguration source;
@@ -183,7 +191,11 @@ public class GardeAgentsRedis {
                     r.tentative(), 1 + fin.retries());
             return true;
         }
-        return terminerAgent(lancementId, RunStatus.DONE_KO, code, details, finCorrigee);
+        boolean fait = terminerAgent(lancementId, RunStatus.DONE_KO, code, details, finCorrigee);
+        if (fait && journal != null && fin.retries() > 0) {
+            magasin.production(r.productionId()).ifPresent(p -> journal.abandon(p.chaineId(), p.id(), r.id(), r.tentative()));
+        }
+        return fait;
     }
 
     /** Garde la fin de la sortie (c'est là que se trouve le message d'erreur) dans la limite du magasin. */

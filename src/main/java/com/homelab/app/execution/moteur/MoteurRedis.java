@@ -84,6 +84,14 @@ public class MoteurRedis {
     /** Dernier balayage des ressources (ms) : au plus un toutes les {@code scheduler.moteur.secours-ressources-ms}. */
     private final java.util.concurrent.atomic.AtomicLongArray derniersBalayages;
     private final BarriereLiens barriere;
+
+    /** Journal d'exploitation (#266) ; absent des montages de test qui n'en ont pas besoin. */
+    private com.homelab.app.scheduler.JournalSysteme journal;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setJournal(com.homelab.app.scheduler.JournalSysteme journal) {
+        this.journal = journal;
+    }
     private ConclusionSousChaines conclusion;
     /** Remise aux agents (absente si {@code scheduler.agents.enabled=false} ou dans les tests qui construisent le moteur à la main). */
     @Autowired(required = false)
@@ -577,6 +585,9 @@ public class MoteurRedis {
         }
         if (magasin.cloturer(production.id(), ProductionStatus.SKIPPED, maintenant)) {
             log.info("Production {} sautée : un lien vers une autre application n'est pas satisfait", production.id());
+            if (journal != null) {
+                journal.sautParBarriere(production.chaineId(), production.id());
+            }
             if (conclusion != null) {
                 conclusion.conclure(production.id());
             }

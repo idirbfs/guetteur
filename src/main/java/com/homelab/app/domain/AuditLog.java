@@ -35,6 +35,30 @@ public class AuditLog {
     @Column(name = "chain_id")
     private Long chainId;
 
+    /** Run concerné par un geste ou un événement d'exploitation (#266), sinon nul. */
+    @Column(name = "run_id")
+    private Long runId;
+
+    @Column(name = "production_id")
+    private Long productionId;
+
+    /** Motif saisi par l'opérateur (texte libre, jamais de secret). */
+    @Column(length = 500)
+    private String motif;
+
+    /** Vrai pour un événement du moteur (liste fermée du journal d'exploitation). */
+    @Column(nullable = false)
+    private boolean systeme;
+
+    public Long getRunId() { return runId; }
+    public void setRunId(Long runId) { this.runId = runId; }
+    public Long getProductionId() { return productionId; }
+    public void setProductionId(Long productionId) { this.productionId = productionId; }
+    public String getMotif() { return motif; }
+    public void setMotif(String motif) { this.motif = motif; }
+    public boolean isSysteme() { return systeme; }
+    public void setSysteme(boolean systeme) { this.systeme = systeme; }
+
     public AuditLog() {
     }
 

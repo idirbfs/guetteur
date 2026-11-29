@@ -109,7 +109,8 @@ public class OperateursRedis {
 
     // ---- Résolution ----
 
-    private long productionDuRun(long runId) {
+    /** Production d'un run, dans le magasin puis l'archive (404 si inconnu). */
+    public long productionDuRun(long runId) {
         java.util.OptionalLong p = magasin.localiserRun(runId);
         if (p.isEmpty()) {
             p = archive.productionDuRun(runId);
@@ -204,8 +205,11 @@ public class OperateursRedis {
                 p.id(), p.statut().name(), ctx.chaine().getEnvironmentCode())));
     }
 
-    private void tracer(Ctx ctx, String action, String cible, String who, String details) {
-        audit.record(action, cible, who, details, new AuditService.Contexte(ctx.chaine().getEnvironmentCode(), ctx.chaine().getId()));
+    /** Audit d'un geste : contexte de la chaîne, run, production et motif dans leurs colonnes (journal, #266). */
+    private void tracer(Ctx ctx, String action, String cible, Geste geste, String details, Long runId) {
+        audit.record(action, cible, geste.who(), details,
+                new AuditService.Contexte(ctx.chaine().getEnvironmentCode(), ctx.chaine().getId()),
+                AuditService.Exploitation.geste(runId, ctx.productionId(), geste.motif()));
     }
 
     private ResultatAction surRun(Ctx ctx, long runId, ActionRun action, RunStatus cible, String trace, Geste geste,
@@ -229,7 +233,7 @@ public class OperateursRedis {
         return agir(productionDuRun(runId), ctx -> {
             surRun(ctx, runId, ActionRun.MAINTENIR, null, null, geste, r -> new RequeteInvalide(
                     "Le maintien n'est possible que sur les runs WAITING/PENDING (statut actuel : " + r.avantRun() + ")"));
-            tracer(ctx, "HOLD_RUN", "run " + runId, who, geste.details(null));
+            tracer(ctx, "HOLD_RUN", "run " + runId, geste, null, runId);
             annoncerRun(ctx, runId);
             return entite(ctx, runId);
         });
@@ -240,7 +244,7 @@ public class OperateursRedis {
         return agir(productionDuRun(runId), ctx -> {
             surRun(ctx, runId, ActionRun.LIBERER, null, null, geste, r -> new RequeteInvalide(
                     "Seuls les runs HELD peuvent être libérés (statut actuel : " + r.avantRun() + ")"));
-            tracer(ctx, "RELEASE_RUN", "run " + runId, who, geste.details(null));
+            tracer(ctx, "RELEASE_RUN", "run " + runId, geste, null, runId);
             annoncerRun(ctx, runId);
             return entite(ctx, runId);
         });
@@ -253,7 +257,7 @@ public class OperateursRedis {
                     "sauté par l'opérateur " + who + " le " + clock.now(), geste, r -> new ConflictException(
                             "Saut impossible : seul un run WAITING, PENDING ou HELD peut être sauté (run " + runId
                                     + " au statut " + r.avantRun() + ")"));
-            tracer(ctx, "SKIP_RUN", "run " + runId, who, geste.details("statut précédent : " + res.avantRun()));
+            tracer(ctx, "SKIP_RUN", "run " + runId, geste, "statut précédent : " + res.avantRun(), runId);
             log.info("Run {} sauté par {} (précédemment {})", runId, who, res.avantRun());
             annoncerRun(ctx, runId);
             annoncerProduction(ctx);
@@ -268,7 +272,7 @@ public class OperateursRedis {
             surRun(ctx, runId, ActionRun.ARRETER, null, "ABORTED par opérateur" + (tue ? " (process tué)" : ""), geste,
                     r -> new ConflictException("Arrêt impossible : le run " + runId + " s'est terminé entre-temps"));
             metrics.runAborted();
-            tracer(ctx, "ABORT_RUN", "run " + runId, who, geste.details(tue ? "process interrompu réellement" : null));
+            tracer(ctx, "ABORT_RUN", "run " + runId, geste, tue ? "process interrompu réellement" : null, runId);
             log.info("Run {} ABORTED par {} (killed={})", runId, who, tue);
             annoncerRun(ctx, runId);
             return entite(ctx, runId);
@@ -291,7 +295,7 @@ public class OperateursRedis {
             ResultatAction res = surRun(ctx, runId, ActionRun.FORCER_OK, null, "forcé par " + who + " le " + clock.now(), geste,
                     r -> new ConflictException("Forçage impossible : seul un run DONE_KO ou ABORTED peut être forcé OK"
                             + " (run " + runId + " au statut " + r.avantRun() + ")"));
-            tracer(ctx, "FORCE_OK_RUN", "run " + runId, who, geste.details("statut précédent : " + res.avantRun()));
+            tracer(ctx, "FORCE_OK_RUN", "run " + runId, geste, "statut précédent : " + res.avantRun(), runId);
             log.info("Run {} forcé OK par {} (précédemment {})", runId, who, res.avantRun());
             annoncerRun(ctx, runId);
             annoncerProduction(ctx);
@@ -315,7 +319,7 @@ public class OperateursRedis {
             Geste strict = new Geste(geste.who(), geste.motif(), lu.name());
             surRun(ctx, runId, ActionRun.DEFINIR, RunStatus.WAITING, "relancé par " + geste.who() + " le " + clock.now(),
                     strict, r -> ConflictException.etatChange("Le run " + runId + " a changé d'état entre-temps"));
-            tracer(ctx, "RERUN_RUN", "production " + ctx.productionId(), geste.who(), geste.details("run " + runId));
+            tracer(ctx, "RERUN_RUN", "production " + ctx.productionId(), geste, "run " + runId, runId);
             log.info("Relance du run {} par {} (précédemment {})", runId, geste.who(), lu);
             annoncerRun(ctx, runId);
             annoncerProduction(ctx);
@@ -344,7 +348,7 @@ public class OperateursRedis {
             if (m == null || !m.lancerSansPrerequis(ctx.productionId(), runId, clock.now())) {
                 throw ConflictException.etatChange("Le run " + runId + " a changé d'état entre-temps");
             }
-            tracer(ctx, "START_RUN_NOW", "run " + runId, geste.who(), geste.details("prérequis ignorés"));
+            tracer(ctx, "START_RUN_NOW", "run " + runId, geste, "prérequis ignorés", runId);
             log.info("Run {} lancé sans attendre ses prérequis par {}", runId, geste.who());
             annoncerRun(ctx, runId);
             return entite(ctx, runId);
@@ -364,7 +368,7 @@ public class OperateursRedis {
             ResultatAction res = surRun(ctx, runId, ActionRun.DEFINIR, cible, "Statut forcé à " + cible + " par " + who, Geste.de(who),
                     r -> new ConflictException("Le run " + runId + " a changé d'état entre-temps"));
             if (res.touches() > 0) {
-                tracer(ctx, "RUN_STATUS_SET", "run " + runId, who, res.avantRun() + " → " + cible);
+                tracer(ctx, "RUN_STATUS_SET", "run " + runId, Geste.de(who), res.avantRun() + " → " + cible, runId);
                 log.info("Statut du run {} forcé de {} à {} par {}", runId, res.avantRun(), cible, who);
                 annoncerRun(ctx, runId);
                 annoncerProduction(ctx);
@@ -404,8 +408,8 @@ public class OperateursRedis {
                 default -> {
                 }
             }
-            tracer(ctx, "RESUME_PRODUCTION", "production " + productionId, who,
-                    geste.details(res.touches() + " run(s) repris dont " + enEchec + " en échec"));
+            tracer(ctx, "RESUME_PRODUCTION", "production " + productionId, geste,
+                    res.touches() + " run(s) repris dont " + enEchec + " en échec", null);
             log.info("Reprise de la production {} par {} : {} run(s) remis en WAITING", productionId, who, res.touches());
             annoncerProduction(ctx);
             return entite(ctx);
@@ -439,7 +443,7 @@ public class OperateursRedis {
             if (res.code() == ResultatAction.Code.ABSENTE) {
                 throw new ResourceNotFoundException("Production introuvable : " + productionId);
             }
-            tracer(ctx, "RERUN_PRODUCTION", "production " + productionId, who, null);
+            tracer(ctx, "RERUN_PRODUCTION", "production " + productionId, Geste.de(who), null, null);
             log.info("Relance complète de la production {}", productionId);
             annoncerProduction(ctx);
             return entite(ctx);
@@ -463,7 +467,7 @@ public class OperateursRedis {
             for (int i = 0; i < res.touches(); i++) {
                 metrics.runAborted();
             }
-            tracer(ctx, "ABORT_PRODUCTION", "production " + productionId, who, null);
+            tracer(ctx, "ABORT_PRODUCTION", "production " + productionId, Geste.de(who), null, null);
             log.info("Production {} ABORTED par {}", productionId, who);
             annoncerProduction(ctx);
             return entite(ctx);

@@ -69,7 +69,8 @@ class ForceOkTest extends AbstractPostgresTest {
         assertThat(auditRepository.findAll()).anySatisfy(l -> {
             assertThat(l.getAction()).isEqualTo("FORCE_OK_RUN");
             assertThat(l.getTarget()).isEqualTo("run " + runB.getId());
-            assertThat(l.getDetails()).contains("motif : rejoué à la main");
+            assertThat(l.getMotif()).isEqualTo("rejoué à la main");
+            assertThat(l.getRunId()).isEqualTo(runB.getId());
         });
         mockMvc.perform(post("/api/v1/runs/{id}/hold", runB.getId()).contentType("application/json")
                         .content("{\"motif\":\"" + "m".repeat(501) + "\"}"))

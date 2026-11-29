@@ -33,6 +33,7 @@ class LiensApplicationsMoteurTest {
     @Autowired ChainLinkRepository linkRepository;
     @Autowired ProductionRepository productionRepository;
     @Autowired RunRepository runRepository;
+    @Autowired com.homelab.app.repository.AuditLogRepository auditLogRepository;
 
     private Environment app;
     private Job job;
@@ -170,6 +171,8 @@ class LiensApplicationsMoteurTest {
         assertThat(statut(pb)).isEqualTo(ProductionStatus.SKIPPED);
         assertThat(productionRepository.findById(pb.getId()).orElseThrow().getEndedAt()).isNotNull();
         assertThat(runRepository.findByProductionId(pb.getId())).allMatch(r -> r.getStatus() == RunStatus.SKIPPED);
+        assertThat(auditLogRepository.findAll()).as("événement du moteur au journal d'exploitation (#266)")
+                .anyMatch(l -> "SAUT_PAR_BARRIERE".equals(l.getAction()) && pb.getId().equals(l.getProductionId()) && l.isSysteme());
     }
 
     @Test

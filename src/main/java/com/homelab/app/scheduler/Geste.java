@@ -24,12 +24,4 @@ public record Geste(String who, String motif, String statutAttendu) {
     public boolean strict() {
         return statutAttendu != null;
     }
-
-    /** Détails d'audit complétés du motif (jamais de secret : texte saisi par l'opérateur). */
-    public String details(String details) {
-        if (motif == null) {
-            return details;
-        }
-        return details == null ? "motif : " + motif : details + " ; motif : " + motif;
-    }
 }

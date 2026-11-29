@@ -35,6 +35,14 @@ public class RunStateService {
     private static final Logger log = LoggerFactory.getLogger(RunStateService.class);
 
     private final RunRepository runRepository;
+
+    /** Journal d'exploitation (#266) ; absent des montages de test qui n'en ont pas besoin. */
+    private com.homelab.app.scheduler.JournalSysteme journal;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setJournal(com.homelab.app.scheduler.JournalSysteme journal) {
+        this.journal = journal;
+    }
     private final ProductionRepository productionRepository;
     private final SchedulerMetrics metrics;
     private final AlertService alerts;
@@ -831,6 +839,10 @@ public class RunStateService {
             }
         }
         markTerminal(fresh, RunStatus.DONE_KO, exitCode, fresh.getOutputRef(), details);
+        Integer essais = fresh.getJob() == null ? null : fresh.getJob().getRetryCount();
+        if (journal != null && essais != null && essais > 0 && runRepository.statutDe(run.getId()) == RunStatus.DONE_KO) {
+            journal.abandon(fresh.getProduction().getChain().getId(), fresh.getProduction().getId(), run.getId(), essais + 1);
+        }
     }
 
     /**

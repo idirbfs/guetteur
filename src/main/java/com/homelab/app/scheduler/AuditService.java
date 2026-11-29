@@ -61,6 +61,27 @@ public class AuditService {
         repository.save(entree);
     }
 
+    /** Champs du journal d'exploitation (#266) : run, production, motif saisi, événement du moteur. */
+    public record Exploitation(Long runId, Long productionId, String motif, boolean systeme) {
+        public static Exploitation geste(Long runId, Long productionId, String motif) {
+            return new Exploitation(runId, productionId, motif, false);
+        }
+    }
+
+    /** Geste ou événement d'exploitation ; {@code contexte} nul = résolu depuis la cible. */
+    @Transactional
+    public void record(String action, String target, String who, String details, Contexte contexte, Exploitation e) {
+        AuditLog entree = new AuditLog(action, target, who, details);
+        Contexte c = contexte != null ? contexte : contexteDe(target);
+        entree.setEnvironmentCode(c.environmentCode());
+        entree.setChainId(c.chainId());
+        entree.setRunId(e.runId());
+        entree.setProductionId(e.productionId());
+        entree.setMotif(e.motif());
+        entree.setSysteme(e.systeme());
+        repository.save(entree);
+    }
+
     /** Environnement et chaîne de la cible (« chain 7 », « job 3 »…) ; {@link Contexte#AUCUN} si inconnue ou supprimée. */
     @Transactional(readOnly = true)
     public Contexte contexteDe(String target) {

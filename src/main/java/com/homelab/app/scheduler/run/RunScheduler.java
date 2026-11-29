@@ -40,6 +40,14 @@ public class RunScheduler {
     private static final Logger log = LoggerFactory.getLogger(RunScheduler.class);
 
     private final ProductionRepository productionRepository;
+
+    /** Journal d'exploitation (#266) ; absent des montages de test qui n'en ont pas besoin. */
+    private com.homelab.app.scheduler.JournalSysteme journal;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setJournal(com.homelab.app.scheduler.JournalSysteme journal) {
+        this.journal = journal;
+    }
     private final RunRepository runRepository;
     private final ChainDependencyRepository dependencyRepository;
 
@@ -1526,6 +1534,9 @@ public class RunScheduler {
         if (lignes > 0) {
             signalerChaineTerminee(p.getChain().getId()); // SKIPPED satisfait les liens ALWAYS de ses propres dépendantes (#148)
             log.info("Production {} sautée : un lien vers une autre application n'est pas satisfait", p.getId());
+            if (journal != null) {
+                journal.sautParBarriere(p.getChain().getId(), p.getId());
+            }
         }
         return lignes > 0;
     }
