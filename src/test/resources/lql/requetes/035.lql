@@ -1,0 +1,5 @@
+GET hosts
+Columns: accept_passive_checks acknowledged action_url_expanded active_checks_enabled address check_type checks_enabled comments custom_variable_names custom_variable_values display_name has_been_checked icon_image_alt icon_image_expanded is_executing is_flapping name notes_url_expanded notifications_enabled scheduled_downtime_depth state
+OutputFormat: json
+ResponseHeader: fixed16
+

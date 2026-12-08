@@ -1,0 +1,8 @@
+GET log
+Filter: time >= 1796684400
+Filter: time < 1796770800
+And: 2
+Stats: time != -1
+OutputFormat: json
+ResponseHeader: fixed16
+

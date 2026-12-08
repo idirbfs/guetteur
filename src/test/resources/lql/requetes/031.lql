@@ -1,0 +1,16 @@
+GET services
+Columns: host_has_been_checked host_name host_state host_scheduled_downtime_depth host_acknowledged has_been_checked state scheduled_downtime_depth acknowledged
+Filter: description = ping
+Filter: display_name = ping
+Filter: groups >= ping
+Filter: plugin_output = ping
+Filter: host_name = ping
+Filter: host_display_name = ping
+Filter: host_alias = ping
+Filter: host_address = ping
+Filter: host_groups >= ping
+Filter: long_plugin_output = ping
+Or: 10
+OutputFormat: json
+ResponseHeader: fixed16
+

@@ -1,0 +1,6 @@
+GET commands
+Columns: name line
+Filter: name = check_ping
+OutputFormat: json
+ResponseHeader: fixed16
+

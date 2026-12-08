@@ -1,0 +1,7 @@
+GET hosts
+Columns: name last_state_change
+Filter: state = 1
+Filter: childs !=
+OutputFormat: json
+ResponseHeader: fixed16
+

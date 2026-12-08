@@ -1,0 +1,6 @@
+GET hosts
+Columns: groups
+Filter: groups != 
+OutputFormat: json
+ResponseHeader: fixed16
+

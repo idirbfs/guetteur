@@ -1,0 +1,5 @@
+GET services
+Stats: description !=
+OutputFormat: json
+ResponseHeader: fixed16
+

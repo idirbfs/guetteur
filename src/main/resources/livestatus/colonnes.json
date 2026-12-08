@@ -792,7 +792,22 @@
   "process_performance_data": "int",
   "program_start": "int",
   "program_version": "string",
-  "interval_length": "int"
+  "interval_length": "int",
+  "cached_log_messages": "int",
+  "connections": "int",
+  "connections_rate": "float",
+  "host_checks": "int",
+  "host_checks_rate": "float",
+  "requests": "int",
+  "requests_rate": "float",
+  "service_checks": "int",
+  "service_checks_rate": "float",
+  "neb_callbacks": "int",
+  "neb_callbacks_rate": "float",
+  "log_messages": "int",
+  "log_messages_rate": "float",
+  "forks": "int",
+  "forks_rate": "float"
  },
  "timeperiods": {
   "name": "string",

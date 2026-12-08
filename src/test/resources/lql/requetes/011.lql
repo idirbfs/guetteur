@@ -1,0 +1,9 @@
+GET services
+Filter: check_type = 1
+Filter: has_been_checked = 1
+Stats: sum percent_state_change
+Stats: min percent_state_change
+Stats: max percent_state_change
+OutputFormat: json
+ResponseHeader: fixed16
+

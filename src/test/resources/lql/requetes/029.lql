@@ -1,0 +1,8 @@
+GET comments
+Columns: id service_description
+Filter: comment = ping
+Filter: author = ping
+Or: 2
+OutputFormat: json
+ResponseHeader: fixed16
+

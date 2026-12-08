@@ -1,0 +1,5 @@
+GET services
+Columns: host_name description state has_been_checked
+OutputFormat: json
+ResponseHeader: fixed16
+

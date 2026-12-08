@@ -1,0 +1,5 @@
+GET hostgroups
+Columns: name alias members action_url notes notes_url
+OutputFormat: json
+ResponseHeader: fixed16
+

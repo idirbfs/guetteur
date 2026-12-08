@@ -1,0 +1,6 @@
+GET services
+Columns: host_name description host_groups groups
+Filter: host_name = guetteur-demo
+OutputFormat: json
+ResponseHeader: fixed16
+

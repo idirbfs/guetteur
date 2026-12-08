@@ -1,0 +1,7 @@
+GET downtimes
+Columns: author comment end_time entry_time fixed host_name id start_time service_description triggered_by duration
+Filter: host_name = guetteur-demo
+Filter: service_description =
+OutputFormat: json
+ResponseHeader: fixed16
+

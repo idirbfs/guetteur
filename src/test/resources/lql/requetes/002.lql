@@ -1,0 +1,21 @@
+GET hosts
+Stats: name != 
+Stats: has_been_checked = 0
+Stats: state = 0
+Stats: has_been_checked = 1
+StatsAnd: 2
+Stats: state = 1
+Stats: state = 1
+Stats: active_checks_enabled = 1
+Stats: acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+StatsAnd: 4
+Stats: state = 2
+Stats: state = 2
+Stats: active_checks_enabled = 1
+Stats: acknowledged = 0
+Stats: scheduled_downtime_depth = 0
+StatsAnd: 4
+OutputFormat: json
+ResponseHeader: fixed16
+

@@ -1,0 +1,10 @@
+GET log
+Columns: class time type state host_name service_description plugin_output message options state_type contact_name
+Filter: time >= 1796684400
+Filter: time <= 1796770800
+Filter: class = 3
+And: 3
+Limit: 100
+OutputFormat: json
+ResponseHeader: fixed16
+

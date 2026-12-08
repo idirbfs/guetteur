@@ -1,0 +1,17 @@
+GET hosts
+Filter: check_type = 0
+Filter: has_been_checked = 1
+Stats: sum execution_time
+Stats: avg execution_time
+Stats: sum latency
+Stats: avg latency
+Stats: sum percent_state_change
+Stats: min execution_time
+Stats: min latency
+Stats: min percent_state_change
+Stats: max execution_time
+Stats: max latency
+Stats: max percent_state_change
+OutputFormat: json
+ResponseHeader: fixed16
+

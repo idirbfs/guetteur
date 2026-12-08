@@ -1,0 +1,6 @@
+GET comments
+Columns: author comment entry_time entry_type expires expire_time host_name id persistent service_description source type
+Limit: 100
+OutputFormat: json
+ResponseHeader: fixed16
+

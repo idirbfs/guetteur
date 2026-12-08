@@ -1,0 +1,16 @@
+GET services
+Filter: description = ping
+Filter: display_name = ping
+Filter: groups >= ping
+Filter: plugin_output = ping
+Filter: host_name = ping
+Filter: host_display_name = ping
+Filter: host_alias = ping
+Filter: host_address = ping
+Filter: host_groups >= ping
+Filter: long_plugin_output = ping
+Or: 10
+Stats: description !=
+OutputFormat: json
+ResponseHeader: fixed16
+
