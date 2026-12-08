@@ -116,7 +116,8 @@ public class Donnees {
         var contacts = new ArrayList<Map<String, Object>>();
         for (var c : configuration.contacts().values()) {
             contacts.add(Map.of("name", c.nom(), "alias", c.alias(), "email", c.email(), "pager", c.pager(),
-                    "groups", groupesDe(configuration.groupesContacts(), c.nom()), "can_submit_commands", 1,
+                    "groups", groupesDe(configuration.groupesContacts(), c.nom()), "can_submit_commands",
+                    c.commandes() ? 1 : 0,
                     "in_host_notification_period", 1, "in_service_notification_period", 1));
         }
         var groupesContacts = configuration.groupesContacts().values().stream()

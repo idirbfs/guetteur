@@ -3,7 +3,8 @@
 # Thruk (www-data) modifie alors les fichiers de /srv/guetteur/conf, les fait vérifier puis demande le redémarrage.
 #
 # Sécurité : qui modifie la configuration choisit les plugins exécutés et leurs arguments, sous le compte qui fait
-# tourner Guetteur. En production, ce compte doit être dédié, sans sudo.
+# tourner Guetteur ; certains plugins (check_log) écrivent des fichiers. En production, ce compte doit être dédié,
+# sans sudo.
 #
 # Usage : outils/configtool.sh [répertoire de configuration à copier la première fois]
 set -e

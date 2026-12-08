@@ -19,6 +19,9 @@ public class Oscillations implements Traitement.Observateur {
     public Oscillations(Donnees donnees, BiConsumer<Donnees.Surveille, String> annonce) {
         this.donnees = donnees;
         this.annonce = annonce;
+        // l'historique n'est pas sauvegardé : garder l'oscillation restaurée rendrait l'objet muet 21 contrôles
+        donnees.surveilles().stream().filter(s -> Integer.valueOf(1).equals(s.ligne().get("is_flapping")))
+                .forEach(s -> s.ligne().maj(Map.of("is_flapping", 0)));
     }
 
     @Override
@@ -35,10 +38,6 @@ public class Oscillations implements Traitement.Observateur {
         boolean actif = Integer.valueOf(1).equals(ligne.get("flap_detection_enabled"))
                 && Integer.valueOf(1).equals(donnees.statut().get("enable_flap_detection"));
         boolean avant = Integer.valueOf(1).equals(ligne.get("is_flapping"));
-        if (actif && historique.size() < HISTORIQUE) {
-            // après un redémarrage, ne rien conclure avant d'avoir de nouveau un historique complet
-            return;
-        }
         boolean apres = actif && (avant ? pourcentage >= options.seuilBas() : pourcentage >= options.seuilHaut());
         ligne.maj(Map.of("percent_state_change", pourcentage, "is_flapping", apres ? 1 : 0));
         if (apres != avant) {

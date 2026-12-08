@@ -1,41 +1,60 @@
 package com.homelab.guetteur.execution;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /** Lance un plugin sans shell, dans les seuls répertoires autorisés, avec un délai maximal. */
 public class Executant {
 
     private static final int SORTIE_MAX = 8192;
+    /** Laissé à la sortie après la fin du plugin, avant de conclure qu'un enfant la retient. */
+    private static final long GRACE_MS = 500;
+    /** Donne au plugin son propre groupe de processus, pour le tuer avec ses enfants. */
+    private static final String SETSID = "/usr/bin/setsid";
 
     private final List<Path> repertoires;
     private final Duration delai;
-    private final ScheduledExecutorService gardien;
+    // des fils ordinaires : la lecture d'un tube bloque son porteur, même dans un fil virtuel
+    private final ExecutorService lecteurs =
+            Executors.newCachedThreadPool(Thread.ofPlatform().daemon().name("lecture-", 0).factory());
 
     public Executant(List<Path> repertoires, Duration delai) {
         this.repertoires = repertoires.stream().map(Path::normalize).toList();
         this.delai = delai;
-        var pool = new ScheduledThreadPoolExecutor(2, Thread.ofPlatform().daemon().name("gardien-delai-", 0).factory());
-        pool.setRemoveOnCancelPolicy(true);
-        this.gardien = pool;
     }
 
+    public boolean permet(String plugin) {
+        Path chemin = Path.of(plugin).normalize();
+        return chemin.isAbsolute() && repertoires.stream().anyMatch(chemin::startsWith);
+    }
+
+    /** {@code null} si l'appelant est interrompu : un arrêt ne doit pas fabriquer d'état. */
     public ResultatControle executer(List<String> arguments) {
         long debut = System.nanoTime();
-        Path plugin = Path.of(arguments.getFirst()).normalize();
-        if (!plugin.isAbsolute() || repertoires.stream().noneMatch(plugin::startsWith)) {
-            return echec("plugin non autorisé : " + plugin, debut);
+        String plugin = arguments.getFirst();
+        if (!permet(plugin)) {
+            return echec("plugin non autorisé : " + Path.of(plugin).normalize(), debut);
         }
-        var commande = new ProcessBuilder(arguments).redirectErrorStream(true);
+        if (!Files.isExecutable(Path.of(plugin))) {
+            return echec("lancement impossible : " + plugin, debut);
+        }
+        var complete = new ArrayList<String>(arguments.size() + 1);
+        complete.add(SETSID);
+        complete.addAll(arguments);
+        var commande = new ProcessBuilder(complete).redirectErrorStream(true);
         commande.environment().clear();
         commande.environment().put("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
         commande.environment().put("LC_ALL", "C.UTF-8");
@@ -45,24 +64,49 @@ public class Executant {
         } catch (IOException e) {
             return echec("lancement impossible : " + plugin, debut);
         }
-        ScheduledFuture<?> coupure = gardien.schedule(() -> tuer(processus), delai.toMillis(), TimeUnit.MILLISECONDS);
-        try (InputStream sortie = processus.getInputStream()) {
+        var lu = new ByteArrayOutputStream();
+        Future<?> lecture = lecteurs.submit(() -> copier(processus.getInputStream(), lu));
+        try {
             processus.getOutputStream().close();
-            String texte = new String(sortie.readNBytes(SORTIE_MAX), StandardCharsets.UTF_8);
-            sortie.transferTo(OutputStream.nullOutputStream());
-            int code = processus.waitFor();
-            return coupure.cancel(false) ? lire(code, texte, debut) : depasse(debut);
+            if (!processus.waitFor(delai.toMillis(), TimeUnit.MILLISECONDS)) {
+                tuer(processus);
+                return depasse(debut);
+            }
+            if (!attendre(lecture)) {
+                tuer(processus);
+                attendre(lecture);
+            }
+            return lire(processus.exitValue(), lu.toString(StandardCharsets.UTF_8), debut);
         } catch (IOException e) {
-            // tuer un processus ferme aussi son flux : une coupure arrive ici autant que ci-dessus
-            boolean coupe = !coupure.cancel(false);
             tuer(processus);
-            return coupe ? depasse(debut) : echec("sortie illisible", debut);
+            return echec("sortie illisible", debut);
         } catch (InterruptedException e) {
             tuer(processus);
             Thread.currentThread().interrupt();
-            return echec("interrompu", debut);
-        } finally {
-            coupure.cancel(false);
+            return null;
+        }
+    }
+
+    private static boolean attendre(Future<?> lecture) throws InterruptedException {
+        try {
+            lecture.get(GRACE_MS, TimeUnit.MILLISECONDS);
+            return true;
+        } catch (TimeoutException e) {
+            return false;
+        } catch (ExecutionException e) {
+            return true;
+        }
+    }
+
+    /** Garde le début de la sortie et vide le reste, pour que le plugin ne bloque pas sur un tube plein. */
+    private static void copier(InputStream sortie, ByteArrayOutputStream lu) {
+        var tampon = new byte[4096];
+        try (sortie) {
+            for (int n = sortie.read(tampon); n >= 0; n = sortie.read(tampon)) {
+                lu.write(tampon, 0, Math.min(n, Math.max(0, SORTIE_MAX - lu.size())));
+            }
+        } catch (IOException e) {
+            // le processus a été tué : ce qui est lu reste valable
         }
     }
 
@@ -71,6 +115,16 @@ public class Executant {
     }
 
     private static void tuer(Process processus) {
+        try {
+            // le groupe entier : un enfant orphelin n'apparaît plus parmi les descendants
+            new ProcessBuilder("/bin/kill", "-s", "KILL", "--", "-" + processus.pid())
+                    .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+                    .waitFor(GRACE_MS, TimeUnit.MILLISECONDS);
+        } catch (IOException e) {
+            // sans /bin/kill, au moins le processus et ses descendants
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         processus.descendants().forEach(ProcessHandle::destroyForcibly);
         processus.destroyForcibly();
     }

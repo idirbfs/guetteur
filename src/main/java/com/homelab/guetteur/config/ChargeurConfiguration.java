@@ -227,7 +227,7 @@ public final class ChargeurConfiguration {
         var dates = new HashMap<LocalDate, List<PeriodeHoraire.Plage>>();
         var anniversaires = new HashMap<MonthDay, List<PeriodeHoraire.Plage>>();
         String nom = exiger(o, d, "timeperiod_name");
-        for (var e : o.directives().entrySet()) {
+        for (var e : d.entrySet()) {
             String cle = e.getKey();
             if (cle.equals("timeperiod_name") || cle.equals("alias") || COMMUNES.contains(cle)) {
                 continue;
@@ -309,7 +309,7 @@ public final class ChargeurConfiguration {
                 periodeConnue(o, d, "service_notification_period"), lettres(d, "host_notification_options", "d,u,r,f,s"),
                 lettres(d, "service_notification_options", "w,u,c,r,f,s"), liste(d.get("host_notification_commands")),
                 liste(d.get("service_notification_commands")), drapeau(d, "host_notifications_enabled", true),
-                drapeau(d, "service_notifications_enabled", true));
+                drapeau(d, "service_notifications_enabled", true), drapeau(d, "can_submit_commands", true));
         if (contacts.put(nom, contact) != null) {
             throw new ErreurConfiguration(o.origine() + " : contact en double : " + nom);
         }
@@ -458,6 +458,9 @@ public final class ChargeurConfiguration {
         var maitres = objetsCites(o, d, "host_name", "hostgroup_name", surService ? "service_description" : null);
         var dependants = objetsCites(o, d, "dependent_host_name", "dependent_hostgroup_name",
                 surService ? "dependent_service_description" : null);
+        if (drapeau(d, "inherits_parent", false)) {
+            throw new ErreurConfiguration(o.origine() + " : inherits_parent 1 non pris en charge");
+        }
         for (String maitre : maitres) {
             for (String dependant : dependants) {
                 dependances.add(new Configuration.Dependance(maitre, dependant,

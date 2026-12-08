@@ -115,10 +115,33 @@ class ZonesTest {
     }
 
     @Test
+    void unWorkerConnecteMaisMuetRendLesObjetsPerimes() {
+        var horloge = new java.util.concurrent.atomic.AtomicLong(1000);
+        var traitement = new Traitement(horloge::get, List.of());
+        var surveillance = new SurveillanceZones(donnees, zone -> 2, traitement, "guetteur", horloge::get);
+        traitement.appliquer(cible("loin", "herite"), new ResultatControle(0, "ok", "", "", 1));
+        traitement.appliquer(cible("loin", ""), new ResultatControle(0, "ok", "", "", 1));
+        surveillance.verifier();
+        assertEquals(0, cible("guetteur", "zone dmz").ligne().get("state"));
+        horloge.addAndGet(600);
+        surveillance.verifier();
+        assertTrue((double) cible("loin", "herite").ligne().get("staleness") > 1);
+        assertEquals(1, cible("guetteur", "zone dmz").ligne().get("state"));
+    }
+
+    @Test
+    void uneZoneSansTemoinEstRefusee() {
+        var traitement = new Traitement(() -> 1000, List.of());
+        var erreur = assertThrows(ErreurConfiguration.class,
+                () -> new SurveillanceZones(donnees, zone -> 1, traitement, "", () -> 1000));
+        assertTrue(erreur.getMessage().contains("zone dmz"), erreur.getMessage());
+    }
+
+    @Test
     void uneZoneSansWorkerEstPerimeeEtSonTemoinPasseCritique() {
         var presents = new AtomicInteger();
         var traitement = new Traitement(() -> 1000, List.of());
-        var surveillance = new SurveillanceZones(donnees, zone -> presents.get(), traitement, "guetteur");
+        var surveillance = new SurveillanceZones(donnees, zone -> presents.get(), traitement, "guetteur", () -> 1000);
         surveillance.verifier();
         assertEquals(2, cible("guetteur", "zone dmz").ligne().get("state"));
         assertTrue(cible("guetteur", "zone dmz").ligne().get("plugin_output").toString().contains("aucun worker"));

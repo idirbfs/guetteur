@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import org.slf4j.LoggerFactory;
 import java.util.function.LongSupplier;
 
 /** Commentaires, acquittements et downtimes : en mémoire pour Thruk, en base pour le redémarrage. */
@@ -40,6 +41,8 @@ public class Suivi implements Traitement.Observateur {
     private final Map<Donnees.Surveille, Acquittement> acquittements = new LinkedHashMap<>();
     private long dernierId;
     private BiConsumer<Donnees.Surveille, String> annonce = (cible, type) -> { };
+    /** Suppressions que la base a refusées, dans l'ordre. */
+    private final List<Runnable> aRejouer = new ArrayList<>();
 
     public Suivi(Base base, Donnees donnees, LongSupplier horloge, Journal journal) {
         this.journal = journal;
@@ -91,7 +94,7 @@ public class Suivi implements Traitement.Observateur {
     public synchronized void supprimerCommentaire(long id) {
         var c = commentaires.remove(id);
         if (c != null) {
-            base.sql().sql("delete from commentaire where id = ?").param(id).update();
+            effacer(() -> base.sql().sql("delete from commentaire where id = ?").param(id).update());
             donnees.trouver(c.hote(), c.service()).ifPresent(this::publier);
         }
     }
@@ -108,6 +111,7 @@ public class Suivi implements Traitement.Observateur {
             return;
         }
         retirerAcquittement(cible);
+        rejouer();
         int genre = collant ? 2 : 1;
         long commentaire = commenter(cible, ACQUITTEMENT, auteur, texte, persistant);
         base.sql().sql("insert into acquittement values (?, ?, ?, ?)")
@@ -121,8 +125,8 @@ public class Suivi implements Traitement.Observateur {
         if (ack == null) {
             return;
         }
-        base.sql().sql("delete from acquittement where hote = ? and service = ?")
-                .params(hote(cible), service(cible)).update();
+        effacer(() -> base.sql().sql("delete from acquittement where hote = ? and service = ?")
+                .params(hote(cible), service(cible)).update());
         supprimerCommentaire(ack.commentaire());
         publier(cible);
     }
@@ -148,7 +152,7 @@ public class Suivi implements Traitement.Observateur {
     private void retirerArret(long id, String etape) {
         var a = arrets.remove(id);
         if (a != null) {
-            base.sql().sql("delete from arret where id = ?").param(id).update();
+            effacer(() -> base.sql().sql("delete from arret where id = ?").param(id).update());
             donnees.trouver(a.hote(), a.service()).ifPresent(cible -> {
                 publier(cible);
                 if (a.actifLe() > 0) {
@@ -159,8 +163,26 @@ public class Suivi implements Traitement.Observateur {
         }
     }
 
+    private void effacer(Runnable suppression) {
+        // dans l'ordre : une suppression en attente ne doit pas effacer une saisie plus récente
+        aRejouer.add(suppression);
+        rejouer();
+    }
+
+    private void rejouer() {
+        try {
+            while (!aRejouer.isEmpty()) {
+                aRejouer.getFirst().run();
+                aRejouer.removeFirst();
+            }
+        } catch (RuntimeException e) {
+            LoggerFactory.getLogger(Suivi.class).error("Suppression en base refusée, rejouée plus tard", e);
+        }
+    }
+
     /** Démarre les downtimes dus et retire ceux qui sont finis. À appeler chaque seconde. */
     public synchronized void tic() {
+        rejouer();
         long maintenant = horloge.getAsLong();
         for (var a : List.copyOf(arrets.values())) {
             boolean fini = a.actifLe() > 0 && !a.fixe() ? maintenant >= a.actifLe() + a.duree() : maintenant >= a.fin();

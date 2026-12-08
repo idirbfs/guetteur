@@ -28,6 +28,11 @@ class MesuresTest {
     }
 
     @Test
+    void uneEtiquetteVideEstIgnoree() {
+        assertEquals(List.of(), Mesures.lignes("h", "s", "''=5", 7));
+    }
+
+    @Test
     void envoiParLotEtPanneSansBlocage() throws IOException {
         var recu = new ArrayList<String>();
         var code = new AtomicInteger(204);
@@ -62,6 +67,12 @@ class MesuresTest {
             code.set(204);
             mesures.envoyer();
             assertEquals(3, recu.size(), "un lot refusé est retenté");
+            code.set(400);
+            traitement.appliquer(donnees.trouver("h", "s p").orElseThrow(),
+                    new ResultatControle(0, "ok", "x=3", "", 1));
+            mesures.envoyer();
+            mesures.envoyer();
+            assertEquals(4, recu.size(), "un lot mal formé est jeté, pas rejoué sans fin");
         } finally {
             serveur.stop(0);
         }

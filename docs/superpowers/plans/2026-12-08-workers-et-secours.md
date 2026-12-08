@@ -10,7 +10,10 @@ Conception : `../specs/2026-12-08-guetteur-design.md`, sections 5 à 7 et 9.
 - [x] 3. Ordonnanceur : contrôles déportés ; zone sans worker signalée
 - [x] 4. Instance de secours (verrou Redis)
 - [x] 5. Essai sur la machine : deux workers, coupure, bascule (reprise en 15 s environ après `kill -9`, aucune alerte renvoyée)
-- [ ] 6. Relecture indépendante de la branche et corrections
+- [x] 6. Relecture indépendante de la branche et corrections (15 constats, tous corrigés avec un test en échec
+  d'abord : interblocage, plugin laissant un enfant, acquittement bloqué par une panne de base, périodes héritées
+  vides, notifications abandonnées en 5 minutes, zone muette, états faux à l'arrêt, escalades, oscillation au
+  redémarrage, contacts en lecture seule, présentation lente d'un worker, puis 4 mineurs)
 
 ## Décisions
 

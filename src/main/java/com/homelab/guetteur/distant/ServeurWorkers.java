@@ -171,6 +171,8 @@ public class ServeurWorkers implements Distant, AutoCloseable {
     private void servir(Socket socket) {
         Liaison liaison = null;
         boolean enPresentation = true;
+        // sur toute la présentation : un délai par lecture se contourne en envoyant un octet de temps en temps
+        var coupure = echeancier.schedule(() -> fermer(socket), PRESENTATION_MS, TimeUnit.MILLISECONDS);
         try (socket) {
             socket.setSoTimeout(PRESENTATION_MS);
             var entree = new BufferedInputStream(socket.getInputStream());
@@ -182,6 +184,7 @@ public class ServeurWorkers implements Distant, AutoCloseable {
                 LOG.warn("Worker refusé depuis {}", socket.getRemoteSocketAddress());
                 return;
             }
+            coupure.cancel(false);
             presentations.release();
             enPresentation = false;
             socket.setSoTimeout(SILENCE_MAX_MS);
@@ -207,6 +210,7 @@ public class ServeurWorkers implements Distant, AutoCloseable {
         } catch (IOException e) {
             LOG.debug("Liaison avec un worker rompue", e);
         } finally {
+            coupure.cancel(false);
             if (enPresentation) {
                 presentations.release();
             }
@@ -234,11 +238,15 @@ public class ServeurWorkers implements Distant, AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (IOException e) {
-            try {
-                liaison.socket.close();
-            } catch (IOException ignoree) {
-                LOG.debug("Fermeture", ignoree);
-            }
+            fermer(liaison.socket);
+        }
+    }
+
+    private static void fermer(Socket socket) {
+        try {
+            socket.close();
+        } catch (IOException ignoree) {
+            LOG.debug("Fermeture", ignoree);
         }
     }
 

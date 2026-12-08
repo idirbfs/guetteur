@@ -200,7 +200,7 @@ class ConfigurationGuetteur {
             ordonnanceur.deporter(serveur);
             // première vérification après 15 s : le temps pour les workers de se connecter
             repeter("zones", new SurveillanceZones(donnees, serveur::workers, traitement,
-                    reglages.workers().temoin())::verifier, 15);
+                    reglages.workers().temoin(), ConfigurationGuetteur::maintenant)::verifier, 15);
         });
         var fraicheur = new Fraicheur(donnees, ordonnanceur, ConfigurationGuetteur::maintenant);
         repeter("fraicheur", fraicheur::verifier, 15);

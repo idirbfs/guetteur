@@ -25,6 +25,12 @@ outils/configtool.sh                      # Config Tool de Thruk sur /srv/guette
 outils/rapports.sh                        # rapports PDF de Thruk
 ```
 
+## Workers et secours
+
+`outils/workers-locaux.sh [zone]` prépare certificat et jetons d'essai et affiche la commande d'un worker. Une zone
+(`poller_tag`) exige `guetteur.workers.port` et, sur l'hôte témoin, le service « zone <nom> » avec
+`active_checks_enabled 0`. `guetteur.secours.actif=true` : la seconde instance attend le verrou Redis.
+
 Ne pas reconstruire le jar sous un Guetteur en marche : le rechargement échoue (`UncheckedIOException`).
 Tests avec un vrai Redis : `mvn test -Dtest.redis.url=redis://127.0.0.1:6379/15`.
 

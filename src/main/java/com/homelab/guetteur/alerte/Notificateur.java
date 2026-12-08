@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -40,11 +42,12 @@ public class Notificateur implements Traitement.Observateur {
             "SERVICEPERFDATA", "HOSTPERFDATA", "LONGDATETIME", "SHORTDATETIME", "DATE", "TIME", "TIMET");
     private static final List<String> ETATS_SERVICE = List.of("OK", "WARNING", "CRITICAL", "UNKNOWN");
     private static final List<String> ETATS_HOTE = List.of("UP", "DOWN", "UNREACHABLE");
-    private static final int ESSAIS_MAX = 5;
+    private static final long ABANDON_APRES_S = 86_400;
+    private static final long ATTENTE_MAX_S = 600;
     private static final int LOT = 50;
 
     private record Demande(long id, String hote, String service, String contact, String commande, String arguments,
-            int etat, String sortie, int essais) {
+            int etat, String sortie, int essais, long creeLe) {
     }
 
     private final Base base;
@@ -71,6 +74,21 @@ public class Notificateur implements Traitement.Observateur {
         configuration.escalades().forEach(e -> escalades
                 .computeIfAbsent(e.hote() + "\n" + e.service(), k -> new ArrayList<>()).add(e));
         verifier(configuration);
+        verifierChemins(configuration, executant);
+    }
+
+    private static void verifierChemins(Configuration configuration, Executant executant) {
+        configuration.contacts().values().forEach(c -> Stream
+                .concat(c.commandesHote().stream(), c.commandesService().stream()).forEach(commande -> {
+                    String plugin = configuration.commandes().get(commande.split("!")[0]).getFirst();
+                    for (var ressource : configuration.ressources().entrySet()) {
+                        plugin = plugin.replace(ressource.getKey(), ressource.getValue());
+                    }
+                    if (!plugin.contains("$") && !executant.permet(plugin)) {
+                        throw new ErreurConfiguration("commande de notification " + commande
+                                + " : programme non autorisé : " + plugin);
+                    }
+                }));
     }
 
     /** Refuse une commande de notification qui cite une macro inconnue. */
@@ -168,11 +186,13 @@ public class Notificateur implements Traitement.Observateur {
     }
 
     private List<Configuration.Escalade> escaladesActives(Donnees.Surveille cible, int numero) {
+        int etat = entier(cible.ligne().get("state"));
+        char lettre = etat == 0 ? 'r' : lettre(cible, etat);
         var d = cible.definition();
         return escalades.getOrDefault(d.hote() + "\n" + (d.service() == null ? "" : d.service()), List.of()).stream()
                 .filter(e -> numero >= e.premiere() && (e.derniere() == 0 || numero <= e.derniere())
                         && donnees.dansLaPeriode(e.periode(), heure.get())
-                        && accepte(e.options(), lettre(cible, entier(cible.ligne().get("state")))))
+                        && accepte(e.options(), lettre))
                 .toList();
     }
 
@@ -251,7 +271,7 @@ public class Notificateur implements Traitement.Observateur {
         macros.put("HOSTNAME", d.hote());
         macros.put("HOSTALIAS", d.alias());
         macros.put("HOSTADDRESS", d.adresse());
-        macros.put("HOSTSTATE", service ? "" : ETATS_HOTE.get(entier(hote.get("state"))));
+        macros.put("HOSTSTATE", ETATS_HOTE.get(entier(hote.get("state"))));
         macros.put("HOSTOUTPUT", String.valueOf(hote.get("plugin_output")));
         macros.put("HOSTPERFDATA", String.valueOf(hote.get("perf_data")));
         macros.put("SERVICEDESC", service ? d.service() : "");
@@ -290,36 +310,54 @@ public class Notificateur implements Traitement.Observateur {
                 .params(horloge.getAsLong(), LOT)
                 .query((r, n) -> new Demande(r.getLong("id"), r.getString("hote"), r.getString("service"),
                         r.getString("contact"), r.getString("commande"), r.getString("arguments"), r.getInt("etat"),
-                        r.getString("sortie"), r.getInt("essais")))
+                        r.getString("sortie"), r.getInt("essais"), r.getLong("cree_le")))
                 .list();
         // en parallèle : une commande lente ne doit pas retenir les autres alertes ; close() attend la fin
+        var traitees = new AtomicInteger();
         try (var fils = Executors.newVirtualThreadPerTaskExecutor()) {
-            demandes.forEach(d -> fils.submit(() -> envoyer(d)));
+            demandes.forEach(d -> fils.submit(() -> {
+                try {
+                    envoyer(d);
+                    traitees.incrementAndGet();
+                } catch (RuntimeException e) {
+                    LOG.error("Notification {} non traitée", d.id(), e);
+                }
+            }));
         }
-        return demandes.size();
+        return traitees.get();
     }
 
     private void envoyer(Demande d) {
         var arguments = JsonMapper.shared().readValue(d.arguments(), new TypeReference<List<String>>() { });
         var resultat = executant.executer(arguments);
+        if (resultat == null) {
+            return;
+        }
         if (resultat.code() == 0) {
             base.sql().sql("update notification set statut = 'ENVOYEE', essais = essais + 1 where id = ?")
                     .param(d.id()).update();
             boolean service = !d.service().isEmpty();
             String nomEtat = (service ? ETATS_SERVICE : ETATS_HOTE).get(d.etat());
             String options = d.contact() + ";" + (service ? d.hote() + ";" + d.service() : d.hote()) + ";" + nomEtat
-                    + ";" + d.commande() + ";" + d.sortie();
+                    + ";" + nomSeul(d.commande()) + ";" + d.sortie();
             journal.ecrire(new Journal.Evenement(horloge.getAsLong(), Journal.NOTIFICATION,
                     service ? "SERVICE NOTIFICATION" : "HOST NOTIFICATION", d.hote(), d.service(), d.contact(),
-                    d.commande(), d.etat(), "", 0, d.sortie(), options));
+                    nomSeul(d.commande()), d.etat(), "", 0, d.sortie(), options));
             return;
         }
         int essais = d.essais() + 1;
-        boolean abandon = essais >= ESSAIS_MAX;
+        long maintenant = horloge.getAsLong();
+        boolean abandon = maintenant - d.creeLe() >= ABANDON_APRES_S;
         base.sql().sql("update notification set statut = ?, essais = ?, prochain_le = ? where id = ?")
-                .params(abandon ? "ECHEC" : "ATTENTE", essais, horloge.getAsLong() + 30L * essais, d.id()).update();
-        LOG.error("Notification {} vers {} en échec (essai {}{}), code {}", d.commande(), d.contact(), essais,
-                abandon ? ", abandonnée" : "", resultat.code());
+                .params(abandon ? "ECHEC" : "ATTENTE", essais,
+                        maintenant + Math.min(ATTENTE_MAX_S, 30L * essais), d.id()).update();
+        LOG.error("Notification {} vers {} en échec (essai {}{}), code {}", nomSeul(d.commande()), d.contact(),
+                essais, abandon ? ", abandonnée" : "", resultat.code());
+    }
+
+    /** Les arguments d'une commande peuvent porter un jeton ou un mot de passe. */
+    private static String nomSeul(String commande) {
+        return commande.split("!")[0];
     }
 
     private static char lettre(Donnees.Surveille cible, int etat) {

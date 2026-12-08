@@ -3,6 +3,11 @@
 # Usage : notifier-fichier <fichier> <champ>...
 fichier=$1
 shift
+# la destination vient de la configuration : elle ne doit pas permettre d'écrire dans un autre fichier
+case $fichier in
+    */notifications.log) ;;
+    *) echo "destination refusée : seul un fichier notifications.log est permis"; exit 3 ;;
+esac
 printf '%s' "$(date '+%F %T')" >> "$fichier" || exit 2
 printf ' | %s' "$@" >> "$fichier"
 printf '\n' >> "$fichier"

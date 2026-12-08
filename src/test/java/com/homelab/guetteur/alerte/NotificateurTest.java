@@ -106,6 +106,63 @@ class NotificateurTest {
         resultat("s", code);
     }
 
+    @Test
+    void unEnvoiEnEchecEstRetenteUnJourAvantDEtreAbandonne() {
+        base.sql().sql("delete from notification").update();
+        resultat(2);
+        resultat(2);
+        base.sql().sql("update notification set arguments = ?")
+                .param("[\"" + racine + "/notifier\",\"casse\"]").update();
+        for (int i = 0; i < 12; i++) {
+            notificateur.envoyer();
+            horloge.addAndGet(900);
+        }
+        assertEquals("ATTENTE", base.sql().sql("select statut from notification").query(String.class).single());
+        horloge.addAndGet(86_400);
+        notificateur.envoyer();
+        assertEquals("ECHEC", base.sql().sql("select statut from notification").query(String.class).single());
+    }
+
+    @Test
+    void uneCommandeDeNotificationHorsDesRepertoiresEstRefuseeAuDemarrage() {
+        var erreur = org.junit.jupiter.api.Assertions.assertThrows(
+                com.homelab.guetteur.config.ErreurConfiguration.class,
+                () -> new Notificateur(base, donnees, journal,
+                        new Executant(List.of(Path.of("/ailleurs")), Duration.ofSeconds(1)), horloge::get,
+                        LocalDateTime::now));
+        assertTrue(erreur.getMessage().contains("non autorisé"), erreur.getMessage());
+    }
+
+    @Test
+    void leRetablissementVaAussiAuxContactsDeLEscalade() throws IOException {
+        Path fichier = racine.resolve("a.cfg");
+        Files.writeString(fichier, Files.readString(fichier)
+                .replace("contacts              chef", "contacts              chef\n    escalation_options    c,r"));
+        donnees = new Donnees(ChargeurConfiguration.charger(racine));
+        notificateur = new Notificateur(base, donnees, journal, new Executant(List.of(racine), Duration.ofSeconds(5)),
+                horloge::get, () -> LocalDateTime.parse("2026-12-08T10:00"));
+        traitement = new Traitement(horloge::get, List.of(notificateur));
+        resultat(2);
+        resultat(2);
+        horloge.addAndGet(700);
+        resultat(2);
+        resultat(0);
+        assertTrue(demandes().stream().anyMatch(r -> r.startsWith("chef RECOVERY")), demandes().toString());
+    }
+
+    @Test
+    void lesArgumentsDeCommandeNeVontPasDansLeJournal() {
+        base.sql().sql("delete from notification").update();
+        resultat(2);
+        resultat(2);
+        base.sql().sql("update notification set commande = 'n!jeton-secret'").update();
+        notificateur.envoyer();
+        var lignes = base.sql().sql("select options from evenement where type = 'SERVICE NOTIFICATION'")
+                .query(String.class).list();
+        assertEquals(1, lignes.size());
+        assertTrue(!lignes.getFirst().contains("jeton-secret"), lignes.getFirst());
+    }
+
     private List<String> demandes() {
         var demandes = base.sql().sql("select resume from notification order by id").query(String.class).list();
         base.sql().sql("delete from notification").update();
@@ -210,14 +267,14 @@ class NotificateurTest {
         assertEquals("ENVOYEE", base.sql().sql("select statut from notification").query(String.class).single());
         assertEquals(1, base.sql().sql("select count(*) from evenement where type = 'SERVICE NOTIFICATION'")
                 .query(Integer.class).single());
-        // un script en échec est retenté, puis abandonné sans disparaître
+        // un script en échec est retenté, sans disparaître
         base.sql().sql("update notification set statut = 'ATTENTE', arguments = ?")
                 .param("[\"" + racine + "/notifier\",\"casse\"]").update();
         for (int i = 0; i < 6; i++) {
             notificateur.envoyer();
             minutes(10);
         }
-        assertEquals("ECHEC", base.sql().sql("select statut from notification").query(String.class).single());
+        assertEquals("ATTENTE", base.sql().sql("select statut from notification").query(String.class).single());
         assertTrue(base.sql().sql("select essais from notification").query(Integer.class).single() >= 5);
     }
 }

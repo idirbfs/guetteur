@@ -105,16 +105,23 @@ public class Worker implements AutoCloseable {
                     Thread.ofPlatform().daemon().name("battement").factory());
             battement.scheduleAtFixedRate(() -> ecrire(Message.vivant(), sortie, socket), BATTEMENT_S, BATTEMENT_S,
                     TimeUnit.SECONDS);
-            try (var fils = Executors.newVirtualThreadPerTaskExecutor()) {
+            var fils = Executors.newVirtualThreadPerTaskExecutor();
+            try {
                 for (var message = Message.lire(entree); message != null; message = Message.lire(entree)) {
                     if (message.type().equals("controle") && message.id() != null && message.arguments() != null
                             && !message.arguments().isEmpty()) {
                         var controle = message;
                         fils.submit(() -> {
-                            libres.acquireUninterruptibly();
                             try {
-                                ecrire(Message.resultat(controle.id(), lanceur.executer(controle.arguments())), sortie,
-                                        socket);
+                                libres.acquire();
+                            } catch (InterruptedException e) {
+                                return;
+                            }
+                            try {
+                                var resultat = lanceur.executer(controle.arguments());
+                                if (resultat != null) {
+                                    ecrire(Message.resultat(controle.id(), resultat), sortie, socket);
+                                }
                             } finally {
                                 libres.release();
                             }
@@ -122,6 +129,8 @@ public class Worker implements AutoCloseable {
                     }
                 }
             } finally {
+                // sans attendre : les contrôles de cette liaison n'ont plus de destinataire
+                fils.shutdownNow();
                 battement.shutdownNow();
                 LOG.info("Déconnecté de {}", serveur);
             }

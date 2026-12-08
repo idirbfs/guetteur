@@ -20,6 +20,8 @@ public final class Ligne extends AbstractMap<String, Object> {
     private final Ligne service;
     private volatile Map<String, Object> valeurs;
     private volatile boolean modifiee;
+    /** Distinct du moniteur de la ligne, que Traitement tient pendant qu'il appelle ses observateurs. */
+    private final Object ecriture = new Object();
 
     Ligne(Map<String, Object> defauts, Map<String, Object> valeurs, Ligne hote, List<Ligne> services) {
         this(defauts, valeurs, hote, services, null);
@@ -34,22 +36,28 @@ public final class Ligne extends AbstractMap<String, Object> {
     }
 
     /** Remplace d'un bloc : un lecteur voit l'ancien état ou le nouveau, jamais un mélange. */
-    public synchronized void maj(Map<String, Object> changements) {
-        var suivant = new HashMap<>(valeurs);
-        suivant.putAll(changements);
-        valeurs = suivant;
-        modifiee = true;
+    public void maj(Map<String, Object> changements) {
+        synchronized (ecriture) {
+            var suivant = new HashMap<>(valeurs);
+            suivant.putAll(changements);
+            valeurs = suivant;
+            modifiee = true;
+        }
     }
 
     /** Pour la sauvegarde : vrai si la ligne a changé depuis le dernier appel. */
-    public synchronized boolean prendreModification() {
-        boolean avant = modifiee;
-        modifiee = false;
-        return avant;
+    public boolean prendreModification() {
+        synchronized (ecriture) {
+            boolean avant = modifiee;
+            modifiee = false;
+            return avant;
+        }
     }
 
-    public synchronized void marquer() {
-        modifiee = true;
+    public void marquer() {
+        synchronized (ecriture) {
+            modifiee = true;
+        }
     }
 
     @Override

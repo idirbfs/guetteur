@@ -82,7 +82,7 @@ public class Mesures implements Traitement.Observateur {
             String etiquette = m.group(1) != null ? m.group(1).replace("''", "'") : m.group(2);
             String[] champs = m.group(3).split(";", -1);
             Matcher valeur = NOMBRE.matcher(champs[0]);
-            if (!valeur.lookingAt()) {
+            if (etiquette.isBlank() || !valeur.lookingAt()) {
                 continue;
             }
             var ligne = new StringBuilder("perfdata,host=").append(echapper(hote)).append(",service=")
@@ -112,7 +112,10 @@ public class Mesures implements Traitement.Observateur {
                 var reponse = client.send(HttpRequest.newBuilder(adresse).timeout(Duration.ofSeconds(10))
                         .POST(HttpRequest.BodyPublishers.ofString(String.join("\n", lot))).build(),
                         HttpResponse.BodyHandlers.discarding());
-                if (reponse.statusCode() >= 300) {
+                if (reponse.statusCode() == 400) {
+                    // refusé pour son contenu : le rejouer bloquerait toutes les mesures suivantes
+                    LOG.warn("Mesures refusées comme mal formées, {} ligne(s) abandonnée(s)", lot.size());
+                } else if (reponse.statusCode() >= 300) {
                     remettre(lot, "réponse " + reponse.statusCode());
                     return;
                 }

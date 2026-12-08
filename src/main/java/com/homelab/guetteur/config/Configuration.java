@@ -45,7 +45,7 @@ public record Configuration(List<Supervise> hotes, List<Supervise> services, Map
     public record Contact(String nom, String alias, String email, String pager, String periodeHote,
             String periodeService, Set<Character> optionsHote, Set<Character> optionsService,
             List<String> commandesHote, List<String> commandesService, boolean notificationsHote,
-            boolean notificationsService) {
+            boolean notificationsService, boolean commandes) {
     }
 
     /** {@code service} vide : escalade d'hôte. {@code derniere} à 0 : sans fin. */

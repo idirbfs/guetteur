@@ -144,6 +144,27 @@ class WorkersTest {
     }
 
     @Test
+    void unePresentationAuCompteGoutteEstCoupee() throws Exception {
+        var serveur = serveur(null);
+        try (var socket = new Socket("127.0.0.1", serveur.port())) {
+            socket.setSoTimeout(500);
+            long debut = System.nanoTime();
+            boolean coupee = false;
+            while (!coupee && System.nanoTime() - debut < Duration.ofSeconds(12).toNanos()) {
+                try {
+                    socket.getOutputStream().write('x');
+                    coupee = socket.getInputStream().read() < 0;
+                } catch (java.net.SocketTimeoutException attente) {
+                    Thread.sleep(500);
+                } catch (IOException ferme) {
+                    coupee = true;
+                }
+            }
+            assertTrue(coupee, "connexion encore ouverte après 12 s");
+        }
+    }
+
+    @Test
     void sansTlsSeuleLaBoucleLocaleEstPermise() {
         assertThrows(IllegalArgumentException.class, () -> new ServeurWorkers(new InetSocketAddress("0.0.0.0", 0),
                 null, List.of(), Duration.ofSeconds(5)));
