@@ -14,3 +14,16 @@ mvn spring-boot:run
 ```
 
 Livestatus n'a ni authentification ni chiffrement : le port reste lié à `127.0.0.1` par défaut.
+
+## Cluster local (minikube, profil `guetteur`)
+
+Toujours utiliser le kubeconfig dédié : `~/.kube/config` pointe vers un autre cluster.
+
+```bash
+export KUBECONFIG=~/.kube/config-guetteur
+minikube start -p guetteur
+docker build -t guetteur:local . && minikube -p guetteur image load guetteur:local
+kubectl apply -f k8s/local.yaml && kubectl rollout restart deploy/guetteur
+kubectl port-forward --address 127.0.0.1 deploy/guetteur 6558:6558   # Thruk lit alors 127.0.0.1:6558
+minikube stop -p guetteur
+```

@@ -1,0 +1,25 @@
+# Cluster local (minikube) seulement. Livestatus reste lié à 127.0.0.1 dans le pod : on l'atteint par
+# « kubectl port-forward », sans Service ni port exposé.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guetteur
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: guetteur}
+  template:
+    metadata:
+      labels: {app: guetteur}
+    spec:
+      containers:
+        - name: guetteur
+          image: guetteur:local
+          imagePullPolicy: Never
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
