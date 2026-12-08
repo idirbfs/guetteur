@@ -70,15 +70,20 @@ public class Notificateur implements Traitement.Observateur {
         var configuration = donnees.configuration();
         configuration.escalades().forEach(e -> escalades
                 .computeIfAbsent(e.hote() + "\n" + e.service(), k -> new ArrayList<>()).add(e));
+        verifier(configuration);
+    }
+
+    /** Refuse une commande de notification qui cite une macro inconnue. */
+    public static void verifier(Configuration configuration) {
         configuration.contacts().values().forEach(c -> {
-            c.commandesHote().forEach(this::verifier);
-            c.commandesService().forEach(this::verifier);
+            c.commandesHote().forEach(commande -> verifier(configuration, commande));
+            c.commandesService().forEach(commande -> verifier(configuration, commande));
         });
     }
 
     /** Une macro inconnue doit arrêter le démarrage, pas faire partir un message tronqué la nuit. */
-    private void verifier(String commande) {
-        for (String argument : donnees.configuration().commandes().get(commande.split("!")[0])) {
+    private static void verifier(Configuration configuration, String commande) {
+        for (String argument : configuration.commandes().get(commande.split("!")[0])) {
             Matcher m = MACRO.matcher(argument);
             while (m.find()) {
                 String nom = m.group(1);

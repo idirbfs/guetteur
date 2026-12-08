@@ -54,8 +54,13 @@ public final class Ligne extends AbstractMap<String, Object> {
 
     @Override
     public Object get(Object cle) {
-        if (!(cle instanceof String colonne) || !defauts.containsKey(colonne)) {
+        if (!(cle instanceof String colonne)) {
             return null;
+        }
+        if (!defauts.containsKey(colonne)) {
+            // préfixe de sa propre table : seules les lignes d'hôte et de service l'acceptent
+            String prefixe = services != null ? "host_" : defauts.containsKey("description") ? "service_" : null;
+            return prefixe != null && colonne.startsWith(prefixe) ? get(colonne.substring(prefixe.length())) : null;
         }
         // une valeur propre l'emporte : le journal garde les noms d'objets qui n'existent plus
         if (hote != null || service != null) {

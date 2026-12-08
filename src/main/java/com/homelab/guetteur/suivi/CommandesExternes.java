@@ -91,6 +91,13 @@ public class CommandesExternes {
         parObjet("PROCESS_HOST_CHECK_RESULT", Portee.HOTE, 2, (c, a) -> passif(traitement, c, a));
     }
 
+    /** Bouton « redémarrer » de Thruk et rechargement de son outil de configuration. */
+    public void surRedemarrage(Runnable redemarrage) {
+        for (String nom : List.of("RESTART_PROGRAM", "RESTART_PROCESS")) {
+            commandes.put(nom, new Commande(0, a -> redemarrage.run()));
+        }
+    }
+
     /** Les commandes qui demandent un notificateur. */
     public void avecNotifications(Notificateur notificateur) {
         for (var portee : List.of(Portee.SVC, Portee.HOTE)) {

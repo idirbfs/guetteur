@@ -24,6 +24,11 @@ import org.springframework.beans.factory.ObjectProvider;
 import com.homelab.guetteur.livestatus.Donnees;
 import com.homelab.guetteur.mesures.Mesures;
 import java.net.URI;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import org.springframework.boot.SpringApplication;
+import org.springframework.context.ConfigurableApplicationContext;
 import java.util.ArrayList;
 import java.nio.file.Path;
 import java.util.concurrent.Executors;
@@ -128,11 +133,27 @@ class ConfigurationGuetteur {
 
     @Bean
     CommandesExternes commandesExternes(Donnees donnees, Suivi suivi, Journal journal, Traitement traitement,
-            Notificateur notificateur, ObjectProvider<Ordonnanceur> ordonnanceur) {
+            Notificateur notificateur, ObjectProvider<Ordonnanceur> ordonnanceur, GuetteurProperties reglages,
+            ConfigurableApplicationContext contexte) {
         var commandes = new CommandesExternes(donnees, suivi, journal, traitement,
                 (cible, quand, force) -> ordonnanceur.ifAvailable(o -> o.relancer(cible, quand, force)));
         commandes.avecNotifications(notificateur);
+        commandes.surRedemarrage(() -> redemarrer(reglages, contexte));
         return commandes;
+    }
+
+    /** Une configuration refusée laisse tourner l'ancienne. */
+    private static void redemarrer(GuetteurProperties reglages, ConfigurableApplicationContext contexte) {
+        var raison = new ByteArrayOutputStream();
+        if (!reglages.configuration().isBlank() && Verification.executer(Path.of(reglages.configuration()),
+                new PrintStream(raison, true, StandardCharsets.UTF_8)) != 0) {
+            LoggerFactory.getLogger(ConfigurationGuetteur.class).error("Redémarrage refusé. {}",
+                    raison.toString(StandardCharsets.UTF_8).strip());
+            return;
+        }
+        // hors du fil de la connexion Livestatus, que l'arrêt va fermer
+        new Thread(() -> System.exit(SpringApplication.exit(contexte, () -> GuetteurApplication.REDEMARRER)),
+                "redemarrage").start();
     }
 
     private static long maintenant() {

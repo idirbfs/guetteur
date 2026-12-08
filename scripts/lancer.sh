@@ -7,6 +7,13 @@ if [ -f "$HOME/.config/guetteur/env" ]; then
     . "$HOME/.config/guetteur/env"
     set +a
 fi
-exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" -Xmx1g -jar target/guetteur-0.0.1-SNAPSHOT.jar \
-    --guetteur.configuration="${1:-exemples/charge}" --guetteur.execution.active=true \
-    --guetteur.execution.repertoires-plugins="/usr/lib/nagios/plugins,$PWD/scripts/plugins"
+# Le code de sortie 75 demande un redémarrage (rechargement de la configuration depuis Thruk).
+# shortcut: tuer ce script seul laisse Java tourner ; installer une unité systemd (RestartForceExitStatus=75)
+# quand Guetteur sera un service.
+while :; do
+    "${JAVA_HOME:+$JAVA_HOME/bin/}java" -Xmx1g -jar target/guetteur-0.0.1-SNAPSHOT.jar \
+        --guetteur.configuration="${1:-${GUETTEUR_CONFIGURATION:-exemples/charge}}" --guetteur.execution.active=true \
+        --guetteur.execution.repertoires-plugins="/usr/lib/nagios/plugins,$PWD/scripts/plugins"
+    code=$?
+    [ "$code" -eq 75 ] || exit "$code"
+done

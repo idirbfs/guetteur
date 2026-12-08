@@ -1,0 +1,28 @@
+package com.homelab.guetteur;
+
+import com.homelab.guetteur.alerte.Notificateur;
+import com.homelab.guetteur.config.ChargeurConfiguration;
+import com.homelab.guetteur.config.ErreurConfiguration;
+import java.io.PrintStream;
+import java.nio.file.Path;
+
+/** Lit la configuration comme au démarrage, sans rien lancer. */
+final class Verification {
+
+    private Verification() {
+    }
+
+    /** Pour Thruk et le redémarrage : 0 si la configuration est acceptée, 1 sinon, avec la raison. */
+    static int executer(Path configuration, PrintStream sortie) {
+        try {
+            var lue = ChargeurConfiguration.charger(configuration);
+            Notificateur.verifier(lue);
+            sortie.println("Configuration valide : " + lue.hotes().size() + " hôte(s), " + lue.services().size()
+                    + " service(s)");
+            return 0;
+        } catch (ErreurConfiguration | java.io.UncheckedIOException e) {
+            sortie.println("Configuration refusée : " + e.getMessage());
+            return 1;
+        }
+    }
+}

@@ -48,6 +48,16 @@ class ExecuteurTest {
         assertEquals(r.colonnes().size(), r.lignes().getFirst().size());
     }
 
+    /** Comme Livestatus : le préfixe de la table est accepté sur ses propres colonnes. */
+    @Test
+    void lePrefixeDeLaTableEstAccepte() {
+        var hotes = executer("GET hosts", "Columns: host_name host_state", "Filter: host_name = guetteur-demo");
+        assertEquals(List.of(List.of("guetteur-demo", 0)), hotes.lignes());
+        var services = executer("GET services", "Columns: host_name service_description",
+                "Filter: service_description = ping");
+        assertEquals(List.of(List.of("guetteur-demo", "ping")), services.lignes());
+    }
+
     @Test
     void colonneInconnueEstNommee() {
         var e = assertThrows(ErreurLql.class, () -> executer("GET hosts", "Columns: absente"));

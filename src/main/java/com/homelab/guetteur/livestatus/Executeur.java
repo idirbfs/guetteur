@@ -12,8 +12,15 @@ public final class Executeur {
     }
 
     public static Resultat executer(Requete requete, Table table) {
+        // comme Livestatus : « host_name » désigne « name » dans la table hosts
+        String prefixe = switch (table.nom()) {
+            case "hosts" -> "host_";
+            case "services" -> "service_";
+            default -> null;
+        };
         for (String colonne : requete.colonnesCitees()) {
-            if (!table.colonnes().contains(colonne)) {
+            if (!table.colonnes().contains(colonne) && !(prefixe != null && colonne.startsWith(prefixe)
+                    && table.colonnes().contains(colonne.substring(prefixe.length())))) {
                 throw new ErreurLql(400, "colonne inconnue : " + table.nom() + "." + colonne);
             }
         }
