@@ -13,6 +13,10 @@ import java.util.regex.PatternSyntaxException;
 
 public final class Analyseur {
 
+    private static final int LIGNES_MAX = 5000;
+    private static final int COLONNES_MAX = 500;
+    private static final long DUREE_REGEX_MAX_NS = 2_000_000_000L;
+
     /** En-têtes sans effet sur le contenu des lignes : conservés pour le serveur et l'exécution. */
     private static final Set<String> ENTETES = Set.of("Sort", "Limit", "Offset", "ResponseHeader", "OutputFormat",
             "ColumnHeaders", "KeepAlive", "AuthUser", "Localtime");
@@ -27,6 +31,9 @@ public final class Analyseur {
         }
         if (!premiere.startsWith("GET ")) {
             throw new ErreurLql(400, "demande inconnue : " + premiere);
+        }
+        if (lignes.size() > LIGNES_MAX) {
+            throw new ErreurLql(400, "trop de lignes : " + lignes.size());
         }
         List<String> colonnes = new ArrayList<>();
         List<Predicate<Map<String, Object>>> filtres = new ArrayList<>();
@@ -45,6 +52,9 @@ public final class Analyseur {
                     for (String c : valeur.split("\\s+")) {
                         colonnes.add(c);
                         citees.add(c);
+                    }
+                    if (colonnes.size() > COLONNES_MAX) {
+                        throw new ErreurLql(400, "trop de colonnes : " + colonnes.size());
                     }
                 }
                 case "Filter" -> filtres.add(filtre(valeur, citees));
@@ -77,10 +87,8 @@ public final class Analyseur {
                 }
             }
         }
-        Predicate<Map<String, Object>> tout = l -> true;
-        for (var f : filtres) {
-            tout = tout.and(f);
-        }
+        // liste parcourue plutôt que prédicats chaînés : pas de débordement de pile
+        Predicate<Map<String, Object>> tout = l -> filtres.stream().allMatch(f -> f.test(l));
         return new Requete(premiere.substring(4).strip(), colonnes, tout, stats, citees, entetes);
     }
 
@@ -103,29 +111,75 @@ public final class Analyseur {
         String attendu = mots.length == 3 ? mots[2] : "";
         citees.add(colonne);
         boolean inverse = operateur.startsWith("!");
-        Predicate<Object> test = switch (inverse ? operateur.substring(1) : operateur) {
-            case "=" -> v -> v instanceof Collection<?> c ? attendu.isEmpty() && c.isEmpty() : comparer(v, attendu) == 0;
+        String base = inverse ? operateur.substring(1) : operateur;
+        Predicate<Object> test = switch (base) {
+            case "=" -> v -> comparer(v, attendu) == 0;
             case "=~" -> v -> String.valueOf(v).equalsIgnoreCase(attendu);
             case "~" -> expressionReguliere(attendu, 0);
             case "~~" -> expressionReguliere(attendu, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
             case "<" -> v -> comparer(v, attendu) < 0;
             case ">" -> v -> comparer(v, attendu) > 0;
             case "<=" -> v -> comparer(v, attendu) <= 0;
-            // sur une liste, >= signifie « contient »
-            case ">=" -> v -> v instanceof Collection<?> c ? c.stream().anyMatch(e -> comparer(e, attendu) == 0)
-                    : comparer(v, attendu) >= 0;
+            case ">=" -> v -> comparer(v, attendu) >= 0;
             default -> throw new ErreurLql(400, "opérateur inconnu : " + operateur);
         };
-        Predicate<Map<String, Object>> ligne = l -> test.test(l.getOrDefault(colonne, ""));
+        Predicate<Map<String, Object>> ligne = l -> {
+            Object v = l.getOrDefault(colonne, "");
+            return v instanceof Collection<?> c ? surListe(c, base, attendu, test) : test.test(v);
+        };
         return inverse ? ligne.negate() : ligne;
     }
 
     private static Predicate<Object> expressionReguliere(String motif, int options) {
         try {
             Pattern p = Pattern.compile(motif, options);
-            return v -> p.matcher(String.valueOf(v)).find();
+            // échéance commune à toutes les lignes de la requête
+            long echeance = System.nanoTime() + DUREE_REGEX_MAX_NS;
+            return v -> p.matcher(new Borne(String.valueOf(v), echeance)).find();
         } catch (PatternSyntaxException e) {
             throw new ErreurLql(400, "expression invalide : " + motif);
+        }
+    }
+
+    /** Sur une liste : « >= » contient, « < » ne contient pas, « = » sans valeur teste le vide. */
+    private static boolean surListe(Collection<?> liste, String operateur, String attendu, Predicate<Object> test) {
+        return switch (operateur) {
+            case "~", "~~", "=~" -> liste.stream().anyMatch(test);
+            case ">=" -> liste.stream().anyMatch(e -> comparer(e, attendu) == 0);
+            case "<" -> liste.stream().noneMatch(e -> comparer(e, attendu) == 0);
+            case "=" -> {
+                if (!attendu.isEmpty()) {
+                    throw new ErreurLql(400, "égalité à une valeur impossible sur une liste : " + attendu);
+                }
+                yield liste.isEmpty();
+            }
+            default -> throw new ErreurLql(400, "opérateur non pris en charge sur une liste : " + operateur);
+        };
+    }
+
+    /** Interrompt une expression régulière trop coûteuse : chaque lecture de caractère vérifie l'échéance. */
+    private record Borne(String texte, long echeance) implements CharSequence {
+        @Override
+        public int length() {
+            return texte.length();
+        }
+
+        @Override
+        public char charAt(int i) {
+            if (System.nanoTime() - echeance > 0) {
+                throw new ErreurLql(400, "expression trop coûteuse");
+            }
+            return texte.charAt(i);
+        }
+
+        @Override
+        public CharSequence subSequence(int debut, int fin) {
+            return new Borne(texte.substring(debut, fin), echeance);
+        }
+
+        @Override
+        public String toString() {
+            return texte;
         }
     }
 
@@ -141,12 +195,12 @@ public final class Analyseur {
     }
 
     private static void combiner(List<Predicate<Map<String, Object>>> pile, int n, boolean et) {
-        Predicate<Map<String, Object>> r = l -> et;
+        var membres = new ArrayList<Predicate<Map<String, Object>>>();
         for (int i = 0; i < n; i++) {
-            var f = depiler(pile, et ? "And" : "Or");
-            r = et ? r.and(f) : r.or(f);
+            membres.add(depiler(pile, et ? "And" : "Or"));
         }
-        pile.add(r);
+        pile.add(et ? l -> membres.stream().allMatch(f -> f.test(l))
+                : l -> membres.stream().anyMatch(f -> f.test(l)));
     }
 
     private static void combinerStats(List<Stat> stats, int n, boolean et) {

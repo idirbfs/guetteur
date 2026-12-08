@@ -13,6 +13,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Semaphore;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,6 +23,10 @@ public class ServeurLivestatus implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(ServeurLivestatus.class);
     private static final int TAILLE_MAX = 1 << 20;
+    private static final int CONNEXIONS_MAX = 100;
+    private static final int JOURNAL_MAX = 8000;
+
+    private final Semaphore places = new Semaphore(CONNEXIONS_MAX);
 
     private final ServerSocket ecoute;
     private final Donnees donnees;
@@ -52,7 +58,18 @@ public class ServeurLivestatus implements AutoCloseable {
         while (!ecoute.isClosed()) {
             try {
                 Socket client = ecoute.accept();
-                Thread.ofVirtual().name("livestatus-client").start(() -> servir(client));
+                if (!places.tryAcquire()) {
+                    LOG.warn("Livestatus : plus de {} connexions, client refusé", CONNEXIONS_MAX);
+                    client.close();
+                    continue;
+                }
+                Thread.ofVirtual().name("livestatus-client").start(() -> {
+                    try {
+                        servir(client);
+                    } finally {
+                        places.release();
+                    }
+                });
             } catch (IOException e) {
                 if (!ecoute.isClosed()) {
                     LOG.warn("Livestatus : connexion refusée", e);
@@ -119,7 +136,7 @@ public class ServeurLivestatus implements AutoCloseable {
 
     /** Rend vrai si la connexion reste ouverte. */
     private boolean traiter(List<String> lignes, Socket client) throws IOException {
-        LOG.debug("Livestatus reçu :\n{}", String.join("\n", lignes));
+        LOG.debug("Livestatus reçu :\n{}", apercu(lignes));
         boolean fixed16 = lignes.contains("ResponseHeader: fixed16");
         boolean garder = lignes.contains("KeepAlive: on");
         int code = 200;
@@ -127,17 +144,18 @@ public class ServeurLivestatus implements AutoCloseable {
         try {
             switch (Analyseur.analyser(lignes)) {
                 case Commande commande -> {
-                    LOG.warn("Livestatus : commande non prise en charge : {}", commande.ligne());
+                    LOG.warn("Livestatus : commande non prise en charge : {}",
+                            apercu(List.of("COMMAND " + commande.ligne())));
                     return true;
                 }
                 case Requete requete -> corps = repondre(requete);
             }
         } catch (ErreurLql e) {
-            LOG.warn("LQL non pris en charge : {}\n{}", e.getMessage(), String.join("\n", lignes));
+            LOG.warn("LQL non pris en charge : {}\n{}", e.getMessage(), apercu(lignes));
             code = e.code();
             corps = message(e);
         } catch (RuntimeException e) {
-            LOG.error("Livestatus : échec de la requête\n{}", String.join("\n", lignes), e);
+            LOG.error("Livestatus : échec de la requête\n{}", apercu(lignes), e);
             code = 400;
             corps = "erreur interne\n".getBytes(StandardCharsets.UTF_8);
         }
@@ -153,6 +171,17 @@ public class ServeurLivestatus implements AutoCloseable {
                 || requete.colonnes().isEmpty() && requete.stats().isEmpty();
         return Format.corps(Executeur.executer(requete, table),
                 requete.entetes().getOrDefault("OutputFormat", "csv"), avecColonnes);
+    }
+
+    /** Pour le journal : jamais les arguments d'une commande (secrets possibles), taille bornée. */
+    private static String apercu(List<String> lignes) {
+        String texte = lignes.stream()
+                .map(l -> l.startsWith("COMMAND")
+                        ? l.replaceFirst("^(COMMAND \\[\\d*\\] [A-Z0-9_]+)?.*", "$1 (arguments masqués)")
+                        : l)
+                .map(l -> l.replaceAll("\\p{Cntrl}", "?"))
+                .collect(Collectors.joining("\n"));
+        return texte.length() > JOURNAL_MAX ? texte.substring(0, JOURNAL_MAX) + "…" : texte;
     }
 
     private static byte[] message(ErreurLql e) {

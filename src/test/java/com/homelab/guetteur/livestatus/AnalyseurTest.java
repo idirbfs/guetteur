@@ -70,4 +70,20 @@ class AnalyseurTest {
         assertInstanceOf(Commande.class,
                 Analyseur.analyser(List.of("COMMAND [1] SCHEDULE_FORCED_SVC_CHECK;h;s;1")));
     }
+
+    @Test
+    void expressionCouteuseInterrompue() {
+        var r = requete("GET hosts", "Filter: name ~ (.*){20}#");
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(10),
+                () -> assertThrows(ErreurLql.class, () -> r.filtre().test(Map.of("name", "a".repeat(40)))));
+    }
+
+    @Test
+    void filtresSurListeElementParElement() {
+        Map<String, Object> hote = Map.of("services", List.of("ping", "disque"));
+        assertTrue(requete("GET hosts", "Filter: services ~~ ^PING$").filtre().test(hote));
+        assertFalse(requete("GET hosts", "Filter: services < ping").filtre().test(hote));
+        assertThrows(ErreurLql.class, () -> requete("GET hosts", "Filter: services <= ping").filtre().test(hote));
+        assertThrows(ErreurLql.class, () -> requete("GET hosts", "Filter: services = ping").filtre().test(hote));
+    }
 }

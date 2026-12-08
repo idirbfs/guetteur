@@ -124,4 +124,57 @@ class ServeurLivestatusTest {
         }
         assertTrue(sortie.getAll().contains("commande non prise en charge"));
     }
+
+    private String demander(String requete) throws IOException {
+        try (var s = client()) {
+            envoyer(s, requete + "ResponseHeader: fixed16\n\n");
+            return reponse(s.getInputStream());
+        }
+    }
+
+    @Test
+    void tropDeColonnesRefuse() throws IOException {
+        assertTrue(demander("GET columns\nColumns: " + "name ".repeat(501) + "\n").startsWith("400 trop de colonnes"));
+    }
+
+    @Test
+    void tropDeLignesRefuse() throws IOException {
+        assertTrue(demander("GET hosts\n" + "Negate:\n".repeat(5001)).startsWith("400 trop de lignes"));
+    }
+
+    @Test
+    void beaucoupDeFiltresSansDebordement() throws IOException {
+        String filtres = "Filter: name = guetteur-demo\n".repeat(4900);
+        assertEquals("200 guetteur-demo\n", demander("GET hosts\nColumns: name\n" + filtres));
+    }
+
+    @Test
+    void connexionsAuDelaDeLaLimiteFermees() throws Exception {
+        var ouvertes = new java.util.ArrayList<Socket>();
+        try (var borne = new ServeurLivestatus(new InetSocketAddress("127.0.0.1", 0), new Donnees(),
+                Duration.ofSeconds(5))) {
+            for (int i = 0; i < 100; i++) {
+                ouvertes.add(new Socket("127.0.0.1", borne.port()));
+            }
+            try (var deTrop = new Socket("127.0.0.1", borne.port())) {
+                deTrop.setSoTimeout(1000);
+                assertEquals(-1, deTrop.getInputStream().read());
+            }
+        } finally {
+            for (var s : ouvertes) {
+                s.close();
+            }
+        }
+    }
+
+    @Test
+    void argumentsDUneCommandeAbsentsDuJournal(CapturedOutput sortie) throws IOException {
+        try (var s = client()) {
+            envoyer(s, "COMMAND [1] CHANGE_CUSTOM_SVC_VAR;h;s;_SNMPCOMMUNITY;secret123\n\n");
+            s.shutdownOutput();
+            assertEquals(-1, s.getInputStream().read());
+        }
+        assertTrue(sortie.getAll().contains("CHANGE_CUSTOM_SVC_VAR"));
+        org.junit.jupiter.api.Assertions.assertFalse(sortie.getAll().contains("secret123"));
+    }
 }

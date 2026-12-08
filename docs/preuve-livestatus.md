@@ -21,6 +21,14 @@ Une seule colonne inconnue (`status.cached_log_messages`) a fait passer **tout l
 concernée. Le refus strict reste le bon choix tant que le jeu de requêtes grandit, mais chaque montée de version de
 Thruk doit rejouer ce parcours.
 
+## Écarts connus
+
+- **`AuthUser` est accepté puis ignoré : tout utilisateur de Thruk voit tout.** À traiter avant des données réelles.
+- Pas de délai à l'écriture : un client local qui ne lit pas retient une des 100 connexions.
+- Quelques réponses restent approximatives (`ColumnHeaders` avec `Stats`, `ColumnHeaders: off` sans `Columns`,
+  statistiques `std`, direction de tri inconnue, fins de ligne CRLF).
+- Une connexion `KeepAlive` inactive est fermée après 10 s.
+
 ## Non vérifié
 
 - L'affichage dans un navigateur (mise en page, JavaScript, rafraîchissement).
