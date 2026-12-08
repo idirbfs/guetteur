@@ -9,7 +9,7 @@ Conception : `../specs/2026-12-08-guetteur-design.md`, sections 5 à 7 et 9.
 - [x] 2. Serveur de workers et programme worker (TLS, un jeton par worker)
 - [x] 3. Ordonnanceur : contrôles déportés ; zone sans worker signalée
 - [x] 4. Instance de secours (verrou Redis)
-- [ ] 5. Essai sur la machine : deux workers, coupure, bascule
+- [x] 5. Essai sur la machine : deux workers, coupure, bascule (reprise en 15 s environ après `kill -9`, aucune alerte renvoyée)
 - [ ] 6. Relecture indépendante de la branche et corrections
 
 ## Décisions
