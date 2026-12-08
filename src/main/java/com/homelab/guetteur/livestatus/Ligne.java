@@ -1,0 +1,93 @@
+package com.homelab.guetteur.livestatus;
+
+import java.util.AbstractMap;
+import java.util.AbstractSet;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Ligne d'hôte ou de service. Seules les valeurs renseignées sont stockées, le reste vient des défauts partagés.
+ * Les colonnes {@code host_*} d'un service lisent son hôte ; les compteurs d'un hôte lisent ses services.
+ */
+public final class Ligne extends AbstractMap<String, Object> {
+
+    private final Map<String, Object> defauts;
+    private final Ligne hote;
+    private final List<Ligne> services;
+    private volatile Map<String, Object> valeurs;
+
+    Ligne(Map<String, Object> defauts, Map<String, Object> valeurs, Ligne hote, List<Ligne> services) {
+        this.defauts = defauts;
+        this.valeurs = new HashMap<>(valeurs);
+        this.hote = hote;
+        this.services = services;
+    }
+
+    /** Remplace d'un bloc : un lecteur voit l'ancien état ou le nouveau, jamais un mélange. */
+    public synchronized void maj(Map<String, Object> changements) {
+        var suivant = new HashMap<>(valeurs);
+        suivant.putAll(changements);
+        valeurs = suivant;
+    }
+
+    @Override
+    public Object get(Object cle) {
+        if (!(cle instanceof String colonne) || !defauts.containsKey(colonne)) {
+            return null;
+        }
+        if (hote != null && colonne.startsWith("host_")) {
+            return hote.get(colonne.substring(5));
+        }
+        if (services != null && colonne.startsWith("num_services")) {
+            return compter(colonne);
+        }
+        Object valeur = valeurs.get(colonne);
+        return valeur != null ? valeur : defauts.get(colonne);
+    }
+
+    private int compter(String colonne) {
+        int etat = switch (colonne) {
+            case "num_services_ok" -> 0;
+            case "num_services_warn" -> 1;
+            case "num_services_crit" -> 2;
+            case "num_services_unknown" -> 3;
+            default -> -1;
+        };
+        boolean attente = colonne.equals("num_services_pending");
+        if (colonne.equals("num_services")) {
+            return services.size();
+        }
+        int n = 0;
+        for (Ligne service : services) {
+            boolean connu = Integer.valueOf(1).equals(service.get("has_been_checked"));
+            if (attente ? !connu : connu && Integer.valueOf(etat).equals(service.get("state"))) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    @Override
+    public boolean containsKey(Object cle) {
+        return defauts.containsKey(cle);
+    }
+
+    @Override
+    public Set<Entry<String, Object>> entrySet() {
+        return new AbstractSet<>() {
+            @Override
+            public Iterator<Entry<String, Object>> iterator() {
+                return defauts.keySet().stream()
+                        .map(c -> (Entry<String, Object>) new SimpleImmutableEntry<>(c, Ligne.this.get(c))).iterator();
+            }
+
+            @Override
+            public int size() {
+                return defauts.size();
+            }
+        };
+    }
+}
