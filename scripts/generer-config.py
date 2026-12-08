@@ -71,6 +71,7 @@ def main():
     arguments.add_argument("sortie", nargs="?", default="exemples/charge", type=pathlib.Path)
     arguments.add_argument("--applications", type=int, default=200)
     arguments.add_argument("--hotes", type=int, default=10, help="hôtes par application")
+    arguments.add_argument("--intervalle", type=float, default=1, help="minutes entre deux contrôles")
     options = arguments.parse_args()
     if not (0 < options.applications <= 254 and 0 < options.hotes <= 254):
         arguments.error("applications et hôtes : entre 1 et 254")
@@ -79,7 +80,8 @@ def main():
 
     communs = options.sortie / "communs"
     communs.mkdir(parents=True, exist_ok=True)
-    (communs / "communs.cfg").write_text(COMMUNS, encoding="utf-8")
+    modeles = COMMUNS.replace("check_interval      1\n", f"check_interval      {options.intervalle}\n")
+    (communs / "communs.cfg").write_text(modeles, encoding="utf-8")
     for a in range(1, options.applications + 1):
         dossier = options.sortie / "applications" / f"app-{a:03d}"
         dossier.mkdir(parents=True, exist_ok=True)
