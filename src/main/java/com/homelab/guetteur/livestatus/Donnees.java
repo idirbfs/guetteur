@@ -91,6 +91,8 @@ public class Donnees {
 
         var statut = new LinkedHashMap<String, Object>(lire("statut-reference.json", new TypeReference<>() { }));
         statut.put("program_start", maintenant);
+        statut.put("enable_notifications", 1);
+        statut.put("enable_flap_detection", 1);
         statut.put("last_command_check", maintenant);
 
         var descriptions = new ArrayList<Map<String, Object>>();

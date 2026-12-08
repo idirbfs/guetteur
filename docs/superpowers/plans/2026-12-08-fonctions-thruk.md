@@ -11,7 +11,7 @@ Conception : `../specs/2026-12-08-guetteur-design.md`.
 - [x] 4. Droits par utilisateur (`AuthUser`) (vérifié avec trois utilisateurs Thruk)
 - [x] 5. Notifications et escalades (envoi par la commande du contact, page des notifications vue)
 - [x] 6. Flapping, dépendances, parents, résultats passifs et fraîcheur
-- [ ] 7. États conservés au redémarrage (Redis)
+- [x] 7. États conservés au redémarrage (Redis) (redémarrage vérifié : états retrouvés, aucune ancienne alerte renvoyée)
 - [ ] 8. Côté Thruk : graphes, Config Tool, rapports
 
 ## Décisions prises en route

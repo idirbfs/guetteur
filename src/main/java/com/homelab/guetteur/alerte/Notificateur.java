@@ -74,7 +74,6 @@ public class Notificateur implements Traitement.Observateur {
             c.commandesHote().forEach(this::verifier);
             c.commandesService().forEach(this::verifier);
         });
-        donnees.statut().maj(Map.of("enable_notifications", 1));
     }
 
     /** Une macro inconnue doit arrêter le démarrage, pas faire partir un message tronqué la nuit. */
@@ -121,7 +120,9 @@ public class Notificateur implements Traitement.Observateur {
         long maintenant = horloge.getAsLong();
         long derniere = ligne.get("last_notification") instanceof Number n ? n.longValue() : 0;
         long intervalle = intervalle(cible, numero);
-        boolean nouvelEtat = !Integer.valueOf(t.etat()).equals(etatsAnnonces.get(cible));
+        // inconnu après un redémarrage : si une alerte était déjà partie, c'était pour l'état d'avant ce résultat
+        Integer annonce = etatsAnnonces.getOrDefault(cible, numero > 0 ? t.etatAvant() : -1);
+        boolean nouvelEtat = annonce != t.etat();
         boolean rappel = derniere > 0 && intervalle > 0 && maintenant - derniere >= intervalle;
         long depuis = ligne.get("last_hard_state_change") instanceof Number n ? n.longValue() : maintenant;
         if (!(derniere == 0 || nouvelEtat || rappel) || maintenant - depuis < options.delaiNotification().toSeconds()

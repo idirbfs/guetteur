@@ -8,7 +8,11 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties("guetteur")
 public record GuetteurProperties(@DefaultValue("") String configuration, @DefaultValue Execution execution,
-        @DefaultValue Stockage base, @DefaultValue("365") int conservationJours) {
+        @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis) {
+
+    /** Sans URL : les états sont perdus à l'arrêt. */
+    public record Redis(@DefaultValue("") String url, @DefaultValue("guetteur:etats") String cle) {
+    }
 
     /** Sans URL : H2 en mémoire. */
     public record Stockage(@DefaultValue("") String url, @DefaultValue("") String utilisateur,

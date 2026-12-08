@@ -11,6 +11,9 @@ import com.homelab.guetteur.execution.Traitement;
 import com.homelab.guetteur.suivi.Base;
 import com.homelab.guetteur.suivi.CommandesExternes;
 import com.homelab.guetteur.suivi.Journal;
+import com.homelab.guetteur.suivi.MagasinRedis;
+import com.homelab.guetteur.suivi.Sauvegarde;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.concurrent.atomic.AtomicReference;
@@ -39,6 +42,16 @@ class ConfigurationGuetteur {
                 : new Donnees(ChargeurConfiguration.charger(Path.of(reglages.configuration())));
     }
 
+    /** Relit les états avant tout le reste : le suivi et les notifications en dépendent. */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnExpression("!'${guetteur.redis.url:}'.isEmpty()")
+    Sauvegarde sauvegarde(GuetteurProperties reglages, Donnees donnees) {
+        var redis = reglages.redis();
+        var sauvegarde = new Sauvegarde(new MagasinRedis(redis.url(), redis.cle()), donnees);
+        repeter("sauvegarde", sauvegarde::ecrire, 1);
+        return sauvegarde;
+    }
+
     @Bean(destroyMethod = "close")
     Base base(GuetteurProperties reglages) {
         var b = reglages.base();
@@ -60,7 +73,8 @@ class ConfigurationGuetteur {
     }
 
     @Bean
-    Suivi suivi(Base base, Donnees donnees, Journal journal) {
+    Suivi suivi(Base base, Donnees donnees, Journal journal, ObjectProvider<Sauvegarde> sauvegarde) {
+        sauvegarde.getIfAvailable();
         var suivi = new Suivi(base, donnees, ConfigurationGuetteur::maintenant, journal);
         repeter("tic", suivi::tic, 1);
         repeter("periodes", () -> donnees.actualiserPeriodes(LocalDateTime.now()), 30);
