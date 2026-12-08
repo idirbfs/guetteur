@@ -8,7 +8,11 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties("guetteur")
 public record GuetteurProperties(@DefaultValue("") String configuration, @DefaultValue Execution execution,
-        @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis) {
+        @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis, @DefaultValue MesuresReglages mesures) {
+
+    /** {@code url} : écriture au protocole InfluxDB ; {@code graphe} : lien posé sur chaque objet dans Thruk. */
+    public record MesuresReglages(@DefaultValue("") String url, @DefaultValue("") String graphe) {
+    }
 
     /** Sans URL : les états sont perdus à l'arrêt. */
     public record Redis(@DefaultValue("") String url, @DefaultValue("guetteur:etats") String cle) {

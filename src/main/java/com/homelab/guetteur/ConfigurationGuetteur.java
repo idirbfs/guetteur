@@ -22,6 +22,9 @@ import java.time.Instant;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
 import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.mesures.Mesures;
+import java.net.URI;
+import java.util.ArrayList;
 import java.nio.file.Path;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -104,15 +107,21 @@ class ConfigurationGuetteur {
 
     @Bean
     Traitement traitement(Donnees donnees, Journal journal, Suivi suivi, Notificateur notificateur,
-            Dependances dependances) {
+            Dependances dependances, GuetteurProperties reglages) {
         var oscillations = new Oscillations(donnees, (cible, type) -> {
             journal.oscillation(cible, type.equals("FLAPPINGSTART"));
             notificateur.annoncer(cible, type, "", "");
         });
         // dans cet ordre : le journal d'abord ; le suivi lève les acquittements et l'oscillation est connue
         // avant la notification
-        var traitement = new Traitement(ConfigurationGuetteur::maintenant,
-                List.of(journal, suivi, oscillations, notificateur));
+        var observateurs = new ArrayList<Traitement.Observateur>(List.of(journal, suivi, oscillations, notificateur));
+        if (!reglages.mesures().url().isBlank()) {
+            var mesures = new Mesures(URI.create(reglages.mesures().url()));
+            mesures.lier(donnees, reglages.mesures().graphe());
+            repeter("mesures", mesures::envoyer, 2);
+            observateurs.add(mesures);
+        }
+        var traitement = new Traitement(ConfigurationGuetteur::maintenant, observateurs);
         traitement.injoignableSi(dependances::injoignable);
         return traitement;
     }

@@ -1,0 +1,64 @@
+{
+  "uid": "guetteur",
+  "title": "Mesures",
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "type": "textbox",
+        "name": "host",
+        "label": "Hôte",
+        "query": "app001-srv01",
+        "current": {
+          "text": "app001-srv01",
+          "value": "app001-srv01"
+        }
+      },
+      {
+        "type": "textbox",
+        "name": "service",
+        "label": "Service",
+        "query": "charge",
+        "current": {
+          "text": "charge",
+          "value": "charge"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "$host / $service",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "guetteur"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 16
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "guetteur"
+          },
+          "rawQuery": true,
+          "alias": "$tag_label",
+          "resultFormat": "time_series",
+          "query": "SELECT mean(\"value\") FROM \"perfdata\" WHERE \"host\" = '$host' AND \"service\" = '$service' AND $timeFilter GROUP BY time($__interval), \"label\" fill(none)"
+        }
+      ]
+    }
+  ]
+}
