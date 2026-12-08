@@ -2,6 +2,7 @@ package com.homelab.guetteur.execution;
 
 import com.homelab.guetteur.livestatus.Donnees;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -119,7 +120,8 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
         long intervalle = definition.intervalle().toMillis();
         String general = definition.service() == null ? "execute_host_checks" : "execute_service_checks";
         if (!tache.forcee() && (Integer.valueOf(0).equals(ligne.get("active_checks_enabled"))
-                || Integer.valueOf(0).equals(donnees.statut().get(general)))) {
+                || Integer.valueOf(0).equals(donnees.statut().get(general))
+                || !donnees.dansLaPeriode(definition.options().periodeControle(), LocalDateTime.now()))) {
             planifier(new Tache(tache.cible(), System.currentTimeMillis() + intervalle, false));
             return;
         }

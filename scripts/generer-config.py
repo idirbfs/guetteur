@@ -30,12 +30,36 @@ define command {
     command_name check_dummy
     command_line $USER1$/check_dummy $ARG1$ "$ARG2$"
 }
+define command {
+    command_name notifier-fichier
+    command_line $USER2$/notifier-fichier $USER3$ "$NOTIFICATIONTYPE$" "$CONTACTNAME$" "$HOSTNAME$" "$SERVICEDESC$" "$SERVICESTATE$$HOSTSTATE$" "$NOTIFICATIONNUMBER$"
+}
+define contact {
+    name                          modele-contact
+    host_notification_commands    notifier-fichier
+    service_notification_commands notifier-fichier
+    host_notification_options     d,u,r,f,s
+    service_notification_options  c,r,f,s
+    register                      0
+}
+define contactgroup {
+    contactgroup_name astreinte
+    alias             Astreinte
+}
+define contact {
+    use           modele-contact
+    contact_name  responsable
+    alias         Responsable d'astreinte
+    email         responsable@example.test
+    contactgroups astreinte
+}
 define host {
     name                modele-hote
     check_command       check_ping!100,20%!500,60%
     check_interval      1
     retry_interval      0.5
     max_check_attempts  3
+    notification_interval 60
     register            0
 }
 define service {
@@ -66,6 +90,24 @@ def services(application, numero):
     ]
 
 
+EQUIPES = 10
+TYPES = {"ping": "reseau", "http": "web", "agent nrpe": "systeme", "charge": "systeme", "utilisateurs": "systeme",
+         "processus": "systeme", "uptime snmp": "reseau", "traitement": "metier", "disque": "systeme",
+         "certificat": "web"}
+
+
+def equipes():
+    """Dix équipes, chacune avec un contact : l'application N est suivie par l'équipe (N - 1) modulo 10 + 1."""
+    blocs = []
+    for e in range(1, EQUIPES + 1):
+        blocs.append(f"define contactgroup {{\n    contactgroup_name equipe-{e:02d}\n    alias             Équipe {e:02d}\n}}\n"
+                     f"define contact {{\n    use           modele-contact\n    contact_name  agent-{e:02d}\n"
+                     f"    email         agent-{e:02d}@example.test\n    contactgroups equipe-{e:02d}\n}}\n")
+    for groupe in sorted(set(TYPES.values())):
+        blocs.append(f"define servicegroup {{\n    servicegroup_name {groupe}\n}}\n")
+    return "\n".join(blocs)
+
+
 def main():
     arguments = argparse.ArgumentParser(description=__doc__)
     arguments.add_argument("sortie", nargs="?", default="exemples/charge", type=pathlib.Path)
@@ -82,18 +124,30 @@ def main():
     communs.mkdir(parents=True, exist_ok=True)
     modeles = COMMUNS.replace("check_interval      1\n", f"check_interval      {options.intervalle}\n")
     (communs / "communs.cfg").write_text(modeles, encoding="utf-8")
+    (communs / "equipes.cfg").write_text(equipes(), encoding="utf-8")
+    # $USER2$ : plugins du dépôt ; $USER3$ : fichier où les notifications fictives sont écrites
+    depot = pathlib.Path(__file__).resolve().parent
+    (communs / "resource.cfg").write_text(f"$USER2$={depot / 'plugins'}\n"
+                                          f"$USER3$={options.sortie.resolve() / 'notifications.log'}\n",
+                                          encoding="utf-8")
     for a in range(1, options.applications + 1):
         dossier = options.sortie / "applications" / f"app-{a:03d}"
         dossier.mkdir(parents=True, exist_ok=True)
-        hotes, definitions = [], []
+        equipe = (a - 1) % EQUIPES + 1
+        hotes = [f"define hostgroup {{\n    hostgroup_name app-{a:03d}\n    alias          Application {a:03d}\n}}\n"]
+        definitions = []
         for h in range(1, options.hotes + 1):
             nom = f"app{a:03d}-srv{h:02d}"
-            hotes.append(f"define host {{\n    use       modele-hote\n    host_name {nom}\n"
-                         f"    alias     Application {a:03d} serveur {h:02d}\n    address   127.10.{a}.{h}\n}}\n")
+            # le premier serveur de chaque application est le parent des autres
+            parent = f"    parents        app{a:03d}-srv01\n" if h > 1 else ""
+            hotes.append(f"define host {{\n    use            modele-hote\n    host_name      {nom}\n"
+                         f"    alias          Application {a:03d} serveur {h:02d}\n    address        127.10.{a}.{h}\n"
+                         f"    hostgroups     app-{a:03d}\n    contact_groups equipe-{equipe:02d}\n{parent}}}\n")
             for description, commande in services(a, h):
                 definitions.append(f"define service {{\n    use                 modele-service\n"
                                    f"    host_name           {nom}\n    service_description {description}\n"
-                                   f"    check_command       {commande}\n}}\n")
+                                   f"    check_command       {commande}\n"
+                                   f"    servicegroups       {TYPES[description]}\n}}\n")
         (dossier / "hosts.cfg").write_text("\n".join(hotes), encoding="utf-8")
         (dossier / "services.cfg").write_text("\n".join(definitions), encoding="utf-8")
     total = options.applications * options.hotes

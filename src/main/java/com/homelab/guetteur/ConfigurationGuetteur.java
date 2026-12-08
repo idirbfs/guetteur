@@ -8,6 +8,7 @@ import com.homelab.guetteur.suivi.Base;
 import com.homelab.guetteur.suivi.CommandesExternes;
 import com.homelab.guetteur.suivi.Journal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.concurrent.atomic.AtomicReference;
 import com.homelab.guetteur.suivi.Suivi;
 import java.time.Instant;
@@ -58,6 +59,7 @@ class ConfigurationGuetteur {
     Suivi suivi(Base base, Donnees donnees, Journal journal) {
         var suivi = new Suivi(base, donnees, ConfigurationGuetteur::maintenant, journal);
         repeter("tic", suivi::tic, 1);
+        repeter("periodes", () -> donnees.actualiserPeriodes(LocalDateTime.now()), 30);
         return suivi;
     }
 

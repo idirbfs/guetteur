@@ -8,4 +8,5 @@ if [ -f "$HOME/.config/guetteur/env" ]; then
     set +a
 fi
 exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" -Xmx1g -jar target/guetteur-0.0.1-SNAPSHOT.jar \
-    --guetteur.configuration="${1:-exemples/charge}" --guetteur.execution.active=true
+    --guetteur.configuration="${1:-exemples/charge}" --guetteur.execution.active=true \
+    --guetteur.execution.repertoires-plugins="/usr/lib/nagios/plugins,$PWD/scripts/plugins"

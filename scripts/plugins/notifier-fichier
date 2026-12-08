@@ -1,0 +1,8 @@
+#!/bin/sh
+# Commande de notification fictive : écrit une ligne dans un fichier au lieu d'envoyer un message.
+# Usage : notifier-fichier <fichier> <champ>...
+fichier=$1
+shift
+printf '%s' "$(date '+%F %T')" >> "$fichier" || exit 2
+printf ' | %s' "$@" >> "$fichier"
+printf '\n' >> "$fichier"

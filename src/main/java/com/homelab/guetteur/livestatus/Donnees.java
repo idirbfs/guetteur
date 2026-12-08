@@ -5,10 +5,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -35,6 +37,7 @@ public class Donnees {
         }
     }
 
+    private final Configuration configuration;
     private final Map<String, Table> tables = new LinkedHashMap<>();
     private final List<Surveille> surveilles = new ArrayList<>();
     private final Map<String, Surveille> parNom = new HashMap<>();
@@ -52,6 +55,7 @@ public class Donnees {
     }
 
     public Donnees(Configuration configuration) {
+        this.configuration = configuration;
         Map<String, LinkedHashMap<String, String>> colonnes = lire("colonnes.json", new TypeReference<>() { });
         long maintenant = Instant.now().getEpochSecond();
         var defautsHotes = defauts(colonnes.get("hosts"));
@@ -102,11 +106,22 @@ public class Donnees {
         }
         colonnes.forEach((table, types) -> defautsPar.put(table, defauts(types)));
 
+        decrireLesObjets();
+
         var commandes = surveilles.stream().map(s -> s.definition().commande().split("!")[0]).distinct()
                 .map(nom -> Map.<String, Object>of("name", nom, "line", nom)).toList();
 
+        var contacts = new ArrayList<Map<String, Object>>();
+        for (var c : configuration.contacts().values()) {
+            contacts.add(Map.of("name", c.nom(), "alias", c.alias(), "email", c.email(), "pager", c.pager(),
+                    "groups", groupesDe(configuration.groupesContacts(), c.nom()), "can_submit_commands", 1,
+                    "in_host_notification_period", 1, "in_service_notification_period", 1));
+        }
+        var groupesContacts = configuration.groupesContacts().values().stream()
+                .map(g -> Map.<String, Object>of("name", g.nom(), "alias", g.alias(), "members", g.membres())).toList();
+
         Map<String, List<Map<String, Object>>> autres = Map.of("status", List.of(statut), "columns", descriptions,
-                "commands", commandes, "timeperiods", List.of(Map.of("name", "24x7", "alias", "24x7", "in", 1)));
+                "commands", commandes, "contacts", contacts, "contactgroups", groupesContacts);
         colonnes.forEach((nom, types) -> {
             List<Map<String, Object>> lignes = switch (nom) {
                 case "hosts" -> List.copyOf(hotes.values());
@@ -119,6 +134,166 @@ public class Donnees {
             };
             tables.put(nom, new Table(nom, types.keySet(), lignes));
         });
+        actualiserPeriodes(LocalDateTime.now());
+        fournir("hostgroups", p -> groupesHotes());
+        fournir("servicegroups", p -> groupesServices());
+        fournir("timeperiods", p -> periodes(LocalDateTime.now()));
+    }
+
+    public Configuration configuration() {
+        return configuration;
+    }
+
+    public boolean dansLaPeriode(String nom, LocalDateTime instant) {
+        var periode = configuration.periodes().get(nom);
+        return periode == null || periode.contient(instant);
+    }
+
+    public void actualiserPeriodes(LocalDateTime instant) {
+        for (var s : surveilles) {
+            var o = s.definition().options();
+            int controle = dansLaPeriode(o.periodeControle(), instant) ? 1 : 0;
+            int notification = dansLaPeriode(o.periodeNotification(), instant) ? 1 : 0;
+            if (!Integer.valueOf(controle).equals(s.ligne().get("in_check_period"))
+                    || !Integer.valueOf(notification).equals(s.ligne().get("in_notification_period"))) {
+                s.ligne().maj(Map.of("in_check_period", controle, "in_notification_period", notification));
+            }
+        }
+    }
+
+    /** Ce qui ne change pas après le chargement : groupes, contacts, parenté. */
+    private void decrireLesObjets() {
+        var groupesHotesDe = appartenances(configuration.groupesHotes());
+        var groupesServicesDe = appartenances(configuration.groupesServices());
+        var enfants = new HashMap<String, List<String>>();
+        configuration.hotes().forEach(h -> h.options().parents()
+                .forEach(p -> enfants.computeIfAbsent(p, x -> new ArrayList<>()).add(h.hote())));
+        for (var s : surveilles) {
+            var d = s.definition();
+            var o = d.options();
+            var contacts = new LinkedHashSet<>(o.contacts());
+            o.groupesContacts().forEach(g -> {
+                var groupe = configuration.groupesContacts().get(g);
+                if (groupe != null) {
+                    contacts.addAll(groupe.membres());
+                }
+            });
+            var v = new HashMap<String, Object>();
+            v.put("contacts", List.copyOf(contacts));
+            v.put("contact_groups", List.copyOf(o.groupesContacts()));
+            v.put("groups", d.service() == null ? groupesHotesDe.getOrDefault(d.hote(), List.of())
+                    : groupesServicesDe.getOrDefault(d.hote() + "\n" + d.service(), List.of()));
+            if (d.service() == null) {
+                v.put("parents", o.parents());
+                v.put("childs", enfants.getOrDefault(d.hote(), List.of()));
+            }
+            // les variables « _X » ne sont pas exposées : elles portent souvent des mots de passe
+            v.put("notes", o.notes());
+            v.put("notes_url", o.urlNotes());
+            v.put("action_url", o.urlAction());
+            v.put("notes_expanded", o.notes());
+            v.put("notes_url_expanded", o.urlNotes());
+            v.put("action_url_expanded", o.urlAction());
+            v.put("notification_interval", o.intervalleNotification().toMillis() / 60_000.0);
+            v.put("first_notification_delay", o.delaiNotification().toMillis() / 60_000.0);
+            v.put("notification_period", o.periodeNotification());
+            v.put("notifications_enabled", o.notifications() ? 1 : 0);
+            v.put("flap_detection_enabled", o.flapping() ? 1 : 0);
+            v.put("low_flap_threshold", o.seuilBas());
+            v.put("high_flap_threshold", o.seuilHaut());
+            v.put("check_freshness", o.fraicheur() ? 1 : 0);
+            v.put("active_checks_enabled", o.actifs() ? 1 : 0);
+            v.put("accept_passive_checks", o.passifs() ? 1 : 0);
+            v.put("check_period", o.periodeControle());
+            v.keySet().retainAll(defautsPar.get(d.service() == null ? "hosts" : "services").keySet());
+            s.ligne().maj(v);
+        }
+    }
+
+    private static Map<String, List<String>> appartenances(Map<String, Configuration.Groupe> groupes) {
+        var de = new HashMap<String, List<String>>();
+        groupes.values().forEach(g -> g.membres()
+                .forEach(m -> de.computeIfAbsent(m, x -> new ArrayList<>()).add(g.nom())));
+        return de;
+    }
+
+    private static List<String> groupesDe(Map<String, Configuration.Groupe> groupes, String membre) {
+        return groupes.values().stream().filter(g -> g.membres().contains(membre)).map(Configuration.Groupe::nom)
+                .toList();
+    }
+
+    private List<Map<String, Object>> groupesHotes() {
+        var lignes = new ArrayList<Map<String, Object>>();
+        for (var g : configuration.groupesHotes().values()) {
+            var hotes = g.membres().stream().map(m -> trouver(m, "").orElseThrow().ligne()).toList();
+            var services = g.membres().stream().flatMap(m -> services(m).stream()).map(Surveille::ligne).toList();
+            var v = compteurs(services);
+            v.put("name", g.nom());
+            v.put("alias", g.alias());
+            v.put("members", g.membres());
+            v.put("members_with_state", hotes.stream()
+                    .map(h -> List.of(h.get("name"), h.get("state"), h.get("has_been_checked"))).toList());
+            v.put("num_hosts", hotes.size());
+            v.put("num_hosts_up", compter(hotes, 0));
+            v.put("num_hosts_down", compter(hotes, 1));
+            v.put("num_hosts_unreach", compter(hotes, 2));
+            v.put("num_hosts_pending", attente(hotes));
+            v.put("worst_host_state", pire(hotes, "state", List.of(1, 2, 0)));
+            lignes.add(new Ligne(defautsPar.get("hostgroups"), v, null, null));
+        }
+        return lignes;
+    }
+
+    private List<Map<String, Object>> groupesServices() {
+        var lignes = new ArrayList<Map<String, Object>>();
+        for (var g : configuration.groupesServices().values()) {
+            var paires = g.membres().stream().map(m -> List.of((Object[]) m.split("\n", 2))).toList();
+            var services = paires.stream()
+                    .map(p -> trouver((String) p.get(0), (String) p.get(1)).orElseThrow().ligne()).toList();
+            var v = compteurs(services);
+            v.put("name", g.nom());
+            v.put("alias", g.alias());
+            v.put("members", paires);
+            v.put("members_with_state", services.stream().map(s -> List.of(s.get("host_name"), s.get("description"),
+                    s.get("state"), s.get("has_been_checked"))).toList());
+            lignes.add(new Ligne(defautsPar.get("servicegroups"), v, null, null));
+        }
+        return lignes;
+    }
+
+    private static HashMap<String, Object> compteurs(List<Ligne> services) {
+        var v = new HashMap<String, Object>();
+        var durs = services.stream().filter(s -> Integer.valueOf(1).equals(s.get("state_type"))).toList();
+        List<String> noms = List.of("ok", "warn", "crit", "unknown");
+        for (int etat = 0; etat < noms.size(); etat++) {
+            v.put("num_services_" + noms.get(etat), compter(services, etat));
+            v.put("num_services_hard_" + noms.get(etat), compter(durs, etat));
+        }
+        v.put("num_services", services.size());
+        v.put("num_services_pending", attente(services));
+        v.put("worst_service_state", pire(services, "state", List.of(2, 3, 1, 0)));
+        v.put("worst_service_hard_state", pire(services, "last_hard_state", List.of(2, 3, 1, 0)));
+        return v;
+    }
+
+    private static int compter(List<Ligne> lignes, int etat) {
+        return (int) lignes.stream().filter(l -> Integer.valueOf(1).equals(l.get("has_been_checked"))
+                && Integer.valueOf(etat).equals(l.get("state"))).count();
+    }
+
+    private static int attente(List<Ligne> lignes) {
+        return (int) lignes.stream().filter(l -> !Integer.valueOf(1).equals(l.get("has_been_checked"))).count();
+    }
+
+    private static int pire(List<Ligne> lignes, String colonne, List<Integer> duPireAuMeilleur) {
+        return duPireAuMeilleur.stream()
+                .filter(etat -> lignes.stream().anyMatch(l -> etat.equals(l.get(colonne)))).findFirst().orElse(0);
+    }
+
+    private List<Map<String, Object>> periodes(LocalDateTime instant) {
+        return configuration.periodes().values().stream().<Map<String, Object>>map(p -> new Ligne(
+                defautsPar.get("timeperiods"),
+                Map.of("name", p.nom(), "alias", p.alias(), "in", p.contient(instant) ? 1 : 0), null, null)).toList();
     }
 
     public Optional<Table> table(String nom) {
@@ -166,16 +341,9 @@ public class Donnees {
         v.put("max_check_attempts", d.essaisMax());
         v.put("current_attempt", 1);
         v.put("state_type", 1);
-        v.put("active_checks_enabled", 1);
-        v.put("accept_passive_checks", 1);
-        v.put("notifications_enabled", 1);
         v.put("checks_enabled", 1);
         v.put("check_interval", d.intervalle().toMillis() / 60_000.0);
         v.put("retry_interval", d.reessai().toMillis() / 60_000.0);
-        v.put("check_period", "24x7");
-        v.put("in_check_period", 1);
-        v.put("notification_period", "24x7");
-        v.put("in_notification_period", 1);
         return v;
     }
 
