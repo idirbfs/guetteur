@@ -1,5 +1,6 @@
 package com.homelab.guetteur;
 
+import com.homelab.guetteur.alerte.Notificateur;
 import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.execution.Executant;
 import com.homelab.guetteur.execution.Ordonnanceur;
@@ -64,15 +65,32 @@ class ConfigurationGuetteur {
     }
 
     @Bean
-    Traitement traitement(Journal journal, Suivi suivi) {
-        return new Traitement(ConfigurationGuetteur::maintenant, List.of(journal, suivi));
+    Executant executant(GuetteurProperties reglages) {
+        return new Executant(reglages.execution().repertoiresPlugins(), reglages.execution().delai());
+    }
+
+    @Bean
+    Notificateur notificateur(Base base, Donnees donnees, Journal journal, Suivi suivi, Executant executant) {
+        var notificateur = new Notificateur(base, donnees, journal, executant, ConfigurationGuetteur::maintenant,
+                LocalDateTime::now);
+        suivi.surArret((cible, type) -> notificateur.annoncer(cible, type, "", ""));
+        repeter("envoi", notificateur::envoyer, 2);
+        return notificateur;
+    }
+
+    @Bean
+    Traitement traitement(Journal journal, Suivi suivi, Notificateur notificateur) {
+        // dans cet ordre : le journal d'abord ; le suivi lève les acquittements avant la notification
+        return new Traitement(ConfigurationGuetteur::maintenant, List.of(journal, suivi, notificateur));
     }
 
     @Bean
     CommandesExternes commandesExternes(Donnees donnees, Suivi suivi, Journal journal, Traitement traitement,
-            ObjectProvider<Ordonnanceur> ordonnanceur) {
-        return new CommandesExternes(donnees, suivi, journal, traitement,
+            Notificateur notificateur, ObjectProvider<Ordonnanceur> ordonnanceur) {
+        var commandes = new CommandesExternes(donnees, suivi, journal, traitement,
                 (cible, quand, force) -> ordonnanceur.ifAvailable(o -> o.relancer(cible, quand, force)));
+        commandes.avecNotifications(notificateur);
+        return commandes;
     }
 
     private static long maintenant() {
@@ -93,10 +111,9 @@ class ConfigurationGuetteur {
 
     @Bean(initMethod = "demarrer", destroyMethod = "close")
     @ConditionalOnBooleanProperty("guetteur.execution.active")
-    Ordonnanceur ordonnanceur(GuetteurProperties reglages, Donnees donnees, Traitement traitement) {
-        var e = reglages.execution();
-        var ordonnanceur = new Ordonnanceur(donnees, new Executant(e.repertoiresPlugins(), e.delai()), traitement,
-                e.paralleles());
+    Ordonnanceur ordonnanceur(GuetteurProperties reglages, Donnees donnees, Traitement traitement,
+            Executant executant) {
+        var ordonnanceur = new Ordonnanceur(donnees, executant, traitement, reglages.execution().paralleles());
         var journal = LoggerFactory.getLogger(Ordonnanceur.class);
         repeter("bilan", () -> journal.info("30 s : {}", ordonnanceur.bilan()), 30);
         return ordonnanceur;

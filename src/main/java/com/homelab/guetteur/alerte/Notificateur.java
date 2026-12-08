@@ -1,0 +1,335 @@
+package com.homelab.guetteur.alerte;
+
+import com.homelab.guetteur.config.Configuration;
+import com.homelab.guetteur.config.ErreurConfiguration;
+import com.homelab.guetteur.execution.Executant;
+import com.homelab.guetteur.execution.Traitement;
+import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.suivi.Base;
+import com.homelab.guetteur.suivi.Journal;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Décide qui prévenir, écrit chaque demande en base, puis l'envoie par la commande de notification du contact.
+ * Livraison « au moins une fois » : une demande n'est marquée envoyée qu'après le succès de la commande.
+ */
+public class Notificateur implements Traitement.Observateur {
+
+    private static final Logger LOG = LoggerFactory.getLogger(Notificateur.class);
+    private static final Pattern MACRO = Pattern.compile("\\$([A-Z0-9_]+)\\$");
+    private static final Set<String> MACROS = Set.of("NOTIFICATIONTYPE", "NOTIFICATIONNUMBER", "NOTIFICATIONAUTHOR",
+            "NOTIFICATIONCOMMENT", "CONTACTNAME", "CONTACTALIAS", "CONTACTEMAIL", "CONTACTPAGER", "HOSTNAME",
+            "HOSTALIAS", "HOSTADDRESS", "HOSTSTATE", "HOSTOUTPUT", "SERVICEDESC", "SERVICESTATE", "SERVICEOUTPUT",
+            "SERVICEPERFDATA", "HOSTPERFDATA", "LONGDATETIME", "SHORTDATETIME", "DATE", "TIME", "TIMET");
+    private static final List<String> ETATS_SERVICE = List.of("OK", "WARNING", "CRITICAL", "UNKNOWN");
+    private static final List<String> ETATS_HOTE = List.of("UP", "DOWN", "UNREACHABLE");
+    private static final int ESSAIS_MAX = 5;
+    private static final int LOT = 50;
+
+    private record Demande(long id, String hote, String service, String contact, String commande, String arguments,
+            int etat, String sortie, int essais) {
+    }
+
+    private final Base base;
+    private final Donnees donnees;
+    private final Journal journal;
+    private final Executant executant;
+    private final LongSupplier horloge;
+    private final Supplier<LocalDateTime> heure;
+    private final Map<String, List<Configuration.Escalade>> escalades = new HashMap<>();
+    /** État annoncé par la dernière alerte d'un objet, et heure avant laquelle ne rien envoyer. */
+    private final Map<Donnees.Surveille, Integer> etatsAnnonces = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<Donnees.Surveille, Long> pasAvant = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile Predicate<Donnees.Surveille> bloque = cible -> false;
+
+    public Notificateur(Base base, Donnees donnees, Journal journal, Executant executant, LongSupplier horloge,
+            Supplier<LocalDateTime> heure) {
+        this.base = base;
+        this.donnees = donnees;
+        this.journal = journal;
+        this.executant = executant;
+        this.horloge = horloge;
+        this.heure = heure;
+        var configuration = donnees.configuration();
+        configuration.escalades().forEach(e -> escalades
+                .computeIfAbsent(e.hote() + "\n" + e.service(), k -> new ArrayList<>()).add(e));
+        configuration.contacts().values().forEach(c -> {
+            c.commandesHote().forEach(this::verifier);
+            c.commandesService().forEach(this::verifier);
+        });
+        donnees.statut().maj(Map.of("enable_notifications", 1));
+    }
+
+    /** Une macro inconnue doit arrêter le démarrage, pas faire partir un message tronqué la nuit. */
+    private void verifier(String commande) {
+        for (String argument : donnees.configuration().commandes().get(commande.split("!")[0])) {
+            Matcher m = MACRO.matcher(argument);
+            while (m.find()) {
+                String nom = m.group(1);
+                if (!MACROS.contains(nom) && !nom.matches("(USER|ARG)\\d+|_(HOST|SERVICE)\\w+")) {
+                    throw new ErreurConfiguration("commande de notification " + commande + " : macro inconnue : $"
+                            + nom + "$");
+                }
+            }
+        }
+    }
+
+    /** Silence imposé de l'extérieur : les dépendances. */
+    public void bloquerSi(Predicate<Donnees.Surveille> condition) {
+        this.bloque = condition;
+    }
+
+    public void retarder(Donnees.Surveille cible, long jusqua) {
+        pasAvant.put(cible, jusqua);
+    }
+
+    @Override
+    public void apres(Donnees.Surveille cible, Traitement.Transition t) {
+        var ligne = cible.ligne();
+        int numero = entier(ligne.get("current_notification_number"));
+        if (t.etat() == 0) {
+            if (numero > 0) {
+                etatsAnnonces.remove(cible);
+                if (permis(cible) && accepte(cible.definition().options().optionsNotification(), 'r')) {
+                    demander(cible, "RECOVERY", numero, "", "");
+                }
+                ligne.maj(Map.of("current_notification_number", 0, "last_notification", 0L));
+            }
+            return;
+        }
+        if (t.type() != 1) {
+            return;
+        }
+        var options = cible.definition().options();
+        long maintenant = horloge.getAsLong();
+        long derniere = ligne.get("last_notification") instanceof Number n ? n.longValue() : 0;
+        long intervalle = intervalle(cible, numero);
+        boolean nouvelEtat = !Integer.valueOf(t.etat()).equals(etatsAnnonces.get(cible));
+        boolean rappel = derniere > 0 && intervalle > 0 && maintenant - derniere >= intervalle;
+        long depuis = ligne.get("last_hard_state_change") instanceof Number n ? n.longValue() : maintenant;
+        if (!(derniere == 0 || nouvelEtat || rappel) || maintenant - depuis < options.delaiNotification().toSeconds()
+                || maintenant < pasAvant.getOrDefault(cible, 0L) || !permis(cible)
+                || entier(ligne.get("acknowledged")) == 1
+                || !accepte(options.optionsNotification(), lettre(cible, t.etat()))) {
+            return;
+        }
+        if (demander(cible, "PROBLEM", numero + 1, "", "") > 0) {
+            etatsAnnonces.put(cible, t.etat());
+            ligne.maj(Map.of("current_notification_number", numero + 1, "last_notification", maintenant));
+        }
+    }
+
+    /** Acquittement, downtime, oscillation, message manuel. */
+    public void annoncer(Donnees.Surveille cible, String type, String auteur, String commentaire) {
+        boolean pendantUnArret = type.startsWith("DOWNTIME") || type.equals("CUSTOM");
+        if (permisSauf(cible, pendantUnArret, type.startsWith("FLAPPING"))) {
+            demander(cible, type, entier(cible.ligne().get("current_notification_number")), auteur, commentaire);
+        }
+    }
+
+    private boolean permis(Donnees.Surveille cible) {
+        return permisSauf(cible, false, false);
+    }
+
+    private boolean permisSauf(Donnees.Surveille cible, boolean ignorerArret, boolean ignorerOscillation) {
+        var ligne = cible.ligne();
+        boolean service = cible.definition().service() != null;
+        return entier(donnees.statut().get("enable_notifications")) == 1
+                && entier(ligne.get("notifications_enabled")) == 1
+                && (ignorerOscillation || entier(ligne.get("is_flapping")) == 0)
+                && (ignorerArret || entier(ligne.get("scheduled_downtime_depth")) == 0
+                        && (!service || entier(ligne.get("host_scheduled_downtime_depth")) == 0))
+                && (!service || entier(ligne.get("host_state")) == 0)
+                && donnees.dansLaPeriode(cible.definition().options().periodeNotification(), heure.get())
+                && !bloque.test(cible);
+    }
+
+    private List<Configuration.Escalade> escaladesActives(Donnees.Surveille cible, int numero) {
+        var d = cible.definition();
+        return escalades.getOrDefault(d.hote() + "\n" + (d.service() == null ? "" : d.service()), List.of()).stream()
+                .filter(e -> numero >= e.premiere() && (e.derniere() == 0 || numero <= e.derniere())
+                        && donnees.dansLaPeriode(e.periode(), heure.get())
+                        && accepte(e.options(), lettre(cible, entier(cible.ligne().get("state")))))
+                .toList();
+    }
+
+    /** Délai avant le rappel, en secondes : celui du prochain rang, escalade comprise. */
+    private long intervalle(Donnees.Surveille cible, int numeroEnvoye) {
+        return escaladesActives(cible, numeroEnvoye).stream().mapToLong(e -> e.intervalle().toSeconds()).min()
+                .orElse(cible.definition().options().intervalleNotification().toSeconds());
+    }
+
+    /** Rend le nombre de demandes écrites. */
+    private int demander(Donnees.Surveille cible, String type, int numero, String auteur, String commentaire) {
+        var configuration = donnees.configuration();
+        var d = cible.definition();
+        boolean service = d.service() != null;
+        int etat = entier(cible.ligne().get("state"));
+        var destinataires = new LinkedHashSet<String>();
+        var actives = escaladesActives(cible, numero);
+        for (var e : actives) {
+            destinataires.addAll(e.contacts());
+            e.groupesContacts().forEach(g -> destinataires.addAll(configuration.groupesContacts().get(g).membres()));
+        }
+        if (actives.isEmpty()) {
+            for (Object c : (List<?>) cible.ligne().get("contacts")) {
+                destinataires.add((String) c);
+            }
+        }
+        char lettre = switch (type) {
+            case "RECOVERY" -> 'r';
+            case "FLAPPINGSTART", "FLAPPINGSTOP" -> 'f';
+            case "DOWNTIMESTART", "DOWNTIMEEND", "DOWNTIMECANCELLED" -> 's';
+            case "PROBLEM" -> lettre(cible, etat);
+            default -> ' ';
+        };
+        int ecrites = 0;
+        for (String nom : destinataires) {
+            var contact = configuration.contacts().get(nom);
+            if (contact == null || !(service ? contact.notificationsService() : contact.notificationsHote())
+                    || !donnees.dansLaPeriode(service ? contact.periodeService() : contact.periodeHote(), heure.get())
+                    || lettre != ' ' && !accepte(service ? contact.optionsService() : contact.optionsHote(), lettre)) {
+                continue;
+            }
+            for (String commande : service ? contact.commandesService() : contact.commandesHote()) {
+                var arguments = arguments(commande, cible, contact, type, numero, auteur, commentaire);
+                String objet = service ? d.hote() + ";" + d.service() : d.hote();
+                String nomEtat = (service ? ETATS_SERVICE : ETATS_HOTE).get(etat);
+                base.sql().sql("insert into notification (cree_le, hote, service, contact, commande, arguments, etat,"
+                                + " resume, sortie, statut, essais, prochain_le) values (?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                                + "'ATTENTE', 0, 0)")
+                        .params(horloge.getAsLong(), d.hote(), service ? d.service() : "", nom, commande,
+                                JsonMapper.shared().writeValueAsString(arguments), etat,
+                                nom + " " + type + " " + numero + " " + objet + " " + nomEtat,
+                                String.valueOf(cible.ligne().get("plugin_output")).replace("\0", ""))
+                        .update();
+                ecrites++;
+            }
+        }
+        return ecrites;
+    }
+
+    private List<String> arguments(String commande, Donnees.Surveille cible, Configuration.Contact contact,
+            String type, int numero, String auteur, String commentaire) {
+        var d = cible.definition();
+        boolean service = d.service() != null;
+        var ligne = cible.ligne();
+        var hote = service ? donnees.trouver(d.hote(), "").orElseThrow().ligne() : ligne;
+        var maintenant = heure.get();
+        var macros = new HashMap<String, String>();
+        macros.put("NOTIFICATIONTYPE", type);
+        macros.put("NOTIFICATIONNUMBER", String.valueOf(numero));
+        macros.put("NOTIFICATIONAUTHOR", auteur);
+        macros.put("NOTIFICATIONCOMMENT", commentaire);
+        macros.put("CONTACTNAME", contact.nom());
+        macros.put("CONTACTALIAS", contact.alias());
+        macros.put("CONTACTEMAIL", contact.email());
+        macros.put("CONTACTPAGER", contact.pager());
+        macros.put("HOSTNAME", d.hote());
+        macros.put("HOSTALIAS", d.alias());
+        macros.put("HOSTADDRESS", d.adresse());
+        macros.put("HOSTSTATE", service ? "" : ETATS_HOTE.get(entier(hote.get("state"))));
+        macros.put("HOSTOUTPUT", String.valueOf(hote.get("plugin_output")));
+        macros.put("HOSTPERFDATA", String.valueOf(hote.get("perf_data")));
+        macros.put("SERVICEDESC", service ? d.service() : "");
+        macros.put("SERVICESTATE", service ? ETATS_SERVICE.get(entier(ligne.get("state"))) : "");
+        macros.put("SERVICEOUTPUT", service ? String.valueOf(ligne.get("plugin_output")) : "");
+        macros.put("SERVICEPERFDATA", service ? String.valueOf(ligne.get("perf_data")) : "");
+        macros.put("LONGDATETIME", maintenant.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        macros.put("SHORTDATETIME", maintenant.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        macros.put("DATE", maintenant.toLocalDate().toString());
+        macros.put("TIME", maintenant.format(DateTimeFormatter.ofPattern("HH:mm:ss")));
+        macros.put("TIMET", String.valueOf(horloge.getAsLong()));
+        d.options().variables().forEach((n, v) -> macros.put((service ? "_SERVICE" : "_HOST") + n, v));
+        String[] parties = commande.split("(?<!\\\\)!", -1);
+        for (int i = 1; i < parties.length; i++) {
+            macros.put("ARG" + i, parties[i]);
+        }
+        donnees.configuration().ressources().forEach((n, v) -> macros.put(n.substring(1, n.length() - 1), v));
+        return donnees.configuration().commandes().get(parties[0]).stream()
+                .map(a -> MACRO.matcher(a)
+                        .replaceAll(m -> Matcher.quoteReplacement(macros.getOrDefault(m.group(1), ""))))
+                .toList();
+    }
+
+    /** Envoie toutes les demandes dues. À appeler régulièrement, d'un seul fil. */
+    public void envoyer() {
+        // un échec repousse la demande dans le futur : la boucle se termine
+        int envoyees;
+        do {
+            envoyees = envoyerUnLot();
+        } while (envoyees == LOT);
+    }
+
+    private int envoyerUnLot() {
+        var demandes = base.sql()
+                .sql("select * from notification where statut = 'ATTENTE' and prochain_le <= ? order by id limit ?")
+                .params(horloge.getAsLong(), LOT)
+                .query((r, n) -> new Demande(r.getLong("id"), r.getString("hote"), r.getString("service"),
+                        r.getString("contact"), r.getString("commande"), r.getString("arguments"), r.getInt("etat"),
+                        r.getString("sortie"), r.getInt("essais")))
+                .list();
+        // en parallèle : une commande lente ne doit pas retenir les autres alertes ; close() attend la fin
+        try (var fils = Executors.newVirtualThreadPerTaskExecutor()) {
+            demandes.forEach(d -> fils.submit(() -> envoyer(d)));
+        }
+        return demandes.size();
+    }
+
+    private void envoyer(Demande d) {
+        var arguments = JsonMapper.shared().readValue(d.arguments(), new TypeReference<List<String>>() { });
+        var resultat = executant.executer(arguments);
+        if (resultat.code() == 0) {
+            base.sql().sql("update notification set statut = 'ENVOYEE', essais = essais + 1 where id = ?")
+                    .param(d.id()).update();
+            boolean service = !d.service().isEmpty();
+            String nomEtat = (service ? ETATS_SERVICE : ETATS_HOTE).get(d.etat());
+            String options = d.contact() + ";" + (service ? d.hote() + ";" + d.service() : d.hote()) + ";" + nomEtat
+                    + ";" + d.commande() + ";" + d.sortie();
+            journal.ecrire(new Journal.Evenement(horloge.getAsLong(), Journal.NOTIFICATION,
+                    service ? "SERVICE NOTIFICATION" : "HOST NOTIFICATION", d.hote(), d.service(), d.contact(),
+                    d.commande(), d.etat(), "", 0, d.sortie(), options));
+            return;
+        }
+        int essais = d.essais() + 1;
+        boolean abandon = essais >= ESSAIS_MAX;
+        base.sql().sql("update notification set statut = ?, essais = ?, prochain_le = ? where id = ?")
+                .params(abandon ? "ECHEC" : "ATTENTE", essais, horloge.getAsLong() + 30L * essais, d.id()).update();
+        LOG.error("Notification {} vers {} en échec (essai {}{}), code {}", d.commande(), d.contact(), essais,
+                abandon ? ", abandonnée" : "", resultat.code());
+    }
+
+    private static char lettre(Donnees.Surveille cible, int etat) {
+        return cible.definition().service() == null ? (etat == 1 ? 'd' : 'u')
+                : switch (etat) {
+                    case 1 -> 'w';
+                    case 2 -> 'c';
+                    default -> 'u';
+                };
+    }
+
+    private static boolean accepte(Set<Character> options, char lettre) {
+        return options.contains(lettre);
+    }
+
+    private static int entier(Object valeur) {
+        return valeur instanceof Number n ? n.intValue() : 0;
+    }
+}

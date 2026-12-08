@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.LongSupplier;
 
 /** Commentaires, acquittements et downtimes : en mémoire pour Thruk, en base pour le redémarrage. */
@@ -38,6 +39,7 @@ public class Suivi implements Traitement.Observateur {
     private final Map<Long, Arret> arrets = new LinkedHashMap<>();
     private final Map<Donnees.Surveille, Acquittement> acquittements = new LinkedHashMap<>();
     private long dernierId;
+    private BiConsumer<Donnees.Surveille, String> annonce = (cible, type) -> { };
 
     public Suivi(Base base, Donnees donnees, LongSupplier horloge, Journal journal) {
         this.journal = journal;
@@ -47,6 +49,11 @@ public class Suivi implements Traitement.Observateur {
         charger();
         donnees.fournir("comments", periode -> lignesCommentaires());
         donnees.fournir("downtimes", periode -> lignesArrets());
+    }
+
+    /** Appelé au début et à la fin d'un downtime, pour les notifications. */
+    public synchronized void surArret(BiConsumer<Donnees.Surveille, String> annonce) {
+        this.annonce = annonce;
     }
 
     private void charger() {
@@ -146,6 +153,7 @@ public class Suivi implements Traitement.Observateur {
                 publier(cible);
                 if (a.actifLe() > 0) {
                     journal.arret(cible, etape);
+                    annonce.accept(cible, etape.equals("STOPPED") ? "DOWNTIMEEND" : "DOWNTIMECANCELLED");
                 }
             });
         }
@@ -165,6 +173,7 @@ public class Suivi implements Traitement.Observateur {
                 donnees.trouver(a.hote(), a.service()).ifPresent(cible -> {
                     publier(cible);
                     journal.arret(cible, "STARTED");
+                    annonce.accept(cible, "DOWNTIMESTART");
                 });
             }
         }

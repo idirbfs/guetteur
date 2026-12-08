@@ -1,5 +1,6 @@
 package com.homelab.guetteur.suivi;
 
+import com.homelab.guetteur.alerte.Notificateur;
 import com.homelab.guetteur.execution.Planificateur;
 import com.homelab.guetteur.execution.ResultatControle;
 import com.homelab.guetteur.execution.Traitement;
@@ -88,6 +89,23 @@ public class CommandesExternes {
 
         parObjet("PROCESS_SERVICE_CHECK_RESULT", Portee.SVC, 2, (c, a) -> passif(traitement, c, a));
         parObjet("PROCESS_HOST_CHECK_RESULT", Portee.HOTE, 2, (c, a) -> passif(traitement, c, a));
+    }
+
+    /** Les commandes qui demandent un notificateur. */
+    public void avecNotifications(Notificateur notificateur) {
+        for (var portee : List.of(Portee.SVC, Portee.HOTE)) {
+            String genre = portee == Portee.SVC ? "SVC" : "HOST";
+            parObjet("ACKNOWLEDGE_" + genre + "_PROBLEM", portee, 5, (c, a) -> {
+                suivi.acquitter(c, a[0].equals("2"), a[3], a[4], a[2].equals("1"));
+                if (a[1].equals("1")) {
+                    notificateur.annoncer(c, "ACKNOWLEDGEMENT", a[3], a[4]);
+                }
+            });
+            parObjet("SEND_CUSTOM_" + genre + "_NOTIFICATION", portee, 3,
+                    (c, a) -> notificateur.annoncer(c, "CUSTOM", a[1], a[2]));
+            parObjet("DELAY_" + genre + "_NOTIFICATION", portee, 1,
+                    (c, a) -> notificateur.retarder(c, Long.parseLong(a[0])));
+        }
     }
 
     private static void passif(Traitement traitement, Donnees.Surveille cible, String[] a) {
