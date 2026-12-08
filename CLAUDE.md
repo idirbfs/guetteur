@@ -15,6 +15,19 @@ mvn spring-boot:run
 
 Livestatus n'a ni authentification ni chiffrement : le port reste lié à `127.0.0.1` par défaut.
 
+## Pile locale complète (WSL)
+
+```bash
+scripts/generer-config.py                 # 2 000 hôtes et 20 000 services fictifs dans exemples/charge
+scripts/lancer.sh [répertoire]            # Guetteur ; accès base, Redis et mesures dans ~/.config/guetteur/env
+outils/graphes.sh [arreter]               # InfluxDB et Grafana (conteneurs, boucle locale)
+outils/configtool.sh                      # Config Tool de Thruk sur /srv/guetteur/conf ; à relancer après un build
+outils/rapports.sh                        # rapports PDF de Thruk
+```
+
+Ne pas reconstruire le jar sous un Guetteur en marche : le rechargement échoue (`UncheckedIOException`).
+Tests avec un vrai Redis : `mvn test -Dtest.redis.url=redis://127.0.0.1:6379/15`.
+
 ## Cluster local (minikube, profil `guetteur`)
 
 Toujours utiliser le kubeconfig dédié : `~/.kube/config` pointe vers un autre cluster.
