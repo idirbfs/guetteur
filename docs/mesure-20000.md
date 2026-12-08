@@ -12,6 +12,8 @@ machine, avec minikube démarré à côté. Plugins : `check_ping`, `check_tcp`,
 - La cible (100 000 par minute) **ne tient pas** sur cette machine : elle plafonne vers 58 000 par minute.
 - Thruk affiche ses pages en moins d'une seconde avec 20 000 services (mesuré à 22 000 par minute).
 
+Mesure à 100 000 reprise ensuite : voir `mesure-100000.md`.
+
 Limites : cibles locales qui répondent aussitôt (aucune latence réseau, aucun délai dépassé), plugins surtout en C.
 Des scripts Perl ou Python coûteraient plus cher. Les cibles consomment elles aussi du CPU de la machine. Un seul
 réglage de parallélisme essayé.

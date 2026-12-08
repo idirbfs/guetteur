@@ -115,8 +115,8 @@ def main():
     arguments.add_argument("--hotes", type=int, default=10, help="hôtes par application")
     arguments.add_argument("--intervalle", type=float, default=1, help="minutes entre deux contrôles")
     options = arguments.parse_args()
-    if not (0 < options.applications <= 254 and 0 < options.hotes <= 254):
-        arguments.error("applications et hôtes : entre 1 et 254")
+    if not (0 < options.applications <= 5000 and 0 < options.hotes <= 254):
+        arguments.error("applications : entre 1 et 5000 ; hôtes : entre 1 et 254")
     if options.sortie.exists() and any(options.sortie.iterdir()):
         arguments.error(f"{options.sortie} n'est pas vide : le supprimer d'abord")
 
@@ -141,7 +141,7 @@ def main():
             # le premier serveur de chaque application est le parent des autres
             parent = f"    parents        app{a:03d}-srv01\n" if h > 1 else ""
             hotes.append(f"define host {{\n    use            modele-hote\n    host_name      {nom}\n"
-                         f"    alias          Application {a:03d} serveur {h:02d}\n    address        127.10.{a}.{h}\n"
+                         f"    alias          Application {a:03d} serveur {h:02d}\n    address        127.{10 + (a - 1) // 254}.{(a - 1) % 254 + 1}.{h}\n"
                          f"    hostgroups     app-{a:03d}\n    contact_groups equipe-{equipe:02d}\n{parent}}}\n")
             for description, commande in services(a, h):
                 definitions.append(f"define service {{\n    use                 modele-service\n"

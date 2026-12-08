@@ -59,7 +59,10 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
     private final AtomicInteger enVol = new AtomicInteger();
     private final LongAdder sautes = new LongAdder();
     private final LongAdder perdus = new LongAdder();
-    private final ExecutorService retours = Executors.newVirtualThreadPerTaskExecutor();
+    /** Sous le nombre de connexions à la base : chaque retour peut en demander une. */
+    static final int RETOURS_PARALLELES = 8;
+    private final ExecutorService retours =
+            Executors.newFixedThreadPool(RETOURS_PARALLELES, Thread.ofPlatform().daemon().name("retour-", 0).factory());
     private volatile Distant distant;
     private final ConcurrentLinkedQueue<long[]> mesures = new ConcurrentLinkedQueue<>();
 
@@ -159,8 +162,12 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
             conclure(tache, retard, () -> executant.executer(definition.arguments()));
         } else {
             // sans bloquer le fil : un worker lent ne doit pas retarder les contrôles locaux
-            distant.soumettre(zone, definition.arguments()).whenCompleteAsync(
-                    (resultat, erreur) -> conclure(tache, retard, () -> resultat), retours);
+            distant.soumettre(zone, definition.arguments()).whenCompleteAsync((resultat, erreur) -> {
+                // le contrôle a pu attendre une place chez un worker : le retard se mesure au retour
+                long reel = resultat == null ? retard
+                        : Math.max(0, System.currentTimeMillis() - tache.prevu() - resultat.dureeMs());
+                conclure(tache, reel, () -> resultat);
+            }, retours);
         }
     }
 
