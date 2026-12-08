@@ -3,6 +3,13 @@ package com.homelab.guetteur;
 import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.execution.Executant;
 import com.homelab.guetteur.execution.Ordonnanceur;
+import com.homelab.guetteur.execution.Traitement;
+import com.homelab.guetteur.suivi.Base;
+import com.homelab.guetteur.suivi.CommandesExternes;
+import com.homelab.guetteur.suivi.Suivi;
+import java.time.Instant;
+import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
 import com.homelab.guetteur.livestatus.Donnees;
 import java.nio.file.Path;
 import java.util.concurrent.Executors;
@@ -24,14 +31,55 @@ class ConfigurationGuetteur {
                 : new Donnees(ChargeurConfiguration.charger(Path.of(reglages.configuration())));
     }
 
+    @Bean(destroyMethod = "close")
+    Base base(GuetteurProperties reglages) {
+        var b = reglages.base();
+        return b.url().isBlank() ? Base.memoire() : new Base(b.url(), b.utilisateur(), b.motDePasse());
+    }
+
+    @Bean
+    Suivi suivi(Base base, Donnees donnees) {
+        var suivi = new Suivi(base, donnees, ConfigurationGuetteur::maintenant);
+        repeter("tic", suivi::tic, 1);
+        return suivi;
+    }
+
+    @Bean
+    Traitement traitement(Suivi suivi) {
+        return new Traitement(ConfigurationGuetteur::maintenant, List.of(suivi));
+    }
+
+    @Bean
+    CommandesExternes commandesExternes(Donnees donnees, Suivi suivi, Traitement traitement,
+            ObjectProvider<Ordonnanceur> ordonnanceur) {
+        return new CommandesExternes(donnees, suivi, traitement,
+                (cible, quand, force) -> ordonnanceur.ifAvailable(o -> o.relancer(cible, quand, force)));
+    }
+
+    private static long maintenant() {
+        return Instant.now().getEpochSecond();
+    }
+
+    private static void repeter(String nom, Runnable tache, int secondes) {
+        Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name(nom).factory())
+                .scheduleAtFixedRate(() -> {
+                    try {
+                        tache.run();
+                    } catch (RuntimeException ex) {
+                        // une exception arrêterait la répétition sans bruit
+                        LoggerFactory.getLogger(ConfigurationGuetteur.class).error("Tâche {} en échec", nom, ex);
+                    }
+                }, secondes, secondes, TimeUnit.SECONDS);
+    }
+
     @Bean(initMethod = "demarrer", destroyMethod = "close")
     @ConditionalOnBooleanProperty("guetteur.execution.active")
-    Ordonnanceur ordonnanceur(GuetteurProperties reglages, Donnees donnees) {
+    Ordonnanceur ordonnanceur(GuetteurProperties reglages, Donnees donnees, Traitement traitement) {
         var e = reglages.execution();
-        var ordonnanceur = new Ordonnanceur(donnees, new Executant(e.repertoiresPlugins(), e.delai()), e.paralleles());
+        var ordonnanceur = new Ordonnanceur(donnees, new Executant(e.repertoiresPlugins(), e.delai()), traitement,
+                e.paralleles());
         var journal = LoggerFactory.getLogger(Ordonnanceur.class);
-        Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("bilan").factory())
-                .scheduleAtFixedRate(() -> journal.info("30 s : {}", ordonnanceur.bilan()), 30, 30, TimeUnit.SECONDS);
+        repeter("bilan", () -> journal.info("30 s : {}", ordonnanceur.bilan()), 30);
         return ordonnanceur;
     }
 }

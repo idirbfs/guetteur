@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.DelayQueue;
 import java.util.concurrent.Delayed;
@@ -18,7 +20,7 @@ import org.slf4j.LoggerFactory;
  * Lance chaque contrôle à son heure. shortcut: file et états en mémoire d'une seule JVM, exécution locale ;
  * Redis et workers distants quand une machine ne suffit plus.
  */
-public class Ordonnanceur implements AutoCloseable {
+public class Ordonnanceur implements Planificateur, AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(Ordonnanceur.class);
 
@@ -27,7 +29,7 @@ public class Ordonnanceur implements AutoCloseable {
             long dureeMoyenneMs) {
     }
 
-    private record Tache(Donnees.Surveille cible, long prevu) implements Delayed {
+    private record Tache(Donnees.Surveille cible, long prevu, boolean forcee) implements Delayed {
         @Override
         public long getDelay(TimeUnit unite) {
             return unite.convert(prevu - System.currentTimeMillis(), TimeUnit.MILLISECONDS);
@@ -41,6 +43,10 @@ public class Ordonnanceur implements AutoCloseable {
 
     private final Donnees donnees;
     private final Executant executant;
+    private final Traitement traitement;
+    /** La tâche valable de chaque objet ; une tâche remplacée reste dans la file et sera ignorée. */
+    private final Map<Donnees.Surveille, Tache> attendues = new ConcurrentHashMap<>();
+    private final Map<Donnees.Surveille, Tache> demandees = new ConcurrentHashMap<>();
     private final int paralleles;
     private final DelayQueue<Tache> file = new DelayQueue<>();
     private final List<Thread> fils = new ArrayList<>();
@@ -49,6 +55,11 @@ public class Ordonnanceur implements AutoCloseable {
     private final ConcurrentLinkedQueue<long[]> mesures = new ConcurrentLinkedQueue<>();
 
     public Ordonnanceur(Donnees donnees, Executant executant, int paralleles) {
+        this(donnees, executant, new Traitement(() -> Instant.now().getEpochSecond(), List.of()), paralleles);
+    }
+
+    public Ordonnanceur(Donnees donnees, Executant executant, Traitement traitement, int paralleles) {
+        this.traitement = traitement;
         this.donnees = donnees;
         this.executant = executant;
         this.paralleles = paralleles;
@@ -60,7 +71,7 @@ public class Ordonnanceur implements AutoCloseable {
             var d = cible.definition();
             // premier lancement étalé sur l'intervalle
             long decalage = Math.floorMod((d.hote() + "/" + d.service()).hashCode(), d.intervalle().toMillis());
-            file.add(new Tache(cible, maintenant + decalage));
+            planifier(new Tache(cible, maintenant + decalage, false));
         }
         for (int i = 0; i < paralleles; i++) {
             fils.add(Thread.ofPlatform().daemon().name("controle-" + i).start(this::boucle));
@@ -68,10 +79,33 @@ public class Ordonnanceur implements AutoCloseable {
         LOG.info("{} contrôles planifiés, {} en parallèle au plus", donnees.surveilles().size(), paralleles);
     }
 
+    private synchronized void planifier(Tache tache) {
+        var demande = demandees.remove(tache.cible());
+        var retenue = demande != null && demande.prevu() < tache.prevu() ? demande : tache;
+        attendues.put(retenue.cible(), retenue);
+        file.add(retenue);
+    }
+
+    @Override
+    public synchronized void relancer(Donnees.Surveille cible, long quandSecondes, boolean force) {
+        var tache = new Tache(cible, Math.max(System.currentTimeMillis(), quandSecondes * 1000), force);
+        if (attendues.containsKey(cible)) {
+            attendues.put(cible, tache);
+            file.add(tache);
+            cible.ligne().maj(Map.of("next_check", tache.prevu() / 1000));
+        } else {
+            // en cours d'exécution : repris à la fin
+            demandees.put(cible, tache);
+        }
+    }
+
     private void boucle() {
         try {
             while (!Thread.currentThread().isInterrupted()) {
-                traiter(file.take());
+                Tache tache = file.take();
+                if (attendues.remove(tache.cible(), tache)) {
+                    traiter(tache);
+                }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -83,11 +117,16 @@ public class Ordonnanceur implements AutoCloseable {
         var ligne = tache.cible().ligne();
         long retard = Math.max(0, System.currentTimeMillis() - tache.prevu());
         long intervalle = definition.intervalle().toMillis();
+        String general = definition.service() == null ? "execute_host_checks" : "execute_service_checks";
+        if (!tache.forcee() && (Integer.valueOf(0).equals(ligne.get("active_checks_enabled"))
+                || Integer.valueOf(0).equals(donnees.statut().get(general)))) {
+            planifier(new Tache(tache.cible(), System.currentTimeMillis() + intervalle, false));
+            return;
+        }
         enVol.incrementAndGet();
         try {
             var resultat = executant.executer(definition.arguments());
-            var changements = Etats.suivant(ligne, resultat, definition.service() == null,
-                    Instant.now().getEpochSecond());
+            var changements = traitement.appliquer(tache.cible(), resultat);
             if (changements.get("state_type").equals(0)) {
                 intervalle = definition.reessai().toMillis();
             }
@@ -98,15 +137,13 @@ public class Ordonnanceur implements AutoCloseable {
                 sautes.add(manques);
                 suivant += manques * intervalle;
             }
-            changements.put("latency", retard / 1000.0);
-            changements.put("next_check", suivant / 1000);
-            ligne.maj(changements);
+            ligne.maj(Map.of("latency", retard / 1000.0, "next_check", suivant / 1000));
             mesures.add(new long[] {retard, resultat.dureeMs()});
-            file.add(new Tache(tache.cible(), suivant));
+            planifier(new Tache(tache.cible(), suivant, false));
         } catch (RuntimeException e) {
             // le contrôle ne doit jamais disparaître de la file
             LOG.error("Contrôle en échec : {} / {}", definition.hote(), definition.service(), e);
-            file.add(new Tache(tache.cible(), System.currentTimeMillis() + intervalle));
+            planifier(new Tache(tache.cible(), System.currentTimeMillis() + intervalle, false));
         } finally {
             enVol.decrementAndGet();
         }

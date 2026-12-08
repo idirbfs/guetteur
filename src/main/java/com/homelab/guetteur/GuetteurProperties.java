@@ -7,7 +7,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties("guetteur")
-public record GuetteurProperties(@DefaultValue("") String configuration, @DefaultValue Execution execution) {
+public record GuetteurProperties(@DefaultValue("") String configuration, @DefaultValue Execution execution,
+        @DefaultValue Stockage base) {
+
+    /** Sans URL : H2 en mémoire. */
+    public record Stockage(@DefaultValue("") String url, @DefaultValue("") String utilisateur,
+            @DefaultValue("") String motDePasse) {
+    }
 
     public record Execution(@DefaultValue("false") boolean active, @DefaultValue("200") int paralleles,
             @DefaultValue("10s") Duration delai, @DefaultValue("/usr/lib/nagios/plugins") List<Path> repertoiresPlugins) {

@@ -1,0 +1,151 @@
+package com.homelab.guetteur.suivi;
+
+import com.homelab.guetteur.execution.Planificateur;
+import com.homelab.guetteur.execution.ResultatControle;
+import com.homelab.guetteur.execution.Traitement;
+import com.homelab.guetteur.livestatus.Donnees;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BiConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** Commandes externes Nagios envoyées par Thruk. Les arguments ne sont jamais journalisés. */
+public class CommandesExternes {
+
+    private static final Logger LOG = LoggerFactory.getLogger(CommandesExternes.class);
+    private static final Pattern FORME = Pattern.compile("\\[\\d+] ([A-Z0-9_]+)(?:;(.*))?");
+
+    /** {@code portee} : SVC (hôte;service), HOTE (hôte), SERVICES (les services d'un hôte). */
+    private enum Portee { SVC, HOTE, SERVICES }
+
+    private record Commande(int arguments, java.util.function.Consumer<String[]> action) {
+    }
+
+    private final Donnees donnees;
+    private final Suivi suivi;
+    private final Map<String, Commande> commandes = new HashMap<>();
+
+    public CommandesExternes(Donnees donnees, Suivi suivi, Traitement traitement, Planificateur planificateur) {
+        this.donnees = donnees;
+        this.suivi = suivi;
+
+        parObjet("ACKNOWLEDGE_SVC_PROBLEM", Portee.SVC, 5,
+                (c, a) -> suivi.acquitter(c, a[0].equals("2"), a[3], a[4], a[2].equals("1")));
+        parObjet("ACKNOWLEDGE_HOST_PROBLEM", Portee.HOTE, 5,
+                (c, a) -> suivi.acquitter(c, a[0].equals("2"), a[3], a[4], a[2].equals("1")));
+        parObjet("REMOVE_SVC_ACKNOWLEDGEMENT", Portee.SVC, 0, (c, a) -> suivi.retirerAcquittement(c));
+        parObjet("REMOVE_HOST_ACKNOWLEDGEMENT", Portee.HOTE, 0, (c, a) -> suivi.retirerAcquittement(c));
+
+        parObjet("ADD_SVC_COMMENT", Portee.SVC, 3,
+                (c, a) -> suivi.commenter(c, Suivi.SAISI, a[1], a[2], a[0].equals("1")));
+        parObjet("ADD_HOST_COMMENT", Portee.HOTE, 3,
+                (c, a) -> suivi.commenter(c, Suivi.SAISI, a[1], a[2], a[0].equals("1")));
+        parObjet("DEL_ALL_SVC_COMMENTS", Portee.SVC, 0, (c, a) -> suivi.supprimerCommentaires(c));
+        parObjet("DEL_ALL_HOST_COMMENTS", Portee.HOTE, 0, (c, a) -> suivi.supprimerCommentaires(c));
+        for (String nom : List.of("DEL_SVC_COMMENT", "DEL_HOST_COMMENT")) {
+            commandes.put(nom, new Commande(1, a -> suivi.supprimerCommentaire(Long.parseLong(a[0]))));
+        }
+        for (String nom : List.of("DEL_SVC_DOWNTIME", "DEL_HOST_DOWNTIME")) {
+            commandes.put(nom, new Commande(1, a -> suivi.supprimerArret(Long.parseLong(a[0]))));
+        }
+        // début;fin;fixe;déclencheur;durée;auteur;commentaire
+        BiConsumer<Donnees.Surveille, String[]> arret = (c, a) -> suivi.planifierArret(c, Long.parseLong(a[0]),
+                Long.parseLong(a[1]), a[2].equals("1"), Long.parseLong(a[4]), a[5], a[6]);
+        parObjet("SCHEDULE_SVC_DOWNTIME", Portee.SVC, 7, arret);
+        parObjet("SCHEDULE_HOST_DOWNTIME", Portee.HOTE, 7, arret);
+        parObjet("SCHEDULE_HOST_SVC_DOWNTIME", Portee.SERVICES, 7, arret);
+
+        for (boolean force : new boolean[] {false, true}) {
+            String f = force ? "FORCED_" : "";
+            BiConsumer<Donnees.Surveille, String[]> relance =
+                    (c, a) -> planificateur.relancer(c, Long.parseLong(a[0]), force);
+            parObjet("SCHEDULE_" + f + "SVC_CHECK", Portee.SVC, 1, relance);
+            parObjet("SCHEDULE_" + f + "HOST_CHECK", Portee.HOTE, 1, relance);
+            parObjet("SCHEDULE_" + f + "HOST_SVC_CHECKS", Portee.SERVICES, 1, relance);
+        }
+
+        interrupteur("SVC_CHECK", Portee.SVC, "active_checks_enabled");
+        interrupteur("HOST_CHECK", Portee.HOTE, "active_checks_enabled");
+        interrupteur("HOST_SVC_CHECKS", Portee.SERVICES, "active_checks_enabled");
+        interrupteur("SVC_NOTIFICATIONS", Portee.SVC, "notifications_enabled");
+        interrupteur("HOST_NOTIFICATIONS", Portee.HOTE, "notifications_enabled");
+        interrupteur("HOST_SVC_NOTIFICATIONS", Portee.SERVICES, "notifications_enabled");
+        interrupteur("PASSIVE_SVC_CHECKS", Portee.SVC, "accept_passive_checks");
+        interrupteur("PASSIVE_HOST_CHECKS", Portee.HOTE, "accept_passive_checks");
+        interrupteur("SVC_FLAP_DETECTION", Portee.SVC, "flap_detection_enabled");
+        interrupteur("HOST_FLAP_DETECTION", Portee.HOTE, "flap_detection_enabled");
+        general("NOTIFICATIONS", "enable_notifications", "ENABLE_", "DISABLE_");
+        general("FLAP_DETECTION", "enable_flap_detection", "ENABLE_", "DISABLE_");
+        general("EXECUTING_SVC_CHECKS", "execute_service_checks", "START_", "STOP_");
+        general("EXECUTING_HOST_CHECKS", "execute_host_checks", "START_", "STOP_");
+
+        parObjet("PROCESS_SERVICE_CHECK_RESULT", Portee.SVC, 2, (c, a) -> passif(traitement, c, a));
+        parObjet("PROCESS_HOST_CHECK_RESULT", Portee.HOTE, 2, (c, a) -> passif(traitement, c, a));
+    }
+
+    private static void passif(Traitement traitement, Donnees.Surveille cible, String[] a) {
+        if (!Integer.valueOf(1).equals(cible.ligne().get("accept_passive_checks"))) {
+            return;
+        }
+        int code = Integer.parseInt(a[0]);
+        // PROCESS_HOST_CHECK_RESULT parle en états d'hôte (0 UP, 1 DOWN), pas en codes de plugin
+        if (cible.definition().service() == null && code != 0) {
+            code = 2;
+        }
+        String[] sortie = a[1].split("\\|", 2);
+        traitement.appliquer(cible, new ResultatControle(code >= 0 && code <= 3 ? code : 3, sortie[0],
+                sortie.length > 1 ? sortie[1] : "", "", 0));
+    }
+
+    private void parObjet(String nom, Portee portee, int arguments, BiConsumer<Donnees.Surveille, String[]> action) {
+        int cle = portee == Portee.SVC ? 2 : 1;
+        commandes.put(nom, new Commande(cle + arguments, a -> {
+            var reste = java.util.Arrays.copyOfRange(a, cle, a.length);
+            var cible = donnees.trouver(a[0], portee == Portee.SVC ? a[1] : "")
+                    .orElseThrow(() -> new IllegalArgumentException("objet inconnu"));
+            if (portee == Portee.SERVICES) {
+                donnees.services(a[0]).forEach(s -> action.accept(s, reste));
+            } else {
+                action.accept(cible, reste);
+            }
+        }));
+    }
+
+    private void interrupteur(String suffixe, Portee portee, String colonne) {
+        parObjet("ENABLE_" + suffixe, portee, 0, (c, a) -> c.ligne().maj(Map.of(colonne, 1)));
+        parObjet("DISABLE_" + suffixe, portee, 0, (c, a) -> c.ligne().maj(Map.of(colonne, 0)));
+    }
+
+    private void general(String suffixe, String colonne, String oui, String non) {
+        commandes.put(oui + suffixe, new Commande(0, a -> donnees.statut().maj(Map.of(colonne, 1))));
+        commandes.put(non + suffixe, new Commande(0, a -> donnees.statut().maj(Map.of(colonne, 0))));
+    }
+
+    /** Rend faux si la commande n'a pas pu être exécutée ; Livestatus, lui, ne répond rien. */
+    public boolean executer(String ligne) {
+        Matcher m = FORME.matcher(ligne.strip());
+        Commande commande = m.matches() ? commandes.get(m.group(1)) : null;
+        if (commande == null) {
+            LOG.warn("Commande non prise en charge : {}", m.matches() ? m.group(1) : "(forme inconnue)");
+            return false;
+        }
+        // le dernier argument garde ses « ; »
+        String[] arguments = commande.arguments() == 0 ? new String[0]
+                : String.valueOf(m.group(2)).split(";", commande.arguments());
+        if (arguments.length != commande.arguments()) {
+            LOG.warn("Commande {} : {} argument(s) attendu(s)", m.group(1), commande.arguments());
+            return false;
+        }
+        try {
+            commande.action().accept(arguments);
+            return true;
+        } catch (RuntimeException e) {
+            LOG.warn("Commande {} refusée : {}", m.group(1), e.getClass().getSimpleName());
+            return false;
+        }
+    }
+}

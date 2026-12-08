@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Semaphore;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,8 +32,16 @@ public class ServeurLivestatus implements AutoCloseable {
     private final ServerSocket ecoute;
     private final Donnees donnees;
     private final Duration delaiLecture;
+    private final Consumer<String> commandes;
 
     public ServeurLivestatus(InetSocketAddress adresse, Donnees donnees, Duration delaiLecture) {
+        this(adresse, donnees, delaiLecture, c -> LOG.warn("Livestatus : commande non prise en charge : {}",
+                apercu(List.of("COMMAND " + c))));
+    }
+
+    public ServeurLivestatus(InetSocketAddress adresse, Donnees donnees, Duration delaiLecture,
+            Consumer<String> commandes) {
+        this.commandes = commandes;
         this.donnees = donnees;
         this.delaiLecture = delaiLecture;
         try {
@@ -144,8 +153,8 @@ public class ServeurLivestatus implements AutoCloseable {
         try {
             switch (Analyseur.analyser(lignes)) {
                 case Commande commande -> {
-                    LOG.warn("Livestatus : commande non prise en charge : {}",
-                            apercu(List.of("COMMAND " + commande.ligne())));
+                    // Thruk peut envoyer plusieurs commandes sans ligne vide entre elles
+                    lignes.stream().filter(l -> l.startsWith("COMMAND ")).forEach(l -> commandes.accept(l.substring(8)));
                     return true;
                 }
                 case Requete requete -> corps = repondre(requete);

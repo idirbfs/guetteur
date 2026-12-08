@@ -12,6 +12,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -20,10 +22,25 @@ public class Donnees {
 
     /** Un hôte ou un service à contrôler, avec la ligne qui porte son état. */
     public record Surveille(Configuration.Supervise definition, Ligne ligne) {
+
+        // identité : la ligne est une Map dont le contenu, donc l'empreinte, change à chaque résultat
+        @Override
+        public boolean equals(Object autre) {
+            return this == autre;
+        }
+
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(this);
+        }
     }
 
     private final Map<String, Table> tables = new LinkedHashMap<>();
     private final List<Surveille> surveilles = new ArrayList<>();
+    private final Map<String, Surveille> parNom = new HashMap<>();
+    private final Map<String, List<Surveille>> servicesDe = new HashMap<>();
+    private final Map<String, Supplier<List<Map<String, Object>>>> vives = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, Object>> defautsPar = new HashMap<>();
 
     /** Démonstration : un hôte et un service fictifs, déjà OK, sans exécution. */
     public Donnees() {
@@ -76,6 +93,15 @@ public class Donnees {
         colonnes.forEach((table, types) -> types.forEach((nom, type) -> descriptions
                 .add(Map.of("table", table, "name", nom, "type", type, "description", ""))));
 
+        for (var s : surveilles) {
+            var d = s.definition();
+            parNom.put(d.hote() + "\n" + (d.service() == null ? "" : d.service()), s);
+            if (d.service() != null) {
+                servicesDe.computeIfAbsent(d.hote(), h -> new ArrayList<>()).add(s);
+            }
+        }
+        colonnes.forEach((table, types) -> defautsPar.put(table, defauts(types)));
+
         var commandes = surveilles.stream().map(s -> s.definition().commande().split("!")[0]).distinct()
                 .map(nom -> Map.<String, Object>of("name", nom, "line", nom)).toList();
 
@@ -96,7 +122,35 @@ public class Donnees {
     }
 
     public Optional<Table> table(String nom) {
-        return Optional.ofNullable(tables.get(nom));
+        var fixe = tables.get(nom);
+        var vive = vives.get(nom);
+        return vive == null || fixe == null ? Optional.ofNullable(fixe)
+                : Optional.of(new Table(nom, fixe.colonnes(), vive.get()));
+    }
+
+    /** Une table dont le contenu change : ses lignes sont demandées à chaque requête. */
+    public void fournir(String nom, Supplier<List<Map<String, Object>>> lignes) {
+        vives.put(nom, lignes);
+    }
+
+    /** {@code service} vide : l'hôte. */
+    public Optional<Surveille> trouver(String hote, String service) {
+        return Optional.ofNullable(parNom.get(hote + "\n" + (service == null ? "" : service)));
+    }
+
+    public List<Surveille> services(String hote) {
+        return servicesDe.getOrDefault(hote, List.of());
+    }
+
+    public Ligne statut() {
+        return (Ligne) tables.get("status").lignes().getFirst();
+    }
+
+    /** Ligne d'une table annexe, qui donne aussi les colonnes {@code host_*} et {@code service_*} de son objet. */
+    public Optional<Map<String, Object>> annexe(String table, Map<String, Object> valeurs, String hote,
+            String service) {
+        return trouver(hote, "").map(h -> new Ligne(defautsPar.get(table), valeurs, h.ligne(), null,
+                service.isEmpty() ? null : trouver(hote, service).map(Surveille::ligne).orElse(null)));
     }
 
     public List<Surveille> surveilles() {
@@ -110,6 +164,8 @@ public class Donnees {
         v.put("current_attempt", 1);
         v.put("state_type", 1);
         v.put("active_checks_enabled", 1);
+        v.put("accept_passive_checks", 1);
+        v.put("notifications_enabled", 1);
         v.put("checks_enabled", 1);
         v.put("check_interval", d.intervalle().toMillis() / 60_000.0);
         v.put("retry_interval", d.reessai().toMillis() / 60_000.0);

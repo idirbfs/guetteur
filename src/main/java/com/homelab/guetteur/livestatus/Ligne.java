@@ -17,9 +17,15 @@ public final class Ligne extends AbstractMap<String, Object> {
     private final Map<String, Object> defauts;
     private final Ligne hote;
     private final List<Ligne> services;
+    private final Ligne service;
     private volatile Map<String, Object> valeurs;
 
     Ligne(Map<String, Object> defauts, Map<String, Object> valeurs, Ligne hote, List<Ligne> services) {
+        this(defauts, valeurs, hote, services, null);
+    }
+
+    Ligne(Map<String, Object> defauts, Map<String, Object> valeurs, Ligne hote, List<Ligne> services, Ligne service) {
+        this.service = service;
         this.defauts = defauts;
         this.valeurs = new HashMap<>(valeurs);
         this.hote = hote;
@@ -40,6 +46,9 @@ public final class Ligne extends AbstractMap<String, Object> {
         }
         if (hote != null && colonne.startsWith("host_")) {
             return hote.get(colonne.substring(5));
+        }
+        if (service != null && colonne.startsWith("service_")) {
+            return service.get(colonne.substring(8));
         }
         if (services != null && colonne.startsWith("num_services")) {
             return compter(colonne);
