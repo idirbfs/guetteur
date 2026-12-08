@@ -140,6 +140,38 @@ public class Donnees {
         fournir("timeperiods", p -> periodes(LocalDateTime.now()));
     }
 
+    /**
+     * Droits d'un utilisateur non administrateur, comme Naemon par défaut : contact d'un hôte, il voit ses services ;
+     * un groupe n'est visible que si tous ses membres le sont. Une table non prévue ici ne rend rien.
+     */
+    public boolean visible(String table, Map<String, Object> ligne, String utilisateur) {
+        return switch (table) {
+            case "hosts" -> contient(ligne.get("contacts"), utilisateur);
+            case "services" -> contient(ligne.get("contacts"), utilisateur)
+                    || contient(ligne.get("host_contacts"), utilisateur);
+            case "comments", "downtimes", "log" -> objetVisible((String) ligne.get("host_name"),
+                    (String) ligne.get("service_description"), utilisateur);
+            case "hostgroups" -> ((List<?>) ligne.get("members")).stream()
+                    .allMatch(m -> objetVisible((String) m, "", utilisateur));
+            case "servicegroups" -> ((List<?>) ligne.get("members")).stream().map(m -> (List<?>) m)
+                    .allMatch(m -> objetVisible((String) m.get(0), (String) m.get(1), utilisateur));
+            case "contacts" -> utilisateur.equals(ligne.get("name"));
+            case "contactgroups" -> contient(ligne.get("members"), utilisateur);
+            case "status", "columns", "commands", "timeperiods" -> true;
+            default -> false;
+        };
+    }
+
+    private boolean objetVisible(String hote, String service, String utilisateur) {
+        return trouver(hote, service)
+                .map(s -> visible(s.definition().service() == null ? "hosts" : "services", s.ligne(), utilisateur))
+                .orElse(false);
+    }
+
+    private static boolean contient(Object liste, String valeur) {
+        return liste instanceof List<?> l && l.contains(valeur);
+    }
+
     public Configuration configuration() {
         return configuration;
     }

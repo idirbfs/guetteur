@@ -8,7 +8,7 @@ Conception : `../specs/2026-12-08-guetteur-design.md`.
 - [x] 1. Commandes `COMMAND`, commentaires, acquittements, downtimes (vérifié depuis Thruk)
 - [x] 2. Journal des événements (table `log`) (historique, disponibilité, tendances vus dans Thruk)
 - [x] 3. `hostgroup`, `servicegroup`, `contact`, `contactgroup`, `timeperiod` (pages de groupes vues dans Thruk)
-- [ ] 4. Droits par utilisateur (`AuthUser`)
+- [x] 4. Droits par utilisateur (`AuthUser`) (vérifié avec trois utilisateurs Thruk)
 - [ ] 5. Notifications et escalades
 - [ ] 6. Flapping, dépendances, parents, résultats passifs et fraîcheur
 - [ ] 7. États conservés au redémarrage (Redis)
