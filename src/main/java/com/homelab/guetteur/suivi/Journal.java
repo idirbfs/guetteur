@@ -78,6 +78,13 @@ public class Journal implements Traitement.Observateur {
                 service(cible), "", "", 0, "", 0, "", options));
     }
 
+    /** STARTED ou STOPPED. */
+    public void oscillation(Donnees.Surveille cible, boolean debut) {
+        String options = objet(cible) + ";" + (debut ? "STARTED" : "STOPPED") + "; oscillation d'état";
+        ecrire(new Evenement(horloge.getAsLong(), ALERTE, genre(cible) + " FLAPPING ALERT", cible.definition().hote(),
+                service(cible), "", "", 0, "", 0, "", options));
+    }
+
     public void commande(String texte) {
         ecrire(new Evenement(horloge.getAsLong(), COMMANDE, "EXTERNAL COMMAND", "", "", "", "", 0, "", 0, "", texte));
     }

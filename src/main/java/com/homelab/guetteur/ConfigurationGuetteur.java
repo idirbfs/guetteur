@@ -1,6 +1,9 @@
 package com.homelab.guetteur;
 
+import com.homelab.guetteur.alerte.Dependances;
+import com.homelab.guetteur.alerte.Fraicheur;
 import com.homelab.guetteur.alerte.Notificateur;
+import com.homelab.guetteur.alerte.Oscillations;
 import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.execution.Executant;
 import com.homelab.guetteur.execution.Ordonnanceur;
@@ -79,9 +82,25 @@ class ConfigurationGuetteur {
     }
 
     @Bean
-    Traitement traitement(Journal journal, Suivi suivi, Notificateur notificateur) {
-        // dans cet ordre : le journal d'abord ; le suivi lève les acquittements avant la notification
-        return new Traitement(ConfigurationGuetteur::maintenant, List.of(journal, suivi, notificateur));
+    Dependances dependances(Donnees donnees, Notificateur notificateur) {
+        var dependances = new Dependances(donnees);
+        notificateur.bloquerSi(dependances::bloqueNotification);
+        return dependances;
+    }
+
+    @Bean
+    Traitement traitement(Donnees donnees, Journal journal, Suivi suivi, Notificateur notificateur,
+            Dependances dependances) {
+        var oscillations = new Oscillations(donnees, (cible, type) -> {
+            journal.oscillation(cible, type.equals("FLAPPINGSTART"));
+            notificateur.annoncer(cible, type, "", "");
+        });
+        // dans cet ordre : le journal d'abord ; le suivi lève les acquittements et l'oscillation est connue
+        // avant la notification
+        var traitement = new Traitement(ConfigurationGuetteur::maintenant,
+                List.of(journal, suivi, oscillations, notificateur));
+        traitement.injoignableSi(dependances::injoignable);
+        return traitement;
     }
 
     @Bean
@@ -112,8 +131,11 @@ class ConfigurationGuetteur {
     @Bean(initMethod = "demarrer", destroyMethod = "close")
     @ConditionalOnBooleanProperty("guetteur.execution.active")
     Ordonnanceur ordonnanceur(GuetteurProperties reglages, Donnees donnees, Traitement traitement,
-            Executant executant) {
+            Executant executant, Dependances dependances) {
         var ordonnanceur = new Ordonnanceur(donnees, executant, traitement, reglages.execution().paralleles());
+        ordonnanceur.suspendreSi(dependances::bloqueControle);
+        var fraicheur = new Fraicheur(donnees, ordonnanceur, ConfigurationGuetteur::maintenant);
+        repeter("fraicheur", fraicheur::verifier, 15);
         var journal = LoggerFactory.getLogger(Ordonnanceur.class);
         repeter("bilan", () -> journal.info("30 s : {}", ordonnanceur.bilan()), 30);
         return ordonnanceur;

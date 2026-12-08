@@ -14,8 +14,14 @@ public final class Etats {
 
     public static Map<String, Object> suivant(Map<String, Object> actuel, ResultatControle r, boolean hote,
             long maintenant) {
+        return suivant(actuel, r, hote, false, maintenant);
+    }
+
+    /** {@code injoignable} : un hôte en échec derrière des parents en panne est UNREACHABLE (2). */
+    public static Map<String, Object> suivant(Map<String, Object> actuel, ResultatControle r, boolean hote,
+            boolean injoignable, long maintenant) {
         int avant = entier(actuel, "state");
-        int etat = hote ? (r.code() <= 1 ? 0 : 1) : r.code();
+        int etat = hote ? (r.code() <= 1 ? 0 : injoignable ? 2 : 1) : r.code();
         int essais = entier(actuel, "max_check_attempts");
         boolean connu = entier(actuel, "has_been_checked") == 1;
         int essai;

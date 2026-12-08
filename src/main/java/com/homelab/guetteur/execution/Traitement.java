@@ -4,6 +4,7 @@ import com.homelab.guetteur.livestatus.Donnees;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +29,12 @@ public class Traitement {
     private final LongSupplier horloge;
     private final List<Observateur> observateurs;
 
+    private volatile Predicate<Donnees.Surveille> injoignable = cible -> false;
+
+    public void injoignableSi(Predicate<Donnees.Surveille> condition) {
+        this.injoignable = condition;
+    }
+
     public Traitement(LongSupplier horloge, List<Observateur> observateurs) {
         this.horloge = horloge;
         this.observateurs = List.copyOf(observateurs);
@@ -42,7 +49,7 @@ public class Traitement {
             int typeAvant = entier(ligne, "state_type");
             int hardAvant = entier(ligne, "last_hard_state");
             var changements = Etats.suivant(ligne, resultat, cible.definition().service() == null,
-                    horloge.getAsLong());
+                    injoignable.test(cible), horloge.getAsLong());
             ligne.maj(changements);
             var transition = new Transition(connu, etatAvant, typeAvant, (int) changements.get("state"),
                     (int) changements.get("state_type"), (int) changements.get("current_attempt"), hardAvant,

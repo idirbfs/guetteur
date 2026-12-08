@@ -14,6 +14,7 @@ import java.util.concurrent.Delayed;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -64,6 +65,13 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
         this.donnees = donnees;
         this.executant = executant;
         this.paralleles = paralleles;
+    }
+
+    private volatile Predicate<Donnees.Surveille> suspendu = cible -> false;
+
+    /** Dépendances : un contrôle actif suspendu est reporté, pas exécuté. */
+    public void suspendreSi(Predicate<Donnees.Surveille> condition) {
+        this.suspendu = condition;
     }
 
     public void demarrer() {
@@ -121,7 +129,8 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
         String general = definition.service() == null ? "execute_host_checks" : "execute_service_checks";
         if (!tache.forcee() && (Integer.valueOf(0).equals(ligne.get("active_checks_enabled"))
                 || Integer.valueOf(0).equals(donnees.statut().get(general))
-                || !donnees.dansLaPeriode(definition.options().periodeControle(), LocalDateTime.now()))) {
+                || !donnees.dansLaPeriode(definition.options().periodeControle(), LocalDateTime.now())
+                || suspendu.test(tache.cible()))) {
             planifier(new Tache(tache.cible(), System.currentTimeMillis() + intervalle, false));
             return;
         }
