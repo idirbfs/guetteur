@@ -8,7 +8,17 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties("guetteur")
 public record GuetteurProperties(@DefaultValue("") String configuration, @DefaultValue Execution execution,
-        @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis, @DefaultValue MesuresReglages mesures) {
+        @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis, @DefaultValue MesuresReglages mesures, @DefaultValue Workers workers, @DefaultValue Secours secours) {
+
+    /** {@code port} à 0 : pas de workers distants. */
+    public record Workers(@DefaultValue("0") int port, @DefaultValue("127.0.0.1") String adresse,
+            @DefaultValue("") String jetons, @DefaultValue("") String magasin, @DefaultValue("") String motDePasse,
+            @DefaultValue("") String temoin) {
+    }
+
+    public record Secours(@DefaultValue("false") boolean actif, @DefaultValue("guetteur:chef") String cle,
+            @DefaultValue("15s") Duration duree) {
+    }
 
     /** {@code url} : écriture au protocole InfluxDB ; {@code graphe} : lien posé sur chaque objet dans Thruk. */
     public record MesuresReglages(@DefaultValue("") String url, @DefaultValue("") String graphe) {

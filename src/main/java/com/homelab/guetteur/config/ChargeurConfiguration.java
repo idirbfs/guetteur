@@ -42,7 +42,7 @@ public final class ChargeurConfiguration {
             "notification_interval", "first_notification_delay", "notification_period", "notification_options",
             "notifications_enabled", "flap_detection_enabled", "low_flap_threshold", "high_flap_threshold",
             "check_freshness", "freshness_threshold", "active_checks_enabled", "passive_checks_enabled", "notes",
-            "notes_url", "action_url");
+            "notes_url", "action_url", "poller_tag");
     private static final List<String> JOURS = List.of("monday", "tuesday", "wednesday", "thursday", "friday",
             "saturday", "sunday");
     private static final Map<String, Set<String>> DIRECTIVES = Map.ofEntries(
@@ -339,7 +339,8 @@ public final class ChargeurConfiguration {
             // héritage implicite de Nagios : ce que le service tait vient de son hôte
             var origine = heriter(origines.get(hote), new HashSet<>());
             var complet = new LinkedHashMap<>(d);
-            for (String cle : List.of("contacts", "contact_groups", "notification_interval", "notification_period")) {
+            for (String cle : List.of("contacts", "contact_groups", "notification_interval", "notification_period",
+                    "poller_tag")) {
                 if (!d.containsKey("contacts") && !d.containsKey("contact_groups") || !cle.startsWith("contact")) {
                     if (origine.containsKey(cle)) {
                         complet.putIfAbsent(cle, origine.get(cle));
@@ -431,7 +432,9 @@ public final class ChargeurConfiguration {
                 Duration.ofSeconds((long) positifOuNul(o, d, "freshness_threshold", 0)),
                 drapeau(d, "active_checks_enabled", true), drapeau(d, "passive_checks_enabled", true),
                 periodeConnue(o, d, "check_period"), variables(d), d.getOrDefault("notes", ""),
-                d.getOrDefault("notes_url", ""), d.getOrDefault("action_url", ""));
+                d.getOrDefault("notes_url", ""), d.getOrDefault("action_url", ""),
+                // « None » est la valeur de Shinken pour « aucune zone »
+                d.getOrDefault("poller_tag", "").equals("None") ? "" : d.getOrDefault("poller_tag", ""));
     }
 
     private void escalade(Objet o, Map<String, String> d, boolean surService) {

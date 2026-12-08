@@ -1,6 +1,12 @@
 package com.homelab.guetteur;
 
+import com.homelab.guetteur.distant.ProgrammeWorker;
+import com.homelab.guetteur.secours.Verrou;
 import java.nio.file.Path;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationEnvironmentPreparedEvent;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.context.ApplicationListener;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
@@ -14,6 +20,38 @@ public class GuetteurApplication {
         if (args.length == 2 && args[0].equals("--verifier")) {
             System.exit(Verification.executer(Path.of(args[1]), System.out));
         }
-        SpringApplication.run(GuetteurApplication.class, args);
+        if (args.length > 0 && args[0].equals("--worker")) {
+            System.exit(ProgrammeWorker.executer(args, System.out));
+        }
+        var application = new SpringApplication(GuetteurApplication.class);
+        // avant de créer quoi que ce soit : ni port ouvert ni contrôle tant qu'une autre instance travaille
+        application.addListeners((ApplicationListener<ApplicationEnvironmentPreparedEvent>) evenement ->
+                prendreLaMain(Binder.get(evenement.getEnvironment())
+                        .bindOrCreate("guetteur", GuetteurProperties.class)));
+        application.run(args);
+    }
+
+    private static void prendreLaMain(GuetteurProperties reglages) {
+        var secours = reglages.secours();
+        if (!secours.actif()) {
+            return;
+        }
+        if (reglages.redis().url().isBlank()) {
+            throw new IllegalStateException("guetteur.secours.actif exige guetteur.redis.url");
+        }
+        var verrou = new Verrou(reglages.redis().url(), secours.cle(), secours.duree());
+        try {
+            verrou.attendre();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("attente du verrou interrompue", e);
+        }
+        verrou.garder(() -> {
+            LoggerFactory.getLogger(GuetteurApplication.class)
+                    .error("Une autre instance a pris la main : arrêt immédiat, sans écrire les états");
+            Runtime.getRuntime().halt(REDEMARRER);
+        });
+        // rendu après la fermeture du contexte, donc après la dernière sauvegarde des états
+        SpringApplication.getShutdownHandlers().add(verrou::close);
     }
 }

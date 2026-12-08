@@ -7,6 +7,12 @@ import com.homelab.guetteur.alerte.Oscillations;
 import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.execution.Executant;
 import com.homelab.guetteur.execution.Ordonnanceur;
+import com.homelab.guetteur.execution.SurveillanceZones;
+import com.homelab.guetteur.distant.Jeton;
+import com.homelab.guetteur.distant.ServeurWorkers;
+import com.homelab.guetteur.distant.Tls;
+import java.io.IOException;
+import java.net.InetSocketAddress;
 import com.homelab.guetteur.execution.Traitement;
 import com.homelab.guetteur.suivi.Base;
 import com.homelab.guetteur.suivi.CommandesExternes;
@@ -172,12 +178,30 @@ class ConfigurationGuetteur {
                 }, secondes, secondes, TimeUnit.SECONDS);
     }
 
+    @Bean(destroyMethod = "close")
+    @ConditionalOnExpression("${guetteur.workers.port:0} > 0")
+    ServeurWorkers serveurWorkers(GuetteurProperties reglages) throws IOException {
+        var w = reglages.workers();
+        if (w.jetons().isBlank()) {
+            throw new IllegalStateException("guetteur.workers.port exige guetteur.workers.jetons");
+        }
+        return new ServeurWorkers(new InetSocketAddress(w.adresse(), w.port()),
+                w.magasin().isBlank() ? null : Tls.serveur(Path.of(w.magasin()), w.motDePasse()),
+                Jeton.lire(Path.of(w.jetons())), reglages.execution().delai());
+    }
+
     @Bean(initMethod = "demarrer", destroyMethod = "close")
     @ConditionalOnBooleanProperty("guetteur.execution.active")
     Ordonnanceur ordonnanceur(GuetteurProperties reglages, Donnees donnees, Traitement traitement,
-            Executant executant, Dependances dependances) {
+            Executant executant, Dependances dependances, ObjectProvider<ServeurWorkers> serveurWorkers) {
         var ordonnanceur = new Ordonnanceur(donnees, executant, traitement, reglages.execution().paralleles());
         ordonnanceur.suspendreSi(dependances::bloqueControle);
+        serveurWorkers.ifAvailable(serveur -> {
+            ordonnanceur.deporter(serveur);
+            // première vérification après 15 s : le temps pour les workers de se connecter
+            repeter("zones", new SurveillanceZones(donnees, serveur::workers, traitement,
+                    reglages.workers().temoin())::verifier, 15);
+        });
         var fraicheur = new Fraicheur(donnees, ordonnanceur, ConfigurationGuetteur::maintenant);
         repeter("fraicheur", fraicheur::verifier, 15);
         var journal = LoggerFactory.getLogger(Ordonnanceur.class);

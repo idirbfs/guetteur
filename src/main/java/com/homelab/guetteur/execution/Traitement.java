@@ -1,6 +1,7 @@
 package com.homelab.guetteur.execution;
 
 import com.homelab.guetteur.livestatus.Donnees;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
@@ -48,8 +49,9 @@ public class Traitement {
             int etatAvant = entier(ligne, "state");
             int typeAvant = entier(ligne, "state_type");
             int hardAvant = entier(ligne, "last_hard_state");
-            var changements = Etats.suivant(ligne, resultat, cible.definition().service() == null,
-                    injoignable.test(cible), horloge.getAsLong());
+            var changements = new HashMap<>(Etats.suivant(ligne, resultat, cible.definition().service() == null,
+                    injoignable.test(cible), horloge.getAsLong()));
+            changements.put("staleness", 0.0);
             ligne.maj(changements);
             var transition = new Transition(connu, etatAvant, typeAvant, (int) changements.get("state"),
                     (int) changements.get("state_type"), (int) changements.get("current_attempt"), hardAvant,

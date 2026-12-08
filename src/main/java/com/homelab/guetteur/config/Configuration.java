@@ -31,11 +31,11 @@ public record Configuration(List<Supervise> hotes, List<Supervise> services, Map
             Set<Character> optionsNotification, boolean notifications, boolean flapping, double seuilBas,
             double seuilHaut, List<String> parents, boolean fraicheur, Duration seuilFraicheur, boolean actifs,
             boolean passifs, String periodeControle, Map<String, String> variables, String notes, String urlNotes,
-            String urlAction) {
+            String urlAction, String zone) {
 
         public static final Options DEFAUT = new Options(Set.of(), Set.of(), Set.of(), Duration.ofHours(1),
                 Duration.ZERO, "24x7", Set.of('w', 'u', 'c', 'd', 'r', 'f', 's'), true, true, 25, 50, List.of(), false,
-                Duration.ZERO, true, true, "24x7", Map.of(), "", "", "");
+                Duration.ZERO, true, true, "24x7", Map.of(), "", "", "", "");
     }
 
     /** Membres : noms d'hôtes ou de contacts ; pour les services, « hôte\nservice ». */

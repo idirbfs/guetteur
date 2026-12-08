@@ -3,6 +3,10 @@ package com.homelab.guetteur.execution;
 import com.homelab.guetteur.livestatus.Donnees;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import com.homelab.guetteur.config.ErreurConfiguration;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -19,15 +23,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Lance chaque contrôle à son heure. shortcut: file et états en mémoire d'une seule JVM, exécution locale ;
- * Redis et workers distants quand une machine ne suffit plus.
+ * Lance chaque contrôle à son heure, sur place ou par les workers de sa zone. shortcut: file en mémoire d'une
+ * seule JVM ; à partager quand plusieurs instances devront ordonnancer ensemble.
  */
 public class Ordonnanceur implements Planificateur, AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(Ordonnanceur.class);
 
     /** Activité depuis le bilan précédent. Retard : écart entre l'heure prévue et le lancement. */
-    public record Bilan(long executes, long creneauxSautes, int enVol, long retardP50Ms, long retardP99Ms,
+    public record Bilan(long executes, long creneauxSautes, long sansReponse, int enVol, long retardP50Ms, long retardP99Ms,
             long dureeMoyenneMs) {
     }
 
@@ -54,6 +58,9 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
     private final List<Thread> fils = new ArrayList<>();
     private final AtomicInteger enVol = new AtomicInteger();
     private final LongAdder sautes = new LongAdder();
+    private final LongAdder perdus = new LongAdder();
+    private final ExecutorService retours = Executors.newVirtualThreadPerTaskExecutor();
+    private volatile Distant distant;
     private final ConcurrentLinkedQueue<long[]> mesures = new ConcurrentLinkedQueue<>();
 
     public Ordonnanceur(Donnees donnees, Executant executant, int paralleles) {
@@ -74,7 +81,19 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
         this.suspendu = condition;
     }
 
+    /** Les contrôles d'une zone ({@code poller_tag}) vont aux workers de cette zone. */
+    public void deporter(Distant distant) {
+        this.distant = distant;
+    }
+
     public void demarrer() {
+        if (distant == null) {
+            donnees.surveilles().stream().map(s -> s.definition().options().zone()).filter(z -> !z.isEmpty())
+                    .findFirst().ifPresent(zone -> {
+                        throw new ErreurConfiguration("poller_tag " + zone
+                                + " : aucun serveur de workers (guetteur.workers.port)");
+                    });
+        }
         long maintenant = System.currentTimeMillis();
         for (var cible : donnees.surveilles()) {
             var d = cible.definition();
@@ -135,8 +154,28 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
             return;
         }
         enVol.incrementAndGet();
+        String zone = definition.options().zone();
+        if (zone.isEmpty()) {
+            conclure(tache, retard, () -> executant.executer(definition.arguments()));
+        } else {
+            // sans bloquer le fil : un worker lent ne doit pas retarder les contrôles locaux
+            distant.soumettre(zone, definition.arguments()).whenCompleteAsync(
+                    (resultat, erreur) -> conclure(tache, retard, () -> resultat), retours);
+        }
+    }
+
+    /** {@code execution} rend {@code null} quand aucun résultat n'est arrivé : l'état ne change pas. */
+    private void conclure(Tache tache, long retard, Supplier<ResultatControle> execution) {
+        var definition = tache.cible().definition();
+        var ligne = tache.cible().ligne();
+        long intervalle = definition.intervalle().toMillis();
         try {
-            var resultat = executant.executer(definition.arguments());
+            var resultat = execution.get();
+            if (resultat == null) {
+                perdus.increment();
+                planifier(new Tache(tache.cible(), System.currentTimeMillis() + definition.reessai().toMillis(), false));
+                return;
+            }
             var changements = traitement.appliquer(tache.cible(), resultat);
             if (changements.get("state_type").equals(0)) {
                 intervalle = definition.reessai().toMillis();
@@ -170,12 +209,13 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
         long[] tries = retards.stream().mapToLong(Long::longValue).toArray();
         Arrays.sort(tries);
         int n = tries.length;
-        return new Bilan(n, sautes.sumThenReset(), enVol.get(), n == 0 ? 0 : tries[n / 2],
+        return new Bilan(n, sautes.sumThenReset(), perdus.sumThenReset(), enVol.get(), n == 0 ? 0 : tries[n / 2],
                 n == 0 ? 0 : tries[(int) (n * 0.99)], n == 0 ? 0 : durees / n);
     }
 
     @Override
     public void close() throws InterruptedException {
+        retours.shutdown();
         fils.forEach(Thread::interrupt);
         for (Thread fil : fils) {
             fil.join(2000);
