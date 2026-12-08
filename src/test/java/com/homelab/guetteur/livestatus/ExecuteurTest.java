@@ -44,7 +44,8 @@ class ExecuteurTest {
     @Test
     void sansColonnesToutesSontRendues() {
         var r = executer("GET timeperiods");
-        assertEquals(List.of("name", "alias", "exclusions"), r.colonnes());
+        assertTrue(r.colonnes().containsAll(List.of("name", "alias", "exclusions", "days", "in")));
+        assertEquals(r.colonnes().size(), r.lignes().getFirst().size());
     }
 
     @Test

@@ -25,9 +25,18 @@ Thruk doit rejouer ce parcours.
 
 - **`AuthUser` est accepté puis ignoré : tout utilisateur de Thruk voit tout.** À traiter avant des données réelles.
 - Pas de délai à l'écriture : un client local qui ne lit pas retient une des 100 connexions.
-- Quelques réponses restent approximatives (`ColumnHeaders` avec `Stats`, `ColumnHeaders: off` sans `Columns`,
-  statistiques `std`, direction de tri inconnue, fins de ligne CRLF).
+- Quelques réponses restent approximatives (statistiques `std`, direction de tri inconnue, fins de ligne CRLF).
 - Une connexion `KeepAlive` inactive est fermée après 10 s.
+
+## Comparaison avec Naemon 1.6.0
+
+Colonnes et types alignés sur `GET columns` (test `ReferenceNaemonTest`), en-têtes `stats_n` ajoutés.
+
+Écarts volontaires, Naemon étant plus permissif :
+
+- colonne inconnue : Naemon répond 200, Guetteur 400 (rien de silencieux) ;
+- sur une liste, `~`, `~~`, `=~`, `<=` et `>` sont ignorés par Naemon (toutes les lignes sont rendues) ; Guetteur
+  applique les expressions élément par élément et refuse `<=` et `>`.
 
 ## Non vérifié
 
@@ -35,7 +44,6 @@ Thruk doit rejouer ce parcours.
 - Les actions de Thruk : les commandes sont reçues, journalisées et sans effet.
 - Les pages avec des données réelles : groupes, contacts, commentaires, downtimes et journal sont vides.
 - Les filtres avancés et les gros volumes.
-- Les types de colonnes, déduits de leur nom faute de Naemon de référence.
 - `wrapped_json`, que Thruk ne demande pas tant que la version annoncée ne se termine pas par `-naemon`.
 
 ## Rejouer

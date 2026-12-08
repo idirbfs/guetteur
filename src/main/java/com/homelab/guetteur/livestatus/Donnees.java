@@ -68,6 +68,7 @@ public class Donnees {
             case "string" -> "";
             case "float" -> 0.0;
             case "list" -> List.of();
+            case "dict" -> Map.of();
             default -> 0;
         }));
         return ligne;

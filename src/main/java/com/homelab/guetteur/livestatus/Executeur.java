@@ -65,7 +65,11 @@ public final class Executeur {
             requete.stats().forEach(s -> valeurs.add(calculer(s, lignes)));
             resultat.add(valeurs);
         });
-        return new Resultat(requete.colonnes(), resultat, resultat.size());
+        var colonnes = new ArrayList<>(requete.colonnes());
+        for (int i = 1; i <= requete.stats().size(); i++) {
+            colonnes.add("stats_" + i);
+        }
+        return new Resultat(colonnes, resultat, resultat.size());
     }
 
     private static Object calculer(Stat stat, List<Map<String, Object>> lignes) {
