@@ -34,9 +34,10 @@ class SuiviTest {
         donnees = new Donnees(new Configuration(
                 List.of(new Configuration.Supervise("h", null, "h", "127.0.0.1", "c", List.of("c"), minute, minute, 1)),
                 List.of(new Configuration.Supervise("h", "s", "h", "127.0.0.1", "c", List.of("c"), minute, minute, 1))));
-        suivi = new Suivi(base, donnees, horloge::get);
-        traitement = new Traitement(horloge::get, List.of(suivi));
-        commandes = new CommandesExternes(donnees, suivi, traitement,
+        var journal = new Journal(base, donnees, horloge::get);
+        suivi = new Suivi(base, donnees, horloge::get, journal);
+        traitement = new Traitement(horloge::get, List.of(journal, suivi));
+        commandes = new CommandesExternes(donnees, suivi, journal, traitement,
                 (cible, quand, force) -> relances.add(cible.definition().service() + "@" + quand + " " + force));
     }
 
@@ -100,6 +101,8 @@ class SuiviTest {
         commandes.executer("[1] ADD_HOST_COMMENT;h;1;idir;note");
         commandes.executer("[1] SCHEDULE_HOST_SVC_DOWNTIME;h;1000;4600;1;0;0;idir;tout");
         demarrer();
+        // premier résultat après redémarrage : l'état d'avant est inconnu, ce n'est pas un changement
+        resultat(2);
         assertEquals(1, service("acknowledged"));
         assertEquals(1, service("scheduled_downtime_depth"));
         assertEquals(2, table("comments").size());

@@ -6,6 +6,9 @@ import com.homelab.guetteur.execution.Ordonnanceur;
 import com.homelab.guetteur.execution.Traitement;
 import com.homelab.guetteur.suivi.Base;
 import com.homelab.guetteur.suivi.CommandesExternes;
+import com.homelab.guetteur.suivi.Journal;
+import java.time.LocalDate;
+import java.util.concurrent.atomic.AtomicReference;
 import com.homelab.guetteur.suivi.Suivi;
 import java.time.Instant;
 import java.util.List;
@@ -38,21 +41,35 @@ class ConfigurationGuetteur {
     }
 
     @Bean
-    Suivi suivi(Base base, Donnees donnees) {
-        var suivi = new Suivi(base, donnees, ConfigurationGuetteur::maintenant);
+    Journal journal(Base base, Donnees donnees, GuetteurProperties reglages) {
+        var journal = new Journal(base, donnees, ConfigurationGuetteur::maintenant);
+        var jour = new AtomicReference<>(LocalDate.now());
+        repeter("journal", () -> {
+            var aujourdhui = LocalDate.now();
+            if (!aujourdhui.equals(jour.getAndSet(aujourdhui))) {
+                journal.etatsCourants();
+                journal.purger(reglages.conservationJours());
+            }
+        }, 30);
+        return journal;
+    }
+
+    @Bean
+    Suivi suivi(Base base, Donnees donnees, Journal journal) {
+        var suivi = new Suivi(base, donnees, ConfigurationGuetteur::maintenant, journal);
         repeter("tic", suivi::tic, 1);
         return suivi;
     }
 
     @Bean
-    Traitement traitement(Suivi suivi) {
-        return new Traitement(ConfigurationGuetteur::maintenant, List.of(suivi));
+    Traitement traitement(Journal journal, Suivi suivi) {
+        return new Traitement(ConfigurationGuetteur::maintenant, List.of(journal, suivi));
     }
 
     @Bean
-    CommandesExternes commandesExternes(Donnees donnees, Suivi suivi, Traitement traitement,
+    CommandesExternes commandesExternes(Donnees donnees, Suivi suivi, Journal journal, Traitement traitement,
             ObjectProvider<Ordonnanceur> ordonnanceur) {
-        return new CommandesExternes(donnees, suivi, traitement,
+        return new CommandesExternes(donnees, suivi, journal, traitement,
                 (cible, quand, force) -> ordonnanceur.ifAvailable(o -> o.relancer(cible, quand, force)));
     }
 

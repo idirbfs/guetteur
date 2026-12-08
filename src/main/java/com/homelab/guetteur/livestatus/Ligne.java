@@ -44,11 +44,19 @@ public final class Ligne extends AbstractMap<String, Object> {
         if (!(cle instanceof String colonne) || !defauts.containsKey(colonne)) {
             return null;
         }
-        if (hote != null && colonne.startsWith("host_")) {
-            return hote.get(colonne.substring(5));
-        }
-        if (service != null && colonne.startsWith("service_")) {
-            return service.get(colonne.substring(8));
+        // une valeur propre l'emporte : le journal garde les noms d'objets qui n'existent plus
+        if (hote != null || service != null) {
+            Object propre = valeurs.get(colonne);
+            if (propre != null) {
+                return propre;
+            }
+            String nom = colonne.startsWith("current_") ? colonne.substring(8) : colonne;
+            if (hote != null && nom.startsWith("host_")) {
+                return hote.get(nom.substring(5));
+            }
+            if (service != null && nom.startsWith("service_")) {
+                return service.get(nom.substring(8));
+            }
         }
         if (services != null && colonne.startsWith("num_services")) {
             return compter(colonne);

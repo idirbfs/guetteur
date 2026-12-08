@@ -40,6 +40,8 @@ public final class Analyseur {
         List<Stat> stats = new ArrayList<>();
         Set<String> citees = new LinkedHashSet<>();
         Map<String, String> entetes = new LinkedHashMap<>();
+        // même pile que les filtres : ce que chacun impose à la colonne « time »
+        List<Periode> periodes = new ArrayList<>();
         for (String ligne : lignes.subList(1, lignes.size())) {
             int deuxPoints = ligne.indexOf(':');
             if (deuxPoints < 0) {
@@ -57,10 +59,25 @@ public final class Analyseur {
                         throw new ErreurLql(400, "trop de colonnes : " + colonnes.size());
                     }
                 }
-                case "Filter" -> filtres.add(filtre(valeur, citees));
-                case "And" -> combiner(filtres, entier(nom, valeur), true);
-                case "Or" -> combiner(filtres, entier(nom, valeur), false);
-                case "Negate" -> filtres.add(depiler(filtres, nom).negate());
+                case "Filter" -> {
+                    filtres.add(filtre(valeur, citees));
+                    periodes.add(periode(valeur));
+                }
+                case "And", "Or" -> {
+                    int n = entier(nom, valeur);
+                    combiner(filtres, n, nom.equals("And"));
+                    Periode p = null;
+                    for (int i = 0; i < n; i++) {
+                        Periode membre = periodes.removeLast();
+                        p = p == null ? membre : nom.equals("And") ? p.et(membre) : p.ou(membre);
+                    }
+                    periodes.add(p == null ? Periode.TOUT : p);
+                }
+                case "Negate" -> {
+                    filtres.add(depiler(filtres, nom).negate());
+                    periodes.removeLast();
+                    periodes.add(Periode.TOUT);
+                }
                 case "Stats" -> stats.add(stat(valeur, citees));
                 case "StatsAnd" -> combinerStats(stats, entier(nom, valeur), true);
                 case "StatsOr" -> combinerStats(stats, entier(nom, valeur), false);
@@ -89,7 +106,22 @@ public final class Analyseur {
         }
         // liste parcourue plutôt que prédicats chaînés : pas de débordement de pile
         Predicate<Map<String, Object>> tout = l -> filtres.stream().allMatch(f -> f.test(l));
-        return new Requete(premiere.substring(4).strip(), colonnes, tout, stats, citees, entetes);
+        return new Requete(premiere.substring(4).strip(), colonnes, tout, stats, citees, entetes,
+                periodes.stream().reduce(Periode.TOUT, Periode::et));
+    }
+
+    private static Periode periode(String filtre) {
+        String[] mots = filtre.split(" ", 3);
+        if (mots.length < 3 || !mots[0].equals("time") || !mots[2].matches("\\d{1,18}")) {
+            return Periode.TOUT;
+        }
+        long t = Long.parseLong(mots[2]);
+        return switch (mots[1]) {
+            case "=" -> new Periode(t, t);
+            case ">", ">=" -> new Periode(t, Long.MAX_VALUE);
+            case "<", "<=" -> new Periode(0, t);
+            default -> Periode.TOUT;
+        };
     }
 
     private static Stat stat(String valeur, Set<String> citees) {

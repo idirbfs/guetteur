@@ -33,18 +33,20 @@ public class Suivi implements Traitement.Observateur {
     private final Base base;
     private final Donnees donnees;
     private final LongSupplier horloge;
+    private final Journal journal;
     private final Map<Long, Commentaire> commentaires = new LinkedHashMap<>();
     private final Map<Long, Arret> arrets = new LinkedHashMap<>();
     private final Map<Donnees.Surveille, Acquittement> acquittements = new LinkedHashMap<>();
     private long dernierId;
 
-    public Suivi(Base base, Donnees donnees, LongSupplier horloge) {
+    public Suivi(Base base, Donnees donnees, LongSupplier horloge, Journal journal) {
+        this.journal = journal;
         this.base = base;
         this.donnees = donnees;
         this.horloge = horloge;
         charger();
-        donnees.fournir("comments", this::lignesCommentaires);
-        donnees.fournir("downtimes", this::lignesArrets);
+        donnees.fournir("comments", periode -> lignesCommentaires());
+        donnees.fournir("downtimes", periode -> lignesArrets());
     }
 
     private void charger() {
@@ -133,10 +135,19 @@ public class Suivi implements Traitement.Observateur {
     }
 
     public synchronized void supprimerArret(long id) {
+        retirerArret(id, "CANCELLED");
+    }
+
+    private void retirerArret(long id, String etape) {
         var a = arrets.remove(id);
         if (a != null) {
             base.sql().sql("delete from arret where id = ?").param(id).update();
-            donnees.trouver(a.hote(), a.service()).ifPresent(this::publier);
+            donnees.trouver(a.hote(), a.service()).ifPresent(cible -> {
+                publier(cible);
+                if (a.actifLe() > 0) {
+                    journal.arret(cible, etape);
+                }
+            });
         }
     }
 
@@ -146,12 +157,15 @@ public class Suivi implements Traitement.Observateur {
         for (var a : List.copyOf(arrets.values())) {
             boolean fini = a.actifLe() > 0 && !a.fixe() ? maintenant >= a.actifLe() + a.duree() : maintenant >= a.fin();
             if (fini) {
-                supprimerArret(a.id());
+                retirerArret(a.id(), "STOPPED");
             } else if (a.actifLe() == 0 && maintenant >= a.debut() && (a.fixe() || enProbleme(a))) {
                 var actif = a.active(maintenant);
                 base.sql().sql("update arret set actif_le = ? where id = ?").params(maintenant, a.id()).update();
                 arrets.put(a.id(), actif);
-                donnees.trouver(a.hote(), a.service()).ifPresent(this::publier);
+                donnees.trouver(a.hote(), a.service()).ifPresent(cible -> {
+                    publier(cible);
+                    journal.arret(cible, "STARTED");
+                });
             }
         }
     }
@@ -159,7 +173,7 @@ public class Suivi implements Traitement.Observateur {
     @Override
     public synchronized void apres(Donnees.Surveille cible, Traitement.Transition t) {
         var ack = acquittements.get(cible);
-        if (ack != null && (t.etat() == 0 || ack.genre() == 1 && t.change())) {
+        if (ack != null && (t.etat() == 0 || ack.genre() == 1 && t.connuAvant() && t.change())) {
             retirerAcquittement(cible);
         }
         if (t.etat() != 0 && arrets.values().stream()
@@ -206,7 +220,9 @@ public class Suivi implements Traitement.Observateur {
                     Map.entry("comment", c.texte()), Map.entry("entry_time", c.saisiLe()),
                     Map.entry("entry_type", c.typeEntree()), Map.entry("type", 1), Map.entry("source", 1),
                     Map.entry("persistent", c.persistant() ? 1 : 0), Map.entry("is_service", c.service().isEmpty() ? 0 : 1));
-            donnees.annexe("comments", v, c.hote(), c.service()).ifPresent(lignes::add);
+            if (donnees.trouver(c.hote(), c.service()).isPresent()) {
+                lignes.add(donnees.annexe("comments", v, c.hote(), c.service()));
+            }
         }
         return lignes;
     }
@@ -219,7 +235,9 @@ public class Suivi implements Traitement.Observateur {
                     Map.entry("start_time", a.debut()), Map.entry("end_time", a.fin()),
                     Map.entry("fixed", a.fixe() ? 1 : 0), Map.entry("duration", a.duree()),
                     Map.entry("type", a.actifLe() > 0 ? 0 : 1), Map.entry("is_service", a.service().isEmpty() ? 0 : 1));
-            donnees.annexe("downtimes", v, a.hote(), a.service()).ifPresent(lignes::add);
+            if (donnees.trouver(a.hote(), a.service()).isPresent()) {
+                lignes.add(donnees.annexe("downtimes", v, a.hote(), a.service()));
+            }
         }
         return lignes;
     }

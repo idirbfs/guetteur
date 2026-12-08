@@ -8,7 +8,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties("guetteur")
 public record GuetteurProperties(@DefaultValue("") String configuration, @DefaultValue Execution execution,
-        @DefaultValue Stockage base) {
+        @DefaultValue Stockage base, @DefaultValue("365") int conservationJours) {
 
     /** Sans URL : H2 en mémoire. */
     public record Stockage(@DefaultValue("") String url, @DefaultValue("") String utilisateur,

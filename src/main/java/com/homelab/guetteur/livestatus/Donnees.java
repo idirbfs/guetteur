@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Supplier;
+import java.util.function.Function;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -39,7 +39,7 @@ public class Donnees {
     private final List<Surveille> surveilles = new ArrayList<>();
     private final Map<String, Surveille> parNom = new HashMap<>();
     private final Map<String, List<Surveille>> servicesDe = new HashMap<>();
-    private final Map<String, Supplier<List<Map<String, Object>>>> vives = new ConcurrentHashMap<>();
+    private final Map<String, Function<Periode, List<Map<String, Object>>>> vives = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Object>> defautsPar = new HashMap<>();
 
     /** Démonstration : un hôte et un service fictifs, déjà OK, sans exécution. */
@@ -122,14 +122,18 @@ public class Donnees {
     }
 
     public Optional<Table> table(String nom) {
+        return table(nom, Periode.TOUT);
+    }
+
+    public Optional<Table> table(String nom, Periode periode) {
         var fixe = tables.get(nom);
         var vive = vives.get(nom);
         return vive == null || fixe == null ? Optional.ofNullable(fixe)
-                : Optional.of(new Table(nom, fixe.colonnes(), vive.get()));
+                : Optional.of(new Table(nom, fixe.colonnes(), vive.apply(periode)));
     }
 
     /** Une table dont le contenu change : ses lignes sont demandées à chaque requête. */
-    public void fournir(String nom, Supplier<List<Map<String, Object>>> lignes) {
+    public void fournir(String nom, Function<Periode, List<Map<String, Object>>> lignes) {
         vives.put(nom, lignes);
     }
 
@@ -147,10 +151,9 @@ public class Donnees {
     }
 
     /** Ligne d'une table annexe, qui donne aussi les colonnes {@code host_*} et {@code service_*} de son objet. */
-    public Optional<Map<String, Object>> annexe(String table, Map<String, Object> valeurs, String hote,
-            String service) {
-        return trouver(hote, "").map(h -> new Ligne(defautsPar.get(table), valeurs, h.ligne(), null,
-                service.isEmpty() ? null : trouver(hote, service).map(Surveille::ligne).orElse(null)));
+    public Map<String, Object> annexe(String table, Map<String, Object> valeurs, String hote, String service) {
+        return new Ligne(defautsPar.get(table), valeurs, trouver(hote, "").map(Surveille::ligne).orElse(null), null,
+                service.isEmpty() ? null : trouver(hote, service).map(Surveille::ligne).orElse(null));
     }
 
     public List<Surveille> surveilles() {

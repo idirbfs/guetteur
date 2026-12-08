@@ -6,7 +6,7 @@ Conception : `../specs/2026-12-08-guetteur-design.md`.
 ## Étapes
 
 - [x] 1. Commandes `COMMAND`, commentaires, acquittements, downtimes (vérifié depuis Thruk)
-- [ ] 2. Journal des événements (table `log`)
+- [x] 2. Journal des événements (table `log`) (historique, disponibilité, tendances vus dans Thruk)
 - [ ] 3. `hostgroup`, `servicegroup`, `contact`, `contactgroup`, `timeperiod`
 - [ ] 4. Droits par utilisateur (`AuthUser`)
 - [ ] 5. Notifications et escalades

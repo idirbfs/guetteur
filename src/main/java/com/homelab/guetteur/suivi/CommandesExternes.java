@@ -27,9 +27,12 @@ public class CommandesExternes {
 
     private final Donnees donnees;
     private final Suivi suivi;
+    private final Journal journal;
     private final Map<String, Commande> commandes = new HashMap<>();
 
-    public CommandesExternes(Donnees donnees, Suivi suivi, Traitement traitement, Planificateur planificateur) {
+    public CommandesExternes(Donnees donnees, Suivi suivi, Journal journal, Traitement traitement,
+            Planificateur planificateur) {
+        this.journal = journal;
         this.donnees = donnees;
         this.suivi = suivi;
 
@@ -142,6 +145,10 @@ public class CommandesExternes {
         }
         try {
             commande.action().accept(arguments);
+            // les résultats passifs sont trop nombreux, et leur sortie est déjà dans l'alerte qu'ils causent
+            if (!m.group(1).startsWith("PROCESS_")) {
+                journal.commande(ligne.substring(ligne.indexOf(']') + 2).strip());
+            }
             return true;
         } catch (RuntimeException e) {
             LOG.warn("Commande {} refusée : {}", m.group(1), e.getClass().getSimpleName());

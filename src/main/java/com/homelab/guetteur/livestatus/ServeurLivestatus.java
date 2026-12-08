@@ -174,7 +174,7 @@ public class ServeurLivestatus implements AutoCloseable {
     }
 
     private byte[] repondre(Requete requete) {
-        Table table = donnees.table(requete.table())
+        Table table = donnees.table(requete.table(), requete.periode())
                 .orElseThrow(() -> new ErreurLql(404, "table inconnue : " + requete.table()));
         boolean avecColonnes = "on".equals(requete.entetes().get("ColumnHeaders"))
                 || requete.colonnes().isEmpty() && requete.stats().isEmpty();
