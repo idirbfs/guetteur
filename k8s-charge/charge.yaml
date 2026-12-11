@@ -1,0 +1,176 @@
+# Test de charge de Guetteur (100 100 contrôles par minute : 9 100 hôtes + 91 000 services, intervalle 1 minute).
+# Espace de noms jetable, séparé de la supervision réelle ; piloté par outils/charge-k8s.sh (pas par Argo CD).
+# GUETTEUR_IMAGE est remplacé par l'image déployée dans k8s/deployment.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: guetteur-charge
+---
+# PostgreSQL de test : disque d'emptyDir, fsync et commits synchrones coupés. Réglage valable seulement ici : on mesure
+# Guetteur, pas le disque.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: guetteur-charge
+spec:
+  selector: {app: postgres}
+  ports:
+    - {name: postgres, port: 5432}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: guetteur-charge
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: mbelfares
+      securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70}
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          args: ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "max_connections=100"]
+          env:
+            - {name: POSTGRES_DB, value: guetteur}
+            - {name: POSTGRES_USER, value: guetteur}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: charge-secrets, key: base-motdepasse}}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          readinessProbe:
+            exec: {command: ["pg_isready", "-U", "guetteur", "-d", "guetteur"]}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+          volumeMounts:
+            - {name: donnees, mountPath: /var/lib/postgresql/data}
+      volumes:
+        - {name: donnees, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: guetteur-charge
+spec:
+  selector: {app: redis}
+  ports:
+    - {name: redis, port: 6379}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: guetteur-charge
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: redis}
+  template:
+    metadata:
+      labels: {app: redis}
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: mbelfares
+      securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 1000, fsGroup: 1000}
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          args: ["redis-server", "--save", "", "--appendonly", "no"]
+          readinessProbe:
+            tcpSocket: {port: 6379}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+---
+# Guetteur + cibles factices dans le même pod : les contrôles visent 127.0.0.1 et ne sortent pas du pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guetteur
+  namespace: guetteur-charge
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: guetteur}
+  template:
+    metadata:
+      labels: {app: guetteur}
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: mbelfares
+      imagePullSecrets:
+        - name: gitea-registry
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      initContainers:
+        # Génère la configuration puis remplace ce que le pod ne peut pas faire : ping (pas de CAP_NET_RAW), NRPE et SNMP
+        # (aucun démon), notifications (script absent de l'image) deviennent des check_tcp_local ou check_dummy.
+        - name: generer
+          image: python:3.13-alpine
+          command: ["sh", "-ec"]
+          args:
+            - |
+              python3 /generateur/generer-config.py /config --applications 910
+              cd /config
+              sed -i 's#/usr/lib/nagios/plugins#/usr/lib/monitoring-plugins#' communs/communs.cfg
+              find applications -name services.cfg -exec sed -i \
+                -e 's#check_tcp_local!80$#check_tcp_local!8081#' \
+                -e 's#check_ping!100,20%!500,60%#check_tcp_local!8081#' \
+                -e 's#check_nrpe!check_[a-z_]*#check_tcp_local!5666#' \
+                -e 's#check_snmp!\.1\.3[0-9.]*#check_tcp_local!5666#' {} +
+              sed -i -e 's#check_ping!100,20%!500,60%#check_tcp_local!8081#' \
+                -e 's#\$USER2\$/notifier-fichier .*#$USER1$/check_dummy 0 notification#' communs/communs.cfg
+              echo "configuration prête : $(find applications -name hosts.cfg | wc -l) applications"
+          volumeMounts:
+            - {name: generateur, mountPath: /generateur, readOnly: true}
+            - {name: configuration, mountPath: /config}
+          resources:
+            requests: {cpu: 500m, memory: 256Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+      containers:
+        - name: guetteur
+          image: GUETTEUR_IMAGE
+          args:
+            - --guetteur.configuration=/config
+            - --guetteur.execution.active=true
+            - --guetteur.execution.repertoires-plugins=/usr/lib/monitoring-plugins
+            - --guetteur.execution.paralleles=48
+          env:
+            - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=50"}
+            - {name: GUETTEUR_BASE_URL, value: "jdbc:postgresql://postgres:5432/guetteur"}
+            - {name: GUETTEUR_BASE_UTILISATEUR, value: guetteur}
+            - name: GUETTEUR_BASE_MOTDEPASSE
+              valueFrom: {secretKeyRef: {name: charge-secrets, key: base-motdepasse}}
+            - {name: GUETTEUR_REDIS_URL, value: "redis://redis:6379/0"}
+          resources:
+            requests: {cpu: "4", memory: 3Gi}
+            limits: {cpu: "10", memory: 6Gi}
+          securityContext: {allowPrivilegeEscalation: false}
+          volumeMounts:
+            - {name: configuration, mountPath: /config, readOnly: true}
+        - name: cibles
+          image: python:3.13-alpine
+          command: ["python3", "/generateur/cibles.py"]
+          resources:
+            requests: {cpu: 500m, memory: 64Mi}
+            limits: {cpu: "2", memory: 256Mi}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+          volumeMounts:
+            - {name: generateur, mountPath: /generateur, readOnly: true}
+      volumes:
+        - {name: generateur, configMap: {name: generateur}}
+        - {name: configuration, emptyDir: {}}
