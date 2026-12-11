@@ -61,3 +61,41 @@ configuration, 182 000 premiers résultats), a un p99 de 1,3 s ; le régime éta
 - Le Guetteur de production (namespace `guetteur`) est resté à 2/2 prêt pendant l'essai.
 - Conclusion : 200 200 par minute est le maximum mesuré sur ce nœud. Au-delà, il faut des nœuds en plus (un réplica par
   machine), ce qui demande la confiance du registre sur ces nœuds.
+
+## Essai à 400 400 contrôles par minute (2 réplicas, un par machine) : tenu
+
+Même configuration (`outils/charge-k8s.sh demarrer 3640 2`, 36 400 hôtes, 364 000 services), mais le StatefulSet a une
+anti-affinité par nœud sur `mbelfares` et `master` : `guetteur-0` sur `mbelfares` (avec PostgreSQL, Redis et 18 autres pods),
+`guetteur-1` sur `master` (14 cœurs, nœud presque inactif). Le registre est de confiance sur les deux. Limites par pod :
+10 cœurs et 6 Gi.
+
+| Fenêtre de 30 s | Exécutés `guetteur-0` / `guetteur-1` (100 100 attendus) | Créneaux sautés | p99 du retard (0 / 1) | Charge `mbelfares` / `master` |
+|---|---|---|---|---|
+| 1 (démarrage) | 99 942 / 99 830 | 0 | 1,3 s / 476 ms | 9,3 / 5,4 |
+| 2 | 99 748 / 100 277 | 0 | 36 / 15 ms | 10,3 / 8,1 |
+| 3 | 100 338 / 100 040 | 0 | 81 / 4 ms | 11,6 / 7,0 |
+| 4 | 100 178 / 100 161 | 0 | 45 / 25 ms | 14,3 / 6,1 |
+| 5 | 100 223 / 100 048 | 0 | 54 / 21 ms | 15,3 / 7,0 |
+
+| Mesure (60 s) | `guetteur-0` (`mbelfares`) | `guetteur-1` (`master`) |
+|---|---|---|
+| CPU du pod | 7,52 cœurs | 5,10 cœurs |
+| Mémoire | 4 077 Mo | 4 099 Mo |
+| Périodes ralenties (`nr_throttled`, cumulé) | 110 | 33 |
+| Services à OK / WARNING / CRITICAL / inconnu | 181 636 / 364 / 0 / 0 | 181 454 / 364 / 182 / 0 |
+| Contrôles sans réponse, redémarrages | 0, 0 | 0, 0 |
+
+Résultat : 400 400 contrôles par minute tenus, 0 créneau sauté, 0 sans réponse, p99 entre 4 et 81 ms en régime établi. Le Guetteur
+de production (`guetteur-0` et `guetteur-1` du namespace `guetteur`) est resté à 2/2 prêt.
+
+- **Le placement fait la différence** : les mêmes 400 400 par minute sur le seul `mbelfares` plafonnaient à 145 000 par minute
+  (voir ci-dessus). Avec un réplica par machine, le partage tient la charge.
+- **CPU total** : 12,6 cœurs pour 400 400 par minute, soit 3,15 cœurs pour 100 100, moins que les 3,9 mesurés quand les deux
+  pods se partageaient `mbelfares` (la contention du nœud coûtait du CPU). Le pod de `mbelfares` consomme plus (7,5 contre 5,1
+  cœurs) pour le même travail : c'est un WSL chargé de PostgreSQL, de Redis et d'autres pods.
+- **`mbelfares` est le maillon faible** : charge 15,3 sur 16 en fin d'essai et du throttling (110 périodes) ; `master` reste à 7
+  sur 14. Pour aller au-delà, déplacer PostgreSQL et Redis du test, ou mettre un des réplicas sur un autre nœud
+  (`worker-2` : 6 cœurs, 28 Go).
+- **PostgreSQL et Redis du test** sont sur `mbelfares` : le pod de `master` les joint par le réseau du cluster (Flannel), sans
+  effet visible sur le débit.
+- Mêmes réserves que plus haut : cibles dans la boucle locale de chaque pod, essai de quelques minutes seulement.

@@ -113,8 +113,18 @@ spec:
     metadata:
       labels: {app: guetteur}
     spec:
-      nodeSelector:
-        kubernetes.io/hostname: mbelfares
+      # Un réplica par machine : mbelfares et master (le registre est de confiance sur les deux).
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: kubernetes.io/hostname, operator: In, values: [mbelfares, master]}
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: {app: guetteur}
+              topologyKey: kubernetes.io/hostname
       imagePullSecrets:
         - name: gitea-registry
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
