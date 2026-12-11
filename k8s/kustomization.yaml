@@ -1,0 +1,17 @@
+# Argo CD lit ce répertoire avec kustomize. La configuration de supervision (configuration/*.cfg) devient un ConfigMap
+# dont le nom porte un condensé : modifier un .cfg redéploie Guetteur.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: guetteur
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - redis.yaml
+  - reseau.yaml
+  - deployment.yaml
+  - thruk.yaml
+configMapGenerator:
+  - name: guetteur-configuration
+    files:
+      - configuration/commandes.cfg
+      - configuration/supervision.cfg

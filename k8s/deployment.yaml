@@ -1,9 +1,10 @@
 # Guetteur sur le cluster du homelab, déployé par Argo CD (application « guetteur », créée par .gitea/workflows/deploy.yaml).
-# L'image est réécrite à chaque déploiement (ligne « image: registry.homelab.local/... »).
+# Les deux lignes « image: registry.homelab.local/... » sont réécrites à chaque déploiement par ce workflow.
 #
-# Premier déploiement volontairement minimal : objets de démonstration, contrôles non exécutés, H2 en mémoire, sans Redis.
-# Livestatus n'a ni authentification ni chiffrement : il reste lié à 127.0.0.1 dans le pod, sans Service. Pour Thruk :
+# Livestatus n'a ni authentification ni chiffrement : il reste lié à 127.0.0.1 dans le pod, sans Service. Thruk est un
+# second conteneur du même pod et le lit en local. Pour un Thruk extérieur :
 #   kubectl -n guetteur port-forward --address 127.0.0.1 deploy/guetteur 6558:6558
+# Prérequis hors de Git : le Secret « guetteur-secrets » (scripts/secrets-k8s.sh) et « gitea-registry » (registre).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -27,17 +28,84 @@ spec:
       containers:
         - name: guetteur
           image: registry.homelab.local/spring-boot/guetteur:initial
+          args:
+            - --guetteur.configuration=/config
+            - --guetteur.execution.active=true
+            - --guetteur.execution.repertoires-plugins=/usr/lib/monitoring-plugins
+            - --guetteur.execution.paralleles=20
           env:
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=65"
+            - name: GUETTEUR_BASE_URL
+              value: jdbc:postgresql://postgres:5432/guetteur
+            - name: GUETTEUR_BASE_UTILISATEUR
+              value: guetteur
+            - name: GUETTEUR_BASE_MOTDEPASSE
+              valueFrom:
+                secretKeyRef:
+                  name: guetteur-secrets
+                  key: base-motdepasse
+            - name: GUETTEUR_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: guetteur-secrets
+                  key: redis-url
+          # Livestatus écoute sur 127.0.0.1 : le kubelet ne peut pas sonder le port depuis l'extérieur du pod.
+          startupProbe:
+            exec:
+              command: ["nc", "-z", "127.0.0.1", "6558"]
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            exec:
+              command: ["nc", "-z", "127.0.0.1", "6558"]
+            periodSeconds: 20
+            failureThreshold: 3
           resources:
             requests:
               cpu: 100m
               memory: 256Mi
             limits:
               cpu: "1"
-              memory: 512Mi
+              memory: 768Mi
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
             allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: configuration
+              mountPath: /config
+              readOnly: true
+        - name: thruk
+          image: registry.homelab.local/spring-boot/guetteur-thruk:initial
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: thruk-htpasswd
+              mountPath: /etc/thruk/htpasswd
+              subPath: htpasswd
+              readOnly: true
+      volumes:
+        - name: configuration
+          configMap:
+            name: guetteur-configuration
+        - name: thruk-htpasswd
+          secret:
+            secretName: guetteur-secrets
+            items:
+              - key: thruk-htpasswd
+                path: htpasswd

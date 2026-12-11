@@ -16,6 +16,7 @@ RUN if [ "$TESTS" = "oui" ]; then mvn -q package; else mvn -q package -DskipTest
 # ---- image finale ----
 FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
+RUN apk add --no-cache monitoring-plugins
 COPY --from=build /app/target/*.jar guetteur.jar
 USER 10001
 ENTRYPOINT ["java", "-jar", "guetteur.jar"]

@@ -51,6 +51,12 @@ minikube stop -p guetteur
 
 Dépôt `https://gitea.homelab.local/spring-boot/guetteur.git`, même chaîne que APP0000 : `ci.yaml` (tests par Kaniko sur
 chaque branche sauf `main`), `deploy.yaml` (push sur `main` : image `registry.homelab.local/spring-boot/guetteur:<sha>`,
-réécriture de `k8s/deployment.yaml`, application Argo `guetteur` dans le namespace `guetteur`). Argo lit `k8s/` sans
-sous-dossiers : le manifeste minikube reste dans `k8s/local/`. Livestatus n'a pas de Service :
-`kubectl -n guetteur port-forward --address 127.0.0.1 deploy/guetteur 6558:6558`.
+réécriture de `k8s/deployment.yaml`) ; l'application Argo `guetteur` (namespace `guetteur`) est déclarée dans l'app root,
+dépôt `homelab/argocd`, fichier `guetteur.yaml`. Argo lit `k8s/` avec
+kustomize (`k8s/kustomization.yaml` liste les fichiers et fabrique le ConfigMap depuis `k8s/configuration/*.cfg`) : le
+manifeste minikube reste dans `k8s/local/`, hors de la liste. L'espace de noms `guetteur` contient PostgreSQL et Redis
+(StatefulSet), Guetteur et Thruk (deux conteneurs du même pod : Livestatus reste sur `127.0.0.1`, sans Service). `deploy.yaml`
+construit deux images : `guetteur` et `guetteur-thruk` (dossier `thruk/`). Avant la première synchronisation, hors de Git :
+`KUBECONFIG=~/.kube/config-homelab scripts/secrets-k8s.sh` crée le Secret `guetteur-secrets` (mots de passe base, Redis,
+Thruk). Interface : `kubectl -n guetteur port-forward svc/thruk 8080:80`, utilisateur `thrukadmin`. Livestatus pour un Thruk
+extérieur : `kubectl -n guetteur port-forward --address 127.0.0.1 deploy/guetteur 6558:6558`.
