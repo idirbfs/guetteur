@@ -1,0 +1,43 @@
+# Guetteur sur le cluster du homelab, déployé par Argo CD (application « guetteur », créée par .gitea/workflows/deploy.yaml).
+# L'image est réécrite à chaque déploiement (ligne « image: registry.homelab.local/... »).
+#
+# Premier déploiement volontairement minimal : objets de démonstration, contrôles non exécutés, H2 en mémoire, sans Redis.
+# Livestatus n'a ni authentification ni chiffrement : il reste lié à 127.0.0.1 dans le pod, sans Service. Pour Thruk :
+#   kubectl -n guetteur port-forward --address 127.0.0.1 deploy/guetteur 6558:6558
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guetteur
+  namespace: guetteur
+spec:
+  # Une seule instance : une seconde ne fait que doubler les contrôles tant que guetteur.secours.actif n'est pas activé.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: guetteur
+  template:
+    metadata:
+      labels:
+        app: guetteur
+    spec:
+      imagePullSecrets:
+        - name: gitea-registry
+      containers:
+        - name: guetteur
+          image: registry.homelab.local/spring-boot/guetteur:initial
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=65"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false

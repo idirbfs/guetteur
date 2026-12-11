@@ -42,7 +42,15 @@ Toujours utiliser le kubeconfig dédié : `~/.kube/config` pointe vers un autre 
 export KUBECONFIG=~/.kube/config-guetteur
 minikube start -p guetteur
 docker build -t guetteur:local . && minikube -p guetteur image load guetteur:local
-kubectl apply -f k8s/local.yaml && kubectl rollout restart deploy/guetteur
+kubectl apply -f k8s/local/deployment.yaml && kubectl rollout restart deploy/guetteur
 kubectl port-forward --address 127.0.0.1 deploy/guetteur 6558:6558   # Thruk lit alors 127.0.0.1:6558
 minikube stop -p guetteur
 ```
+
+## Cluster du homelab (Argo CD)
+
+Dépôt `https://gitea.homelab.local/spring-boot/guetteur.git`, même chaîne que APP0000 : `ci.yaml` (tests par Kaniko sur
+chaque branche sauf `main`), `deploy.yaml` (push sur `main` : image `registry.homelab.local/spring-boot/guetteur:<sha>`,
+réécriture de `k8s/deployment.yaml`, application Argo `guetteur` dans le namespace `guetteur`). Argo lit `k8s/` sans
+sous-dossiers : le manifeste minikube reste dans `k8s/local/`. Livestatus n'a pas de Service :
+`kubectl -n guetteur port-forward --address 127.0.0.1 deploy/guetteur 6558:6558`.
