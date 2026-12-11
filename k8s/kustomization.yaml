@@ -16,3 +16,4 @@ configMapGenerator:
     files:
       - configuration/commandes.cfg
       - configuration/supervision.cfg
+      - configuration/infrastructure.cfg
