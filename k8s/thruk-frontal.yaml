@@ -1,0 +1,102 @@
+# Thruk frontal : l'interface du homelab. Il interroge le Thruk voisin de chaque Guetteur (backends « http », avec la clé du
+# Secret guetteur-secrets) : Livestatus reste lié à 127.0.0.1 dans chaque pod (Flannel n'applique pas les NetworkPolicy, donc
+# un Livestatus ouvert au réseau du cluster accepterait des commandes de n'importe quel pod).
+# Le modèle de configuration (configuration-thruk/frontal.conf) porte @CLE@ ; l'initContainer le remplace par la clé,
+# qui n'est jamais dans Git. Le répertoire thruk_local.d est vide à part ce fichier : le frontal n'a pas de Livestatus local.
+apiVersion: v1
+kind: Service
+metadata:
+  name: thruk
+  namespace: guetteur
+spec:
+  selector:
+    app: thruk-frontal
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thruk-frontal
+  namespace: guetteur
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: thruk-frontal
+  template:
+    metadata:
+      labels:
+        app: thruk-frontal
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: mbelfares
+      imagePullSecrets:
+        - name: gitea-registry
+      initContainers:
+        - name: configuration
+          image: registry.homelab.local/spring-boot/guetteur-thruk:9ad52475
+          command: ["sh", "-ec"]
+          args:
+            - sed "s/@CLE@/$(cat /cle/secret.key)/" /modele/frontal.conf > /thruk_local.d/frontal.conf
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: modele
+              mountPath: /modele
+              readOnly: true
+            - name: cle
+              mountPath: /cle
+              readOnly: true
+            - name: thruk-local
+              mountPath: /thruk_local.d
+      containers:
+        - name: thruk
+          image: registry.homelab.local/spring-boot/guetteur-thruk:9ad52475
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: thruk-htpasswd
+              mountPath: /etc/thruk/htpasswd
+              subPath: htpasswd
+              readOnly: true
+            - name: thruk-local
+              mountPath: /etc/thruk/thruk_local.d
+              readOnly: true
+      volumes:
+        - name: modele
+          configMap:
+            name: thruk-frontal
+        - name: cle
+          secret:
+            secretName: guetteur-secrets
+            items:
+              - key: thruk-cle
+                path: secret.key
+        - name: thruk-htpasswd
+          secret:
+            secretName: guetteur-secrets
+            items:
+              - key: thruk-htpasswd
+                path: htpasswd
+        - name: thruk-local
+          emptyDir:
+            medium: Memory

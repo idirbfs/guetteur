@@ -1,20 +1,39 @@
-# Guetteur sur le cluster du homelab, déployé par Argo CD (application « guetteur », créée par .gitea/workflows/deploy.yaml).
-# Les deux lignes « image: registry.homelab.local/... » sont réécrites à chaque déploiement par ce workflow.
+# Deux Guetteur (guetteur-0 et guetteur-1) se partagent les hôtes : chacun garde ses hôtes (variable _REPLICA de l'hôte, sinon
+# hash du nom), ses états Redis (clé suffixée par l'indice) et son Livestatus. docs/partage-de-charge.md.
+# Les deux lignes « image: registry.homelab.local/... » sont réécrites à chaque déploiement par .gitea/workflows/deploy.yaml.
 #
-# Livestatus n'a ni authentification ni chiffrement : il reste lié à 127.0.0.1 dans le pod, sans Service. Thruk est un
-# second conteneur du même pod et le lit en local. Pour un Thruk extérieur :
-#   kubectl -n guetteur port-forward --address 127.0.0.1 deploy/guetteur 6558:6558
+# Livestatus n'a ni authentification ni chiffrement : il reste lié à 127.0.0.1 dans chaque pod, sans Service. Un Thruk
+# voisin (second conteneur du pod) le lit en local ; le Thruk frontal (thruk-frontal.yaml) les agrège par HTTP.
+# Pour un Thruk extérieur : kubectl -n guetteur port-forward --address 127.0.0.1 pod/guetteur-0 6558:6558
 # Prérequis hors de Git : le Secret « guetteur-secrets » (scripts/secrets-k8s.sh) et « gitea-registry » (registre).
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: v1
+kind: Service
 metadata:
   name: guetteur
   namespace: guetteur
 spec:
-  # Une seule instance : une seconde ne fait que doubler les contrôles tant que guetteur.secours.actif n'est pas activé.
-  replicas: 1
-  strategy:
-    type: Recreate
+  # Sans adresse de cluster : donne leur nom DNS stable aux pods (guetteur-0.guetteur), que le frontal interroge.
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: guetteur
+  ports:
+    - name: thruk
+      port: 8080
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: guetteur
+  namespace: guetteur
+spec:
+  # Deux réplicas qui se partagent les hôtes (GUETTEUR_PARTAGE_TOTAL). Changer ce nombre change le découpage : modifier
+  # aussi GUETTEUR_PARTAGE_TOTAL, et revérifier la configuration (--verifier REPERTOIRE TOTAL). Les états Redis repartent de zéro.
+  replicas: 2
+  serviceName: guetteur
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
   selector:
     matchLabels:
       app: guetteur
@@ -41,6 +60,11 @@ spec:
           env:
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=65"
+            - name: GUETTEUR_PARTAGE_TOTAL
+              value: "2"
+            # « auto » : l'ordinal du nom du pod (guetteur-1 donne 1)
+            - name: GUETTEUR_PARTAGE_INDICE
+              value: auto
             - name: GUETTEUR_BASE_URL
               value: jdbc:postgresql://postgres:5432/guetteur
             - name: GUETTEUR_BASE_UTILISATEUR
@@ -116,6 +140,11 @@ spec:
               mountPath: /etc/thruk/htpasswd
               subPath: htpasswd
               readOnly: true
+            # La clé que les Thruk frontaux présentent pour interroger celui-ci (backend http) : la même pour les deux pods.
+            - name: thruk-cle
+              mountPath: /var/lib/thruk/secret.key
+              subPath: secret.key
+              readOnly: true
       volumes:
         - name: configuration
           configMap:
@@ -126,3 +155,9 @@ spec:
             items:
               - key: thruk-htpasswd
                 path: htpasswd
+        - name: thruk-cle
+          secret:
+            secretName: guetteur-secrets
+            items:
+              - key: thruk-cle
+                path: secret.key

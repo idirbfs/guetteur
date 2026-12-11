@@ -8,8 +8,8 @@ resources:
   - postgres.yaml
   - redis.yaml
   - reseau.yaml
-  - deployment.yaml
-  - thruk.yaml
+  - statefulset.yaml
+  - thruk-frontal.yaml
   - ingress.yaml
 configMapGenerator:
   - name: guetteur-configuration
@@ -17,3 +17,6 @@ configMapGenerator:
       - configuration/commandes.cfg
       - configuration/supervision.cfg
       - configuration/infrastructure.cfg
+  - name: thruk-frontal
+    files:
+      - configuration-thruk/frontal.conf

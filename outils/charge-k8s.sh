@@ -10,8 +10,8 @@ ns=guetteur-charge
 
 case "${1:-}" in
 demarrer)
-    image=$(grep -o 'registry.homelab.local/spring-boot/guetteur:[0-9a-f]*' k8s/deployment.yaml | head -1)
-    [ -n "$image" ] || { echo "image introuvable dans k8s/deployment.yaml" >&2; exit 1; }
+    image=$(grep -o 'registry.homelab.local/spring-boot/guetteur:[0-9a-f]*' k8s/statefulset.yaml | head -1)
+    [ -n "$image" ] || { echo "image introuvable dans k8s/statefulset.yaml" >&2; exit 1; }
     kubectl get ns "$ns" >/dev/null 2>&1 || kubectl create ns "$ns"
     kubectl -n "$ns" get secret gitea-registry >/dev/null 2>&1 ||
         kubectl -n guetteur get secret gitea-registry -o json |

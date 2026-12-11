@@ -49,11 +49,18 @@ kubectl port-forward --address 127.0.0.1 deploy/guetteur 6558:6558   # Thruk lit
 minikube stop -p guetteur
 ```
 
+## Partage de charge (deux Guetteur)
+
+`guetteur.partage.total=2` : chaque instance ne garde que ses hôtes (`_REPLICA` sur l'hôte, sinon hash du nom), sa clé Redis
+est suffixée de l'indice et la base porte une colonne `replica`. Vérifier un découpage : `--verifier REPERTOIRE 2`. Voir
+`docs/partage-de-charge.md`. Sur le cluster : StatefulSet `guetteur` (2 réplicas) et Thruk frontal (`thruk-frontal`) ; le
+Secret `guetteur-secrets` doit avoir la clé `thruk-cle`.
+
 ## Cluster du homelab (Argo CD)
 
 Dépôt `https://gitea.homelab.local/spring-boot/guetteur.git`, même chaîne que APP0000 : `ci.yaml` (tests par Kaniko sur
 chaque branche sauf `main`), `deploy.yaml` (push sur `main` : image `registry.homelab.local/spring-boot/guetteur:<sha>`,
-réécriture de `k8s/deployment.yaml`) ; l'application Argo `guetteur` (namespace `guetteur`) est déclarée dans l'app root,
+réécriture de `k8s/statefulset.yaml` et `k8s/thruk-frontal.yaml`) ; l'application Argo `guetteur` (namespace `guetteur`) est déclarée dans l'app root,
 dépôt `homelab/argocd`, fichier `guetteur.yaml`. Argo lit `k8s/` avec
 kustomize (`k8s/kustomization.yaml` liste les fichiers et fabrique le ConfigMap depuis `k8s/configuration/*.cfg`) : le
 manifeste minikube reste dans `k8s/local/`, hors de la liste. L'espace de noms `guetteur` contient PostgreSQL et Redis

@@ -1,4 +1,4 @@
-# Interface Thruk. Livestatus n'est pas exposé : il reste dans le pod. Accès protégé par l'authentification de Thruk
+# Interface Thruk (frontal, qui agrège les deux Guetteur). Livestatus n'est pas exposé : il reste dans chaque pod. Accès protégé par l'authentification de Thruk
 # (utilisateur thrukadmin, mot de passe dans le Secret guetteur-secrets). HTTP simple, comme app0001 à app0003.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
