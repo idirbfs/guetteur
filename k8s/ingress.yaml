@@ -1,0 +1,20 @@
+# Interface Thruk. Livestatus n'est pas exposé : il reste dans le pod. Accès protégé par l'authentification de Thruk
+# (utilisateur thrukadmin, mot de passe dans le Secret guetteur-secrets). HTTP simple, comme app0001 à app0003.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: thruk
+  namespace: guetteur
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: guetteur.homelab.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: thruk
+                port:
+                  number: 80

@@ -10,6 +10,7 @@ resources:
   - reseau.yaml
   - deployment.yaml
   - thruk.yaml
+  - ingress.yaml
 configMapGenerator:
   - name: guetteur-configuration
     files:
