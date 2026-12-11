@@ -45,3 +45,35 @@ outils/charge-k8s.sh demarrer     # namespace guetteur-charge ; charge le nœud 
 outils/charge-k8s.sh bilan        # derniers bilans et compteurs CPU
 outils/charge-k8s.sh arreter      # Guetteur à zéro réplica
 ```
+
+## Seconde mesure : fils virtuels, NRPE interne, plugins asynchrones
+
+Date : 2026-12-11, même namespace, même configuration, image `guetteur:9ad52475` (client NRPE interne, contrôles dans des
+fils virtuels, `Executant` asynchrone). Différences avec la première mesure : les 27 300 contrôles NRPE (3 par hôte) ne sont
+plus remplacés par `check_tcp` mais passent par le client Java contre un faux agent NRPE v2 **en clair** (`check_nrpe -n`,
+`k8s-charge/cibles.py`), sans binaire `check_nrpe` dans l'image ; les contrôles restants (ping, SNMP remplacés par
+`check_tcp`) lancent toujours un processus. Réglages : `paralleles=48` (processus), `paralleles-reseau=5000`.
+
+Régime établi, 7 fenêtres de 27,5 s consécutives (environ 3 min 15) :
+
+| Mesure | Valeur |
+|---|---|
+| Débit moyen | environ 100 400 contrôles par minute (45 795 à 49 319 par fenêtre) |
+| Créneaux sautés | 0 |
+| Contrôles sans réponse | 0 |
+| Retard p99 | 1 ms (10 ms et 177 ms pendant les deux premières fenêtres, démarrage) |
+| Durée moyenne d'un contrôle | 1 ms |
+| Contrôles en vol | 0 à 10 |
+| CPU du conteneur `guetteur`, plugins compris | 3,42 cœurs (différence sur 28 s) |
+| CPU des cibles factices | 0,30 cœur |
+| Throttling du cgroup | 4 périodes en tout |
+| Charge du nœud (1 min) | 8,7 à 9,7 sur 16 |
+| États | les 27 300 services NRPE à OK ; 0 zombie ; au plus 4 fichiers de sortie temporaires à la fois |
+
+Face à la première mesure (4,4 à 4,8 cœurs), le conteneur consomme environ 1 cœur de moins pour le même débit. La
+comparaison n'est pas isolée : les contrôles NRPE ne sont plus des `check_tcp` lancés en processus mais des sockets, et le
+faux agent répond (0,05 cœur de plus côté cibles), mais l'image, la durée et l'état du nœud diffèrent aussi.
+
+À ne pas conclure de cette mesure : le faux agent parle en clair, sans TLS anonyme (la poignée de main ADH coûte environ
+0,4 ms de CPU par appel en régime établi, mesuré à part : à 455 appels par seconde, de l'ordre de 0,2 cœur de plus) ; les
+agents NRPE réels, plus lents et parfois plafonnés (voir `mesure-100000.md`), ne sont pas là ; la durée reste de 3 minutes.

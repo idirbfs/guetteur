@@ -116,8 +116,8 @@ spec:
         - name: gitea-registry
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
       initContainers:
-        # Génère la configuration puis remplace ce que le pod ne peut pas faire : ping (pas de CAP_NET_RAW), NRPE et SNMP
-        # (aucun démon), notifications (script absent de l'image) deviennent des check_tcp_local ou check_dummy.
+        # Génère la configuration puis remplace ce que le pod ne peut pas faire : ping (pas de CAP_NET_RAW), SNMP
+        # (aucun démon) ; NRPE passe par le client interne de Guetteur contre un faux agent en clair (-n), notifications (script absent de l'image) deviennent des check_tcp_local ou check_dummy.
         - name: generer
           image: python:3.13-alpine
           command: ["sh", "-ec"]
@@ -129,9 +129,9 @@ spec:
               find applications -name services.cfg -exec sed -i \
                 -e 's#check_tcp_local!80$#check_tcp_local!8081#' \
                 -e 's#check_ping!100,20%!500,60%#check_tcp_local!8081#' \
-                -e 's#check_nrpe!check_[a-z_]*#check_tcp_local!5666#' \
                 -e 's#check_snmp!\.1\.3[0-9.]*#check_tcp_local!5666#' {} +
               sed -i -e 's#check_ping!100,20%!500,60%#check_tcp_local!8081#' \
+                -e 's#check_nrpe -H 127.0.0.1 -c#check_nrpe -H 127.0.0.1 -n -c#' \
                 -e 's#\$USER2\$/notifier-fichier .*#$USER1$/check_dummy 0 notification#' communs/communs.cfg
               echo "configuration prête : $(find applications -name hosts.cfg | wc -l) applications"
           volumeMounts:
