@@ -3,6 +3,7 @@ package com.homelab.guetteur;
 import com.homelab.guetteur.alerte.Notificateur;
 import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.config.ErreurConfiguration;
+import com.homelab.guetteur.config.Partage;
 import java.io.PrintStream;
 import java.nio.file.Path;
 
@@ -14,8 +15,14 @@ final class Verification {
 
     /** Pour Thruk et le redémarrage : 0 si la configuration est acceptée, 1 sinon, avec la raison. */
     static int executer(Path configuration, PrintStream sortie) {
+        return executer(configuration, sortie, 1);
+    }
+
+    /** {@code total} : nombre de réplicas ; le découpage entre eux est vérifié aussi (étiquettes, parents, dépendances). */
+    static int executer(Path configuration, PrintStream sortie, int total) {
         try {
             var lue = ChargeurConfiguration.charger(configuration);
+            Partage.verifier(lue, total);
             Notificateur.verifier(lue);
             sortie.println("Configuration valide : " + lue.hotes().size() + " hôte(s), " + lue.services().size()
                     + " service(s)");

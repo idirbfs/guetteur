@@ -17,8 +17,9 @@ public class GuetteurApplication {
     static final int REDEMARRER = 75;
 
     public static void main(String[] args) {
-        if (args.length == 2 && args[0].equals("--verifier")) {
-            System.exit(Verification.executer(Path.of(args[1]), System.out));
+        // --verifier RÉPERTOIRE [TOTAL] : TOTAL réplicas (guetteur.partage.total), 1 par défaut
+        if ((args.length == 2 || args.length == 3) && args[0].equals("--verifier")) {
+            System.exit(Verification.executer(Path.of(args[1]), System.out, args.length == 3 ? Integer.parseInt(args[2]) : 1));
         }
         if (args.length > 0 && args[0].equals("--worker")) {
             System.exit(ProgrammeWorker.executer(args, System.out));

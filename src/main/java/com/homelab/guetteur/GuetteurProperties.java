@@ -8,12 +8,19 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties("guetteur")
 public record GuetteurProperties(@DefaultValue("") String configuration, @DefaultValue Execution execution,
-        @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis, @DefaultValue MesuresReglages mesures, @DefaultValue Workers workers, @DefaultValue Secours secours) {
+        @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis, @DefaultValue MesuresReglages mesures, @DefaultValue Workers workers, @DefaultValue Secours secours, @DefaultValue Partage partage) {
 
     /** {@code port} à 0 : pas de workers distants. */
     public record Workers(@DefaultValue("0") int port, @DefaultValue("127.0.0.1") String adresse,
             @DefaultValue("") String jetons, @DefaultValue("") String magasin, @DefaultValue("") String motDePasse,
             @DefaultValue("") String temoin) {
+    }
+
+    /**
+     * Plusieurs Guetteur se partagent les hôtes (voir {@code Partage}). {@code total} à 1 : pas de partage.
+     * {@code indice} : de 0 à {@code total - 1}, ou {@code auto} pour l'ordinal à la fin du nom d'hôte (« guetteur-1 »).
+     */
+    public record Partage(@DefaultValue("1") int total, @DefaultValue("auto") String indice) {
     }
 
     public record Secours(@DefaultValue("false") boolean actif, @DefaultValue("guetteur:chef") String cle,

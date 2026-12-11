@@ -89,4 +89,34 @@ class VerificationTest {
         commandes.executer("[1] RESTART_PROCESS");
         assertEquals(2, demandes.get());
     }
+
+    private static final String DEUX_HOTES = BASE.replace("host_name     h\n    check_command c\n}",
+            "host_name     h1\n    check_command c\n    _REPLICA      0\n}\n"
+                    + "define host {\n    host_name     h2\n    check_command c\n    _REPLICA      1\n    PARENTS\n}");
+
+    @Test
+    void unParentAChevalEstRefuseSeulementAvecPlusieursReplicas() throws IOException {
+        Files.writeString(racine.resolve("a.cfg"), DEUX_HOTES.replace("PARENTS", "parents h1"));
+        sortie.reset();
+        assertEquals(0, Verification.executer(racine, new PrintStream(sortie, true, StandardCharsets.UTF_8), 1));
+        sortie.reset();
+        assertEquals(1, Verification.executer(racine, new PrintStream(sortie, true, StandardCharsets.UTF_8), 2));
+        assertTrue(texte().contains("Configuration refusée") && texte().contains("h1") && texte().contains("h2"), texte());
+    }
+
+    @Test
+    void unDecoupageValideEstAccepte() throws IOException {
+        assertEquals(0, verifier(DEUX_HOTES.replace("PARENTS", "")));
+        sortie.reset();
+        assertEquals(0, Verification.executer(racine, new PrintStream(sortie, true, StandardCharsets.UTF_8), 2));
+        assertTrue(texte().contains("2 hôte(s)"), texte());
+    }
+
+    @Test
+    void uneEtiquetteHorsBornesEstRefusee() throws IOException {
+        Files.writeString(racine.resolve("a.cfg"), DEUX_HOTES.replace("PARENTS", "").replace("_REPLICA      1", "_REPLICA      5"));
+        sortie.reset();
+        assertEquals(1, Verification.executer(racine, new PrintStream(sortie, true, StandardCharsets.UTF_8), 2));
+        assertTrue(texte().contains("h2") && texte().contains("« 5 »"), texte());
+    }
 }

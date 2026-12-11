@@ -5,6 +5,7 @@ import com.homelab.guetteur.alerte.Fraicheur;
 import com.homelab.guetteur.alerte.Notificateur;
 import com.homelab.guetteur.alerte.Oscillations;
 import com.homelab.guetteur.config.ChargeurConfiguration;
+import com.homelab.guetteur.config.Partage;
 import com.homelab.guetteur.execution.Executant;
 import com.homelab.guetteur.execution.Ordonnanceur;
 import com.homelab.guetteur.execution.SurveillanceZones;
@@ -52,8 +53,39 @@ class ConfigurationGuetteur {
     /** Sans répertoire de configuration : les données de démonstration. */
     @Bean
     Donnees donnees(GuetteurProperties reglages) {
-        return reglages.configuration().isBlank() ? new Donnees()
-                : new Donnees(ChargeurConfiguration.charger(Path.of(reglages.configuration())));
+        if (reglages.configuration().isBlank()) {
+            return new Donnees();
+        }
+        var chargee = ChargeurConfiguration.charger(Path.of(reglages.configuration()));
+        int total = reglages.partage().total();
+        if (total <= 1) {
+            return new Donnees(chargee);
+        }
+        int indice = indicePartage(reglages);
+        var restreinte = Partage.restreindre(chargee, indice, total);
+        LoggerFactory.getLogger(ConfigurationGuetteur.class).info("Partage : réplica {} sur {}, {} hôtes sur {}, {} services sur {}",
+                indice, total, restreinte.hotes().size(), chargee.hotes().size(), restreinte.services().size(),
+                chargee.services().size());
+        return new Donnees(restreinte);
+    }
+
+    private static String cleRedis(GuetteurProperties reglages) {
+        int total = reglages.partage().total();
+        return Partage.cleRedis(reglages.redis().cle(), total, total <= 1 ? 0 : indicePartage(reglages));
+    }
+
+    /** L'indice de ce réplica ; {@code auto} lit l'ordinal du nom d'hôte (le pod d'un StatefulSet). */
+    private static int indicePartage(GuetteurProperties reglages) {
+        var partage = reglages.partage();
+        String nom = System.getenv("HOSTNAME");
+        if (nom == null) {
+            try {
+                nom = java.net.InetAddress.getLocalHost().getHostName();
+            } catch (java.net.UnknownHostException e) {
+                nom = "";
+            }
+        }
+        return Partage.indice(partage.indice(), nom, partage.total());
     }
 
     /** Relit les états avant tout le reste : le suivi et les notifications en dépendent. */
@@ -61,7 +93,7 @@ class ConfigurationGuetteur {
     @ConditionalOnExpression("!'${guetteur.redis.url:}'.isEmpty()")
     Sauvegarde sauvegarde(GuetteurProperties reglages, Donnees donnees) {
         var redis = reglages.redis();
-        var sauvegarde = new Sauvegarde(new MagasinRedis(redis.url(), redis.cle()), donnees);
+        var sauvegarde = new Sauvegarde(new MagasinRedis(redis.url(), cleRedis(reglages)), donnees);
         repeter("sauvegarde", sauvegarde::ecrire, 1);
         return sauvegarde;
     }
@@ -153,7 +185,7 @@ class ConfigurationGuetteur {
     private static void redemarrer(GuetteurProperties reglages, ConfigurableApplicationContext contexte) {
         var raison = new ByteArrayOutputStream();
         if (!reglages.configuration().isBlank() && Verification.executer(Path.of(reglages.configuration()),
-                new PrintStream(raison, true, StandardCharsets.UTF_8)) != 0) {
+                new PrintStream(raison, true, StandardCharsets.UTF_8), reglages.partage().total()) != 0) {
             LoggerFactory.getLogger(ConfigurationGuetteur.class).error("Redémarrage refusé. {}",
                     raison.toString(StandardCharsets.UTF_8).strip());
             return;
