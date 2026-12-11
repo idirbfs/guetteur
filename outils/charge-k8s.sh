@@ -1,9 +1,10 @@
 #!/bin/sh
 # Test de charge de Guetteur sur le cluster (namespace jetable guetteur-charge, nœud mbelfares).
-#   outils/charge-k8s.sh demarrer   crée le namespace, la base, Redis, les cibles factices et Guetteur
-#   outils/charge-k8s.sh bilan      derniers bilans de Guetteur et CPU du pod
+#   outils/charge-k8s.sh demarrer [APPLICATIONS [REPLICAS]]   crée le namespace, la base, Redis, les cibles factices et Guetteur
+#   outils/charge-k8s.sh bilan      derniers bilans de chaque Guetteur et CPU des pods
 #   outils/charge-k8s.sh arreter    met Guetteur à zéro réplica (le namespace reste, pour relire les journaux)
-# 100 100 contrôles par minute pendant que le test tourne : prévenir avant de le lancer, le nœud sera chargé.
+# 910 applications font 100 100 contrôles par minute (défaut, 1 réplica) ; 1820 et 2 réplicas : 200 200 par minute, 100 100 par
+# pod. Le nœud sera chargé pendant le test : prévenir avant de le lancer.
 set -e
 cd "$(dirname "$0")/.."
 ns=guetteur-charge
@@ -21,17 +22,25 @@ demarrer)
         kubectl -n "$ns" create secret generic charge-secrets --from-literal=base-motdepasse="$(openssl rand -hex 16)"
     kubectl -n "$ns" create configmap generateur --from-file=scripts/generer-config.py --from-file=k8s-charge/cibles.py \
         --dry-run=client -o yaml | kubectl apply -f -
-    sed "s#GUETTEUR_IMAGE#$image#" k8s-charge/charge.yaml | kubectl apply -f -
-    kubectl -n "$ns" scale deploy/guetteur --replicas=1
-    echo "Image : $image. Suivi : outils/charge-k8s.sh bilan"
+    applications=${2:-910}
+    replicas=${3:-1}
+    # l'ancien Deployment (avant le partage) ne doit pas rester à côté du StatefulSet
+    kubectl -n "$ns" delete deploy guetteur --ignore-not-found
+    sed -e "s#GUETTEUR_IMAGE#$image#" -e "s#APPLICATIONS#$applications#g" -e "s#REPLICAS#$replicas#g" \
+        k8s-charge/charge.yaml | kubectl apply -f -
+    kubectl -n "$ns" scale sts/guetteur --replicas="$replicas"
+    echo "Image : $image, $applications applications, $replicas réplica(s). Suivi : outils/charge-k8s.sh bilan"
     ;;
 bilan)
     kubectl -n "$ns" get pods -o wide
-    kubectl -n "$ns" logs deploy/guetteur -c guetteur --tail=${2:-8} 2>&1 | cut -c1-260
-    kubectl -n "$ns" exec deploy/guetteur -c guetteur -- sh -c 'grep -E "usage_usec|nr_throttled" /sys/fs/cgroup/cpu.stat'
+    for pod in $(kubectl -n "$ns" get pods -l app=guetteur -o name); do
+        echo "--- $pod ---"
+        kubectl -n "$ns" logs "$pod" -c guetteur --tail=${2:-8} 2>&1 | cut -c1-260
+        kubectl -n "$ns" exec "$pod" -c guetteur -- sh -c 'grep -E "usage_usec|nr_throttled" /sys/fs/cgroup/cpu.stat'
+    done
     ;;
 arreter)
-    kubectl -n "$ns" scale deploy/guetteur --replicas=0
+    kubectl -n "$ns" scale sts/guetteur --replicas=0
     ;;
 *)
     echo "usage : $0 demarrer|bilan|arreter" >&2

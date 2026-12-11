@@ -1,4 +1,5 @@
-# Test de charge de Guetteur (100 100 contrôles par minute : 9 100 hôtes + 91 000 services, intervalle 1 minute).
+# Test de charge de Guetteur (910 applications = 100 100 contrôles par minute : 9 100 hôtes + 91 000 services, intervalle 1 minute ;
+# APPLICATIONS et REPLICAS sont posés par outils/charge-k8s.sh : 1 820 applications et 2 réplicas font 200 200 par minute).
 # Espace de noms jetable, séparé de la supervision réelle ; piloté par outils/charge-k8s.sh (pas par Argo CD).
 # GUETTEUR_IMAGE est remplacé par l'image déployée dans k8s/statefulset.yaml.
 apiVersion: v1
@@ -97,13 +98,15 @@ spec:
 ---
 # Guetteur + cibles factices dans le même pod : les contrôles visent 127.0.0.1 et ne sortent pas du pod.
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: guetteur
   namespace: guetteur-charge
 spec:
-  replicas: 1
-  strategy: {type: Recreate}
+  # REPLICAS Guetteur se partagent les hôtes (guetteur.partage) ; chaque pod porte ses propres cibles factices.
+  replicas: 0
+  serviceName: guetteur
+  podManagementPolicy: Parallel
   selector:
     matchLabels: {app: guetteur}
   template:
@@ -123,7 +126,7 @@ spec:
           command: ["sh", "-ec"]
           args:
             - |
-              python3 /generateur/generer-config.py /config --applications 910
+              python3 /generateur/generer-config.py /config --applications APPLICATIONS --replicas REPLICAS
               cd /config
               sed -i 's#/usr/lib/nagios/plugins#/usr/lib/monitoring-plugins#' communs/communs.cfg
               find applications -name services.cfg -exec sed -i \
@@ -150,15 +153,17 @@ spec:
             - --guetteur.execution.repertoires-plugins=/usr/lib/monitoring-plugins
             - --guetteur.execution.paralleles=48
           env:
-            - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=50"}
+            - {name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=60"}
+            - {name: GUETTEUR_PARTAGE_TOTAL, value: "REPLICAS"}
+            - {name: GUETTEUR_PARTAGE_INDICE, value: auto}
             - {name: GUETTEUR_BASE_URL, value: "jdbc:postgresql://postgres:5432/guetteur"}
             - {name: GUETTEUR_BASE_UTILISATEUR, value: guetteur}
             - name: GUETTEUR_BASE_MOTDEPASSE
               valueFrom: {secretKeyRef: {name: charge-secrets, key: base-motdepasse}}
             - {name: GUETTEUR_REDIS_URL, value: "redis://redis:6379/0"}
           resources:
-            requests: {cpu: "4", memory: 3Gi}
-            limits: {cpu: "10", memory: 6Gi}
+            requests: {cpu: "3", memory: 3Gi}
+            limits: {cpu: "10", memory: 5Gi}
           securityContext: {allowPrivilegeEscalation: false}
           volumeMounts:
             - {name: configuration, mountPath: /config, readOnly: true}

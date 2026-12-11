@@ -113,6 +113,9 @@ def main():
     arguments.add_argument("sortie", nargs="?", default="exemples/charge", type=pathlib.Path)
     arguments.add_argument("--applications", type=int, default=200)
     arguments.add_argument("--hotes", type=int, default=10, help="hôtes par application")
+    arguments.add_argument("--replicas", type=int, default=1,
+                           help="nombre de Guetteur qui se partagent la charge : chaque application (parents compris) va entière "
+                                "sur un réplica, par la variable _REPLICA ; 1 : aucune étiquette")
     arguments.add_argument("--intervalle", type=float, default=1, help="minutes entre deux contrôles")
     options = arguments.parse_args()
     if not (0 < options.applications <= 5000 and 0 < options.hotes <= 254):
@@ -134,6 +137,8 @@ def main():
         dossier = options.sortie / "applications" / f"app-{a:03d}"
         dossier.mkdir(parents=True, exist_ok=True)
         equipe = (a - 1) % EQUIPES + 1
+        # les hôtes d'une application sont liés par leur parent : ils ne peuvent pas être sur deux réplicas
+        replica = f"    _REPLICA       {(a - 1) % options.replicas}\n" if options.replicas > 1 else ""
         hotes = [f"define hostgroup {{\n    hostgroup_name app-{a:03d}\n    alias          Application {a:03d}\n}}\n"]
         definitions = []
         for h in range(1, options.hotes + 1):
@@ -142,7 +147,7 @@ def main():
             parent = f"    parents        app{a:03d}-srv01\n" if h > 1 else ""
             hotes.append(f"define host {{\n    use            modele-hote\n    host_name      {nom}\n"
                          f"    alias          Application {a:03d} serveur {h:02d}\n    address        127.{10 + (a - 1) // 254}.{(a - 1) % 254 + 1}.{h}\n"
-                         f"    hostgroups     app-{a:03d}\n    contact_groups equipe-{equipe:02d}\n{parent}}}\n")
+                         f"    hostgroups     app-{a:03d}\n    contact_groups equipe-{equipe:02d}\n{parent}{replica}}}\n")
             for description, commande in services(a, h):
                 definitions.append(f"define service {{\n    use                 modele-service\n"
                                    f"    host_name           {nom}\n    service_description {description}\n"
