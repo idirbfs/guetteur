@@ -11,6 +11,8 @@ RUN mvn -q dependency:go-offline
 
 ARG TESTS=oui
 COPY src ./src
+# RelectureTest lance scripts/plugins/notifier-fichier
+COPY scripts/plugins ./scripts/plugins
 RUN if [ "$TESTS" = "oui" ]; then mvn -q package; else mvn -q package -DskipTests; fi
 
 # ---- image finale ----
