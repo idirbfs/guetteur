@@ -77,8 +77,16 @@ spec:
             runAsUser: 10001
             allowPrivilegeEscalation: false
           volumeMounts:
+            # Un fichier à la fois (subPath) : un ConfigMap monté en dossier contient des liens « ..data » que le chargeur,
+            # qui lit récursivement, verrait en double (« commande en double »). Le nom du ConfigMap change avec son
+            # contenu, donc un fichier modifié redéploie bien le pod.
             - name: configuration
-              mountPath: /config
+              mountPath: /config/commandes.cfg
+              subPath: commandes.cfg
+              readOnly: true
+            - name: configuration
+              mountPath: /config/supervision.cfg
+              subPath: supervision.cfg
               readOnly: true
         - name: thruk
           image: registry.homelab.local/spring-boot/guetteur-thruk:28026e3b
