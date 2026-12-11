@@ -85,10 +85,24 @@ class ExecutantAsynchroneTest {
         long enfant = Long.parseLong(Files.readString(pid).strip());
         assertTrue(ProcessHandle.of(enfant).isPresent(), "l'enfant tourne");
         futur.cancel(true);
-        for (int i = 0; i < 60 && ProcessHandle.of(enfant).map(ProcessHandle::isAlive).orElse(false); i++) {
+        for (int i = 0; i < 60 && enVie(enfant); i++) {
             Thread.sleep(50);
         }
-        assertFalse(ProcessHandle.of(enfant).map(ProcessHandle::isAlive).orElse(false), "enfant tué avec le groupe");
+        assertFalse(enVie(enfant), "enfant tué avec le groupe");
+    }
+
+    /** Un zombie est mort : sans PID 1 qui récolte les orphelins (conteneur de build), un enfant tué y reste affiché. */
+    private static boolean enVie(long pid) throws IOException {
+        Path etat = Path.of("/proc/" + pid + "/stat");
+        if (!Files.exists(etat)) {
+            return false;
+        }
+        try {
+            String ligne = Files.readString(etat);
+            return ligne.charAt(ligne.lastIndexOf(')') + 2) != 'Z';
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     @Test
