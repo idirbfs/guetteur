@@ -1,0 +1,46 @@
+# Client NRPE interne
+
+`Executant` exécute lui-même les appels `check_nrpe` dont les options sont connues (`-H -p -c -a -t -n -u -2`), par une
+connexion TCP depuis Java (`ClientNrpe`, `PaquetNrpe`, `OptionsCheckNrpe`), au lieu de lancer le binaire. Toute autre
+option (`-3`, `-C`, `-4`, `-6`…) lance le binaire, qui garde son comportement. Réglage : `guetteur.execution.nrpe-interne`
+(vrai par défaut ; faux = toujours le binaire). Le binaire n'est plus nécessaire dans l'image pour les cas courants.
+
+## Protocole
+
+- Paquet v2 : **1036 octets** dans chaque sens (2 version, 2 type, 4 CRC32, 2 code, 1024 texte, 2 alignement). Le CRC32
+  couvre le paquet entier, champ CRC à zéro. Le texte de la commande est « commande!arg1!arg2 », 1023 octets au plus.
+- Chiffrement : TLS 1.2 **anonyme** (ADH, `TLS_DH_anon_*`), comme `check_nrpe` : l'agent n'est pas authentifié. Le JDK
+  désactive ces suites ; `ClientNrpe` retire `anon` de `jdk.tls.disabledAlgorithms` au chargement. Seule une socket qui
+  active ces suites par son code les négocie ; elles ne sont pas dans les suites activées par défaut. La propriété est
+  lue une fois par le JDK : si un autre usage de TLS (Redis `rediss://`, JDBC SSL) a initialisé JSSE avant le premier
+  contrôle NRPE, la poignée de main échoue (« no cipher suites in common »).
+- Erreurs, comme `check_nrpe` : connexion refusée et délai dépassé donnent CRITICAL (UNKNOWN pour le délai avec `-u`).
+
+## Mesure (2026-12-11, démon NRPE 4.1.0 local, check_users, 32 appels en parallèle)
+
+| | Binaire `check_nrpe` | Client interne |
+|---|---|---|
+| Débit (12 000 appels) | 416 / s | 501 / s |
+| CPU du client par appel, user + système | 11,8 ms | 4,3 ms (marginal, sur 24 000 appels de plus) |
+| CPU système, 12 000 appels | 46,6 s | 4,9 s |
+
+Le débit est borné par le démon (il lance un plugin par connexion). Sur le mélange à 100 000 contrôles par minute
+(27 300 appels NRPE par minute, 455 par seconde), cela fait environ 5,4 cœurs côté client avec le binaire contre 2 avec le
+client interne. Estimation à partir de la mesure par appel, non remesurée à 100 000 par minute.
+
+## Limites
+
+- **Pas encore asynchrone au sens de l'ordonnanceur** : `Ordonnanceur` garde `paralleles` fils de plateforme, chacun
+  bloqué pendant l'appel (comme pendant un processus). Le gain mesuré vient de la disparition du `fork`/`exec` et de
+  l'initialisation d'OpenSSL à chaque appel. Exploiter des fils virtuels pour les attentes réseau demande de changer
+  l'ordonnanceur.
+- **Vieux agents non essayés** : seuls TLS 1.2 et un démon 4.1.0 ont été testés. Un agent qui ne parle que SSLv3/TLS 1.0
+  avec des paramètres Diffie-Hellman de 512 bits demanderait de réactiver ces protocoles et ces tailles de clé dans le JDK.
+  À vérifier sur les agents du Shinken avant la bascule.
+- Paquets v3 (sorties de plus de 1023 octets) non gérés : l'option `-3` lance le binaire.
+- Sortie de l'agent limitée à 1023 octets (v2).
+
+## Tests
+
+`mvn test` : `PaquetNrpeTest`, `OptionsCheckNrpeTest`, `ClientNrpeTest` (faux démon en clair et en ADH), `ExecutantNrpeTest`.
+Contre un vrai démon : `mvn test -Dtest.nrpe=127.0.0.1:5666` (commande `check_users`).

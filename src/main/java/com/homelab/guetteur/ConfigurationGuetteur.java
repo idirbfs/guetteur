@@ -97,7 +97,8 @@ class ConfigurationGuetteur {
 
     @Bean
     Executant executant(GuetteurProperties reglages) {
-        return new Executant(reglages.execution().repertoiresPlugins(), reglages.execution().delai());
+        return new Executant(reglages.execution().repertoiresPlugins(), reglages.execution().delai(),
+                reglages.execution().nrpeInterne());
     }
 
     @Bean

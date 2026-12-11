@@ -3,6 +3,7 @@ package com.homelab.guetteur.execution;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,9 +32,22 @@ public class Executant {
     private final ExecutorService lecteurs =
             Executors.newCachedThreadPool(Thread.ofPlatform().daemon().name("lecture-", 0).factory());
 
+    private static final ClientNrpe NRPE = new ClientNrpe();
+
+    private final boolean nrpeInterne;
+
     public Executant(List<Path> repertoires, Duration delai) {
+        this(repertoires, delai, true);
+    }
+
+    /**
+     * @param nrpeInterne les appels {@code check_nrpe} aux options connues passent par {@link ClientNrpe}, sans lancer de
+     *        processus ; le binaire n'est alors pas nécessaire
+     */
+    public Executant(List<Path> repertoires, Duration delai, boolean nrpeInterne) {
         this.repertoires = repertoires.stream().map(Path::normalize).toList();
         this.delai = delai;
+        this.nrpeInterne = nrpeInterne;
     }
 
     public boolean permet(String plugin) {
@@ -47,6 +61,12 @@ public class Executant {
         String plugin = arguments.getFirst();
         if (!permet(plugin)) {
             return echec("plugin non autorisé : " + Path.of(plugin).normalize(), debut);
+        }
+        if (nrpeInterne && Path.of(plugin).getFileName().toString().equals("check_nrpe")) {
+            var options = OptionsCheckNrpe.lire(arguments.subList(1, arguments.size()));
+            if (options.isPresent()) {
+                return nrpe(options.get(), debut);
+            }
         }
         if (!Files.isExecutable(Path.of(plugin))) {
             return echec("lancement impossible : " + plugin, debut);
@@ -84,6 +104,22 @@ public class Executant {
             tuer(processus);
             Thread.currentThread().interrupt();
             return null;
+        }
+    }
+
+    /** Même résultat que {@code check_nrpe} : le code du démon, ou CRITICAL (UNKNOWN si délai et {@code -u}) en cas d'erreur. */
+    private ResultatControle nrpe(OptionsCheckNrpe o, long debut) {
+        var limite = o.delai().compareTo(delai) < 0 ? o.delai() : delai;
+        try {
+            var reponse = NRPE.interroger(o.hote(), o.port(), o.commande(), limite, o.tls());
+            return lire(reponse.code(), reponse.texte(), debut);
+        } catch (SocketTimeoutException e) {
+            return new ResultatControle(o.inconnuSiDelai() ? 3 : 2, e.getMessage(), "", "", duree(debut));
+        } catch (IOException e) {
+            if (Thread.currentThread().isInterrupted()) {
+                return null;
+            }
+            return new ResultatControle(2, e.getMessage(), "", "", duree(debut));
         }
     }
 

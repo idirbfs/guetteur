@@ -33,6 +33,8 @@ outils/rapports.sh                        # rapports PDF de Thruk
 
 Ne pas reconstruire le jar sous un Guetteur en marche : le rechargement échoue (`UncheckedIOException`).
 Tests avec un vrai Redis : `mvn test -Dtest.redis.url=redis://127.0.0.1:6379/15`.
+Tests avec un vrai démon NRPE : `mvn test -Dtest.nrpe=127.0.0.1:5666`. `check_nrpe` est exécuté en interne (`docs/nrpe-interne.md`).
+Maven exige le JDK 25 complet : `~/.local/jdk25dl/jdk-25.0.5.1+2` (celui de `JAVA_HOME` est le 21).
 
 ## Cluster local (minikube, profil `guetteur`)
 
