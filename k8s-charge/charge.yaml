@@ -163,7 +163,7 @@ spec:
             - {name: GUETTEUR_REDIS_URL, value: "redis://redis:6379/0"}
           resources:
             requests: {cpu: "3", memory: 3Gi}
-            limits: {cpu: "10", memory: 5Gi}
+            limits: {cpu: "10", memory: 6Gi}
           securityContext: {allowPrivilegeEscalation: false}
           volumeMounts:
             - {name: configuration, mountPath: /config, readOnly: true}

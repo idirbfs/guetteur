@@ -41,3 +41,23 @@ configuration, 182 000 premiers résultats), a un p99 de 1,3 s ; le régime éta
 - Un premier essai a échoué au démarrage : le générateur faisait de `srv01` le parent de tous les hôtes d'une application,
   et le hash du nom les envoyait sur deux réplicas, ce que Guetteur refuse (`hôte … et son parent … : réplicas 0 et 1`).
   Le générateur pose maintenant `_REPLICA` par application (`--replicas`).
+
+## Essai à 400 400 contrôles par minute (2 réplicas, même nœud) : échec de capacité
+
+`outils/charge-k8s.sh demarrer 3640 2` : 36 400 hôtes, 364 000 services, 200 200 contrôles par minute et par réplica (limites
+10 cœurs et 6 Gi par pod). Le nœud ne suit pas, et ce n'est pas Guetteur qui plafonne : 400 400 par minute demandent environ
+15,5 cœurs (3,9 cœurs pour 100 100, mesuré) sur un nœud de 16 cœurs qui héberge aussi 18 autres pods.
+
+| Fenêtre de 30 s | Exécutés par réplica (100 100 attendus) | En vol | Créneaux sautés | p99 du retard | Charge du nœud |
+|---|---|---|---|---|---|
+| 1 (démarrage) | 67 000 | 32 500 | 0 | 13 s | 16,5 |
+| 2 | 72 700 | 60 000 | 0 | 24 s | 20,1 |
+| 3 | 73 200 | 87 000 | 56 à 87 | 35 s | 23,6 |
+
+- Débit plafonné à ~72 700 par fenêtre et par réplica (145 000 par minute pour les deux, contre 200 200 demandés) : le retard
+  s'accumule, puis des créneaux sautent. Test arrêté après trois fenêtres.
+- Pas de ralentissement CPU du cgroup (`nr_throttled` 0, limite de 10 cœurs non atteinte) : c'est le nœud entier qui est saturé.
+  Mémoire : 3,6 Go par pod (pic au chargement de 364 000 services), 2,7 Go disponibles sur le nœud.
+- Le Guetteur de production (namespace `guetteur`) est resté à 2/2 prêt pendant l'essai.
+- Conclusion : 200 200 par minute est le maximum mesuré sur ce nœud. Au-delà, il faut des nœuds en plus (un réplica par
+  machine), ce qui demande la confiance du registre sur ces nœuds.
