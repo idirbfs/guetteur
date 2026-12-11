@@ -23,10 +23,11 @@ spec:
       labels:
         app: guetteur
     spec:
-      # Seul worker-2 fait confiance au certificat de registry.homelab.local (comme app0001 à app0003) : sur
-      # mbelfares, le tirage des images échoue (x509: certificate signed by unknown authority).
+      # mbelfares (16 cœurs) pour les essais de charge. Son containerd fait confiance au certificat auto-signé du
+      # registre (/etc/containerd/certs.d/registry.homelab.local/, ancre ca.crt) ; sans cela le tirage des images échoue
+      # (x509: certificate signed by unknown authority). PostgreSQL et Redis tournent déjà sur ce nœud.
       nodeSelector:
-        kubernetes.io/hostname: worker-2
+        kubernetes.io/hostname: mbelfares
       imagePullSecrets:
         - name: gitea-registry
       containers:
