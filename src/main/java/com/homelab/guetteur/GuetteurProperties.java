@@ -35,6 +35,6 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
 
     public record Execution(@DefaultValue("false") boolean active, @DefaultValue("200") int paralleles,
             @DefaultValue("10s") Duration delai, @DefaultValue("/usr/lib/nagios/plugins") List<Path> repertoiresPlugins,
-            @DefaultValue("true") boolean nrpeInterne) {
+            @DefaultValue("true") boolean nrpeInterne, @DefaultValue("5000") int parallelesReseau) {
     }
 }

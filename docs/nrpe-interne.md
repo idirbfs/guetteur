@@ -30,10 +30,11 @@ client interne. Estimation à partir de la mesure par appel, non remesurée à 1
 
 ## Limites
 
-- **Pas encore asynchrone au sens de l'ordonnanceur** : `Ordonnanceur` garde `paralleles` fils de plateforme, chacun
-  bloqué pendant l'appel (comme pendant un processus). Le gain mesuré vient de la disparition du `fork`/`exec` et de
-  l'initialisation d'OpenSSL à chaque appel. Exploiter des fils virtuels pour les attentes réseau demande de changer
-  l'ordonnanceur.
+- **Asynchrone** : `Ordonnanceur` n'a plus `paralleles` fils de plateforme bloqués. Un fil `ordonnanceur` prend les
+  échéances et lance chaque contrôle dans un **fil virtuel** (`controle-N`). Un appel NRPE interne attend sa socket sans
+  retenir de fil de plateforme ; il est borné par `guetteur.execution.paralleles-reseau` (5000 par défaut). Les contrôles qui
+  lancent un processus restent bornés par `guetteur.execution.paralleles` (200) : chacun coûte un fork et des fils de
+  lecture. Le retard mesuré compte l'attente d'une place. Les zones (workers) étaient déjà asynchrones.
 - **Vieux agents non essayés** : seuls TLS 1.2 et un démon 4.1.0 ont été testés. Un agent qui ne parle que SSLv3/TLS 1.0
   avec des paramètres Diffie-Hellman de 512 bits demanderait de réactiver ces protocoles et ces tailles de clé dans le JDK.
   À vérifier sur les agents du Shinken avant la bascule.
@@ -42,5 +43,6 @@ client interne. Estimation à partir de la mesure par appel, non remesurée à 1
 
 ## Tests
 
-`mvn test` : `PaquetNrpeTest`, `OptionsCheckNrpeTest`, `ClientNrpeTest` (faux démon en clair et en ADH), `ExecutantNrpeTest`.
+`mvn test` : `PaquetNrpeTest`, `OptionsCheckNrpeTest`, `ClientNrpeTest` (faux démon en clair et en ADH), `ExecutantNrpeTest`,
+`OrdonnanceurAsynchroneTest` (8 appels NRPE en vol avec 2 « paralleles » ; processus toujours limités à `paralleles`).
 Contre un vrai démon : `mvn test -Dtest.nrpe=127.0.0.1:5666` (commande `check_users`).

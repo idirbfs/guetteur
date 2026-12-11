@@ -195,7 +195,8 @@ class ConfigurationGuetteur {
     @ConditionalOnBooleanProperty("guetteur.execution.active")
     Ordonnanceur ordonnanceur(GuetteurProperties reglages, Donnees donnees, Traitement traitement,
             Executant executant, Dependances dependances, ObjectProvider<ServeurWorkers> serveurWorkers) {
-        var ordonnanceur = new Ordonnanceur(donnees, executant, traitement, reglages.execution().paralleles());
+        var ordonnanceur = new Ordonnanceur(donnees, executant, traitement, reglages.execution().paralleles(),
+                reglages.execution().parallelesReseau());
         ordonnanceur.suspendreSi(dependances::bloqueControle);
         serveurWorkers.ifAvailable(serveur -> {
             ordonnanceur.deporter(serveur);

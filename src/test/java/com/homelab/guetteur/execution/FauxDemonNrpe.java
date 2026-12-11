@@ -10,6 +10,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.CRC32;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
@@ -25,6 +26,10 @@ final class FauxDemonNrpe implements AutoCloseable {
     volatile int code = 0;
     volatile String texte = "OK";
     volatile Comportement comportement = Comportement.REPOND;
+    /** Attente avant de répondre : garde les connexions ouvertes ensemble. */
+    volatile long delaiReponseMs = 0;
+    private final AtomicInteger ouvertes = new AtomicInteger();
+    private final AtomicInteger maximum = new AtomicInteger();
 
     FauxDemonNrpe(boolean tls) throws Exception {
         if (tls) {
@@ -41,17 +46,35 @@ final class FauxDemonNrpe implements AutoCloseable {
         fil = Thread.ofVirtual().name("faux-nrpe").start(this::servir);
     }
 
+    /** Plus grand nombre de connexions traitées en même temps. */
+    int maximumSimultane() {
+        return maximum.get();
+    }
+
     int port() {
         return serveur.getLocalPort();
     }
 
     private void servir() {
         while (!serveur.isClosed()) {
-            try (Socket s = serveur.accept()) {
-                s.setSoTimeout(5000);
-                traiter(s);
+            try {
+                Socket s = serveur.accept();
+                Thread.ofVirtual().start(() -> {
+                    try (s) {
+                        s.setSoTimeout(5000);
+                        int n = ouvertes.incrementAndGet();
+                        maximum.accumulateAndGet(n, Math::max);
+                        try {
+                            traiter(s);
+                        } finally {
+                            ouvertes.decrementAndGet();
+                        }
+                    } catch (IOException e) {
+                        // client parti : sans importance pour les tests
+                    }
+                });
             } catch (IOException e) {
-                // fermeture du serveur, ou client parti : sans importance pour les tests
+                // fermeture du serveur
             }
         }
     }
@@ -81,6 +104,13 @@ final class FauxDemonNrpe implements AutoCloseable {
                 sortie.flush();
             }
             case REPOND -> {
+                if (delaiReponseMs > 0) {
+                    try {
+                        Thread.sleep(delaiReponseMs);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
                 var b = ByteBuffer.allocate(PaquetNrpe.TAILLE);
                 b.putShort((short) 2).putShort((short) 2).putInt(0).putShort((short) code);
                 b.put(texte.getBytes(StandardCharsets.UTF_8));

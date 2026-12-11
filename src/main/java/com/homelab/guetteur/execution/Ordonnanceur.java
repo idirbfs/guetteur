@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.DelayQueue;
 import java.util.concurrent.Delayed;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
@@ -54,6 +55,14 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
     private final Map<Donnees.Surveille, Tache> attendues = new ConcurrentHashMap<>();
     private final Map<Donnees.Surveille, Tache> demandees = new ConcurrentHashMap<>();
     private final int paralleles;
+    private final int parallelesReseau;
+    /** Processus en même temps : chacun coûte un fork et des fils de lecture. */
+    private final Semaphore processus;
+    /** Contrôles réseau en même temps (NRPE interne) : une socket et un fil virtuel, sans processus. */
+    private final Semaphore reseau;
+    /** Un fil virtuel par contrôle : l'attente d'une socket ou d'un processus ne retient aucun fil de plateforme. */
+    private final ExecutorService controles =
+            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("controle-", 0).factory());
     private final DelayQueue<Tache> file = new DelayQueue<>();
     private final List<Thread> fils = new ArrayList<>();
     private final AtomicInteger enVol = new AtomicInteger();
@@ -61,6 +70,7 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
     private final LongAdder perdus = new LongAdder();
     /** Sous le nombre de connexions à la base : chaque retour peut en demander une. */
     static final int RETOURS_PARALLELES = 8;
+    public static final int PARALLELES_RESEAU = 5000;
     private final ExecutorService retours =
             Executors.newFixedThreadPool(RETOURS_PARALLELES, Thread.ofPlatform().daemon().name("retour-", 0).factory());
     private volatile Distant distant;
@@ -71,10 +81,20 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
     }
 
     public Ordonnanceur(Donnees donnees, Executant executant, Traitement traitement, int paralleles) {
+        this(donnees, executant, traitement, paralleles, PARALLELES_RESEAU);
+    }
+
+    /** @param paralleles processus lancés en même temps ; @param parallelesReseau contrôles réseau en même temps */
+    public Ordonnanceur(Donnees donnees, Executant executant, Traitement traitement, int paralleles,
+            int parallelesReseau) {
         this.traitement = traitement;
         this.donnees = donnees;
         this.executant = executant;
         this.paralleles = paralleles;
+        this.parallelesReseau = parallelesReseau;
+        // files d'attente équitables : les contrôles passent dans l'ordre de leur échéance
+        this.processus = new Semaphore(paralleles, true);
+        this.reseau = new Semaphore(parallelesReseau, true);
     }
 
     private volatile Predicate<Donnees.Surveille> suspendu = cible -> false;
@@ -104,10 +124,10 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
             long decalage = Math.floorMod((d.hote() + "/" + d.service()).hashCode(), d.intervalle().toMillis());
             planifier(new Tache(cible, maintenant + decalage, false));
         }
-        for (int i = 0; i < paralleles; i++) {
-            fils.add(Thread.ofPlatform().daemon().name("controle-" + i).start(this::boucle));
-        }
-        LOG.info("{} contrôles planifiés, {} en parallèle au plus", donnees.surveilles().size(), paralleles);
+        // un seul fil prend les échéances ; chaque contrôle s'exécute dans son fil virtuel
+        fils.add(Thread.ofPlatform().daemon().name("ordonnanceur").start(this::boucle));
+        LOG.info("{} contrôles planifiés, {} processus et {} contrôles réseau en parallèle au plus",
+                donnees.surveilles().size(), paralleles, parallelesReseau);
     }
 
     private synchronized void planifier(Tache tache) {
@@ -135,7 +155,7 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
             while (!Thread.currentThread().isInterrupted()) {
                 Tache tache = file.take();
                 if (attendues.remove(tache.cible(), tache)) {
-                    traiter(tache);
+                    controles.execute(() -> traiter(tache));
                 }
             }
         } catch (InterruptedException e) {
@@ -159,7 +179,22 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
         enVol.incrementAndGet();
         String zone = definition.options().zone();
         if (zone.isEmpty()) {
-            conclure(tache, retard, () -> executant.executer(definition.arguments()));
+            var arguments = definition.arguments();
+            var limite = executant.sansProcessus(arguments) ? reseau : processus;
+            try {
+                limite.acquire();
+            } catch (InterruptedException e) {
+                enVol.decrementAndGet();
+                Thread.currentThread().interrupt();
+                return;
+            }
+            try {
+                // le retard compte l'attente d'une place
+                conclure(tache, Math.max(0, System.currentTimeMillis() - tache.prevu()),
+                        () -> executant.executer(arguments));
+            } finally {
+                limite.release();
+            }
         } else {
             // sans bloquer le fil : un worker lent ne doit pas retarder les contrôles locaux
             distant.soumettre(zone, definition.arguments()).whenCompleteAsync((resultat, erreur) -> {
@@ -227,5 +262,7 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
         for (Thread fil : fils) {
             fil.join(2000);
         }
+        controles.shutdownNow();
+        controles.awaitTermination(2, TimeUnit.SECONDS);
     }
 }

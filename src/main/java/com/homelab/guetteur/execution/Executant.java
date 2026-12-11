@@ -55,6 +55,13 @@ public class Executant {
         return chemin.isAbsolute() && repertoires.stream().anyMatch(chemin::startsWith);
     }
 
+    /** Vrai si le contrôle se fait par le réseau seul, sans processus : il n'occupe alors aucun fil de plateforme. */
+    public boolean sansProcessus(List<String> arguments) {
+        return nrpeInterne && permet(arguments.getFirst())
+                && Path.of(arguments.getFirst()).getFileName().toString().equals("check_nrpe")
+                && OptionsCheckNrpe.lire(arguments.subList(1, arguments.size())).isPresent();
+    }
+
     /** {@code null} si l'appelant est interrompu : un arrêt ne doit pas fabriquer d'état. */
     public ResultatControle executer(List<String> arguments) {
         long debut = System.nanoTime();
