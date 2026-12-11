@@ -23,6 +23,10 @@ spec:
       labels:
         app: guetteur
     spec:
+      # Seul worker-2 fait confiance au certificat de registry.homelab.local (comme app0001 à app0003) : sur
+      # mbelfares, le tirage des images échoue (x509: certificate signed by unknown authority).
+      nodeSelector:
+        kubernetes.io/hostname: worker-2
       imagePullSecrets:
         - name: gitea-registry
       containers:
