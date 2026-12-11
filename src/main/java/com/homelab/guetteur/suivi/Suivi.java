@@ -59,28 +59,42 @@ public class Suivi implements Traitement.Observateur {
         this.annonce = annonce;
     }
 
+    private long nouvelId() {
+        dernierId += base.replicas();
+        return dernierId;
+    }
+
+    /** Avec plusieurs réplicas, les lignes d'un hôte qui n'est pas à ce réplica ne sont ni montrées ni traitées. */
+    private boolean aMoi(String hote, String service) {
+        return base.replicas() <= 1 || donnees.trouver(hote, service).isPresent();
+    }
+
     private void charger() {
         base.sql().sql("select * from commentaire order by id").query((r, n) -> new Commentaire(r.getLong("id"),
                 r.getInt("type_entree"), r.getString("hote"), r.getString("service"), r.getString("auteur"),
                 r.getString("texte"), r.getLong("saisi_le"), r.getInt("persistant") == 1)).list()
-                .forEach(c -> commentaires.put(c.id(), c));
+                .stream().filter(c -> aMoi(c.hote(), c.service())).forEach(c -> commentaires.put(c.id(), c));
         base.sql().sql("select * from arret order by id").query((r, n) -> new Arret(r.getLong("id"),
                 r.getString("hote"), r.getString("service"), r.getString("auteur"), r.getString("texte"),
                 r.getLong("saisi_le"), r.getLong("debut"), r.getLong("fin"), r.getInt("fixe") == 1,
-                r.getLong("duree"), r.getLong("actif_le"))).list().forEach(a -> arrets.put(a.id(), a));
+                r.getLong("duree"), r.getLong("actif_le"))).list().stream().filter(a -> aMoi(a.hote(), a.service())).forEach(a -> arrets.put(a.id(), a));
         base.sql().sql("select * from acquittement")
                 .query((r, n) -> Map.entry(donnees.trouver(r.getString("hote"), r.getString("service")),
                         new Acquittement(r.getInt("genre"), r.getLong("commentaire"))))
                 .list().forEach(e -> e.getKey().ifPresent(cible -> acquittements.put(cible, e.getValue())));
-        dernierId = Math.max(commentaires.keySet().stream().mapToLong(Long::longValue).max().orElse(0),
-                arrets.keySet().stream().mapToLong(Long::longValue).max().orElse(0));
+        // le plus grand id de la base entière, y compris les lignes des autres réplicas qu'on ne garde pas
+        long plusGrand = Math.max(
+                base.sql().sql("select coalesce(max(id), 0) from commentaire").query(Long.class).single(),
+                base.sql().sql("select coalesce(max(id), 0) from arret").query(Long.class).single());
+        // un id par réplica : le reste de la division par le nombre de réplicas est l'indice, donc aucun heurt
+        dernierId = plusGrand + Math.floorMod(base.replica() - plusGrand, base.replicas());
         donnees.surveilles().forEach(this::publier);
         tic();
     }
 
     public synchronized long commenter(Donnees.Surveille cible, int typeEntree, String auteur, String texte,
             boolean persistant) {
-        var c = new Commentaire(++dernierId, typeEntree, hote(cible), service(cible), auteur, texte,
+        var c = new Commentaire(nouvelId(), typeEntree, hote(cible), service(cible), auteur, texte,
                 horloge.getAsLong(), persistant);
         base.sql().sql("insert into commentaire values (?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(c.id(), c.typeEntree(), c.hote(), c.service(), c.auteur(), c.texte(), c.saisiLe(),
@@ -133,7 +147,7 @@ public class Suivi implements Traitement.Observateur {
 
     public synchronized long planifierArret(Donnees.Surveille cible, long debut, long fin, boolean fixe, long duree,
             String auteur, String texte) {
-        var a = new Arret(++dernierId, hote(cible), service(cible), auteur, texte, horloge.getAsLong(), debut, fin, fixe,
+        var a = new Arret(nouvelId(), hote(cible), service(cible), auteur, texte, horloge.getAsLong(), debut, fin, fixe,
                 duree, 0);
         base.sql().sql("insert into arret values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(a.id(), a.hote(), a.service(), a.auteur(), a.texte(), a.saisiLe(), a.debut(), a.fin(),

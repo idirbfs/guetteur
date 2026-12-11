@@ -101,7 +101,10 @@ class ConfigurationGuetteur {
     @Bean(destroyMethod = "close")
     Base base(GuetteurProperties reglages) {
         var b = reglages.base();
-        return b.url().isBlank() ? Base.memoire() : new Base(b.url(), b.utilisateur(), b.motDePasse());
+        int total = reglages.partage().total();
+        int indice = total <= 1 ? 0 : indicePartage(reglages);
+        return b.url().isBlank() ? Base.memoire(java.util.UUID.randomUUID().toString(), indice, total)
+                : new Base(b.url(), b.utilisateur(), b.motDePasse(), indice, total);
     }
 
     @Bean

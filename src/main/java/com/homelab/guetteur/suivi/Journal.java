@@ -91,9 +91,9 @@ public class Journal implements Traitement.Observateur {
 
     public void ecrire(Evenement e) {
         base.sql().sql("insert into evenement (instant, classe, type, hote, service, contact, commande, etat, type_etat,"
-                        + " essai, sortie, options) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                        + " essai, sortie, options, replica) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(e.instant(), e.classe(), e.type(), e.hote(), e.service(), e.contact(), e.commande(), e.etat(),
-                        e.typeEtat(), e.essai(), propre(e.sortie()), propre(e.options()))
+                        e.typeEtat(), e.essai(), propre(e.sortie()), propre(e.options()), base.replica())
                 .update();
     }
 
@@ -104,8 +104,8 @@ public class Journal implements Traitement.Observateur {
 
     private List<Map<String, Object>> lignes(Periode periode) {
         var lignes = new ArrayList<Map<String, Object>>(base.sql()
-                .sql("select * from evenement where instant >= ? and instant <= ? order by instant desc, id desc limit ?")
-                .params(periode.depuis(), periode.jusqua(), LIGNES_MAX)
+                .sql("select * from evenement where instant >= ? and instant <= ? and replica = ? order by instant desc, id desc limit ?")
+                .params(periode.depuis(), periode.jusqua(), base.replica(), LIGNES_MAX)
                 .query((r, n) -> {
                     String hote = r.getString("hote");
                     String service = r.getString("service");

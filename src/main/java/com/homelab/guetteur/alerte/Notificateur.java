@@ -239,12 +239,12 @@ public class Notificateur implements Traitement.Observateur {
                 String objet = service ? d.hote() + ";" + d.service() : d.hote();
                 String nomEtat = (service ? ETATS_SERVICE : ETATS_HOTE).get(etat);
                 base.sql().sql("insert into notification (cree_le, hote, service, contact, commande, arguments, etat,"
-                                + " resume, sortie, statut, essais, prochain_le) values (?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                                + "'ATTENTE', 0, 0)")
+                                + " resume, sortie, statut, essais, prochain_le, replica) values (?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                                + "'ATTENTE', 0, 0, ?)")
                         .params(horloge.getAsLong(), d.hote(), service ? d.service() : "", nom, commande,
                                 JsonMapper.shared().writeValueAsString(arguments), etat,
                                 nom + " " + type + " " + numero + " " + objet + " " + nomEtat,
-                                String.valueOf(cible.ligne().get("plugin_output")).replace("\0", ""))
+                                String.valueOf(cible.ligne().get("plugin_output")).replace("\0", ""), base.replica())
                         .update();
                 ecrites++;
             }
@@ -306,8 +306,8 @@ public class Notificateur implements Traitement.Observateur {
 
     private int envoyerUnLot() {
         var demandes = base.sql()
-                .sql("select * from notification where statut = 'ATTENTE' and prochain_le <= ? order by id limit ?")
-                .params(horloge.getAsLong(), LOT)
+                .sql("select * from notification where statut = 'ATTENTE' and prochain_le <= ? and replica = ? order by id limit ?")
+                .params(horloge.getAsLong(), base.replica(), LOT)
                 .query((r, n) -> new Demande(r.getLong("id"), r.getString("hote"), r.getString("service"),
                         r.getString("contact"), r.getString("commande"), r.getString("arguments"), r.getInt("etat"),
                         r.getString("sortie"), r.getInt("essais"), r.getLong("cree_le")))

@@ -11,8 +11,20 @@ public final class Base implements AutoCloseable {
 
     private final HikariDataSource source;
     private final JdbcClient sql;
+    private final int replica;
+    private final int replicas;
 
     public Base(String url, String utilisateur, String motDePasse) {
+        this(url, utilisateur, motDePasse, 0, 1);
+    }
+
+    /**
+     * @param replica ce Guetteur parmi {@code replicas} qui se partagent la base (guetteur.partage) : il n'écrit, ne lit et
+     *        ne traite que ses événements et ses notifications
+     */
+    public Base(String url, String utilisateur, String motDePasse, int replica, int replicas) {
+        this.replica = replica;
+        this.replicas = replicas;
         var reglages = new HikariConfig();
         reglages.setJdbcUrl(url);
         reglages.setUsername(utilisateur);
@@ -24,7 +36,20 @@ public final class Base implements AutoCloseable {
     }
 
     public static Base memoire() {
-        return new Base("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "");
+        return memoire(UUID.randomUUID().toString(), 0, 1);
+    }
+
+    /** Deux appels de même {@code nom} partagent la même base en mémoire, comme deux Guetteur sur un PostgreSQL. */
+    public static Base memoire(String nom, int replica, int replicas) {
+        return new Base("jdbc:h2:mem:" + nom + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "", replica, replicas);
+    }
+
+    public int replica() {
+        return replica;
+    }
+
+    public int replicas() {
+        return replicas;
     }
 
     public JdbcClient sql() {
