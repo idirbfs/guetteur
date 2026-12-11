@@ -1,38 +1,45 @@
 package com.homelab.guetteur.execution;
 
-import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
-/** Lance un plugin sans shell, dans les seuls répertoires autorisés, avec un délai maximal. */
+/**
+ * Lance un plugin sans shell, dans les seuls répertoires autorisés, avec un délai maximal.
+ *
+ * <p>L'exécution est asynchrone : aucun fil n'attend le processus. Sa sortie va dans un fichier temporaire (lire un tube
+ * bloque un fil de plateforme, même depuis un fil virtuel), {@link Process#onExit()} signale la fin et le délai court sur
+ * le même futur. Un plugin ne reste donc jamais bloqué sur un tube plein. Après une fin normale, rien n'est tué : un
+ * enfant que le plugin aurait lancé en arrière-plan continue.
+ */
 public class Executant {
 
     private static final int SORTIE_MAX = 8192;
-    /** Laissé à la sortie après la fin du plugin, avant de conclure qu'un enfant la retient. */
-    private static final long GRACE_MS = 500;
     /** Donne au plugin son propre groupe de processus, pour le tuer avec ses enfants. */
     private static final String SETSID = "/usr/bin/setsid";
 
     private final List<Path> repertoires;
     private final Duration delai;
-    // des fils ordinaires : la lecture d'un tube bloque son porteur, même dans un fil virtuel
-    private final ExecutorService lecteurs =
-            Executors.newCachedThreadPool(Thread.ofPlatform().daemon().name("lecture-", 0).factory());
+    /** Les fins de processus, les délais et les appels NRPE s'y traitent : un fil virtuel par événement. */
+    private final ExecutorService fils =
+            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("executant-", 0).factory());
 
     private static final ClientNrpe NRPE = new ClientNrpe();
+    private static final Path REPERTOIRE_SORTIES = Path.of(System.getProperty("java.io.tmpdir"));
+    private static final long PID = ProcessHandle.current().pid();
+    private final java.util.concurrent.atomic.AtomicLong compteur = new java.util.concurrent.atomic.AtomicLong();
 
     private final boolean nrpeInterne;
 
@@ -55,33 +62,58 @@ public class Executant {
         return chemin.isAbsolute() && repertoires.stream().anyMatch(chemin::startsWith);
     }
 
-    /** Vrai si le contrôle se fait par le réseau seul, sans processus : il n'occupe alors aucun fil de plateforme. */
+    /** Vrai si le contrôle se fait par le réseau seul, sans processus. */
     public boolean sansProcessus(List<String> arguments) {
         return nrpeInterne && permet(arguments.getFirst())
                 && Path.of(arguments.getFirst()).getFileName().toString().equals("check_nrpe")
                 && OptionsCheckNrpe.lire(arguments.subList(1, arguments.size())).isPresent();
     }
 
-    /** {@code null} si l'appelant est interrompu : un arrêt ne doit pas fabriquer d'état. */
+    /** Attend le résultat. {@code null} si l'appelant est interrompu : un arrêt ne doit pas fabriquer d'état. */
     public ResultatControle executer(List<String> arguments) {
+        var futur = executerAsync(arguments);
+        try {
+            return futur.get();
+        } catch (InterruptedException e) {
+            futur.cancel(true);
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException e) {
+            throw new IllegalStateException(e.getCause());
+        }
+    }
+
+    /**
+     * Lance le contrôle et rend la main. Le futur se termine par le résultat ; l'annuler tue le processus et ses enfants.
+     */
+    public CompletableFuture<ResultatControle> executerAsync(List<String> arguments) {
         long debut = System.nanoTime();
         String plugin = arguments.getFirst();
         if (!permet(plugin)) {
-            return echec("plugin non autorisé : " + Path.of(plugin).normalize(), debut);
+            return CompletableFuture.completedFuture(echec("plugin non autorisé : " + Path.of(plugin).normalize(), debut));
         }
         if (nrpeInterne && Path.of(plugin).getFileName().toString().equals("check_nrpe")) {
             var options = OptionsCheckNrpe.lire(arguments.subList(1, arguments.size()));
             if (options.isPresent()) {
-                return nrpe(options.get(), debut);
+                return CompletableFuture.supplyAsync(() -> nrpe(options.get(), debut), fils);
             }
         }
         if (!Files.isExecutable(Path.of(plugin))) {
-            return echec("lancement impossible : " + plugin, debut);
+            return CompletableFuture.completedFuture(echec("lancement impossible : " + plugin, debut));
         }
         var complete = new ArrayList<String>(arguments.size() + 1);
         complete.add(SETSID);
         complete.addAll(arguments);
-        var commande = new ProcessBuilder(complete).redirectErrorStream(true);
+        Path sortie;
+        try {
+            // un compteur plutôt qu'un nom aléatoire (SecureRandom coûte à chaque contrôle) ; lisible du seul propriétaire
+            sortie = Files.createFile(REPERTOIRE_SORTIES.resolve("guetteur-sortie-" + PID + "-" + compteur.incrementAndGet()),
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        } catch (IOException e) {
+            return CompletableFuture.completedFuture(echec("sortie illisible", debut));
+        }
+        var commande = new ProcessBuilder(complete).redirectErrorStream(true)
+                .redirectInput(new File("/dev/null")).redirectOutput(sortie.toFile());
         commande.environment().clear();
         commande.environment().put("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
         commande.environment().put("LC_ALL", "C.UTF-8");
@@ -89,28 +121,49 @@ public class Executant {
         try {
             processus = commande.start();
         } catch (IOException e) {
-            return echec("lancement impossible : " + plugin, debut);
+            supprimer(sortie);
+            return CompletableFuture.completedFuture(echec("lancement impossible : " + plugin, debut));
         }
-        var lu = new ByteArrayOutputStream();
-        Future<?> lecture = lecteurs.submit(() -> copier(processus.getInputStream(), lu));
-        try {
-            processus.getOutputStream().close();
-            if (!processus.waitFor(delai.toMillis(), TimeUnit.MILLISECONDS)) {
-                tuer(processus);
-                return depasse(debut);
+        var resultat = new CompletableFuture<ResultatControle>();
+        var fin = processus.onExit().orTimeout(delai.toMillis(), TimeUnit.MILLISECONDS);
+        fin.whenCompleteAsync((termine, erreur) -> {
+            try {
+                if (erreur != null) {
+                    tuer(processus);
+                    resultat.complete(depasse(debut));
+                } else {
+                    // un enfant resté en arrière-plan ne survit pas au contrôle
+                    GroupeDeProcessus.tuer(processus.pid());
+                    resultat.complete(lire(processus.exitValue(), contenu(sortie), debut));
+                }
+            } catch (RuntimeException e) {
+                resultat.complete(echec("sortie illisible", debut));
+            } finally {
+                supprimer(sortie);
             }
-            if (!attendre(lecture)) {
+        }, fils);
+        resultat.whenCompleteAsync((r, e) -> {
+            if (resultat.isCancelled()) {
                 tuer(processus);
-                attendre(lecture);
+                supprimer(sortie);
             }
-            return lire(processus.exitValue(), lu.toString(StandardCharsets.UTF_8), debut);
+        }, fils);
+        return resultat;
+    }
+
+    private static String contenu(Path sortie) {
+        try (var entree = Files.newInputStream(sortie)) {
+            return new String(entree.readNBytes(SORTIE_MAX), StandardCharsets.UTF_8);
         } catch (IOException e) {
-            tuer(processus);
-            return echec("sortie illisible", debut);
-        } catch (InterruptedException e) {
-            tuer(processus);
-            Thread.currentThread().interrupt();
-            return null;
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void supprimer(Path fichier) {
+        try {
+            Files.deleteIfExists(fichier);
+        } catch (IOException e) {
+            // /tmp nettoyé de toute façon au redémarrage
         }
     }
 
@@ -123,33 +176,7 @@ public class Executant {
         } catch (SocketTimeoutException e) {
             return new ResultatControle(o.inconnuSiDelai() ? 3 : 2, e.getMessage(), "", "", duree(debut));
         } catch (IOException e) {
-            if (Thread.currentThread().isInterrupted()) {
-                return null;
-            }
             return new ResultatControle(2, e.getMessage(), "", "", duree(debut));
-        }
-    }
-
-    private static boolean attendre(Future<?> lecture) throws InterruptedException {
-        try {
-            lecture.get(GRACE_MS, TimeUnit.MILLISECONDS);
-            return true;
-        } catch (TimeoutException e) {
-            return false;
-        } catch (ExecutionException e) {
-            return true;
-        }
-    }
-
-    /** Garde le début de la sortie et vide le reste, pour que le plugin ne bloque pas sur un tube plein. */
-    private static void copier(InputStream sortie, ByteArrayOutputStream lu) {
-        var tampon = new byte[4096];
-        try (sortie) {
-            for (int n = sortie.read(tampon); n >= 0; n = sortie.read(tampon)) {
-                lu.write(tampon, 0, Math.min(n, Math.max(0, SORTIE_MAX - lu.size())));
-            }
-        } catch (IOException e) {
-            // le processus a été tué : ce qui est lu reste valable
         }
     }
 
@@ -158,16 +185,8 @@ public class Executant {
     }
 
     private static void tuer(Process processus) {
-        try {
-            // le groupe entier : un enfant orphelin n'apparaît plus parmi les descendants
-            new ProcessBuilder("/bin/kill", "-s", "KILL", "--", "-" + processus.pid())
-                    .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-                    .waitFor(GRACE_MS, TimeUnit.MILLISECONDS);
-        } catch (IOException e) {
-            // sans /bin/kill, au moins le processus et ses descendants
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        // le groupe entier : un enfant orphelin n'apparaît plus parmi les descendants
+        GroupeDeProcessus.tuer(processus.pid());
         processus.descendants().forEach(ProcessHandle::destroyForcibly);
         processus.destroyForcibly();
     }

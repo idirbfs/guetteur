@@ -66,6 +66,9 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
     private final DelayQueue<Tache> file = new DelayQueue<>();
     private final List<Thread> fils = new ArrayList<>();
     private final AtomicInteger enVol = new AtomicInteger();
+    /** Contrôles lancés et pas terminés : annulés à l'arrêt, ce qui tue leurs processus. */
+    private final java.util.Set<java.util.concurrent.CompletableFuture<ResultatControle>> enCours =
+            ConcurrentHashMap.newKeySet();
     private final LongAdder sautes = new LongAdder();
     private final LongAdder perdus = new LongAdder();
     /** Sous le nombre de connexions à la base : chaque retour peut en demander une. */
@@ -188,13 +191,24 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
                 Thread.currentThread().interrupt();
                 return;
             }
-            try {
-                // le retard compte l'attente d'une place
-                conclure(tache, Math.max(0, System.currentTimeMillis() - tache.prevu()),
-                        () -> executant.executer(arguments));
-            } finally {
-                limite.release();
-            }
+            // le retard compte l'attente d'une place
+            long retardReel = Math.max(0, System.currentTimeMillis() - tache.prevu());
+            var futur = executant.executerAsync(arguments);
+            enCours.add(futur);
+            // la place revient à la fin du contrôle, pas à celle d'un fil : rien n'attend pendant l'exécution
+            futur.whenCompleteAsync((resultat, erreur) -> {
+                enCours.remove(futur);
+                try {
+                    conclure(tache, retardReel, () -> {
+                        if (erreur != null && !(erreur instanceof java.util.concurrent.CancellationException)) {
+                            throw new IllegalStateException(erreur);
+                        }
+                        return resultat;
+                    });
+                } finally {
+                    limite.release();
+                }
+            }, controles);
         } else {
             // sans bloquer le fil : un worker lent ne doit pas retarder les contrôles locaux
             distant.soumettre(zone, definition.arguments()).whenCompleteAsync((resultat, erreur) -> {
@@ -262,6 +276,7 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
         for (Thread fil : fils) {
             fil.join(2000);
         }
+        enCours.forEach(f -> f.cancel(true));
         controles.shutdownNow();
         controles.awaitTermination(2, TimeUnit.SECONDS);
     }

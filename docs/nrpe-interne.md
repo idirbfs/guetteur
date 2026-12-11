@@ -33,8 +33,7 @@ client interne. Estimation à partir de la mesure par appel, non remesurée à 1
 - **Asynchrone** : `Ordonnanceur` n'a plus `paralleles` fils de plateforme bloqués. Un fil `ordonnanceur` prend les
   échéances et lance chaque contrôle dans un **fil virtuel** (`controle-N`). Un appel NRPE interne attend sa socket sans
   retenir de fil de plateforme ; il est borné par `guetteur.execution.paralleles-reseau` (5000 par défaut). Les contrôles qui
-  lancent un processus restent bornés par `guetteur.execution.paralleles` (200) : chacun coûte un fork et des fils de
-  lecture. Le retard mesuré compte l'attente d'une place. Les zones (workers) étaient déjà asynchrones.
+  lancent un processus restent bornés par `guetteur.execution.paralleles` (200) : chacun coûte un fork. Le retard mesuré compte l'attente d'une place. Les zones (workers) étaient déjà asynchrones.
 - **Vieux agents non essayés** : seuls TLS 1.2 et un démon 4.1.0 ont été testés. Un agent qui ne parle que SSLv3/TLS 1.0
   avec des paramètres Diffie-Hellman de 512 bits demanderait de réactiver ces protocoles et ces tailles de clé dans le JDK.
   À vérifier sur les agents du Shinken avant la bascule.
@@ -46,3 +45,18 @@ client interne. Estimation à partir de la mesure par appel, non remesurée à 1
 `mvn test` : `PaquetNrpeTest`, `OptionsCheckNrpeTest`, `ClientNrpeTest` (faux démon en clair et en ADH), `ExecutantNrpeTest`,
 `OrdonnanceurAsynchroneTest` (8 appels NRPE en vol avec 2 « paralleles » ; processus toujours limités à `paralleles`).
 Contre un vrai démon : `mvn test -Dtest.nrpe=127.0.0.1:5666` (commande `check_users`).
+
+## Plugins lancés en processus : exécution asynchrone
+
+`Executant.executerAsync` rend un `CompletableFuture` ; `executer` l'attend pour les appelants synchrones (worker, notifications).
+Plus aucun fil ne lit ni n'attend un processus : la sortie va dans un fichier temporaire (`guetteur-sortie-<pid>-<n>` dans
+`java.io.tmpdir`, mode 600, supprimé à la fin), `Process.onExit()` signale la fin et `orTimeout` porte le délai. Le groupe de
+processus est tué à la fin (appel `kill(2)` par l'API FFM, `Enable-Native-Access` dans le manifeste du jar ; repli sur
+`/bin/kill`), comme avant. Annuler le futur tue le processus : l'arrêt de l'ordonnanceur annule les contrôles en cours.
+
+- Reste un fil de plateforme par processus en cours : le « process reaper » du JDK, hors de notre contrôle.
+- Un plugin qui écrit sans fin remplit le fichier jusqu'au délai (10 s) ; seuls les 8 192 premiers octets sont relus. Avec un
+  tube, le plugin aurait été vidé sans rien stocker. Les plugins autorisés sont ceux des répertoires de confiance.
+- Mesure (6 000 `check_dummy`, 32 en parallèle) : environ 9 % de débit et 12 % de CPU en plus qu'avec les fils de lecture
+  (2 700 contre 2 970 processus/s) : fichier, `kill` et passages entre fils virtuels. Le gain est la disparition des fils de
+  lecture, pas le débit de fork.
