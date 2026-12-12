@@ -370,9 +370,21 @@ public class Donnees {
         return surveilles;
     }
 
+    /**
+     * Le nom de la commande, ses arguments remplacés par « *** » : un argument peut être une communauté SNMP ou un mot de
+     * passe, que Livestatus n'expose jamais (conception, section 9). Rien ne distingue un argument secret d'un autre.
+     */
+    static String sansArguments(String commande) {
+        var morceaux = commande.split("!", -1);
+        for (int i = 1; i < morceaux.length; i++) {
+            morceaux[i] = "***";
+        }
+        return String.join("!", morceaux);
+    }
+
     private static Map<String, Object> valeurs(Configuration.Supervise d) {
         var v = new HashMap<String, Object>();
-        v.put("check_command", d.commande());
+        v.put("check_command", sansArguments(d.commande()));
         v.put("max_check_attempts", d.essaisMax());
         v.put("current_attempt", 1);
         v.put("state_type", 1);
