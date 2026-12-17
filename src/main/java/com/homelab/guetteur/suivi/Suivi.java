@@ -70,18 +70,10 @@ public class Suivi implements Traitement.Observateur {
     }
 
     private void charger() {
-        base.sql().sql("select * from commentaire order by id").query((r, n) -> new Commentaire(r.getLong("id"),
-                r.getInt("type_entree"), r.getString("hote"), r.getString("service"), r.getString("auteur"),
-                r.getString("texte"), r.getLong("saisi_le"), r.getInt("persistant") == 1)).list()
-                .stream().filter(c -> aMoi(c.hote(), c.service())).forEach(c -> commentaires.put(c.id(), c));
-        base.sql().sql("select * from arret order by id").query((r, n) -> new Arret(r.getLong("id"),
-                r.getString("hote"), r.getString("service"), r.getString("auteur"), r.getString("texte"),
-                r.getLong("saisi_le"), r.getLong("debut"), r.getLong("fin"), r.getInt("fixe") == 1,
-                r.getLong("duree"), r.getLong("actif_le"))).list().stream().filter(a -> aMoi(a.hote(), a.service())).forEach(a -> arrets.put(a.id(), a));
-        base.sql().sql("select * from acquittement")
-                .query((r, n) -> Map.entry(donnees.trouver(r.getString("hote"), r.getString("service")),
-                        new Acquittement(r.getInt("genre"), r.getLong("commentaire"))))
-                .list().forEach(e -> e.getKey().ifPresent(cible -> acquittements.put(cible, e.getValue())));
+        commentairesDe(null).stream().filter(c -> aMoi(c.hote(), c.service()))
+                .forEach(c -> commentaires.put(c.id(), c));
+        arretsDe(null).stream().filter(a -> aMoi(a.hote(), a.service())).forEach(a -> arrets.put(a.id(), a));
+        acquittementsDe(null);
         // le plus grand id de la base entière, y compris les lignes des autres réplicas qu'on ne garde pas
         long plusGrand = Math.max(
                 base.sql().sql("select coalesce(max(id), 0) from commentaire").query(Long.class).single(),
@@ -90,6 +82,53 @@ public class Suivi implements Traitement.Observateur {
         dernierId = plusGrand + Math.floorMod(base.replica() - plusGrand, base.replicas());
         donnees.surveilles().forEach(this::publier);
         tic();
+    }
+
+    /** {@code hotes} nul : toute la base. */
+    private List<Commentaire> commentairesDe(String[] hotes) {
+        var requete = base.sql().sql("select * from commentaire" + (hotes == null ? "" : " where hote = any(?)")
+                + " order by id");
+        return (hotes == null ? requete : requete.param(hotes)).query((r, n) -> new Commentaire(r.getLong("id"),
+                r.getInt("type_entree"), r.getString("hote"), r.getString("service"), r.getString("auteur"),
+                r.getString("texte"), r.getLong("saisi_le"), r.getInt("persistant") == 1)).list();
+    }
+
+    private List<Arret> arretsDe(String[] hotes) {
+        var requete = base.sql().sql("select * from arret" + (hotes == null ? "" : " where hote = any(?)")
+                + " order by id");
+        return (hotes == null ? requete : requete.param(hotes)).query((r, n) -> new Arret(r.getLong("id"),
+                r.getString("hote"), r.getString("service"), r.getString("auteur"), r.getString("texte"),
+                r.getLong("saisi_le"), r.getLong("debut"), r.getLong("fin"), r.getInt("fixe") == 1,
+                r.getLong("duree"), r.getLong("actif_le"))).list();
+    }
+
+    private void acquittementsDe(String[] hotes) {
+        var requete = base.sql().sql("select * from acquittement" + (hotes == null ? "" : " where hote = any(?)"));
+        (hotes == null ? requete : requete.param(hotes))
+                .query((r, n) -> Map.entry(donnees.trouver(r.getString("hote"), r.getString("service")),
+                        new Acquittement(r.getInt("genre"), r.getLong("commentaire"))))
+                .list().forEach(e -> e.getKey().ifPresent(cible -> acquittements.put(cible, e.getValue())));
+    }
+
+    /**
+     * Répartition dynamique : des hôtes arrivent d'un autre réplica. Leurs commentaires, downtimes et acquittements sont
+     * relus dans la base, où l'ancien propriétaire les a laissés.
+     */
+    public synchronized void ajouter(java.util.Collection<Donnees.Surveille> objets) {
+        String[] hotes = objets.stream().map(Suivi::hote).distinct().toArray(String[]::new);
+        commentairesDe(hotes).forEach(c -> commentaires.put(c.id(), c));
+        arretsDe(hotes).forEach(a -> arrets.put(a.id(), a));
+        acquittementsDe(hotes);
+        objets.forEach(this::publier);
+        tic();
+    }
+
+    /** Répartition dynamique : des hôtes partent. Leurs lignes restent en base pour le nouveau propriétaire. */
+    public synchronized void retirer(java.util.Collection<Donnees.Surveille> objets) {
+        var hotes = objets.stream().map(Suivi::hote).collect(java.util.stream.Collectors.toSet());
+        commentaires.values().removeIf(c -> hotes.contains(c.hote()));
+        arrets.values().removeIf(a -> hotes.contains(a.hote()));
+        acquittements.keySet().removeAll(objets);
     }
 
     public synchronized long commenter(Donnees.Surveille cible, int typeEntree, String auteur, String texte,

@@ -22,7 +22,6 @@ public class SurveillanceZones {
     private final ToIntFunction<String> workers;
     private final Traitement traitement;
     private final String temoin;
-    private final Map<String, java.util.List<Donnees.Surveille>> zones;
     private final java.util.function.LongSupplier horloge;
     private final long demarrage;
 
@@ -34,9 +33,7 @@ public class SurveillanceZones {
         this.temoin = temoin;
         this.horloge = horloge;
         this.demarrage = horloge.getAsLong();
-        this.zones = donnees.surveilles().stream().filter(s -> !s.definition().options().zone().isEmpty())
-                .collect(Collectors.groupingBy(s -> s.definition().options().zone()));
-        zones.keySet().forEach(zone -> {
+        zones().keySet().forEach(zone -> {
             var service = donnees.trouver(temoin, "zone " + zone);
             if (service.isEmpty() || service.get().definition().options().actifs()) {
                 throw new ErreurConfiguration("zone " + zone + " : déclarer sur l'hôte témoin « " + temoin
@@ -45,8 +42,14 @@ public class SurveillanceZones {
         });
     }
 
+    /** Les zones des objets du moment : des hôtes entrent et sortent avec la répartition dynamique. */
+    private Map<String, java.util.List<Donnees.Surveille>> zones() {
+        return donnees.surveilles().stream().filter(s -> !s.definition().options().zone().isEmpty())
+                .collect(Collectors.groupingBy(s -> s.definition().options().zone()));
+    }
+
     public void verifier() {
-        zones.forEach((zone, objets) -> {
+        zones().forEach((zone, objets) -> {
             int presents = workers.applyAsInt(zone);
             if (presents == 0) {
                 LOG.error("Aucun worker pour la zone {} : {} contrôle(s) à l'arrêt", zone, objets.size());

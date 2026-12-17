@@ -70,7 +70,14 @@ public final class Partage {
         }
         verifier(c, total);
         var proprietaires = proprietaires(c, total);
-        Predicate<String> local = hote -> proprietaires.getOrDefault(hote, -1) == indice;
+        return restreindre(c, hote -> proprietaires.getOrDefault(hote, -1) == indice);
+    }
+
+    /**
+     * Ne garde que les hôtes qui satisfont {@code local}, avec leurs services, groupes, escalades et dépendances.
+     * Répartition dynamique : le propriétaire vient de l'affectation publiée, pas d'un calcul local.
+     */
+    public static Configuration restreindre(Configuration c, Predicate<String> local) {
         var hotes = c.hotes().stream().filter(h -> local.test(h.hote())).toList();
         var services = c.services().stream().filter(s -> local.test(s.hote())).toList();
         var escalades = c.escalades().stream().filter(e -> local.test(e.hote())).toList();

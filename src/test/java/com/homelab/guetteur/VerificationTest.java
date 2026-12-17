@@ -119,4 +119,19 @@ class VerificationTest {
         assertEquals(1, Verification.executer(racine, new PrintStream(sortie, true, StandardCharsets.UTF_8), 2));
         assertTrue(texte().contains("h2") && texte().contains("« 5 »"), texte());
     }
+
+    @Test
+    void enModeDynamiqueUnParentSansEtiquetteEstAccepteCarLeChefGardeLesDeuxEnsemble() throws IOException {
+        Files.writeString(racine.resolve("a.cfg"), DEUX_HOTES.replace("PARENTS", "parents h1")
+                .replace("    _REPLICA      0\n", "").replace("    _REPLICA      1\n", ""));
+        assertEquals(0, Verification.executer(racine, new PrintStream(sortie, true, StandardCharsets.UTF_8), 2, true));
+    }
+
+    @Test
+    void enModeDynamiqueDeuxEtiquettesDifferentesDansUnGroupeSontRefusees() throws IOException {
+        Files.writeString(racine.resolve("a.cfg"), DEUX_HOTES.replace("PARENTS", "parents h1"));
+        sortie.reset();
+        assertEquals(1, Verification.executer(racine, new PrintStream(sortie, true, StandardCharsets.UTF_8), 2, true));
+        assertTrue(texte().contains("h1 et h2"), texte());
+    }
 }

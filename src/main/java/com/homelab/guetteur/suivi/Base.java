@@ -13,6 +13,8 @@ public final class Base implements AutoCloseable {
     private final JdbcClient sql;
     private final int replica;
     private final int replicas;
+    /** Hôtes de ce Guetteur quand les hôtes passent d'un réplica à l'autre (répartition dynamique) ; sinon {@code null}. */
+    private volatile String[] hotes;
 
     public Base(String url, String utilisateur, String motDePasse) {
         this(url, utilisateur, motDePasse, 0, 1);
@@ -50,6 +52,25 @@ public final class Base implements AutoCloseable {
 
     public int replicas() {
         return replicas;
+    }
+
+    /**
+     * Répartition dynamique : un hôte change de réplica, son historique et ses notifications doivent le suivre. Le réplica
+     * qui a écrit une ligne ne dit plus à qui elle est : l'hôte, si. Seuls les événements sans hôte (commandes
+     * externes) restent à celui qui les a écrits.
+     */
+    public Base limiterAuxHotes(java.util.Collection<String> hotes) {
+        this.hotes = hotes.toArray(String[]::new);
+        return this;
+    }
+
+    public boolean parHote() {
+        return hotes != null;
+    }
+
+    /** Le tableau passé aux requêtes {@code hote = any(?)} ; vide hors répartition dynamique. */
+    public String[] hotes() {
+        return hotes == null ? new String[0] : hotes;
     }
 
     public JdbcClient sql() {

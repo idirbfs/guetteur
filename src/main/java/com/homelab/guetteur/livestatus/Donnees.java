@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -37,36 +38,119 @@ public class Donnees {
         }
     }
 
-    private final Configuration configuration;
-    private final Map<String, Table> tables = new LinkedHashMap<>();
-    private final List<Surveille> surveilles = new ArrayList<>();
-    private final Map<String, Surveille> parNom = new HashMap<>();
-    private final Map<String, List<Surveille>> servicesDe = new HashMap<>();
+    /** Ce qui change quand les hôtes passent d'un réplica à l'autre : remplacé d'un bloc, jamais modifié. */
+    private record Etat(Configuration configuration, Map<String, Table> tables, List<Surveille> surveilles,
+            Map<String, Surveille> parNom, Map<String, List<Surveille>> servicesDe) {
+    }
+
+    /** Les objets qui entrent et sortent après un {@link #appliquer}. Ceux qui restent gardent leur {@link Surveille}. */
+    public record Changement(List<Surveille> ajoutes, List<Surveille> retires) {
+
+        public boolean vide() {
+            return ajoutes.isEmpty() && retires.isEmpty();
+        }
+    }
+
+    /** Ce qui suit les hôtes : l'ordonnanceur, les états sauvegardés, les commentaires. */
+    public interface Ecouteur {
+        default void ajoutes(List<Surveille> objets) {
+        }
+
+        default void retires(List<Surveille> objets) {
+        }
+
+        /** La configuration n'est plus la même (contacts, commandes, escalades, dépendances, hôtes) : après les retraits et ajouts. */
+        default void configurationChangee() {
+        }
+    }
+
+    private volatile Etat etat;
+    private final Map<String, LinkedHashMap<String, String>> colonnes = lire("colonnes.json", new TypeReference<>() { });
     private final Map<String, Function<Periode, List<Map<String, Object>>>> vives = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Object>> defautsPar = new HashMap<>();
+    private final List<Ecouteur> ecouteurs = new CopyOnWriteArrayList<>();
 
     /** Démonstration : un hôte et un service fictifs, déjà OK, sans exécution. */
     public Donnees() {
         this(demonstration());
         long maintenant = Instant.now().getEpochSecond();
-        surveilles.forEach(s -> s.ligne().maj(Map.of("has_been_checked", 1, "plugin_output",
+        surveilles().forEach(s -> s.ligne().maj(Map.of("has_been_checked", 1, "plugin_output",
                 "PING OK - démonstration", "last_check", maintenant, "next_check", maintenant + 60,
                 "last_state_change", maintenant)));
     }
 
     public Donnees(Configuration configuration) {
-        this.configuration = configuration;
-        Map<String, LinkedHashMap<String, String>> colonnes = lire("colonnes.json", new TypeReference<>() { });
+        colonnes.forEach((table, types) -> defautsPar.put(table, defauts(types)));
+        this.etat = construire(configuration, null, new ArrayList<>());
+        actualiserPeriodes(LocalDateTime.now());
+        fournir("hostgroups", p -> groupesHotes(etat));
+        fournir("servicegroups", p -> groupesServices(etat));
+        fournir("timeperiods", p -> periodes(etat, LocalDateTime.now()));
+    }
+
+    /**
+     * Remplace la configuration par {@code nouvelle} (restreinte aux hôtes de ce réplica) : répartition qui change, ou
+     * rechargement des fichiers. Un hôte qui reste, avec la même définition et les mêmes services, garde son {@link Surveille}
+     * et sa ligne : son état, ses compteurs et ses tâches ne bougent pas ; un hôte modifié est retiré puis ajouté.
+     * Les écouteurs sont prévenus après le remplacement : les retraits d'abord, du dernier inscrit au premier, puis les
+     * ajouts dans l'ordre d'inscription, puis le changement de configuration.
+     */
+    public synchronized Changement appliquer(Configuration nouvelle) {
+        var ancien = etat;
+        var ajoutes = new ArrayList<Surveille>();
+        var suivant = construire(nouvelle, ancien, ajoutes);
+        var gardes = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Surveille, Boolean>());
+        gardes.addAll(suivant.surveilles());
+        var retires = ancien.surveilles().stream().filter(s -> !gardes.contains(s)).toList();
+        etat = suivant;
+        actualiserPeriodes(LocalDateTime.now());
+        var changement = new Changement(List.copyOf(ajoutes), retires);
+        var inverse = new ArrayList<>(ecouteurs);
+        java.util.Collections.reverse(inverse);
+        if (!retires.isEmpty()) {
+            inverse.forEach(e -> e.retires(changement.retires()));
+        }
+        if (!ajoutes.isEmpty()) {
+            ecouteurs.forEach(e -> e.ajoutes(changement.ajoutes()));
+        }
+        if (!ancien.configuration().equals(suivant.configuration())) {
+            ecouteurs.forEach(Ecouteur::configurationChangee);
+        }
+        return changement;
+    }
+
+    public void surChangement(Ecouteur ecouteur) {
+        ecouteurs.add(ecouteur);
+    }
+
+    /**
+     * @param ancien l'état en cours, dont on reprend les objets qui n'ont pas changé ; {@code null} au premier chargement
+     * @param nouveaux reçoit les objets créés
+     */
+    private Etat construire(Configuration configuration, Etat ancien, List<Surveille> nouveaux) {
         long maintenant = Instant.now().getEpochSecond();
         var defautsHotes = defauts(colonnes.get("hosts"));
         var defautsServices = defauts(colonnes.get("services"));
+        var anciens = ancien == null ? Map.<String, Surveille>of() : ancien.parNom();
 
-        var hotes = new LinkedHashMap<String, Ligne>();
-        var servicesParHote = new HashMap<String, List<Ligne>>();
+        var servicesConfigures = new HashMap<String, List<Configuration.Supervise>>();
+        configuration.services().forEach(s -> servicesConfigures.computeIfAbsent(s.hote(), h -> new ArrayList<>()).add(s));
         var nomsParHote = new HashMap<String, List<String>>();
         configuration.services().forEach(s -> nomsParHote.computeIfAbsent(s.hote(), h -> new ArrayList<>())
                 .add(s.service()));
+        var hotes = new LinkedHashMap<String, Ligne>();
+        var servicesParHote = new HashMap<String, List<Ligne>>();
+        var reutilises = new java.util.HashSet<String>();
+        var surveilles = new ArrayList<Surveille>();
         for (var d : configuration.hotes()) {
+            var avant = anciens.get(d.hote() + "\n");
+            if (avant != null && avant.definition().equals(d) && memesServices(
+                    ancien.servicesDe().getOrDefault(d.hote(), List.of()), servicesConfigures.getOrDefault(d.hote(), List.of()))) {
+                reutilises.add(d.hote());
+                hotes.put(d.hote(), avant.ligne());
+                surveilles.add(avant);
+                continue;
+            }
             var valeurs = valeurs(d);
             valeurs.put("name", d.hote());
             valeurs.put("display_name", d.hote());
@@ -76,17 +160,27 @@ public class Donnees {
             var ligne = new Ligne(defautsHotes, valeurs, null,
                     servicesParHote.computeIfAbsent(d.hote(), h -> new ArrayList<>()));
             hotes.put(d.hote(), ligne);
-            surveilles.add(new Surveille(d, ligne));
+            var s = new Surveille(d, ligne);
+            surveilles.add(s);
+            nouveaux.add(s);
         }
         var services = new ArrayList<Ligne>();
         for (var d : configuration.services()) {
+            if (reutilises.contains(d.hote())) {
+                var avant = anciens.get(d.hote() + "\n" + d.service());
+                services.add(avant.ligne());
+                surveilles.add(avant);
+                continue;
+            }
             var valeurs = valeurs(d);
             valeurs.put("description", d.service());
             valeurs.put("display_name", d.service());
             var ligne = new Ligne(defautsServices, valeurs, hotes.get(d.hote()), null);
             servicesParHote.get(d.hote()).add(ligne);
             services.add(ligne);
-            surveilles.add(new Surveille(d, ligne));
+            var s = new Surveille(d, ligne);
+            surveilles.add(s);
+            nouveaux.add(s);
         }
 
         var statut = new LinkedHashMap<String, Object>(lire("statut-reference.json", new TypeReference<>() { }));
@@ -99,6 +193,8 @@ public class Donnees {
         colonnes.forEach((table, types) -> types.forEach((nom, type) -> descriptions
                 .add(Map.of("table", table, "name", nom, "type", type, "description", ""))));
 
+        var parNom = new HashMap<String, Surveille>();
+        var servicesDe = new HashMap<String, List<Surveille>>();
         for (var s : surveilles) {
             var d = s.definition();
             parNom.put(d.hote() + "\n" + (d.service() == null ? "" : d.service()), s);
@@ -106,9 +202,8 @@ public class Donnees {
                 servicesDe.computeIfAbsent(d.hote(), h -> new ArrayList<>()).add(s);
             }
         }
-        colonnes.forEach((table, types) -> defautsPar.put(table, defauts(types)));
 
-        decrireLesObjets();
+        decrireLesObjets(configuration, nouveaux);
 
         var commandes = surveilles.stream().map(s -> s.definition().commande().split("!")[0]).distinct()
                 .map(nom -> Map.<String, Object>of("name", nom, "line", nom)).toList();
@@ -125,7 +220,13 @@ public class Donnees {
 
         Map<String, List<Map<String, Object>>> autres = Map.of("status", List.of(statut), "columns", descriptions,
                 "commands", commandes, "contacts", contacts, "contactgroups", groupesContacts);
+        var tables = new LinkedHashMap<String, Table>();
         colonnes.forEach((nom, types) -> {
+            if (ancien != null && (nom.equals("status") || nom.equals("columns"))) {
+                // la ligne « status » porte les réglages généraux, que la sauvegarde suit : elle ne change pas
+                tables.put(nom, ancien.tables().get(nom));
+                return;
+            }
             List<Map<String, Object>> lignes = switch (nom) {
                 case "hosts" -> List.copyOf(hotes.values());
                 case "services" -> Collections.unmodifiableList(services);
@@ -137,10 +238,12 @@ public class Donnees {
             };
             tables.put(nom, new Table(nom, types.keySet(), lignes));
         });
-        actualiserPeriodes(LocalDateTime.now());
-        fournir("hostgroups", p -> groupesHotes());
-        fournir("servicegroups", p -> groupesServices());
-        fournir("timeperiods", p -> periodes(LocalDateTime.now()));
+        return new Etat(configuration, tables, Collections.unmodifiableList(surveilles), parNom, servicesDe);
+    }
+
+    private static boolean memesServices(List<Surveille> avant, List<Configuration.Supervise> maintenant) {
+        return new java.util.HashSet<>(avant.stream().map(Surveille::definition).toList())
+                .equals(new java.util.HashSet<>(maintenant));
     }
 
     /**
@@ -176,16 +279,16 @@ public class Donnees {
     }
 
     public Configuration configuration() {
-        return configuration;
+        return etat.configuration();
     }
 
     public boolean dansLaPeriode(String nom, LocalDateTime instant) {
-        var periode = configuration.periodes().get(nom);
+        var periode = etat.configuration().periodes().get(nom);
         return periode == null || periode.contient(instant);
     }
 
     public void actualiserPeriodes(LocalDateTime instant) {
-        for (var s : surveilles) {
+        for (var s : etat.surveilles()) {
             var o = s.definition().options();
             int controle = dansLaPeriode(o.periodeControle(), instant) ? 1 : 0;
             int notification = dansLaPeriode(o.periodeNotification(), instant) ? 1 : 0;
@@ -196,14 +299,14 @@ public class Donnees {
         }
     }
 
-    /** Ce qui ne change pas après le chargement : groupes, contacts, parenté. */
-    private void decrireLesObjets() {
+    /** Ce qui ne change pas après le chargement : groupes, contacts, parenté. Seuls les objets {@code a} sont décrits. */
+    private void decrireLesObjets(Configuration configuration, List<Surveille> a) {
         var groupesHotesDe = appartenances(configuration.groupesHotes());
         var groupesServicesDe = appartenances(configuration.groupesServices());
         var enfants = new HashMap<String, List<String>>();
         configuration.hotes().forEach(h -> h.options().parents()
                 .forEach(p -> enfants.computeIfAbsent(p, x -> new ArrayList<>()).add(h.hote())));
-        for (var s : surveilles) {
+        for (var s : a) {
             var d = s.definition();
             var o = d.options();
             var contacts = new LinkedHashSet<>(o.contacts());
@@ -257,11 +360,12 @@ public class Donnees {
                 .toList();
     }
 
-    private List<Map<String, Object>> groupesHotes() {
+    private List<Map<String, Object>> groupesHotes(Etat e) {
         var lignes = new ArrayList<Map<String, Object>>();
-        for (var g : configuration.groupesHotes().values()) {
-            var hotes = g.membres().stream().map(m -> trouver(m, "").orElseThrow().ligne()).toList();
-            var services = g.membres().stream().flatMap(m -> services(m).stream()).map(Surveille::ligne).toList();
+        for (var g : e.configuration().groupesHotes().values()) {
+            var hotes = g.membres().stream().map(m -> trouver(e, m, "").orElseThrow().ligne()).toList();
+            var services = g.membres().stream().flatMap(m -> e.servicesDe().getOrDefault(m, List.of()).stream())
+                    .map(Surveille::ligne).toList();
             var v = compteurs(services);
             v.put("name", g.nom());
             v.put("alias", g.alias());
@@ -279,12 +383,12 @@ public class Donnees {
         return lignes;
     }
 
-    private List<Map<String, Object>> groupesServices() {
+    private List<Map<String, Object>> groupesServices(Etat e) {
         var lignes = new ArrayList<Map<String, Object>>();
-        for (var g : configuration.groupesServices().values()) {
+        for (var g : e.configuration().groupesServices().values()) {
             var paires = g.membres().stream().map(m -> List.of((Object[]) m.split("\n", 2))).toList();
             var services = paires.stream()
-                    .map(p -> trouver((String) p.get(0), (String) p.get(1)).orElseThrow().ligne()).toList();
+                    .map(p -> trouver(e, (String) p.get(0), (String) p.get(1)).orElseThrow().ligne()).toList();
             var v = compteurs(services);
             v.put("name", g.nom());
             v.put("alias", g.alias());
@@ -325,8 +429,8 @@ public class Donnees {
                 .filter(etat -> lignes.stream().anyMatch(l -> etat.equals(l.get(colonne)))).findFirst().orElse(0);
     }
 
-    private List<Map<String, Object>> periodes(LocalDateTime instant) {
-        return configuration.periodes().values().stream().<Map<String, Object>>map(p -> new Ligne(
+    private List<Map<String, Object>> periodes(Etat e, LocalDateTime instant) {
+        return e.configuration().periodes().values().stream().<Map<String, Object>>map(p -> new Ligne(
                 defautsPar.get("timeperiods"),
                 Map.of("name", p.nom(), "alias", p.alias(), "in", p.contient(instant) ? 1 : 0), null, null)).toList();
     }
@@ -336,7 +440,7 @@ public class Donnees {
     }
 
     public Optional<Table> table(String nom, Periode periode) {
-        var fixe = tables.get(nom);
+        var fixe = etat.tables().get(nom);
         var vive = vives.get(nom);
         return vive == null || fixe == null ? Optional.ofNullable(fixe)
                 : Optional.of(new Table(nom, fixe.colonnes(), vive.apply(periode)));
@@ -349,15 +453,19 @@ public class Donnees {
 
     /** {@code service} vide : l'hôte. */
     public Optional<Surveille> trouver(String hote, String service) {
-        return Optional.ofNullable(parNom.get(hote + "\n" + (service == null ? "" : service)));
+        return trouver(etat, hote, service);
+    }
+
+    private static Optional<Surveille> trouver(Etat e, String hote, String service) {
+        return Optional.ofNullable(e.parNom().get(hote + "\n" + (service == null ? "" : service)));
     }
 
     public List<Surveille> services(String hote) {
-        return servicesDe.getOrDefault(hote, List.of());
+        return etat.servicesDe().getOrDefault(hote, List.of());
     }
 
     public Ligne statut() {
-        return (Ligne) tables.get("status").lignes().getFirst();
+        return (Ligne) etat.tables().get("status").lignes().getFirst();
     }
 
     /** Ligne d'une table annexe, qui donne aussi les colonnes {@code host_*} et {@code service_*} de son objet. */
@@ -366,8 +474,9 @@ public class Donnees {
                 service.isEmpty() ? null : trouver(hote, service).map(Surveille::ligne).orElse(null));
     }
 
+    /** Les objets du moment : une liste qui ne change plus ; après {@link #appliquer}, en demander une autre. */
     public List<Surveille> surveilles() {
-        return surveilles;
+        return etat.surveilles();
     }
 
     /**

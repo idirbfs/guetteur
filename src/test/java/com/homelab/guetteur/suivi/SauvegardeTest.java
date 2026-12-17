@@ -137,4 +137,60 @@ class SauvegardeTest {
             magasin.supprimer(List.of("a\nb"));
         }
     }
+
+    @Test
+    void enRepartitionDynamiqueLesEtatsDesAutresHotesRestentEtLesReglagesGenerauxSontParReplica() {
+        var magasin = new Memoire();
+        magasin.champs.put("autre\nservice", "{\"state\":2}");
+        magasin.champs.put("\u0001statut:1", "{\"enable_notifications\":0}");
+        var donnees = donnees();
+        new Sauvegarde(magasin, donnees, 0);
+        assertEquals(true, magasin.champs.containsKey("autre\nservice"), "l'état d'un hôte d'un autre réplica reste");
+        assertEquals(1, donnees.statut().get("enable_notifications"), "le réglage du réplica 1 ne s'applique pas au 0");
+        // un réplica sans répartition dynamique supprime ce qu'il ne connaît pas
+        new Sauvegarde(magasin, donnees);
+        assertFalse(magasin.champs.containsKey("autre\nservice"));
+    }
+
+    @Test
+    void unHotePartiEcritSonEtatEtLeNouveauProprietaireLeRetrouve() {
+        var minute = Duration.ofMinutes(1);
+        var h1 = new Configuration.Supervise("h1", null, "h1", "127.0.0.1", "c", List.of("c"), minute, minute, 1);
+        var h2 = new Configuration.Supervise("h2", null, "h2", "127.0.0.1", "c", List.of("c"), minute, minute, 1);
+        var s2 = new Configuration.Supervise("h2", "s", "h2", "127.0.0.1", "c", List.of("c"), minute, minute, 1);
+        var les2 = new Configuration(List.of(h1, h2), List.of(s2));
+        var seulH1 = new Configuration(List.of(h1), List.of());
+        var magasin = new Memoire();
+
+        var donnees = new Donnees(les2);
+        var sauvegarde = new Sauvegarde(magasin, donnees, 0);
+        donnees.surChangement(new Donnees.Ecouteur() {
+            @Override
+            public void ajoutes(List<Donnees.Surveille> objets) {
+                sauvegarde.ajouter(objets);
+            }
+
+            @Override
+            public void retires(List<Donnees.Surveille> objets) {
+                sauvegarde.retirer(objets);
+            }
+        });
+        new Traitement(() -> 1000, List.of()).appliquer(donnees.trouver("h2", "s").orElseThrow(),
+                new ResultatControle(2, "disque plein", "", "", 5));
+        assertFalse(magasin.champs.containsKey("h2\ns"), "pas encore écrit : la sauvegarde passe chaque seconde");
+
+        donnees.appliquer(seulH1);
+        assertEquals(true, magasin.champs.containsKey("h2\ns"), "écrit en quittant, sans attendre le passage suivant");
+        assertEquals(false, magasin.champs.containsKey("h1\n") && magasin.champs.get("h1\n").contains("state\":2"));
+
+        donnees.appliquer(les2);
+        var revenu = donnees.trouver("h2", "s").orElseThrow();
+        assertEquals(2, revenu.ligne().get("state"));
+        assertEquals("disque plein", revenu.ligne().get("plugin_output"));
+        assertEquals(1, ((Number) revenu.ligne().get("has_been_checked")).intValue());
+        // relue, donc pas à réécrire
+        int ecritures = magasin.ecritures;
+        sauvegarde.ecrire();
+        assertEquals(ecritures, magasin.ecritures);
+    }
 }

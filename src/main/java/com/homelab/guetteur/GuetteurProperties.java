@@ -17,10 +17,36 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
     }
 
     /**
-     * Plusieurs Guetteur se partagent les hôtes (voir {@code Partage}). {@code total} à 1 : pas de partage.
-     * {@code indice} : de 0 à {@code total - 1}, ou {@code auto} pour l'ordinal à la fin du nom d'hôte (« guetteur-1 »).
+     * Plusieurs Guetteur se partagent les hôtes (voir {@code Partage} et {@code Repartiteur}). {@code total} à 1 : pas de
+     * partage ; en mode dynamique, c'est le nombre maximal de réplicas. {@code indice} : de 0 à {@code total - 1}, ou
+     * {@code auto} pour l'ordinal à la fin du nom d'hôte (« guetteur-1 »). {@code mode} : {@code statique} (hash du nom ou
+     * {@code _REPLICA}) ou {@code dynamique} (le chef répartit selon la charge ; Redis requis).
      */
-    public record Partage(@DefaultValue("1") int total, @DefaultValue("auto") String indice) {
+    public record Partage(@DefaultValue("1") int total, @DefaultValue("auto") String indice,
+            @DefaultValue("statique") String mode, @DefaultValue("5s") Duration battement,
+            @DefaultValue("15s") Duration presence, @DefaultValue("30s") Duration stabilisation,
+            @DefaultValue("10m") Duration reevaluation, @DefaultValue("0.2") double seuil,
+            @DefaultValue("0.1") double tolerance, @DefaultValue("60s") Duration transfert,
+            @DefaultValue("10s") Duration isolement) {
+
+        public Partage {
+            if (!mode.equals("statique") && !mode.equals("dynamique")) {
+                throw new IllegalArgumentException("guetteur.partage.mode = « " + mode + " » : statique ou dynamique");
+            }
+            if (dynamique(mode) && !isolement.isZero() && isolement.compareTo(presence) >= 0) {
+                // les autres croient ce réplica mort au bout de « presence » : il doit avoir cessé de contrôler avant
+                throw new IllegalArgumentException("guetteur.partage.isolement (" + isolement
+                        + ") doit être inférieur à guetteur.partage.presence (" + presence + "), ou 0s pour ne jamais s'isoler");
+            }
+        }
+
+        public boolean dynamique() {
+            return dynamique(mode);
+        }
+
+        private static boolean dynamique(String mode) {
+            return mode.equals("dynamique");
+        }
     }
 
     public record Secours(@DefaultValue("false") boolean actif, @DefaultValue("guetteur:chef") String cle,

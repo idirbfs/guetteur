@@ -22,6 +22,14 @@ public class Sauvegarde implements AutoCloseable {
     public interface Magasin {
         Map<String, String> lire();
 
+        /** Seulement ces clés ; le défaut lit tout et trie, à surcharger quand le magasin sait demander moins. */
+        default Map<String, String> lire(Collection<String> cles) {
+            var voulues = new java.util.HashSet<>(cles);
+            var tout = new HashMap<>(lire());
+            tout.keySet().retainAll(voulues);
+            return tout;
+        }
+
         void ecrire(Map<String, String> valeurs);
 
         void supprimer(Collection<String> cles);
@@ -42,20 +50,72 @@ public class Sauvegarde implements AutoCloseable {
 
     private final Magasin magasin;
     private final Donnees donnees;
+    private final String statut;
+    private final boolean partage;
     private final Map<String, Ligne> lignes = new LinkedHashMap<>();
     private final Map<String, Map<String, Object>> configures = new HashMap<>();
 
     public Sauvegarde(Magasin magasin, Donnees donnees) {
+        this(magasin, donnees, -1);
+    }
+
+    /**
+     * @param indiceDynamique réplica d'une répartition dynamique, ou -1. Tous les réplicas écrivent dans le même magasin,
+     *        où chaque hôte garde son état quand il change de réplica : un objet inconnu est alors celui d'un autre
+     *        réplica, qu'on ne supprime pas, et les réglages généraux (notifications, contrôles) sont à chaque réplica.
+     */
+    public Sauvegarde(Magasin magasin, Donnees donnees, int indiceDynamique) {
         this.magasin = magasin;
         this.donnees = donnees;
+        this.partage = indiceDynamique >= 0;
+        this.statut = partage ? STATUT + ":" + indiceDynamique : STATUT;
         for (var s : donnees.surveilles()) {
-            String cle = s.definition().hote() + "\n" + (s.definition().service() == null ? "" : s.definition().service());
-            lignes.put(cle, s.ligne());
-            configures.put(cle, valeurs(s.ligne(), INTERRUPTEURS));
+            inscrire(s);
         }
-        lignes.put(STATUT, donnees.statut());
-        configures.put(STATUT, valeurs(donnees.statut(), GENERAUX));
+        lignes.put(statut, donnees.statut());
+        configures.put(statut, valeurs(donnees.statut(), GENERAUX));
         restaurer();
+    }
+
+    private static String cle(Donnees.Surveille s) {
+        return s.definition().hote() + "\n" + (s.definition().service() == null ? "" : s.definition().service());
+    }
+
+    private void inscrire(Donnees.Surveille s) {
+        lignes.put(cle(s), s.ligne());
+        configures.put(cle(s), valeurs(s.ligne(), INTERRUPTEURS));
+    }
+
+    /**
+     * Répartition dynamique : des hôtes arrivent d'un autre réplica. Leur état est relu dans le magasin, où l'ancien
+     * propriétaire l'a écrit en les quittant.
+     */
+    public synchronized void ajouter(Collection<Donnees.Surveille> objets) {
+        for (var s : objets) {
+            inscrire(s);
+        }
+        var cles = objets.stream().map(Sauvegarde::cle).toList();
+        magasin.lire(cles).forEach((cle, json) -> {
+            var ligne = lignes.get(cle);
+            if (ligne != null) {
+                ligne.maj(JsonMapper.shared().readValue(json, new TypeReference<Map<String, Object>>() { }));
+            }
+        });
+        objets.forEach(s -> s.ligne().prendreModification());
+    }
+
+    /**
+     * Répartition dynamique : des hôtes partent. Leur dernier état est écrit avant, pour que le nouveau propriétaire le lise ;
+     * rien n'est supprimé du magasin.
+     */
+    public synchronized void retirer(Collection<Donnees.Surveille> objets) {
+        // marqués : l'écriture ne reprend que les lignes modifiées, et le nouveau propriétaire doit tout relire à jour
+        objets.forEach(s -> s.ligne().marquer());
+        ecrire();
+        objets.forEach(s -> {
+            lignes.remove(cle(s));
+            configures.remove(cle(s));
+        });
     }
 
     private void restaurer() {
@@ -68,7 +128,7 @@ public class Sauvegarde implements AutoCloseable {
                 ligne.maj(JsonMapper.shared().readValue(json, new TypeReference<Map<String, Object>>() { }));
             }
         });
-        if (!inconnues.isEmpty()) {
+        if (!inconnues.isEmpty() && !partage) {
             magasin.supprimer(inconnues);
         }
         lignes.values().forEach(Ligne::prendreModification);
@@ -79,8 +139,8 @@ public class Sauvegarde implements AutoCloseable {
         var modifiees = new LinkedHashMap<String, String>();
         lignes.forEach((cle, ligne) -> {
             if (ligne.prendreModification()) {
-                var valeurs = cle.equals(STATUT) ? new LinkedHashMap<String, Object>() : valeurs(ligne, ETAT);
-                valeurs(ligne, cle.equals(STATUT) ? GENERAUX : INTERRUPTEURS).forEach((colonne, valeur) -> {
+                var valeurs = cle.equals(statut) ? new LinkedHashMap<String, Object>() : valeurs(ligne, ETAT);
+                valeurs(ligne, cle.equals(statut) ? GENERAUX : INTERRUPTEURS).forEach((colonne, valeur) -> {
                     if (!valeur.equals(configures.get(cle).get(colonne))) {
                         valeurs.put(colonne, valeur);
                     }

@@ -54,6 +54,8 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
     /** La tâche valable de chaque objet ; une tâche remplacée reste dans la file et sera ignorée. */
     private final Map<Donnees.Surveille, Tache> attendues = new ConcurrentHashMap<>();
     private final Map<Donnees.Surveille, Tache> demandees = new ConcurrentHashMap<>();
+    /** Les objets que cet ordonnanceur contrôle : un hôte parti vers un autre réplica n'y est plus, ses tâches s'éteignent. */
+    private final java.util.Set<Donnees.Surveille> actifs = ConcurrentHashMap.newKeySet();
     private final int paralleles;
     private final int parallelesReseau;
     /** Processus en même temps : chacun coûte un fork et des fils de lecture. */
@@ -113,27 +115,48 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
     }
 
     public void demarrer() {
-        if (distant == null) {
-            donnees.surveilles().stream().map(s -> s.definition().options().zone()).filter(z -> !z.isEmpty())
-                    .findFirst().ifPresent(zone -> {
-                        throw new ErreurConfiguration("poller_tag " + zone
-                                + " : aucun serveur de workers (guetteur.workers.port)");
-                    });
-        }
-        long maintenant = System.currentTimeMillis();
-        for (var cible : donnees.surveilles()) {
-            var d = cible.definition();
-            // premier lancement étalé sur l'intervalle
-            long decalage = Math.floorMod((d.hote() + "/" + d.service()).hashCode(), d.intervalle().toMillis());
-            planifier(new Tache(cible, maintenant + decalage, false));
-        }
+        ajouter(donnees.surveilles());
         // un seul fil prend les échéances ; chaque contrôle s'exécute dans son fil virtuel
         fils.add(Thread.ofPlatform().daemon().name("ordonnanceur").start(this::boucle));
         LOG.info("{} contrôles planifiés, {} processus et {} contrôles réseau en parallèle au plus",
                 donnees.surveilles().size(), paralleles, parallelesReseau);
     }
 
+    /** Ajoute des objets au fil de l'eau (répartition dynamique) : premier contrôle étalé sur leur intervalle. */
+    public void ajouter(java.util.Collection<Donnees.Surveille> objets) {
+        if (distant == null) {
+            objets.stream().map(s -> s.definition().options().zone()).filter(z -> !z.isEmpty())
+                    .findFirst().ifPresent(zone -> {
+                        throw new ErreurConfiguration("poller_tag " + zone
+                                + " : aucun serveur de workers (guetteur.workers.port)");
+                    });
+        }
+        long maintenant = System.currentTimeMillis();
+        for (var cible : objets) {
+            var d = cible.definition();
+            // premier lancement étalé sur l'intervalle
+            long decalage = Math.floorMod((d.hote() + "/" + d.service()).hashCode(), d.intervalle().toMillis());
+            actifs.add(cible);
+            planifier(new Tache(cible, maintenant + decalage, false));
+        }
+    }
+
+    /**
+     * Retire des objets : leurs tâches en attente sont oubliées, et le résultat d'un contrôle déjà lancé est jeté, pour
+     * que le réplica qui les reprend ne reçoive pas de notification en double.
+     */
+    public synchronized void retirer(java.util.Collection<Donnees.Surveille> objets) {
+        for (var cible : objets) {
+            actifs.remove(cible);
+            attendues.remove(cible);
+            demandees.remove(cible);
+        }
+    }
+
     private synchronized void planifier(Tache tache) {
+        if (!actifs.contains(tache.cible())) {
+            return;
+        }
         var demande = demandees.remove(tache.cible());
         var retenue = demande != null && demande.prevu() < tache.prevu() ? demande : tache;
         attendues.put(retenue.cible(), retenue);
@@ -142,6 +165,9 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
 
     @Override
     public synchronized void relancer(Donnees.Surveille cible, long quandSecondes, boolean force) {
+        if (!actifs.contains(cible)) {
+            return;
+        }
         var tache = new Tache(cible, Math.max(System.currentTimeMillis(), quandSecondes * 1000), force);
         if (attendues.containsKey(cible)) {
             attendues.put(cible, tache);
@@ -167,6 +193,9 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
     }
 
     private void traiter(Tache tache) {
+        if (!actifs.contains(tache.cible())) {
+            return;
+        }
         var definition = tache.cible().definition();
         var ligne = tache.cible().ligne();
         long retard = Math.max(0, System.currentTimeMillis() - tache.prevu());
@@ -227,6 +256,9 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
         long intervalle = definition.intervalle().toMillis();
         try {
             var resultat = execution.get();
+            if (!actifs.contains(tache.cible())) {
+                return;
+            }
             if (resultat == null) {
                 perdus.increment();
                 planifier(new Tache(tache.cible(), System.currentTimeMillis() + definition.reessai().toMillis(), false));

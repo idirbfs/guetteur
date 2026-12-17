@@ -56,7 +56,7 @@ public class Notificateur implements Traitement.Observateur {
     private final Executant executant;
     private final LongSupplier horloge;
     private final Supplier<LocalDateTime> heure;
-    private final Map<String, List<Configuration.Escalade>> escalades = new HashMap<>();
+    private volatile Map<String, List<Configuration.Escalade>> escalades = new HashMap<>();
     /** État annoncé par la dernière alerte d'un objet, et heure avant laquelle ne rien envoyer. */
     private final Map<Donnees.Surveille, Integer> etatsAnnonces = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Donnees.Surveille, Long> pasAvant = new java.util.concurrent.ConcurrentHashMap<>();
@@ -71,10 +71,29 @@ public class Notificateur implements Traitement.Observateur {
         this.horloge = horloge;
         this.heure = heure;
         var configuration = donnees.configuration();
-        configuration.escalades().forEach(e -> escalades
-                .computeIfAbsent(e.hote() + "\n" + e.service(), k -> new ArrayList<>()).add(e));
+        escalades = escaladesDe(configuration);
         verifier(configuration);
         verifierChemins(configuration, executant);
+        // répartition dynamique : les escalades sont celles des hôtes du moment, et rien ne reste des hôtes partis
+        donnees.surChangement(new Donnees.Ecouteur() {
+            @Override
+            public void configurationChangee() {
+                escalades = escaladesDe(donnees.configuration());
+            }
+
+            @Override
+            public void retires(List<Donnees.Surveille> objets) {
+                etatsAnnonces.keySet().removeAll(objets);
+                pasAvant.keySet().removeAll(objets);
+            }
+        });
+    }
+
+    private static Map<String, List<Configuration.Escalade>> escaladesDe(Configuration configuration) {
+        var parObjet = new HashMap<String, List<Configuration.Escalade>>();
+        configuration.escalades().forEach(e -> parObjet
+                .computeIfAbsent(e.hote() + "\n" + e.service(), k -> new ArrayList<>()).add(e));
+        return parObjet;
     }
 
     private static void verifierChemins(Configuration configuration, Executant executant) {
@@ -305,9 +324,13 @@ public class Notificateur implements Traitement.Observateur {
     }
 
     private int envoyerUnLot() {
+        // répartition dynamique : une notification en attente suit son hôte, pas le réplica qui l'a créée
+        var parametres = base.parHote() ? List.<Object>of(horloge.getAsLong(), base.hotes(), LOT)
+                : List.<Object>of(horloge.getAsLong(), base.replica(), LOT);
         var demandes = base.sql()
-                .sql("select * from notification where statut = 'ATTENTE' and prochain_le <= ? and replica = ? order by id limit ?")
-                .params(horloge.getAsLong(), base.replica(), LOT)
+                .sql("select * from notification where statut = 'ATTENTE' and prochain_le <= ? and "
+                        + (base.parHote() ? "hote = any(?)" : "replica = ?") + " order by id limit ?")
+                .params(parametres)
                 .query((r, n) -> new Demande(r.getLong("id"), r.getString("hote"), r.getString("service"),
                         r.getString("contact"), r.getString("commande"), r.getString("arguments"), r.getInt("etat"),
                         r.getString("sortie"), r.getInt("essais"), r.getLong("cree_le")))

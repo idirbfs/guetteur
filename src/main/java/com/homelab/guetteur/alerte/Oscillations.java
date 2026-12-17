@@ -20,7 +20,23 @@ public class Oscillations implements Traitement.Observateur {
         this.donnees = donnees;
         this.annonce = annonce;
         // l'historique n'est pas sauvegardé : garder l'oscillation restaurée rendrait l'objet muet 21 contrôles
-        donnees.surveilles().stream().filter(s -> Integer.valueOf(1).equals(s.ligne().get("is_flapping")))
+        calmer(donnees.surveilles());
+        // répartition dynamique : un hôte arrivé d'un autre réplica n'a pas d'historique ici non plus
+        donnees.surChangement(new Donnees.Ecouteur() {
+            @Override
+            public void ajoutes(java.util.List<Donnees.Surveille> objets) {
+                calmer(objets);
+            }
+
+            @Override
+            public void retires(java.util.List<Donnees.Surveille> objets) {
+                historiques.keySet().removeAll(objets);
+            }
+        });
+    }
+
+    private static void calmer(java.util.List<Donnees.Surveille> objets) {
+        objets.stream().filter(s -> Integer.valueOf(1).equals(s.ligne().get("is_flapping")))
                 .forEach(s -> s.ligne().maj(Map.of("is_flapping", 0)));
     }
 

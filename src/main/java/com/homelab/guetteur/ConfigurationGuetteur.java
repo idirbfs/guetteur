@@ -6,6 +6,9 @@ import com.homelab.guetteur.alerte.Notificateur;
 import com.homelab.guetteur.alerte.Oscillations;
 import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.config.Partage;
+import com.homelab.guetteur.repartition.DureesMesurees;
+import com.homelab.guetteur.repartition.Repartiteur;
+import com.homelab.guetteur.repartition.RegistreRedis;
 import com.homelab.guetteur.execution.Executant;
 import com.homelab.guetteur.execution.Ordonnanceur;
 import com.homelab.guetteur.execution.SurveillanceZones;
@@ -34,6 +37,7 @@ import java.net.URI;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ConfigurableApplicationContext;
 import java.util.ArrayList;
@@ -50,14 +54,22 @@ import org.springframework.context.annotation.Configuration;
 @EnableConfigurationProperties(GuetteurProperties.class)
 class ConfigurationGuetteur {
 
+    /** La configuration complète (tous les hôtes, avant partage), remplacée à chaque rechargement. */
+    private volatile com.homelab.guetteur.config.Configuration complete;
+
     /** Sans répertoire de configuration : les données de démonstration. */
     @Bean
-    Donnees donnees(GuetteurProperties reglages) {
+    Donnees donnees(GuetteurProperties reglages, ObjectProvider<Repartiteur> repartiteur,
+            ConfigurableApplicationContext contexte) {
         if (reglages.configuration().isBlank()) {
             return new Donnees();
         }
         var chargee = ChargeurConfiguration.charger(Path.of(reglages.configuration()));
+        complete = chargee;
         int total = reglages.partage().total();
+        if (reglages.partage().dynamique()) {
+            return dynamique(reglages, repartiteur.getObject(), contexte);
+        }
         if (total <= 1) {
             return new Donnees(chargee);
         }
@@ -69,9 +81,65 @@ class ConfigurationGuetteur {
         return new Donnees(restreinte);
     }
 
+    /**
+     * Répartition dynamique : attend l'affectation du chef (qui peut compter jusqu'à la stabilisation de la présence),
+     * garde les hôtes qu'elle donne à ce réplica, et demande un redémarrage quand une affectation suivante les change.
+     */
+    private Donnees dynamique(GuetteurProperties reglages, Repartiteur repartiteur, ConfigurableApplicationContext contexte) {
+        var chargee = complete;
+        int indice = indicePartage(reglages);
+        var affectation = repartiteur.attendre();
+        var restreinte = Partage.restreindre(chargee, hote -> affectation.proprietaire(hote) == indice);
+        var donnees = new Donnees(restreinte);
+        // à chaud : la configuration complète reste en mémoire, un changement d'affectation en tire les hôtes du moment.
+        // Le redémarrage ne sert plus que de repli, si l'application échoue.
+        repartiteur.suivre(affectation, chargee.hotes().stream().map(h -> h.hote()).collect(java.util.stream.Collectors.toSet()),
+                hotes -> donnees.appliquer(Partage.restreindre(complete, hotes::contains)), () -> quitter(contexte));
+        repartiteur.demarrer();
+        LoggerFactory.getLogger(ConfigurationGuetteur.class).info(
+                "Répartition dynamique : réplica {}, affectation {} sur les réplicas {}, {} hôtes sur {}, {} services sur {}",
+                indice, affectation.generation(), affectation.membres(), restreinte.hotes().size(), chargee.hotes().size(),
+                restreinte.services().size(), chargee.services().size());
+        return donnees;
+    }
+
+    /** L'affectation n'est appliquée qu'une fois tout démarré : tout ce qui suit les hôtes doit déjà les suivre. */
+    @Bean
+    ApplicationRunner activerLaRepartition(ObjectProvider<Repartiteur> repartiteur) {
+        return arguments -> repartiteur.ifAvailable(Repartiteur::activer);
+    }
+
+    /** Le chef de la répartition dynamique : un seul par cluster, le verrou passe à un autre s'il tombe. */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnExpression("'${guetteur.partage.mode:statique}' == 'dynamique'")
+    Repartiteur repartiteur(GuetteurProperties reglages) {
+        var p = reglages.partage();
+        if (reglages.redis().url().isBlank() || reglages.configuration().isBlank()) {
+            throw new IllegalStateException("guetteur.partage.mode=dynamique exige guetteur.redis.url et guetteur.configuration");
+        }
+        var registre = new RegistreRedis(reglages.redis().url(), reglages.redis().cle() + ":repartition", p.presence());
+        var magasin = new MagasinRedis(reglages.redis().url(), reglages.redis().cle());
+        return new Repartiteur(registre, indicePartage(reglages),
+                new Repartiteur.Reglages(p.total(), p.battement(), p.stabilisation(), p.reevaluation(), p.seuil(),
+                        p.tolerance(), p.transfert(), p.isolement()),
+                () -> ChargeurConfiguration.charger(Path.of(reglages.configuration())),
+                () -> DureesMesurees.de(magasin.lire()), System::currentTimeMillis, pause -> {
+                    try {
+                        Thread.sleep(pause);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("attente de l'affectation interrompue", e);
+                    }
+                }).avecFermeture(magasin::close);
+    }
+
     private static String cleRedis(GuetteurProperties reglages) {
         int total = reglages.partage().total();
-        return Partage.cleRedis(reglages.redis().cle(), total, total <= 1 ? 0 : indicePartage(reglages));
+        // répartition dynamique : un seul hash pour tous, l'état d'un hôte le suit d'un réplica à l'autre
+        if (reglages.partage().dynamique() || total <= 1) {
+            return reglages.redis().cle();
+        }
+        return Partage.cleRedis(reglages.redis().cle(), total, indicePartage(reglages));
     }
 
     /** L'indice de ce réplica ; {@code auto} lit l'ordinal du nom d'hôte (le pod d'un StatefulSet). */
@@ -93,18 +161,47 @@ class ConfigurationGuetteur {
     @ConditionalOnExpression("!'${guetteur.redis.url:}'.isEmpty()")
     Sauvegarde sauvegarde(GuetteurProperties reglages, Donnees donnees) {
         var redis = reglages.redis();
-        var sauvegarde = new Sauvegarde(new MagasinRedis(redis.url(), cleRedis(reglages)), donnees);
+        var sauvegarde = new Sauvegarde(new MagasinRedis(redis.url(), cleRedis(reglages)), donnees,
+                reglages.partage().dynamique() ? indicePartage(reglages) : -1);
         repeter("sauvegarde", sauvegarde::ecrire, 1);
+        donnees.surChangement(new Donnees.Ecouteur() {
+            @Override
+            public void ajoutes(List<Donnees.Surveille> objets) {
+                sauvegarde.ajouter(objets);
+            }
+
+            @Override
+            public void retires(List<Donnees.Surveille> objets) {
+                sauvegarde.retirer(objets);
+            }
+        });
         return sauvegarde;
     }
 
     @Bean(destroyMethod = "close")
-    Base base(GuetteurProperties reglages) {
+    Base base(GuetteurProperties reglages, Donnees donnees) {
         var b = reglages.base();
         int total = reglages.partage().total();
         int indice = total <= 1 ? 0 : indicePartage(reglages);
-        return b.url().isBlank() ? Base.memoire(java.util.UUID.randomUUID().toString(), indice, total)
+        var base = b.url().isBlank() ? Base.memoire(java.util.UUID.randomUUID().toString(), indice, total)
                 : new Base(b.url(), b.utilisateur(), b.motDePasse(), indice, total);
+        if (reglages.partage().dynamique()) {
+            Runnable limiter = () -> base.limiterAuxHotes(donnees.surveilles().stream()
+                    .filter(s -> s.definition().service() == null).map(s -> s.definition().hote()).toList());
+            limiter.run();
+            donnees.surChangement(new Donnees.Ecouteur() {
+                @Override
+                public void ajoutes(List<Donnees.Surveille> objets) {
+                    limiter.run();
+                }
+
+                @Override
+                public void retires(List<Donnees.Surveille> objets) {
+                    limiter.run();
+                }
+            });
+        }
+        return base;
     }
 
     @Bean
@@ -126,6 +223,17 @@ class ConfigurationGuetteur {
         sauvegarde.getIfAvailable();
         var suivi = new Suivi(base, donnees, ConfigurationGuetteur::maintenant, journal);
         repeter("tic", suivi::tic, 1);
+        donnees.surChangement(new Donnees.Ecouteur() {
+            @Override
+            public void ajoutes(List<Donnees.Surveille> objets) {
+                suivi.ajouter(objets);
+            }
+
+            @Override
+            public void retires(List<Donnees.Surveille> objets) {
+                suivi.retirer(objets);
+            }
+        });
         repeter("periodes", () -> donnees.actualiserPeriodes(LocalDateTime.now()), 30);
         return suivi;
     }
@@ -165,6 +273,12 @@ class ConfigurationGuetteur {
         if (!reglages.mesures().url().isBlank()) {
             var mesures = new Mesures(URI.create(reglages.mesures().url()));
             mesures.lier(donnees, reglages.mesures().graphe());
+            donnees.surChangement(new Donnees.Ecouteur() {
+                @Override
+                public void ajoutes(List<Donnees.Surveille> objets) {
+                    mesures.lier(donnees, reglages.mesures().graphe());
+                }
+            });
             repeter("mesures", mesures::envoyer, 2);
             observateurs.add(mesures);
         }
@@ -176,26 +290,56 @@ class ConfigurationGuetteur {
     @Bean
     CommandesExternes commandesExternes(Donnees donnees, Suivi suivi, Journal journal, Traitement traitement,
             Notificateur notificateur, ObjectProvider<Ordonnanceur> ordonnanceur, GuetteurProperties reglages,
-            ConfigurableApplicationContext contexte) {
+            ObjectProvider<Repartiteur> repartiteur, ConfigurableApplicationContext contexte) {
         var commandes = new CommandesExternes(donnees, suivi, journal, traitement,
                 (cible, quand, force) -> ordonnanceur.ifAvailable(o -> o.relancer(cible, quand, force)));
         commandes.avecNotifications(notificateur);
-        commandes.surRedemarrage(() -> redemarrer(reglages, contexte));
+        commandes.surRedemarrage(() -> recharger(reglages, donnees, repartiteur.getIfAvailable(), contexte));
         return commandes;
     }
 
-    /** Une configuration refusée laisse tourner l'ancienne. */
-    private static void redemarrer(GuetteurProperties reglages, ConfigurableApplicationContext contexte) {
-        var raison = new ByteArrayOutputStream();
-        if (!reglages.configuration().isBlank() && Verification.executer(Path.of(reglages.configuration()),
-                new PrintStream(raison, true, StandardCharsets.UTF_8), reglages.partage().total()) != 0) {
-            LoggerFactory.getLogger(ConfigurationGuetteur.class).error("Redémarrage refusé. {}",
-                    raison.toString(StandardCharsets.UTF_8).strip());
+    /**
+     * RESTART_PROGRAM : relit les fichiers et les applique à chaud, sans redémarrer. Une configuration refusée laisse
+     * tourner l'ancienne ; si l'application échoue en route, le processus redémarre (code 75) pour repartir proprement.
+     */
+    private synchronized void recharger(GuetteurProperties reglages, Donnees donnees, Repartiteur repartiteur,
+            ConfigurableApplicationContext contexte) {
+        var journal = LoggerFactory.getLogger(ConfigurationGuetteur.class);
+        if (reglages.configuration().isBlank()) {
             return;
         }
+        var raison = new ByteArrayOutputStream();
+        if (Verification.executer(Path.of(reglages.configuration()), new PrintStream(raison, true, StandardCharsets.UTF_8),
+                reglages.partage().total(), reglages.partage().dynamique()) != 0) {
+            journal.error("Rechargement refusé. {}", raison.toString(StandardCharsets.UTF_8).strip());
+            return;
+        }
+        try {
+            var nouvelle = ChargeurConfiguration.charger(Path.of(reglages.configuration()));
+            complete = nouvelle;
+            int total = reglages.partage().total();
+            if (repartiteur != null) {
+                repartiteur.recharger(nouvelle.hotes().stream().map(h -> h.hote()).collect(java.util.stream.Collectors.toSet()));
+            } else if (total > 1) {
+                donnees.appliquer(Partage.restreindre(nouvelle, indicePartage(reglages), total));
+            } else {
+                donnees.appliquer(nouvelle);
+            }
+            journal.info("Configuration rechargée à chaud : {} hôtes, {} services", nouvelle.hotes().size(),
+                    nouvelle.services().size());
+        } catch (RuntimeException e) {
+            journal.error("Rechargement à chaud en échec, redémarrage", e);
+            quitter(contexte);
+        }
+    }
+
+    /** Arrêt avec le code de redémarrage ; le lanceur (ou le kubelet) relance le processus. */
+    private static void quitter(ConfigurableApplicationContext contexte) {
         // hors du fil de la connexion Livestatus, que l'arrêt va fermer
-        new Thread(() -> System.exit(SpringApplication.exit(contexte, () -> GuetteurApplication.REDEMARRER)),
-                "redemarrage").start();
+        // non daemon, quel que soit le fil appelant (celui du répartiteur l'est, et un fil hérite de son parent) : sinon la
+        // JVM s'arrête avec le code 0 dès que le contexte a fermé les derniers fils, avant l'appel à System.exit
+        Thread.ofPlatform().name("redemarrage").daemon(false)
+                .start(() -> System.exit(SpringApplication.exit(contexte, () -> GuetteurApplication.REDEMARRER)));
     }
 
     private static long maintenant() {
@@ -233,6 +377,18 @@ class ConfigurationGuetteur {
         var ordonnanceur = new Ordonnanceur(donnees, executant, traitement, reglages.execution().paralleles(),
                 reglages.execution().parallelesReseau());
         ordonnanceur.suspendreSi(dependances::bloqueControle);
+        // enregistré en dernier : à un retrait, il arrête les contrôles avant que les états ne soient écrits
+        donnees.surChangement(new Donnees.Ecouteur() {
+            @Override
+            public void ajoutes(List<Donnees.Surveille> objets) {
+                ordonnanceur.ajouter(objets);
+            }
+
+            @Override
+            public void retires(List<Donnees.Surveille> objets) {
+                ordonnanceur.retirer(objets);
+            }
+        });
         serveurWorkers.ifAvailable(serveur -> {
             ordonnanceur.deporter(serveur);
             // première vérification après 15 s : le temps pour les workers de se connecter

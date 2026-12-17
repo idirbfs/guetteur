@@ -13,12 +13,25 @@ import java.util.function.Function;
 public class Dependances {
 
     private final Donnees donnees;
-    private final Map<String, List<Configuration.Dependance>> parDependant = new HashMap<>();
+    private volatile Map<String, List<Configuration.Dependance>> parDependant;
 
     public Dependances(Donnees donnees) {
         this.donnees = donnees;
-        donnees.configuration().dependances()
+        this.parDependant = parDependant(donnees.configuration());
+        // répartition dynamique : les dépendances sont celles des hôtes du moment
+        donnees.surChangement(new Donnees.Ecouteur() {
+            @Override
+            public void configurationChangee() {
+                parDependant = parDependant(donnees.configuration());
+            }
+        });
+    }
+
+    private static Map<String, List<Configuration.Dependance>> parDependant(Configuration configuration) {
+        var parDependant = new HashMap<String, List<Configuration.Dependance>>();
+        configuration.dependances()
                 .forEach(d -> parDependant.computeIfAbsent(d.dependant(), k -> new ArrayList<>()).add(d));
+        return parDependant;
     }
 
     public boolean bloqueControle(Donnees.Surveille cible) {

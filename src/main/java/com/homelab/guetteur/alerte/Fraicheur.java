@@ -13,20 +13,25 @@ public class Fraicheur {
     private final LongSupplier horloge;
     private final long demarrage;
     private final Planificateur planificateur;
-    private final List<Donnees.Surveille> surveilles;
+    private final Donnees donnees;
     private final Map<Donnees.Surveille, Long> dernieresRelances = new HashMap<>();
 
     public Fraicheur(Donnees donnees, Planificateur planificateur, LongSupplier horloge) {
         this.horloge = horloge;
         this.demarrage = horloge.getAsLong();
         this.planificateur = planificateur;
-        this.surveilles = donnees.surveilles().stream().filter(s -> s.definition().options().fraicheur()).toList();
+        this.donnees = donnees;
     }
 
     public void verifier() {
         long maintenant = horloge.getAsLong();
-        for (var cible : surveilles) {
+        // les objets du moment : des hôtes entrent et sortent avec la répartition dynamique
+        dernieresRelances.keySet().retainAll(donnees.surveilles());
+        for (var cible : donnees.surveilles()) {
             var d = cible.definition();
+            if (!d.options().fraicheur()) {
+                continue;
+            }
             long seuil = d.options().seuilFraicheur().toSeconds();
             if (seuil == 0) {
                 seuil = d.intervalle().toSeconds() + 15;

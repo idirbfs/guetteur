@@ -103,9 +103,15 @@ public class Journal implements Traitement.Observateur {
     }
 
     private List<Map<String, Object>> lignes(Periode periode) {
+        // répartition dynamique : les événements d'un hôte suivent l'hôte, quel que soit le réplica qui les a écrits
+        String filtre = base.parHote() ? "(hote = any(?) or (hote = '' and replica = ?))" : "replica = ?";
+        var parametres = base.parHote()
+                ? List.<Object>of(periode.depuis(), periode.jusqua(), base.hotes(), base.replica(), LIGNES_MAX)
+                : List.<Object>of(periode.depuis(), periode.jusqua(), base.replica(), LIGNES_MAX);
         var lignes = new ArrayList<Map<String, Object>>(base.sql()
-                .sql("select * from evenement where instant >= ? and instant <= ? and replica = ? order by instant desc, id desc limit ?")
-                .params(periode.depuis(), periode.jusqua(), base.replica(), LIGNES_MAX)
+                .sql("select * from evenement where instant >= ? and instant <= ? and " + filtre
+                        + " order by instant desc, id desc limit ?")
+                .params(parametres)
                 .query((r, n) -> {
                     String hote = r.getString("hote");
                     String service = r.getString("service");
