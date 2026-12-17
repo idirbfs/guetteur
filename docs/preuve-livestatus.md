@@ -23,7 +23,7 @@ Thruk doit rejouer ce parcours.
 
 ## Écarts connus
 
-- **`AuthUser` est accepté puis ignoré : tout utilisateur de Thruk voit tout.** À traiter avant des données réelles.
+- ~~`AuthUser` est accepté puis ignoré~~ : **corrigé depuis**. Vérifié le 2026-12-17 : `AuthUser: c1` rend les hôtes dont `c1` est contact, `AuthUser: personne` n'en rend aucun (`docs/mesure-exploitation.md`).
 - Pas de délai à l'écriture : un client local qui ne lit pas retient une des 100 connexions.
 - Quelques réponses restent approximatives (statistiques `std`, direction de tri inconnue, fins de ligne CRLF).
 - Une connexion `KeepAlive` inactive est fermée après 10 s.

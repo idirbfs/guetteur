@@ -19,7 +19,7 @@ ne le disent. Aujourd'hui :
 
 **Nous le maîtrisons.** Java 25 et Spring Boot, comme nos autres applications (APP0000), avec les mêmes outils de déploiement :
 Gitea, Argo CD, Kubernetes. Un développeur de l'équipe peut le lire, le corriger et le faire évoluer. Il est testé de façon
-automatique (267 tests) et le code est versionné.
+automatique (268 tests) et le code est versionné.
 
 **Rien à réapprendre, rien à jeter.**
 - Thruk 3.34 s'y connecte par Livestatus sans modification : vue tactique, hôtes, services, journal, commentaires, downtimes,
@@ -48,7 +48,8 @@ depuis Thruk s'applique de la même manière. Un hôte n'est jamais contrôlé p
 
 **Il ne perd pas d'alerte.** Une transition d'état et sa demande de notification s'écrivent ensemble, de façon atomique ; la
 notification est livrée au moins une fois. Une zone sans worker vivant déclenche une alerte et marque ses services comme
-périmés, jamais comme « OK ». Un chien de garde externe prévient si Guetteur lui-même se tait.
+périmés, jamais comme « OK ». Une surveillance de Guetteur lui-même (métriques, chien de garde externe) est prévue par la
+conception mais **n'est pas encore construite** : voir `docs/exploitation/limites-et-manques.md`.
 
 **Il est plus sûr.**
 - Pas de shell : chaque contrôle est un processus lancé avec ses arguments, donc une valeur de macro ne peut pas injecter
