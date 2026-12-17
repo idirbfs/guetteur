@@ -56,6 +56,12 @@ est suffixée de l'indice et la base porte une colonne `replica`. Vérifier un d
 `docs/partage-de-charge.md`. Sur le cluster : StatefulSet `guetteur` (2 réplicas) et Thruk frontal (`thruk-frontal`) ; le
 Secret `guetteur-secrets` doit avoir la clé `thruk-cle`.
 
+Mode dynamique (`guetteur.partage.mode=dynamique`, Redis obligatoire) : un chef (verrou Redis) répartit les hôtes entre les réplicas
+vivants selon la charge par heure de la semaine, sans étiquette (`_REPLICA` devient un épinglage). Un changement d'affectation
+s'applique à chaud (pas de redémarrage ; le code 75 n'est qu'un repli si l'application échoue). RESTART_PROGRAM recharge
+aussi la configuration à chaud. Un réplica sans Redis cesse de contrôler après `guetteur.partage.isolement` (10 s). Voir
+`docs/partage-de-charge.md`, section « Répartition dynamique ».
+
 ## Cluster du homelab (Argo CD)
 
 Dépôt `https://gitea.homelab.local/spring-boot/guetteur.git`, même chaîne que APP0000 : `ci.yaml` (tests par Kaniko sur
