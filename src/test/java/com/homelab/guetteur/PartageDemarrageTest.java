@@ -34,7 +34,7 @@ class PartageDemarrageTest {
 
     private Set<String> hotes(GuetteurProperties reglages) {
         var noms = new HashSet<String>();
-        new ConfigurationGuetteur().donnees(reglages, null, null).surveilles()
+        new ConfigurationGuetteur().donnees(reglages, null, null, null).surveilles()
                 .forEach(s -> noms.add(s.definition().hote()));
         return noms;
     }
@@ -57,7 +57,7 @@ class PartageDemarrageTest {
     @Test
     void unIndiceHorsBornesArreteLeDemarrageAvecUnMessage() throws IOException {
         var reglages = reglages(Map.of("guetteur.partage.total", "2", "guetteur.partage.indice", "2"));
-        var erreur = assertThrows(ErreurConfiguration.class, () -> new ConfigurationGuetteur().donnees(reglages, null, null));
+        var erreur = assertThrows(ErreurConfiguration.class, () -> new ConfigurationGuetteur().donnees(reglages, null, null, null));
         assertEquals(true, erreur.getMessage().contains("hors de 0 à 1"), erreur.getMessage());
     }
 }

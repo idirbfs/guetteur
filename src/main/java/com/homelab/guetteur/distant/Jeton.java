@@ -39,7 +39,7 @@ public record Jeton(String nom, String zone, String empreinte) {
                 empreinte(jeton).getBytes(StandardCharsets.US_ASCII));
     }
 
-    private static String empreinte(String jeton) {
+    public static String empreinte(String jeton) {
         try {
             return HexFormat.of().formatHex(
                     MessageDigest.getInstance("SHA-256").digest(jeton.getBytes(StandardCharsets.UTF_8)));

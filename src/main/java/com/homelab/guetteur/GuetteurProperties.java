@@ -8,7 +8,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties("guetteur")
 public record GuetteurProperties(@DefaultValue("") String configuration, @DefaultValue Execution execution,
-        @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis, @DefaultValue MesuresReglages mesures, @DefaultValue Workers workers, @DefaultValue Secours secours, @DefaultValue Partage partage) {
+        @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis, @DefaultValue MesuresReglages mesures, @DefaultValue Workers workers, @DefaultValue Secours secours, @DefaultValue Partage partage,
+        @DefaultValue Versionnee versionnee) {
 
     /** {@code port} à 0 : pas de workers distants. */
     public record Workers(@DefaultValue("0") int port, @DefaultValue("127.0.0.1") String adresse,
@@ -46,6 +47,22 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
 
         private static boolean dynamique(String mode) {
             return mode.equals("dynamique");
+        }
+    }
+
+    /**
+     * Configuration versionnée en base (voir {@code docs/configuration-versionnee.md}). {@code racine} vide : fonction
+     * inactive, {@code guetteur.configuration} est lu comme avant. {@code locale} : où chaque instance régénère les
+     * {@code .cfg} de l'ensemble actif (vide : le répertoire temporaire du système). {@code port} à 0 : pas d'endpoint HTTP.
+     */
+    public record Versionnee(@DefaultValue("") String racine, @DefaultValue("") String locale,
+            @DefaultValue("1m") Duration scrutation, @DefaultValue("5s") Duration activation,
+            @DefaultValue("5s") Duration suivi, @DefaultValue("1h") Duration annonce, @DefaultValue("0") int port,
+            @DefaultValue("127.0.0.1") String adresse, @DefaultValue("") String jetons,
+            @DefaultValue("") String magasin, @DefaultValue("") String motDePasse) {
+
+        public boolean actif() {
+            return !racine.isBlank();
         }
     }
 

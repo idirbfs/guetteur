@@ -23,6 +23,7 @@ import com.homelab.guetteur.suivi.CommandesExternes;
 import com.homelab.guetteur.suivi.Journal;
 import com.homelab.guetteur.suivi.MagasinRedis;
 import com.homelab.guetteur.suivi.Sauvegarde;
+import com.homelab.guetteur.versionnee.Suiveur;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -60,11 +61,12 @@ class ConfigurationGuetteur {
     /** Sans répertoire de configuration : les données de démonstration. */
     @Bean
     Donnees donnees(GuetteurProperties reglages, ObjectProvider<Repartiteur> repartiteur,
-            ConfigurableApplicationContext contexte) {
-        if (reglages.configuration().isBlank()) {
+            ConfigurableApplicationContext contexte, ObjectProvider<Suiveur> suiveur) {
+        Path repertoire = repertoire(reglages, suiveur);
+        if (repertoire == null) {
             return new Donnees();
         }
-        var chargee = ChargeurConfiguration.charger(Path.of(reglages.configuration()));
+        var chargee = ChargeurConfiguration.charger(repertoire);
         complete = chargee;
         int total = reglages.partage().total();
         if (reglages.partage().dynamique()) {
@@ -79,6 +81,18 @@ class ConfigurationGuetteur {
                 indice, total, restreinte.hotes().size(), chargee.hotes().size(), restreinte.services().size(),
                 chargee.services().size());
         return new Donnees(restreinte);
+    }
+
+    /**
+     * Où lire les {@code .cfg} : le répertoire local de l'ensemble actif quand la configuration versionnée est en service,
+     * sinon {@code guetteur.configuration} ; {@code null} sans l'un ni l'autre (données de démonstration).
+     */
+    private static Path repertoire(GuetteurProperties reglages, ObjectProvider<Suiveur> suiveur) {
+        Suiveur actif = suiveur == null ? null : suiveur.getIfAvailable();
+        if (actif != null) {
+            return actif.courant();
+        }
+        return reglages.configuration().isBlank() ? null : Path.of(reglages.configuration());
     }
 
     /**
@@ -112,17 +126,18 @@ class ConfigurationGuetteur {
     /** Le chef de la répartition dynamique : un seul par cluster, le verrou passe à un autre s'il tombe. */
     @Bean(destroyMethod = "close")
     @ConditionalOnExpression("'${guetteur.partage.mode:statique}' == 'dynamique'")
-    Repartiteur repartiteur(GuetteurProperties reglages) {
+    Repartiteur repartiteur(GuetteurProperties reglages, ObjectProvider<Suiveur> suiveur) {
         var p = reglages.partage();
-        if (reglages.redis().url().isBlank() || reglages.configuration().isBlank()) {
-            throw new IllegalStateException("guetteur.partage.mode=dynamique exige guetteur.redis.url et guetteur.configuration");
+        if (reglages.redis().url().isBlank() || repertoire(reglages, suiveur) == null) {
+            throw new IllegalStateException("guetteur.partage.mode=dynamique exige guetteur.redis.url et guetteur.configuration"
+                    + " (ou guetteur.versionnee.racine)");
         }
         var registre = new RegistreRedis(reglages.redis().url(), reglages.redis().cle() + ":repartition", p.presence());
         var magasin = new MagasinRedis(reglages.redis().url(), reglages.redis().cle());
         return new Repartiteur(registre, indicePartage(reglages),
                 new Repartiteur.Reglages(p.total(), p.battement(), p.stabilisation(), p.reevaluation(), p.seuil(),
                         p.tolerance(), p.transfert(), p.isolement()),
-                () -> ChargeurConfiguration.charger(Path.of(reglages.configuration())),
+                () -> ChargeurConfiguration.charger(repertoire(reglages, suiveur)),
                 () -> DureesMesurees.de(magasin.lire()), System::currentTimeMillis, pause -> {
                     try {
                         Thread.sleep(pause);
@@ -290,11 +305,16 @@ class ConfigurationGuetteur {
     @Bean
     CommandesExternes commandesExternes(Donnees donnees, Suivi suivi, Journal journal, Traitement traitement,
             Notificateur notificateur, ObjectProvider<Ordonnanceur> ordonnanceur, GuetteurProperties reglages,
-            ObjectProvider<Repartiteur> repartiteur, ConfigurableApplicationContext contexte) {
+            ObjectProvider<Repartiteur> repartiteur, ConfigurableApplicationContext contexte,
+            ObjectProvider<Suiveur> suiveur) {
         var commandes = new CommandesExternes(donnees, suivi, journal, traitement,
                 (cible, quand, force) -> ordonnanceur.ifAvailable(o -> o.relancer(cible, quand, force)));
         commandes.avecNotifications(notificateur);
-        commandes.surRedemarrage(() -> recharger(reglages, donnees, repartiteur.getIfAvailable(), contexte));
+        commandes.surRedemarrage(() -> recharger(repertoire(reglages, suiveur), reglages, donnees,
+                repartiteur.getIfAvailable(), contexte));
+        // un nouvel ensemble actif (activation, retour arrière) s'applique comme un RESTART_PROGRAM, sur son répertoire
+        suiveur.ifAvailable(s -> s.surChangement(chemin -> recharger(chemin, reglages, donnees,
+                repartiteur.getIfAvailable(), contexte)));
         return commandes;
     }
 
@@ -302,20 +322,20 @@ class ConfigurationGuetteur {
      * RESTART_PROGRAM : relit les fichiers et les applique à chaud, sans redémarrer. Une configuration refusée laisse
      * tourner l'ancienne ; si l'application échoue en route, le processus redémarre (code 75) pour repartir proprement.
      */
-    private synchronized void recharger(GuetteurProperties reglages, Donnees donnees, Repartiteur repartiteur,
-            ConfigurableApplicationContext contexte) {
+    private synchronized void recharger(Path repertoire, GuetteurProperties reglages, Donnees donnees,
+            Repartiteur repartiteur, ConfigurableApplicationContext contexte) {
         var journal = LoggerFactory.getLogger(ConfigurationGuetteur.class);
-        if (reglages.configuration().isBlank()) {
+        if (repertoire == null) {
             return;
         }
         var raison = new ByteArrayOutputStream();
-        if (Verification.executer(Path.of(reglages.configuration()), new PrintStream(raison, true, StandardCharsets.UTF_8),
+        if (Verification.executer(repertoire, new PrintStream(raison, true, StandardCharsets.UTF_8),
                 reglages.partage().total(), reglages.partage().dynamique()) != 0) {
             journal.error("Rechargement refusé. {}", raison.toString(StandardCharsets.UTF_8).strip());
             return;
         }
         try {
-            var nouvelle = ChargeurConfiguration.charger(Path.of(reglages.configuration()));
+            var nouvelle = ChargeurConfiguration.charger(repertoire);
             complete = nouvelle;
             int total = reglages.partage().total();
             if (repartiteur != null) {
