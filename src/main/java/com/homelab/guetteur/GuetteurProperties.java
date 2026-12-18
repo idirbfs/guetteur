@@ -9,7 +9,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties("guetteur")
 public record GuetteurProperties(@DefaultValue("") String configuration, @DefaultValue Execution execution,
         @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis, @DefaultValue MesuresReglages mesures, @DefaultValue Workers workers, @DefaultValue Secours secours, @DefaultValue Partage partage,
-        @DefaultValue Versionnee versionnee) {
+        @DefaultValue Versionnee versionnee, @DefaultValue Export export) {
 
     /** {@code port} à 0 : pas de workers distants. */
     public record Workers(@DefaultValue("0") int port, @DefaultValue("127.0.0.1") String adresse,
@@ -64,6 +64,14 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
         public boolean actif() {
             return !racine.isBlank();
         }
+    }
+
+    /**
+     * Export CSV de l'état des services. {@code dossier} vide : pas d'export. Le fichier ({@code services.csv}, ou
+     * {@code services-<indice>.csv} avec plusieurs réplicas, chacun écrivant les hôtes qu'il garde) est réécrit en entier
+     * toutes les {@code intervalle}.
+     */
+    public record Export(@DefaultValue("") String dossier, @DefaultValue("1m") Duration intervalle) {
     }
 
     public record Secours(@DefaultValue("false") boolean actif, @DefaultValue("guetteur:chef") String cle,

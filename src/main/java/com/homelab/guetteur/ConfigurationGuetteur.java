@@ -6,6 +6,7 @@ import com.homelab.guetteur.alerte.Notificateur;
 import com.homelab.guetteur.alerte.Oscillations;
 import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.config.Partage;
+import com.homelab.guetteur.export.ExportCsv;
 import com.homelab.guetteur.repartition.DureesMesurees;
 import com.homelab.guetteur.repartition.Repartiteur;
 import com.homelab.guetteur.repartition.RegistreRedis;
@@ -251,6 +252,18 @@ class ConfigurationGuetteur {
         });
         repeter("periodes", () -> donnees.actualiserPeriodes(LocalDateTime.now()), 30);
         return suivi;
+    }
+
+    /** L'état des services dans un fichier CSV, réécrit à intervalle régulier (voir {@code guetteur.export.*}). */
+    @Bean
+    @ConditionalOnExpression("!'${guetteur.export.dossier:}'.isEmpty()")
+    ExportCsv exportCsv(GuetteurProperties reglages, Donnees donnees) {
+        int total = reglages.partage().total();
+        String nom = total <= 1 ? "services.csv" : "services-" + indicePartage(reglages) + ".csv";
+        var export = new ExportCsv(donnees, Path.of(reglages.export().dossier()).resolve(nom),
+                ConfigurationGuetteur::maintenant);
+        repeter("export-csv", export::ecrire, (int) Math.max(1, reglages.export().intervalle().toSeconds()));
+        return export;
     }
 
     @Bean
