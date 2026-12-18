@@ -57,6 +57,7 @@ spec:
             - --guetteur.execution.active=true
             - --guetteur.execution.repertoires-plugins=/usr/lib/monitoring-plugins
             - --guetteur.execution.paralleles=20
+            - --guetteur.export.dossier=/export
           env:
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=65"
@@ -125,6 +126,10 @@ spec:
               mountPath: /config/kubernetes.cfg
               subPath: kubernetes.cfg
               readOnly: true
+            # Export CSV de l'état des services. Le nœud (mbelfares) monte lui-même le NFS des sauvegardes sur ce dossier
+            # (/etc/fstab, noresvport : le kubelet ne sait pas passer cette option à un volume nfs en ligne).
+            - name: export
+              mountPath: /export
         - name: thruk
           image: registry.homelab.local/spring-boot/guetteur-thruk:b1f902f8
           ports:
@@ -157,6 +162,10 @@ spec:
         - name: configuration
           configMap:
             name: guetteur-configuration
+        - name: export
+          hostPath:
+            path: /mnt/guetteur-export
+            type: Directory
         - name: thruk-htpasswd
           secret:
             secretName: guetteur-secrets
