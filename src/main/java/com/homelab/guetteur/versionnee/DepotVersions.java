@@ -82,6 +82,13 @@ public class DepotVersions {
                 + " where application = ? order by id desc").param(application).query((r, n) -> lire(r)).list();
     }
 
+    /** Les lots programmés ou actifs d'une application dont la date est passée, le plus récent d'abord. */
+    public List<Lot> lotsEchus(String application, long maintenant) {
+        return base.sql().sql("select id, application, origine, activation, statut, cree_le, raison from config_lot"
+                + " where application = ? and statut in ('PROGRAMME', 'ACTIF') and activation <= ?"
+                + " order by activation desc, id desc").params(application, maintenant).query((r, n) -> lire(r)).list();
+    }
+
     private Lot lire(java.sql.ResultSet r) throws java.sql.SQLException {
         long id = r.getLong("id");
         var fichiers = new LinkedHashMap<String, Long>();

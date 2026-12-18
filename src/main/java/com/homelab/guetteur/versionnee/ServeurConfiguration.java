@@ -197,7 +197,9 @@ public class ServeurConfiguration implements AutoCloseable {
             throw new Refus(409, "ce lot a été refusé : il n'a jamais été valide");
         }
         long maintenant = horloge.getAsLong();
-        long activation = corps.containsKey("activableLe") ? date(corps, "activableLe", false) : maintenant;
+        // une date passée ferait passer le retour derrière le lot actif, qui resterait en place : tout de suite
+        long activation = corps.containsKey("activableLe") ? Math.max(date(corps, "activableLe", false), maintenant)
+                : maintenant;
         long id = depot.copierLot(source.id(), activation, maintenant);
         depot.remplacerProgrammes(application, activation, id);
         return new Reponse(201, vue(depot.lot(id).orElseThrow()));

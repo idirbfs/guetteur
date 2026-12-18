@@ -188,4 +188,15 @@ class DepotVersionsTest {
         lot("bdd", 1, Statut.PROGRAMME);
         assertEquals(List.of("bdd", "web"), depot.applications());
     }
+
+    @Test
+    void lotsEchusNeRendQueLesProgrammesEtActifsDejaEchus() {
+        long actif = lot("web", 10, Statut.ACTIF);
+        long programme = lot("web", 20, Statut.PROGRAMME);
+        lot("web", 30, Statut.PROGRAMME);
+        lot("web", 5, Statut.REMPLACE);
+        lot("web", 6, Statut.ECHEC);
+        lot("bdd", 7, Statut.PROGRAMME);
+        assertEquals(List.of(programme, actif), depot.lotsEchus("web", 25).stream().map(Lot::id).toList());
+    }
 }

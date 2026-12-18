@@ -71,7 +71,7 @@ fois de suite avant la date : le second lot remplace le premier.
 ## Retour arrière
 
 `POST /configuration/applications/<application>/retour` avec l'identifiant d'un ancien lot crée un **nouveau lot** (origine
-`RETOUR`) qui reprend les fichiers de l'ancien. Il est validé et activé comme les autres, à la date donnée ou tout de suite.
+`RETOUR`) qui reprend les fichiers de l'ancien. Il est validé et activé comme les autres, à la date donnée (une date passée vaut « tout de suite ») ou tout de suite.
 L'historique reste intact. Le NAS contient encore le contenu récent ; la scrutation ne le recrée pas, parce qu'elle compare
 l'état du NAS au dernier état **vu** (table `config_observation`), pas à l'ensemble actif. Pour que le retour dure, corriger
 ensuite le NAS.

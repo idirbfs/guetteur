@@ -166,4 +166,15 @@ class ServeurConfigurationTest {
         assertEquals(404, appeler("POST", "/configuration/applications/web/retour", "secret-web", "{\"lot\":999}")
                 .statusCode());
     }
+
+    @Test
+    void unRetourAvecUneDatePasseeSeFaitToutDeSuite() throws Exception {
+        long ancien = lot("web", Statut.REMPLACE, 10);
+        var reponse = appeler("POST", "/configuration/applications/web/retour", "secret-web",
+                "{\"lot\":" + ancien + ",\"activableLe\":\"1970-01-02T00:00:00Z\"}");
+        assertEquals(201, reponse.statusCode(), reponse.body());
+        long nouveau = ((Number) json(reponse.body()).get("id")).longValue();
+        assertEquals(horloge.get(), depot.lot(nouveau).orElseThrow().activation(),
+                "une date passée ferait passer le retour derrière le lot actif, qui ne bougerait pas");
+    }
 }

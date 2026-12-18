@@ -46,17 +46,15 @@ public class Activateur {
         var aTraiter = new ArrayList<Lot>();
         var eligibles = new ArrayList<Lot>();
         for (String application : depot.applications()) {
-            var echus = depot.lots(application).stream()
-                    .filter(l -> l.statut() == Statut.PROGRAMME || l.statut() == Statut.ACTIF)
-                    .filter(l -> l.activation() <= maintenant)
-                    .max(Comparator.comparingLong(Lot::activation).thenComparingLong(Lot::id));
+            var echus = depot.lotsEchus(application, maintenant);
             if (echus.isEmpty()) {
                 continue;
             }
-            eligibles.add(echus.get());
+            Lot eligible = echus.get(0);
+            eligibles.add(eligible);
             Lot enPlace = courant.get(application);
-            if (enPlace == null || enPlace.id() != echus.get().id()) {
-                aTraiter.add(echus.get());
+            if (enPlace == null || enPlace.id() != eligible.id()) {
+                aTraiter.add(eligible);
             }
         }
         aTraiter.sort(Comparator.comparingLong(Lot::activation).thenComparingLong(Lot::id));
@@ -100,8 +98,8 @@ public class Activateur {
         }
         // un lot programmé déjà échu que dépasse un plus récent ne sera jamais activé
         for (Lot eligible : eligibles) {
-            for (Lot l : depot.lots(eligible.application())) {
-                if (l.statut() == Statut.PROGRAMME && l.activation() <= maintenant && l.id() != eligible.id()) {
+            for (Lot l : depot.lotsEchus(eligible.application(), maintenant)) {
+                if (l.statut() == Statut.PROGRAMME && l.id() != eligible.id()) {
                     depot.statut(l.id(), Statut.REMPLACE, "");
                 }
             }
