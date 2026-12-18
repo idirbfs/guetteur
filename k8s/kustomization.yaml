@@ -17,6 +17,8 @@ configMapGenerator:
       - configuration/commandes.cfg
       - configuration/supervision.cfg
       - configuration/infrastructure.cfg
+      - configuration/machines.cfg
+      - configuration/kubernetes.cfg
   - name: thruk-frontal
     files:
       - configuration-thruk/frontal.conf
