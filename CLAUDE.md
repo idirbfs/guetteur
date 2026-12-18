@@ -62,6 +62,13 @@ s'applique à chaud (pas de redémarrage ; le code 75 n'est qu'un repli si l'app
 aussi la configuration à chaud. Un réplica sans Redis cesse de contrôler après `guetteur.partage.isolement` (10 s). Voir
 `docs/partage-de-charge.md`, section « Répartition dynamique ».
 
+## Configuration versionnée
+
+`guetteur.versionnee.racine` (un NAS, un dossier par application) : chaque version des `.cfg` est enregistrée en base, activée
+à la date annoncée par l'application (`POST /configuration/annonces`), avec retour arrière. Désactivée par défaut. Paquet
+`com.homelab.guetteur.versionnee`, câblage dans `ConfigurationVersionnee`. Voir `docs/configuration-versionnee.md` et les
+réglages `guetteur.versionnee.*` de `application.properties`.
+
 ## Cluster du homelab (Argo CD)
 
 Dépôt `https://gitea.homelab.local/spring-boot/guetteur.git`, même chaîne que APP0000 : `ci.yaml` (tests par Kaniko sur

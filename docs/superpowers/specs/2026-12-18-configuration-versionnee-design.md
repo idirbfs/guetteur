@@ -89,7 +89,7 @@ Choix de l'utilisateur : l'approche 1, avec les fichiers sur un NAS monté en sy
   retenue. Un lot a une date d'activation et un statut.
 - **Ensemble actif** : l'union des lots actifs de toutes les applications. C'est la configuration que les instances chargent.
 
-### 6.2 Tables PostgreSQL (migration V4)
+### 6.2 Tables PostgreSQL (migration V5)
 
 - `config_fichier_version` : identifiant, application, chemin, empreinte, contenu découpé (JSON), date de détection.
   Unicité sur (application, chemin, empreinte).
@@ -188,3 +188,20 @@ autres que `24x7`, qui est intégrée. Le test est simple : lancer `--verifier` 
 passe, rien n'est commun. S'il est refusé en nommant une commande ou un modèle inconnu, cet objet doit être mis dans chaque
 dossier d'application, ou dans un dossier réservé `commun`. Le dossier `commun` est donc **accepté mais facultatif** : s'il
 existe, il est traité comme une application, sans annonce obligatoire.
+
+## 10. Écarts constatés à l'implémentation
+
+Ce que le code fait différemment de ce document, décidé pendant la construction :
+
+- **Migration V5** et non V4 : `V4__replica.sql` existait déjà.
+- **Table `config_observation`** (application, empreinte du dernier état vu sur le NAS, date) en plus des tables prévues. Sans
+  elle, la scrutation comparerait le NAS à l'ensemble actif et défairait un retour arrière au passage suivant.
+- **Statuts d'un lot** : `PROGRAMME`, `ACTIF`, `REMPLACE`, `REFUSE`, `ECHEC`, `ANNULE`. L'attente de fichiers et l'expiration sont
+  des statuts de l'**annonce** (`OUVERTE`, `RATTACHEE`, `EXPIREE`). Un lot actif remplacé par un lot activé plus récent passe
+  `REMPLACE`.
+- **Origine d'un lot** : `ANNONCE`, `SCRUTATION` ou `RETOUR` (retour arrière).
+- **Dates** en secondes epoch UTC (`bigint`), comme `notification.cree_le`.
+- **Validation en plusieurs tours** (scrutation et activation) : une application qui s'appuie sur une autre déposée en même
+  temps (modèles communs) est acceptée au tour suivant, quel que soit l'ordre des dossiers.
+- **Un retour arrière** marque aussi `REMPLACE` les lots programmés d'activation égale ou postérieure, pour qu'ils ne le défassent
+  pas.
