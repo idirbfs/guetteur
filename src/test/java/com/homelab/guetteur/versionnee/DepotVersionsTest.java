@@ -180,4 +180,12 @@ class DepotVersionsTest {
         assertEquals(bdd, courant.get("bdd").id());
         assertEquals(2, courant.size());
     }
+
+    @Test
+    void lesApplicationsConnuesSontListeesUneFoisChacune() {
+        lot("web", 1, Statut.ACTIF);
+        lot("web", 2, Statut.PROGRAMME);
+        lot("bdd", 1, Statut.PROGRAMME);
+        assertEquals(List.of("bdd", "web"), depot.applications());
+    }
 }

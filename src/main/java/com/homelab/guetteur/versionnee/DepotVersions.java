@@ -92,6 +92,12 @@ public class DepotVersions {
                 r.getString("raison"), Map.copyOf(fichiers));
     }
 
+    /** Les applications qui ont au moins un lot, par ordre alphabétique. */
+    public List<String> applications() {
+        return base.sql().sql("select distinct application from config_lot order by application")
+                .query(String.class).list();
+    }
+
     public void statut(long lot, Statut statut, String raison) {
         base.sql().sql("update config_lot set statut = ?, raison = ? where id = ?").params(statut.name(), raison, lot)
                 .update();
