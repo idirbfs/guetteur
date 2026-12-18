@@ -6,10 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.homelab.guetteur.distant.Jeton;
 import com.homelab.guetteur.suivi.Base;
 import java.net.InetSocketAddress;
+import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -29,7 +28,6 @@ class ServeurConfigurationTest {
     private DepotVersions depot;
     private ServeurConfiguration serveur;
     private final AtomicLong horloge = new AtomicLong(1_000_000);
-    private final HttpClient client = HttpClient.newHttpClient();
 
     @BeforeEach
     void demarrer() {
@@ -47,14 +45,28 @@ class ServeurConfigurationTest {
         base.close();
     }
 
-    private HttpResponse<String> appeler(String methode, String chemin, String jeton, String corps) throws Exception {
-        var requete = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + serveur.port() + chemin))
-                .method(methode, corps == null ? HttpRequest.BodyPublishers.noBody()
-                        : HttpRequest.BodyPublishers.ofString(corps));
+    private record Reponse(int statusCode, String body) {
+    }
+
+    /**
+     * HttpURLConnection et non HttpClient : HttpClient initialise le contexte TLS par défaut du JDK, qui lit une seule fois
+     * {@code jdk.tls.disabledAlgorithms} ; ClientNrpe doit la modifier avant (voir ClientNrpeTest).
+     */
+    private Reponse appeler(String methode, String chemin, String jeton, String corps) throws Exception {
+        var connexion = (HttpURLConnection) URI.create("http://127.0.0.1:" + serveur.port() + chemin).toURL()
+                .openConnection();
+        connexion.setRequestMethod(methode);
         if (jeton != null) {
-            requete.header("Authorization", "Bearer " + jeton);
+            connexion.setRequestProperty("Authorization", "Bearer " + jeton);
         }
-        return client.send(requete.build(), HttpResponse.BodyHandlers.ofString());
+        if (corps != null) {
+            connexion.setDoOutput(true);
+            connexion.getOutputStream().write(corps.getBytes(StandardCharsets.UTF_8));
+        }
+        int code = connexion.getResponseCode();
+        try (var flux = code >= 400 ? connexion.getErrorStream() : connexion.getInputStream()) {
+            return new Reponse(code, new String(flux.readAllBytes(), StandardCharsets.UTF_8));
+        }
     }
 
     private static Map<String, Object> json(String texte) {
