@@ -23,8 +23,14 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{ .Values.secrets.nom }}
 {{- end }}
 
-{{/* Image : dépôt:étiquette. */}}
+{{/*
+Image : dépôt:étiquette. L'étiquette doit être une chaîne : un commit dont les 8 caractères sont tous des chiffres (78402587) devient un
+nombre en YAML non guillemeté, et Helm l'écrit alors 7.8402587e+07 (image introuvable). Mieux vaut refuser que déployer une image qui n'existe pas.
+*/}}
 {{- define "guetteur.image" -}}
+{{- if not (kindIs "string" .etiquette) -}}
+{{- fail (printf "etiquette d'image %v : la mettre entre guillemets dans les valeurs (etiquette: \"%v\")" .etiquette .etiquette) -}}
+{{- end -}}
 {{ .depot }}:{{ .etiquette }}
 {{- end }}
 
