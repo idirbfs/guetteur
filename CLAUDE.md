@@ -97,8 +97,8 @@ syntaxe PromQL d'un dashboard contre le Prometheus du cluster avant de pousser. 
 Dépôt `https://gitea.homelab.local/spring-boot/guetteur.git`, même chaîne que APP0000 : `ci.yaml` (tests par Kaniko sur
 chaque branche sauf `main`), `deploy.yaml` (push sur `main` : image `registry.homelab.local/spring-boot/guetteur:<sha>`,
 réécriture de `k8s/statefulset.yaml` et `k8s/thruk-frontal.yaml`) ; l'application Argo `guetteur` (namespace `guetteur`) est déclarée dans l'app root,
-dépôt `homelab/argocd`, fichier `guetteur.yaml`. Argo lit `k8s/` avec
-kustomize (`k8s/kustomization.yaml` liste les fichiers et fabrique le ConfigMap depuis `k8s/configuration/*.cfg`) : le
+dépôt `homelab/argocd`, fichier `guetteur.yaml`. Argo lit depuis le 2026-12-19 la chart Helm `charts/guetteur` (`values.yaml`, PostgreSQL et Redis répliqués ; `docs/exploitation/migration-ha.md`) ;
+`k8s/` (kustomize : `k8s/kustomization.yaml` liste les fichiers et fabrique le ConfigMap depuis `k8s/configuration/*.cfg`) reste la source des `.cfg` et le retour arrière : le
 manifeste minikube reste dans `k8s/local/`, hors de la liste. L'espace de noms `guetteur` contient PostgreSQL et Redis
 (StatefulSet), Guetteur et Thruk (deux conteneurs du même pod : Livestatus reste sur `127.0.0.1`, sans Service). `deploy.yaml`
 construit deux images : `guetteur` et `guetteur-thruk` (dossier `thruk/`). Avant la première synchronisation, hors de Git :
