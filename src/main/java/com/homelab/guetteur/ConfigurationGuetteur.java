@@ -8,6 +8,7 @@ import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.config.Partage;
 import com.homelab.guetteur.export.ExportCsv;
 import com.homelab.guetteur.export.JournalControles;
+import com.homelab.guetteur.export.KafkaControles;
 import com.homelab.guetteur.repartition.DureesMesurees;
 import com.homelab.guetteur.repartition.Repartiteur;
 import com.homelab.guetteur.repartition.RegistreRedis;
@@ -276,6 +277,26 @@ class ConfigurationGuetteur {
         return new JournalControles(Path.of(reglages.export().dossier()), prefixe, ConfigurationGuetteur::maintenant);
     }
 
+    /** Chaque contrôle publié sur Kafka (voir {@code guetteur.kafka.*}) ; un envoi lent ne ralentit pas les contrôles. */
+    @Bean
+    @ConditionalOnExpression("!'${guetteur.kafka.serveurs:}'.isEmpty()")
+    KafkaControles kafkaControles(GuetteurProperties reglages) {
+        int indice = reglages.partage().total() <= 1 ? 0 : indicePartage(reglages);
+        var proprietes = new java.util.Properties();
+        proprietes.put("bootstrap.servers", reglages.kafka().serveurs());
+        proprietes.put("client.id", "guetteur-" + indice);
+        proprietes.put("key.serializer", "org.apache.kafka.common.serialization.StringSerializer");
+        proprietes.put("value.serializer", "org.apache.kafka.common.serialization.StringSerializer");
+        proprietes.put("acks", "all");
+        proprietes.put("linger.ms", "20");
+        // Kafka absent : l'envoi attend au plus 2 s la connaissance du topic, dans son fil, jamais dans un contrôle
+        proprietes.put("max.block.ms", "2000");
+        proprietes.put("request.timeout.ms", "10000");
+        proprietes.put("delivery.timeout.ms", "30000");
+        return KafkaControles.avecFile(new org.apache.kafka.clients.producer.KafkaProducer<>(proprietes),
+                reglages.kafka().topic(), indice, ConfigurationGuetteur::maintenant);
+    }
+
     @Bean
     Executant executant(GuetteurProperties reglages) {
         return new Executant(reglages.execution().repertoiresPlugins(), reglages.execution().delai(),
@@ -300,7 +321,8 @@ class ConfigurationGuetteur {
 
     @Bean
     Traitement traitement(Donnees donnees, Journal journal, Suivi suivi, Notificateur notificateur,
-            Dependances dependances, GuetteurProperties reglages, ObjectProvider<JournalControles> journalControles) {
+            Dependances dependances, GuetteurProperties reglages, ObjectProvider<JournalControles> journalControles,
+            ObjectProvider<KafkaControles> kafkaControles) {
         var oscillations = new Oscillations(donnees, (cible, type) -> {
             journal.oscillation(cible, type.equals("FLAPPINGSTART"));
             notificateur.annoncer(cible, type, "", "");
@@ -309,6 +331,7 @@ class ConfigurationGuetteur {
         // avant la notification
         var observateurs = new ArrayList<Traitement.Observateur>(List.of(journal, suivi, oscillations, notificateur));
         journalControles.ifAvailable(observateurs::add);
+        kafkaControles.ifAvailable(observateurs::add);
         if (!reglages.mesures().url().isBlank()) {
             var mesures = new Mesures(URI.create(reglages.mesures().url()));
             mesures.lier(donnees, reglages.mesures().graphe());
