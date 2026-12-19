@@ -15,6 +15,7 @@ public class Cheffe implements BooleanSupplier, AutoCloseable {
     private final String cle;
     private final Duration duree;
     private Verrou verrou;
+    private volatile boolean detenu;
 
     /** @param url Redis ; vide : toujours cheffe */
     public Cheffe(String url, String cle, Duration duree) {
@@ -26,18 +27,26 @@ public class Cheffe implements BooleanSupplier, AutoCloseable {
     @Override
     public synchronized boolean getAsBoolean() {
         if (url.isBlank()) {
+            detenu = true;
             return true;
         }
         try {
             if (verrou == null) {
                 verrou = new Verrou(url, cle, duree);
             }
-            return verrou.renouveler();
+            detenu = verrou.renouveler();
+            return detenu;
         } catch (RuntimeException e) {
             // connexion absente ou rompue : on repart d'une connexion neuve au prochain appel
+            detenu = false;
             fermer();
             throw e;
         }
+    }
+
+    /** Cette instance était cheffe au dernier appel (sans appeler Redis). */
+    public boolean detenu() {
+        return detenu;
     }
 
     private void fermer() {

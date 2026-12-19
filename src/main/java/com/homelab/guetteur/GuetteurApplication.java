@@ -16,6 +16,13 @@ public class GuetteurApplication {
     /** Le processus se termine avec ce code pour être relancé par son lanceur. */
     static final int REDEMARRER = 75;
 
+    /** Le verrou de l'instance de secours, quand elle est active ; lu par les métriques. */
+    private static volatile Verrou verrouSecours;
+
+    static Verrou verrouSecours() {
+        return verrouSecours;
+    }
+
     public static void main(String[] args) {
         // --verifier RÉPERTOIRE [TOTAL [dynamique]] : TOTAL réplicas (guetteur.partage.total), 1 par défaut ; dynamique :
         // guetteur.partage.mode=dynamique
@@ -43,6 +50,7 @@ public class GuetteurApplication {
             throw new IllegalStateException("guetteur.secours.actif exige guetteur.redis.url");
         }
         var verrou = new Verrou(reglages.redis().url(), secours.cle(), secours.duree());
+        verrouSecours = verrou;
         try {
             verrou.attendre();
         } catch (InterruptedException e) {

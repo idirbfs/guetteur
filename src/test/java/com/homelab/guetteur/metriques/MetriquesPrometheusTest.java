@@ -174,6 +174,45 @@ class MetriquesPrometheusTest {
     }
 
     @Test
+    void lesVerrousActifsDisentLequelEstDetenuParCeReplica() {
+        var verrous = new java.util.LinkedHashMap<String, java.util.function.BooleanSupplier>();
+        verrous.put("repartition", () -> true);
+        verrous.put("secours", () -> false);
+        String t = new MetriquesPrometheus(donnees, null).avecVerrous(verrous).texte();
+        assertTrue(t.contains("# TYPE guetteur_verrou_detenu gauge\n"), t);
+        assertTrue(t.contains("guetteur_verrou_detenu{verrou=\"repartition\"} 1\n"), t);
+        assertTrue(t.contains("guetteur_verrou_detenu{verrou=\"secours\"} 0\n"), t);
+    }
+
+    @Test
+    void sansVerrouActifAucuneSerieDeVerrou() {
+        assertFalse(texte().contains("guetteur_verrou_detenu"));
+    }
+
+    @Test
+    void leModeDePartageEtLIndiceDuReplicaSontUneSerieDInformation() {
+        String t = new MetriquesPrometheus(donnees, null).avecPartage("statique", 1, 3).texte();
+        assertTrue(t.contains("guetteur_partage_info{mode=\"statique\",indice=\"1\",total=\"3\"} 1\n"), t);
+    }
+
+    @Test
+    void lesEchecsDEcritureDeLaSuiteSontUnCompteur() {
+        var activite = new Activite();
+        activite.echecSuite();
+        activite.echecSuite();
+        String t = new MetriquesPrometheus(donnees, null, activite).texte();
+        assertTrue(t.contains("# TYPE guetteur_suites_en_echec_total counter\n"), t);
+        assertTrue(t.contains("guetteur_suites_en_echec_total 2\n"), t);
+    }
+
+    @Test
+    void ledernierControleDeChaqueObjetEstUneDate() {
+        maj("Charge", Map.of("has_been_checked", 1, "state", 0, "last_check", 1_800_000_000L));
+        String t = texte();
+        assertTrue(t.contains("guetteur_dernier_controle_timestamp_seconds{hote=\"alpha\",service=\"Charge\"} 1800000000\n"), t);
+    }
+
+    @Test
     void leServeurRepondSurReadyAvecLaRaisonQuandLePodNEstPasPret() throws Exception {
         var prete = new java.util.concurrent.atomic.AtomicBoolean(false);
         var disponibilite = new Disponibilite(true, () -> 5, new Activite(), System::currentTimeMillis) {

@@ -329,4 +329,13 @@ class RepartiteurTest {
         p0.repartiteur.activer();
         assertTrue(p0.hotes().size() < 40, "rendue dès l'activation, sans attendre le battement suivant");
     }
+
+    @Test
+    void unSeulPodSeDitChefEtLAutreLaisseLaPlace() {
+        var p0 = new Pod(0).demarrer();
+        var p1 = new Pod(1).demarrer();
+        avancer(Duration.ofSeconds(60));
+        assertEquals(1, (p0.repartiteur.estChef() ? 1 : 0) + (p1.repartiteur.estChef() ? 1 : 0),
+                "exactement un chef parmi les pods");
+    }
 }

@@ -1,0 +1,39 @@
+{{- if .Values.podMonitor.enabled }}
+{{- if and .Values.redis.enabled (gt (int .Values.redis.replicas) 1) }}
+# Métriques de Redis (exporteur en sidecar) : rôle de chaque pod, mémoire, clients, retard de réplication.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ .Values.noms.redis }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app: {{ .Values.noms.redis }}
+  podMetricsEndpoints:
+    - port: metriques
+      path: /metrics
+      interval: {{ .Values.podMonitor.intervalle }}
+---
+{{- end }}
+{{- if and .Values.postgres.enabled (gt (int .Values.postgres.replicas) 1) }}
+# Métriques de Patroni (patroni_primary, patroni_replica, position dans le journal de transactions, durée de la dernière bascule).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ .Values.noms.postgres }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app: {{ .Values.noms.postgres }}
+  podMetricsEndpoints:
+    - port: patroni
+      path: /metrics
+      interval: {{ .Values.podMonitor.intervalle }}
+{{- end }}
+{{- end }}

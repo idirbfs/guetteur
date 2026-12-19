@@ -2,6 +2,8 @@ package com.homelab.guetteur.metriques;
 
 import com.homelab.guetteur.livestatus.Donnees;
 import java.util.List;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 /**
@@ -23,6 +25,10 @@ public class MetriquesPrometheus {
     private final Donnees donnees;
     private final LongSupplier perdusKafka;
     private final Activite activite;
+    private Map<String, BooleanSupplier> verrous = Map.of();
+    private String modePartage;
+    private int indicePartage;
+    private int totalPartage;
 
     /** @param perdusKafka messages Kafka perdus depuis le démarrage, ou {@code null} : Kafka n'est pas actif */
     public MetriquesPrometheus(Donnees donnees, LongSupplier perdusKafka) {
@@ -34,6 +40,20 @@ public class MetriquesPrometheus {
         this.donnees = donnees;
         this.perdusKafka = perdusKafka;
         this.activite = activite;
+    }
+
+    /** Les verrous Redis que ce réplica peut tenir (répartition, configuration, secours), seulement ceux qui sont actifs. */
+    public MetriquesPrometheus avecVerrous(Map<String, BooleanSupplier> verrous) {
+        this.verrous = Map.copyOf(verrous);
+        return this;
+    }
+
+    /** Le mode de partage des hôtes et la place de ce réplica : sans chef, en mode statique, tous les réplicas sont égaux. */
+    public MetriquesPrometheus avecPartage(String mode, int indice, int total) {
+        this.modePartage = mode;
+        this.indicePartage = indice;
+        this.totalPartage = total;
+        return this;
     }
 
     static String typeContenu() {
@@ -58,12 +78,25 @@ public class MetriquesPrometheus {
                 controles, s -> nombre(s.ligne().get("last_state_change")));
         serie(sortie, "guetteur_duree_controle_secondes", "Durée du dernier contrôle", controles,
                 s -> nombre(s.ligne().get("execution_time")));
+        serie(sortie, "guetteur_dernier_controle_timestamp_seconds", "Date du dernier contrôle, secondes epoch", controles,
+                s -> nombre(s.ligne().get("last_check")));
         entete(sortie, "guetteur_services_en_attente", "Objets jamais contrôlés depuis le démarrage", GAUGE);
         sortie.append("guetteur_services_en_attente ").append(surveilles.size() - controles.size()).append('\n');
         entete(sortie, "guetteur_objets", "Objets surveillés par ce réplica", GAUGE);
         long services = surveilles.stream().filter(s -> s.definition().service() != null).count();
         sortie.append("guetteur_objets{type=\"hote\"} ").append(surveilles.size() - services).append('\n');
         sortie.append("guetteur_objets{type=\"service\"} ").append(services).append('\n');
+        if (modePartage != null) {
+            entete(sortie, "guetteur_partage_info", "Mode de partage des hôtes (statique : aucun chef) et place de ce réplica",
+                    "gauge");
+            sortie.append("guetteur_partage_info{mode=\"").append(echapper(modePartage)).append("\",indice=\"")
+                    .append(indicePartage).append("\",total=\"").append(totalPartage).append("\"} 1\n");
+        }
+        if (!verrous.isEmpty()) {
+            entete(sortie, "guetteur_verrou_detenu", "1 : ce réplica tient le verrou Redis, 0 : un autre le tient", "gauge");
+            new java.util.TreeMap<>(verrous).forEach((nom, detenu) -> sortie.append("guetteur_verrou_detenu{verrou=\"")
+                    .append(echapper(nom)).append("\"} ").append(detenu.getAsBoolean() ? 1 : 0).append('\n'));
+        }
         if (perdusKafka != null) {
             simple(sortie, "guetteur_kafka_messages_perdus_total", "Messages de contrôle perdus avant d'atteindre Kafka",
                     COUNTER, perdusKafka.getAsLong());
@@ -76,6 +109,9 @@ public class MetriquesPrometheus {
                     COUNTER, activite.sautes());
             simple(sortie, "guetteur_controles_sans_reponse_total", "Contrôles sans réponse (délai dépassé)", COUNTER,
                     activite.sansReponse());
+            simple(sortie, "guetteur_suites_en_echec_total",
+                    "Résultats dont la suite (base, journal, notification) n'a pas pu s'écrire", "counter",
+                    activite.echecs());
             simple(sortie, "guetteur_controles_en_vol", "Contrôles en cours à l'instant du dernier bilan", GAUGE,
                     b.enVol());
             entete(sortie, "guetteur_retard_lancement_secondes",
