@@ -5,6 +5,14 @@ connexion TCP depuis Java (`ClientNrpe`, `PaquetNrpe`, `OptionsCheckNrpe`), au l
 option (`-3`, `-C`, `-4`, `-6`…) lance le binaire, qui garde son comportement. Réglage : `guetteur.execution.nrpe-interne`
 (vrai par défaut ; faux = toujours le binaire). Le binaire n'est plus nécessaire dans l'image pour les cas courants.
 
+## Ordre de démarrage : TLS anonyme
+
+Le JDK lit `jdk.tls.disabledAlgorithms` **une seule fois**, au premier usage de TLS du processus. Si « anon » y figure encore à ce moment, aucun contrôle NRPE
+ne passe (« No appropriate protocol (protocol is disabled or cipher suites are inappropriate) »). `GuetteurApplication.main` retire « anon » **en premier**
+(`preparerTls`), avant Spring. Mesuré : un `HttpClient` suffit à tout casser ; Kafka et Lettuce non ; le pilote PostgreSQL le fait dès qu'il parle à un
+serveur qui accepte TLS (Patroni/Spilo), alors qu'il ne le faisait pas face au `postgres:alpine` sans TLS. Symptôme : tous les contrôles NRPE en CRITICAL
+avec ce message, redémarrages de pods compris.
+
 ## Protocole
 
 - Paquet v2 : **1036 octets** dans chaque sens (2 version, 2 type, 4 CRC32, 2 code, 1024 texte, 2 alignement). Le CRC32

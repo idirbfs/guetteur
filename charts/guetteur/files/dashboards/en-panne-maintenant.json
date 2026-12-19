@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -418,7 +418,7 @@
         "x": 0,
         "y": 5,
         "w": 16,
-        "h": 11
+        "h": 16
       },
       "targets": [
         {
@@ -567,7 +567,7 @@
         "x": 16,
         "y": 5,
         "w": 8,
-        "h": 11
+        "h": 16
       },
       "targets": [
         {
@@ -625,7 +625,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 21,
         "w": 24,
         "h": 1
       },
@@ -634,15 +634,15 @@
     {
       "id": 10,
       "type": "stat",
-      "title": "Services ayant alarmé",
-      "description": "Services passés en panne HARD au moins une fois pendant la période (acquittés ou en arrêt planifié compris).",
+      "title": "Alarmes sur la période",
+      "description": "Services dont l'état de panne HARD a changé pendant la période et qui ont été en panne : une alarme au moins. Une panne qui dure depuis avant la période n'en fait pas partie (voir « Pannes ouvertes »).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
-        "y": 17,
+        "y": 22,
         "w": 6,
         "h": 5
       },
@@ -653,7 +653,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(count(max by (hote, service) (max_over_time(guetteur_panne{hote=~\"$hote\"}[$__range])) == 1)) or vector(0)",
+          "expr": "(count(max by (hote, service) (changes(guetteur_panne{hote=~\"$hote\"}[$__range])) > 0 and on (hote, service) (max by (hote, service) (max_over_time(guetteur_panne{hote=~\"$hote\"}[$__range])) == 1))) or vector(0)",
           "instant": true
         }
       ],
@@ -702,7 +702,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 17,
+        "y": 22,
         "w": 6,
         "h": 5
       },
@@ -713,7 +713,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(count((max by (hote, service) (max_over_time(guetteur_panne{hote=~\"$hote\"}[$__range])) == 1) and on (hote, service) (max by (hote, service) (guetteur_panne{hote=~\"$hote\"}) == 0))) or vector(0)",
+          "expr": "(count((max by (hote, service) (changes(guetteur_panne{hote=~\"$hote\"}[$__range])) > 0) and on (hote, service) (max by (hote, service) (guetteur_panne{hote=~\"$hote\"}) == 0))) or vector(0)",
           "instant": true
         }
       ],
@@ -754,15 +754,15 @@
     {
       "id": 12,
       "type": "stat",
-      "title": "Toujours en panne",
-      "description": "Alarme sans contre-alarme.",
+      "title": "Alarmes sans contre-alarme",
+      "description": "Tombés pendant la période et toujours en panne.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
-        "y": 17,
+        "y": 22,
         "w": 6,
         "h": 5
       },
@@ -773,7 +773,67 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(count((max by (hote, service) (max_over_time(guetteur_panne{hote=~\"$hote\"}[$__range])) == 1) and on (hote, service) (max by (hote, service) (guetteur_panne{hote=~\"$hote\"}) == 1))) or vector(0)",
+          "expr": "(count((max by (hote, service) (changes(guetteur_panne{hote=~\"$hote\"}[$__range])) > 0) and on (hote, service) (max by (hote, service) (guetteur_panne{hote=~\"$hote\"}) == 1))) or vector(0)",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "En panne depuis avant la période",
+      "description": "Pannes qui durent sans interruption depuis le début de la période : aucune alarme nouvelle, mais pas réglées.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 22,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(count((max by (hote, service) (changes(guetteur_panne{hote=~\"$hote\"}[$__range])) == 0) and on (hote, service) (max by (hote, service) (guetteur_panne{hote=~\"$hote\"}) == 1))) or vector(0)",
           "instant": true
         }
       ],
@@ -814,16 +874,16 @@
     {
       "id": 13,
       "type": "state-timeline",
-      "title": "Alarmes (rouge) et contre-alarmes (retour au vert)",
+      "title": "Alarmes (rouge) et contre-alarmes (retour au vert) : seulement ce qui a changé pendant la période",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 27,
         "w": 24,
-        "h": 10
+        "h": 14
       },
       "targets": [
         {
@@ -833,14 +893,14 @@
             "uid": "prometheus"
           },
           "legendFormat": "{{hote}} / {{service}}",
-          "expr": "max by (hote, service) (guetteur_panne{hote=~\"$hote\"}) and on (hote, service) (max by (hote, service) (max_over_time(guetteur_panne{hote=~\"$hote\"}[$__range])) == 1)"
+          "expr": "max by (hote, service) (guetteur_panne{hote=~\"$hote\"}) and on (hote, service) (max by (hote, service) (changes(guetteur_panne{hote=~\"$hote\"}[$__range])) > 0)"
         }
       ],
       "options": {
         "mergeValues": true,
         "showValue": "never",
         "alignValue": "left",
-        "rowHeight": 0.8,
+        "rowHeight": 0.9,
         "legend": {
           "showLegend": false
         },
@@ -898,7 +958,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 41,
         "w": 24,
         "h": 1
       },
@@ -915,7 +975,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 33,
+        "y": 42,
         "w": 6,
         "h": 5
       },
@@ -975,7 +1035,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 33,
+        "y": 42,
         "w": 6,
         "h": 5
       },
@@ -1034,9 +1094,9 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 33,
+        "y": 42,
         "w": 12,
-        "h": 7
+        "h": 9
       },
       "targets": [
         {

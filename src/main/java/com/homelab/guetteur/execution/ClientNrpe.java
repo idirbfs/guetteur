@@ -20,7 +20,7 @@ import javax.net.ssl.SSLSocket;
  * « anon » de {@code jdk.tls.disabledAlgorithms}. Seule une socket qui active ces suites par son code (ce client) peut
  * les négocier : les suites anonymes restent hors des suites activées par défaut.
  */
-final class ClientNrpe {
+public final class ClientNrpe {
 
     private static final String TLS_ANONYME = "_anon_";
 
