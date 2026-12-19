@@ -70,11 +70,14 @@ class ExportDemarrageTest {
             var traitement = contexte.getBean(com.homelab.guetteur.execution.Traitement.class);
             traitement.appliquer(cible, new com.homelab.guetteur.execution.ResultatControle(2, "panne", "", "", 10));
             traitement.appliquer(cible, new com.homelab.guetteur.execution.ResultatControle(0, "revenu", "", "", 10));
-            String texte;
-            try (var fichiers = Files.list(sortie)) {
-                var journal = fichiers.filter(p -> p.getFileName().toString().startsWith("controles-")).findFirst()
-                        .orElseThrow();
-                texte = Files.readString(journal);
+            // l'écriture se fait par un fil dédié, en lot : on attend les deux lignes
+            String texte = "";
+            for (int i = 0; i < 50 && !texte.contains("CONTRE_ALARME"); i++) {
+                Thread.sleep(100);
+                try (var fichiers = Files.list(sortie)) {
+                    var journal = fichiers.filter(p -> p.getFileName().toString().startsWith("controles-")).findFirst();
+                    texte = journal.isPresent() ? Files.readString(journal.get()) : "";
+                }
             }
             assertTrue(texte.contains(",alpha,Charge,CRITICAL,HARD,1/1,ALARME,panne,"), texte);
             assertTrue(texte.contains(",alpha,Charge,OK,HARD,1/1,CONTRE_ALARME,revenu,"), texte);
