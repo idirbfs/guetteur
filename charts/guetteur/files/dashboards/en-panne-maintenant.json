@@ -874,7 +874,7 @@
     {
       "id": 13,
       "type": "state-timeline",
-      "title": "Alarmes (rouge) et contre-alarmes (retour au vert) : seulement ce qui a changé pendant la période",
+      "title": "Alarmes (rouge) et contre-alarmes (retour au vert) : les 20 services qui ont le plus changé pendant la période",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -883,7 +883,7 @@
         "x": 0,
         "y": 27,
         "w": 24,
-        "h": 14
+        "h": 16
       },
       "targets": [
         {
@@ -893,7 +893,7 @@
             "uid": "prometheus"
           },
           "legendFormat": "{{hote}} / {{service}}",
-          "expr": "max by (hote, service) (guetteur_panne{hote=~\"$hote\"}) and on (hote, service) (max by (hote, service) (changes(guetteur_panne{hote=~\"$hote\"}[$__range])) > 0)"
+          "expr": "max by (hote, service) (guetteur_panne{hote=~\"$hote\"}) and on (hote, service) (topk(20, max by (hote, service) (changes(guetteur_panne{hote=~\"$hote\"}[$__range]))) > 0)"
         }
       ],
       "options": {
@@ -958,7 +958,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 43,
         "w": 24,
         "h": 1
       },
@@ -975,7 +975,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 42,
+        "y": 44,
         "w": 6,
         "h": 5
       },
@@ -1035,7 +1035,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 42,
+        "y": 44,
         "w": 6,
         "h": 5
       },
@@ -1094,7 +1094,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 42,
+        "y": 44,
         "w": 12,
         "h": 9
       },
