@@ -29,7 +29,7 @@ final class ClientNrpe {
     }
 
     /** À appeler avant tout autre usage de TLS dans le processus : le JDK lit cette propriété une seule fois. */
-    static synchronized void autoriserTlsAnonyme() {
+    public static synchronized void autoriserTlsAnonyme() {
         String interdits = Security.getProperty("jdk.tls.disabledAlgorithms");
         if (interdits != null && interdits.contains("anon")) {
             Security.setProperty("jdk.tls.disabledAlgorithms",

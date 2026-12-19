@@ -1,6 +1,7 @@
 package com.homelab.guetteur;
 
 import com.homelab.guetteur.distant.ProgrammeWorker;
+import com.homelab.guetteur.execution.ClientNrpe;
 import com.homelab.guetteur.secours.Verrou;
 import java.nio.file.Path;
 import org.slf4j.LoggerFactory;
@@ -23,7 +24,17 @@ public class GuetteurApplication {
         return verrouSecours;
     }
 
+    /**
+     * À appeler avant tout le reste : le JDK lit {@code jdk.tls.disabledAlgorithms} une seule fois, au premier usage de TLS dans le
+     * processus, et NRPE a besoin que « anon » n'y figure plus. N'importe quel usage de TLS qui passe avant (le pilote PostgreSQL face à
+     * un serveur qui accepte TLS, un {@code HttpClient}) rend tous les contrôles NRPE impossibles : « No appropriate protocol ».
+     */
+    static void preparerTls() {
+        ClientNrpe.autoriserTlsAnonyme();
+    }
+
     public static void main(String[] args) {
+        preparerTls();
         // --verifier RÉPERTOIRE [TOTAL [dynamique]] : TOTAL réplicas (guetteur.partage.total), 1 par défaut ; dynamique :
         // guetteur.partage.mode=dynamique
         if (args.length >= 2 && args.length <= 4 && "--verifier".equals(args[0])) {
