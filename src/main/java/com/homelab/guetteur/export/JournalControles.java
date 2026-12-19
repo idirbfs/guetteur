@@ -47,7 +47,6 @@ public class JournalControles implements Traitement.Observateur {
         long instant = horloge.getAsLong();
         var l = cible.ligne();
         boolean hote = cible.definition().service() == null;
-        var noms = hote ? ETATS_HOTE : ETATS_SERVICE;
         var texte = new StringBuilder();
         String fichier = prefixe + "-" + Instant.ofEpochSecond(instant).atZone(ZoneOffset.UTC).toLocalDate() + ".csv";
         Path chemin = dossier.resolve(fichier);
@@ -56,7 +55,7 @@ public class JournalControles implements Traitement.Observateur {
             texte.append(ENTETE).append('\n');
         }
         champs(texte, Instant.ofEpochSecond(instant).toString(), cible.definition().hote(),
-                hote ? "" : cible.definition().service(), noms.get(Math.max(0, Math.min(t.etat(), noms.size() - 1))),
+                hote ? "" : cible.definition().service(), nomEtat(hote, t.etat()),
                 t.type() == 1 ? "HARD" : "SOFT", t.essai() + "/" + entier(l.get("max_check_attempts")),
                 evenement(t), String.valueOf(t.sortie()), l.get("perf_data") == null ? "" : l.get("perf_data").toString(),
                 l.get("execution_time") == null ? "" : l.get("execution_time").toString());
@@ -72,7 +71,8 @@ public class JournalControles implements Traitement.Observateur {
         }
     }
 
-    private static String evenement(Traitement.Transition t) {
+    /** ALARME, CONTRE_ALARME ou CONTROLE : le même classement pour tous les exports de contrôles. */
+    static String evenement(Traitement.Transition t) {
         if (t.type() == 1 && t.etat() != 0 && (!t.connuAvant() || t.etat() != t.dernierHard())) {
             return "ALARME";
         }
@@ -80,6 +80,11 @@ public class JournalControles implements Traitement.Observateur {
             return "CONTRE_ALARME";
         }
         return "CONTROLE";
+    }
+
+    static String nomEtat(boolean hote, int etat) {
+        var noms = hote ? ETATS_HOTE : ETATS_SERVICE;
+        return noms.get(Math.max(0, Math.min(etat, noms.size() - 1)));
     }
 
     private static void champs(StringBuilder texte, String... champs) {

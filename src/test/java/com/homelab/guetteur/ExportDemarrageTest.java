@@ -2,6 +2,7 @@ package com.homelab.guetteur;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,6 +78,29 @@ class ExportDemarrageTest {
             }
             assertTrue(texte.contains(",alpha,Charge,CRITICAL,HARD,1/1,ALARME,panne,"), texte);
             assertTrue(texte.contains(",alpha,Charge,OK,HARD,1/1,CONTRE_ALARME,revenu,"), texte);
+        }
+    }
+
+    @Test
+    void avecKafkaInjoignableLesControlesNeSontPasRalentis() throws Exception {
+        configurer();
+        try (var contexte = application("guetteur.kafka.serveurs=127.0.0.1:9").run()) {
+            var kafka = contexte.getBean(com.homelab.guetteur.export.KafkaControles.class);
+            var cible = contexte.getBean(com.homelab.guetteur.livestatus.Donnees.class).trouver("alpha", "Charge")
+                    .orElseThrow();
+            var traitement = contexte.getBean(com.homelab.guetteur.execution.Traitement.class);
+            long debut = System.nanoTime();
+            traitement.appliquer(cible, new com.homelab.guetteur.execution.ResultatControle(2, "panne", "", "", 10));
+            assertTrue(System.nanoTime() - debut < 1_000_000_000L, "l'envoi Kafka doit rester hors du contrôle");
+            assertNotNull(kafka);
+        }
+    }
+
+    @Test
+    void sansServeursKafkaRienNEstPublie() throws Exception {
+        configurer();
+        try (var contexte = application().run()) {
+            assertNull(contexte.getBeanProvider(com.homelab.guetteur.export.KafkaControles.class).getIfAvailable());
         }
     }
 

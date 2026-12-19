@@ -9,7 +9,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties("guetteur")
 public record GuetteurProperties(@DefaultValue("") String configuration, @DefaultValue Execution execution,
         @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis, @DefaultValue MesuresReglages mesures, @DefaultValue Workers workers, @DefaultValue Secours secours, @DefaultValue Partage partage,
-        @DefaultValue Versionnee versionnee, @DefaultValue Export export) {
+        @DefaultValue Versionnee versionnee, @DefaultValue Export export, @DefaultValue Kafka kafka) {
 
     /** {@code port} à 0 : pas de workers distants. */
     public record Workers(@DefaultValue("0") int port, @DefaultValue("127.0.0.1") String adresse,
@@ -72,6 +72,13 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
      * toutes les {@code intervalle}.
      */
     public record Export(@DefaultValue("") String dossier, @DefaultValue("1m") Duration intervalle) {
+    }
+
+    /**
+     * Publication de chaque contrôle sur un topic Kafka (JSON, clé {@code hote/service}). {@code serveurs} vide : pas de
+     * publication. Chaque réplica publie ses propres contrôles.
+     */
+    public record Kafka(@DefaultValue("") String serveurs, @DefaultValue("guetteur.controles") String topic) {
     }
 
     public record Secours(@DefaultValue("false") boolean actif, @DefaultValue("guetteur:chef") String cle,
