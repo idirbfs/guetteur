@@ -36,10 +36,10 @@ Les valeurs par défaut sont celles du homelab (nœud `mbelfares`, hostPath `/mn
 
 ## Réplication de PostgreSQL et de Redis
 
-Par défaut un seul pod chacun, comme `k8s/`. Pour tolérer la perte d'un pod :
+Les valeurs par défaut répliquent déjà (3 pods chacun, noms `postgresql` et `redis-ha`) ; la procédure de bascule de la prod est dans `docs/exploitation/migration-ha.md`. Un pod chacun, comme `k8s/` :
 
 ```bash
-helm upgrade --install guetteur charts/guetteur -n guetteur --set redis.replicas=3 --set postgres.replicas=3
+helm upgrade --install guetteur charts/guetteur -n guetteur --set redis.replicas=1 --set postgres.replicas=1 --set noms.postgres=postgres --set noms.redis=redis
 ```
 
 | | Redis (`redis.replicas` > 1) | PostgreSQL (`postgres.replicas` > 1) |

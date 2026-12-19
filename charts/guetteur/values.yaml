@@ -1,12 +1,15 @@
-# Valeurs par défaut = le déploiement du homelab (espace de noms guetteur, k8s/ du dépôt). Un autre cluster surcharge ce qui change :
+# Valeurs par défaut = le déploiement du homelab (espace de noms guetteur), PostgreSQL et Redis répliqués (3 pods chacun). Un autre
+# cluster, ou un essai à un seul pod chacun, surcharge ce qui change :
 #   helm install guetteur charts/guetteur -n guetteur --create-namespace -f mes-valeurs.yaml
 
 # Noms des objets (et valeur de l'étiquette « app »). Ne les changer que sur une installation neuve : le Service « postgres » et
 # le Service « guetteur » (noms DNS des pods) sont lus par l'application et par le Thruk frontal.
+# Les ensembles répliqués portent d'autres noms que les pods seuls de k8s/ (postgres, redis) : leurs volumes à eux (donnees-postgres-0,
+# donnees-redis-0) restent intacts comme sauvegarde quand on passe de l'un à l'autre.
 noms:
   guetteur: guetteur
-  postgres: postgres
-  redis: redis
+  postgres: postgresql
+  redis: redis-ha
   thruk: thruk
   frontal: thruk-frontal
 
@@ -82,7 +85,7 @@ postgres:
   # 1 : un seul pod (image postgres, comme les manifestes de k8s/). Plus : PostgreSQL répliqué sous Patroni (image Spilo), un
   # primaire et des réplicas en réplication continue avec bascule automatique ; compter 3 pour tolérer la perte d'un pod.
   # Passer de 1 à 3 sur une base existante n'est pas une montée de version : sauvegarder (pg_dump) et restaurer dans la nouvelle base.
-  replicas: 1
+  replicas: 3
   # un pod par nœud autant que possible (préférence, pas obligation)
   antiAffinite: true
   patroni:
@@ -98,7 +101,8 @@ postgres:
   utilisateur: guetteur
   base: guetteur
   stockage: 5Gi
-  storageClassName: ""
+  # Patroni réplique déjà : un seul exemplaire par volume (Longhorn en garde 3 par défaut, ce qui ferait 9 exemplaires)
+  storageClassName: longhorn-1-replica
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 512Mi}
@@ -110,7 +114,7 @@ redis:
   enabled: true
   # 1 : un seul pod. Plus (3 conseillé) : Redis répliqué avec une sentinelle par pod ; Guetteur se connecte par les sentinelles
   # et suit le maître. Réplication asynchrone : à la bascule, les dernières secondes d'états peuvent manquer (ils se refont).
-  replicas: 1
+  replicas: 3
   antiAffinite: true
   sentinel:
     maitre: guetteur
@@ -120,7 +124,7 @@ redis:
     delaiPanne: 5000
     delaiBascule: 30000
   stockage: 1Gi
-  storageClassName: ""
+  storageClassName: longhorn-1-replica
   resources:
     requests: {cpu: 50m, memory: 64Mi}
     limits: {memory: 256Mi}
