@@ -142,6 +142,15 @@ class KafkaControlesTest {
     }
 
     @Test
+    void uneErreurDeChargementDeClasseNeTuePasLeFilDEnvoiEtCompteLeMessagePerdu() {
+        kafka = new KafkaControles(() -> {
+            throw new NoClassDefFoundError("Could not initialize class org.apache.kafka.clients.producer.ProducerConfig");
+        }, "t", 0, () -> 0L, Runnable::run, System::currentTimeMillis);
+        resultat(0, 0, 0, 1, 1, "un");
+        assertEquals(1, kafka.perdus());
+    }
+
+    @Test
     void laFermetureSansProducteurCreeNeLeveRien() {
         var jamais = new KafkaControles(() -> {
             throw new org.apache.kafka.common.KafkaException("absent");

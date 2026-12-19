@@ -77,6 +77,9 @@ public class KafkaControles implements Traitement.Observateur, AutoCloseable {
                 tache -> {
                     var fil = new Thread(tache, "kafka-controles");
                     fil.setDaemon(true);
+                    // Kafka charge ses classes par le chargeur du fil : celui du premier appelant (un fil virtuel ou du pool commun) est le chargeur
+                    // système, qui ne voit pas les jars imbriqués de Guetteur (« DefaultJwtRetriever could not be found »)
+                    fil.setContextClassLoader(KafkaControles.class.getClassLoader());
                     return fil;
                 });
         var kafka = new KafkaControles(fabrique, topic, replica, horloge, pool, System::currentTimeMillis, pool);
@@ -133,7 +136,8 @@ public class KafkaControles implements Traitement.Observateur, AutoCloseable {
                     perdu(erreur);
                 }
             });
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
+            // LinkageError : une classe de Kafka introuvable ne doit pas tuer le fil d'envoi (un Error n'est pas une RuntimeException)
             perdu(e);
         }
     }
@@ -143,7 +147,7 @@ public class KafkaControles implements Traitement.Observateur, AutoCloseable {
         if (producteur == null && millis.getAsLong() >= prochainEssai) {
             try {
                 producteur = fabrique.get();
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | LinkageError e) {
                 prochainEssai = millis.getAsLong() + reglages.reessai().toMillis();
                 LOG.error("Kafka : producteur impossible à créer, nouvel essai dans {} s : {}", reglages.reessai().toSeconds(),
                         e.toString());
@@ -152,7 +156,7 @@ public class KafkaControles implements Traitement.Observateur, AutoCloseable {
         return producteur;
     }
 
-    private void perdu(Exception cause) {
+    private void perdu(Throwable cause) {
         long n = perdus.incrementAndGet();
         if (n == 1 || n % 1000 == 0) {
             LOG.warn("Kafka : {} message(s) de contrôle perdu(s), dernier : {}", n, cause.toString());
