@@ -39,9 +39,9 @@ secrets:
   valeurs: {}
 
 guetteur:
-  # Deux réplicas qui se partagent les hôtes (GUETTEUR_PARTAGE_TOTAL suit ce nombre). Changer ce nombre change le découpage :
-  # les états Redis repartent de zéro (docs/partage-de-charge.md).
-  replicas: 2
+  # Trois réplicas qui se partagent les hôtes (GUETTEUR_PARTAGE_TOTAL suit ce nombre). Changer ce nombre change le découpage :
+  # les états Redis repartent de zéro (docs/partage-de-charge.md). Valider d'abord : --verifier k8s/configuration <nombre>.
+  replicas: 3
   # « auto » : l'ordinal du nom du pod (guetteur-1 donne 1)
   indicePartage: auto
   nodeSelector:
@@ -136,6 +136,8 @@ thruk:
     limits: {memory: 512Mi}
 frontal:
   enabled: true
+  # Thruk sans état local qui compte : l'authentification est celle d'Apache (htpasswd), chaque requête est indépendante.
+  replicas: 3
   nodeSelector:
     kubernetes.io/hostname: mbelfares
 
