@@ -45,16 +45,16 @@ public class CommandesExternes {
         this.suivi = suivi;
 
         parObjet("ACKNOWLEDGE_SVC_PROBLEM", Portee.SVC, 5,
-                (c, a) -> suivi.acquitter(c, a[0].equals("2"), a[3], a[4], a[2].equals("1")));
+                (c, a) -> suivi.acquitter(c, "2".equals(a[0]), a[3], a[4], "1".equals(a[2])));
         parObjet("ACKNOWLEDGE_HOST_PROBLEM", Portee.HOTE, 5,
-                (c, a) -> suivi.acquitter(c, a[0].equals("2"), a[3], a[4], a[2].equals("1")));
+                (c, a) -> suivi.acquitter(c, "2".equals(a[0]), a[3], a[4], "1".equals(a[2])));
         parObjet("REMOVE_SVC_ACKNOWLEDGEMENT", Portee.SVC, 0, (c, a) -> suivi.retirerAcquittement(c));
         parObjet("REMOVE_HOST_ACKNOWLEDGEMENT", Portee.HOTE, 0, (c, a) -> suivi.retirerAcquittement(c));
 
         parObjet("ADD_SVC_COMMENT", Portee.SVC, 3,
-                (c, a) -> suivi.commenter(c, Suivi.SAISI, a[1], a[2], a[0].equals("1")));
+                (c, a) -> suivi.commenter(c, Suivi.SAISI, a[1], a[2], "1".equals(a[0])));
         parObjet("ADD_HOST_COMMENT", Portee.HOTE, 3,
-                (c, a) -> suivi.commenter(c, Suivi.SAISI, a[1], a[2], a[0].equals("1")));
+                (c, a) -> suivi.commenter(c, Suivi.SAISI, a[1], a[2], "1".equals(a[0])));
         parObjet("DEL_ALL_SVC_COMMENTS", Portee.SVC, 0, (c, a) -> suivi.supprimerCommentaires(c));
         parObjet("DEL_ALL_HOST_COMMENTS", Portee.HOTE, 0, (c, a) -> suivi.supprimerCommentaires(c));
         for (String nom : List.of("DEL_SVC_COMMENT", "DEL_HOST_COMMENT")) {
@@ -65,7 +65,7 @@ public class CommandesExternes {
         }
         // début;fin;fixe;déclencheur;durée;auteur;commentaire
         BiConsumer<Donnees.Surveille, String[]> arret = (c, a) -> suivi.planifierArret(c, Long.parseLong(a[0]),
-                Long.parseLong(a[1]), a[2].equals("1"), Long.parseLong(a[4]), a[5], a[6]);
+                Long.parseLong(a[1]), "1".equals(a[2]), Long.parseLong(a[4]), a[5], a[6]);
         parObjet("SCHEDULE_SVC_DOWNTIME", Portee.SVC, 7, arret);
         parObjet("SCHEDULE_HOST_DOWNTIME", Portee.HOTE, 7, arret);
         parObjet("SCHEDULE_HOST_SVC_DOWNTIME", Portee.SERVICES, 7, arret);
@@ -110,8 +110,8 @@ public class CommandesExternes {
         for (var portee : List.of(Portee.SVC, Portee.HOTE)) {
             String genre = portee == Portee.SVC ? "SVC" : "HOST";
             parObjet("ACKNOWLEDGE_" + genre + "_PROBLEM", portee, 5, (c, a) -> {
-                suivi.acquitter(c, a[0].equals("2"), a[3], a[4], a[2].equals("1"));
-                if (a[1].equals("1")) {
+                suivi.acquitter(c, "2".equals(a[0]), a[3], a[4], "1".equals(a[2]));
+                if ("1".equals(a[1])) {
                     notificateur.annoncer(c, "ACKNOWLEDGEMENT", a[3], a[4]);
                 }
             });

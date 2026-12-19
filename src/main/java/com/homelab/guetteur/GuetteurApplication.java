@@ -19,11 +19,11 @@ public class GuetteurApplication {
     public static void main(String[] args) {
         // --verifier RÉPERTOIRE [TOTAL [dynamique]] : TOTAL réplicas (guetteur.partage.total), 1 par défaut ; dynamique :
         // guetteur.partage.mode=dynamique
-        if (args.length >= 2 && args.length <= 4 && args[0].equals("--verifier")) {
+        if (args.length >= 2 && args.length <= 4 && "--verifier".equals(args[0])) {
             System.exit(Verification.executer(Path.of(args[1]), System.out, args.length >= 3 ? Integer.parseInt(args[2]) : 1,
-                    args.length == 4 && args[3].equals("dynamique")));
+                    args.length == 4 && "dynamique".equals(args[3])));
         }
-        if (args.length > 0 && args[0].equals("--worker")) {
+        if (args.length > 0 && "--worker".equals(args[0])) {
             System.exit(ProgrammeWorker.executer(args, System.out));
         }
         var application = new SpringApplication(GuetteurApplication.class);

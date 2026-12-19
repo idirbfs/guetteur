@@ -180,7 +180,7 @@ public final class ChargeurConfiguration {
 
     private static void ajouterDirective(Objet courant, String ligne, String origine) {
         String[] mots = ligne.split("\\s+", 2);
-        boolean periode = courant.type().equals(TIMEPERIOD);
+        boolean periode = TIMEPERIOD.equals(courant.type());
         boolean variable = mots[0].startsWith("_") && Set.of("host", SERVICE, CONTACT).contains(courant.type());
         if (!periode && !variable && !COMMUNES.contains(mots[0]) && !DIRECTIVES.get(courant.type()).contains(mots[0])) {
             throw new ErreurConfiguration(origine + " : directive non prise en charge : " + mots[0]);
@@ -260,7 +260,7 @@ public final class ChargeurConfiguration {
                 throw new ErreurConfiguration(o.origine() + " : modèle inconnu : " + nom);
             }
             heriter(modele, new HashSet<>(vus)).forEach((cle, valeur) -> {
-                if (!"name".equals(cle) && !cle.equals(REGISTER)) {
+                if (!"name".equals(cle) && !REGISTER.equals(cle)) {
                     herite.putIfAbsent(cle, valeur);
                 }
             });
@@ -275,7 +275,7 @@ public final class ChargeurConfiguration {
         String nom = exiger(o, d, "timeperiod_name");
         for (var e : d.entrySet()) {
             String cle = e.getKey();
-            if ("timeperiod_name".equals(cle) || cle.equals(ALIAS) || COMMUNES.contains(cle)) {
+            if ("timeperiod_name".equals(cle) || ALIAS.equals(cle) || COMMUNES.contains(cle)) {
                 continue;
             }
             // « monday 3 09:00-10:00 » : la clé n'est que le premier mot, le reste dit s'il s'agit d'une autre forme
@@ -480,7 +480,7 @@ public final class ChargeurConfiguration {
                 periodeConnue(o, d, "check_period"), variables(d), d.getOrDefault("notes", ""),
                 d.getOrDefault("notes_url", ""), d.getOrDefault("action_url", ""),
                 // « None » est la valeur de Shinken pour « aucune zone »
-                d.getOrDefault(POLLER_TAG, "").equals("None") ? "" : d.getOrDefault(POLLER_TAG, ""));
+                "None".equals(d.getOrDefault(POLLER_TAG, "")) ? "" : d.getOrDefault(POLLER_TAG, ""));
     }
 
     private void escalade(Objet o, Map<String, String> d, boolean surService) {

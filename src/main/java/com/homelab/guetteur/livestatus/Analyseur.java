@@ -135,7 +135,7 @@ public final class Analyseur {
 
     private static Periode periode(String filtre) {
         String[] mots = filtre.split(" ", 3);
-        if (mots.length < 3 || !mots[0].equals("time") || !mots[2].matches("\\d{1,18}")) {
+        if (mots.length < 3 || !"time".equals(mots[0]) || !mots[2].matches("\\d{1,18}")) {
             return Periode.TOUT;
         }
         long t = Long.parseLong(mots[2]);

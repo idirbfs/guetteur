@@ -65,7 +65,7 @@ public class Executant {
     /** Vrai si le contrôle se fait par le réseau seul, sans processus. */
     public boolean sansProcessus(List<String> arguments) {
         return nrpeInterne && permet(arguments.getFirst())
-                && Path.of(arguments.getFirst()).getFileName().toString().equals("check_nrpe")
+                && "check_nrpe".equals(Path.of(arguments.getFirst()).getFileName().toString())
                 && OptionsCheckNrpe.lire(arguments.subList(1, arguments.size())).isPresent();
     }
 

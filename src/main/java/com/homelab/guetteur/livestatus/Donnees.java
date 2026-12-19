@@ -226,7 +226,7 @@ public final class Donnees {
                 "commands", commandes, CONTACTS, contacts, "contactgroups", groupesContacts);
         var tables = new LinkedHashMap<String, Table>();
         colonnes.forEach((nom, types) -> {
-            if (ancien != null && (nom.equals(STATUS) || nom.equals(COLUMNS))) {
+            if (ancien != null && (STATUS.equals(nom) || COLUMNS.equals(nom))) {
                 // la ligne « status » porte les réglages généraux, que la sauvegarde suit : elle ne change pas
                 tables.put(nom, ancien.tables().get(nom));
                 return;

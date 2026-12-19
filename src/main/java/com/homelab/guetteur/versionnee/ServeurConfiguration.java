@@ -119,24 +119,24 @@ public class ServeurConfiguration implements AutoCloseable {
     private Reponse router(HttpExchange echange) throws IOException {
         String methode = echange.getRequestMethod();
         String[] s = echange.getRequestURI().getPath().replaceAll("^/+|/+$", "").split("/");
-        if (s.length < 2 || !s[0].equals("configuration")) {
+        if (s.length < 2 || !"configuration".equals(s[0])) {
             throw new Refus(404, "route inconnue");
         }
-        if (s.length == 2 && s[1].equals("annonces")) {
+        if (s.length == 2 && "annonces".equals(s[1])) {
             exiger(methode, "POST");
             return annoncer(echange);
         }
-        if (s.length == 4 && s[1].equals("applications") && s[3].equals("lots")) {
+        if (s.length == 4 && "applications".equals(s[1]) && "lots".equals(s[3])) {
             exiger(methode, "GET");
             autoriser(echange, s[2]);
             return new Reponse(200, depot.lots(s[2]).stream().map(ServeurConfiguration::vue).toList());
         }
-        if (s.length == 4 && s[1].equals("applications") && s[3].equals("retour")) {
+        if (s.length == 4 && "applications".equals(s[1]) && "retour".equals(s[3])) {
             exiger(methode, "POST");
             autoriser(echange, s[2]);
             return retour(echange, s[2]);
         }
-        if (s.length == 4 && s[1].equals("lots") && s[3].equals("annuler")) {
+        if (s.length == 4 && "lots".equals(s[1]) && "annuler".equals(s[3])) {
             exiger(methode, "POST");
             return annuler(echange, s[2]);
         }
