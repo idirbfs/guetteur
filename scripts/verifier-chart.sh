@@ -7,7 +7,9 @@ scripts/synchroniser-chart.sh --verifier
 helm lint charts/guetteur --strict
 rendu=$(mktemp); kust=$(mktemp)
 trap 'rm -f "$rendu" "$kust"' EXIT
-helm template guetteur charts/guetteur -n guetteur > "$rendu"
+# kustomize (k8s/) déploie un PostgreSQL et un Redis seuls : comparer avec les mêmes réglages (les valeurs par défaut du chart répliquent)
+helm template guetteur charts/guetteur -n guetteur --set postgres.replicas=1 --set redis.replicas=1 \
+    --set noms.postgres=postgres --set noms.redis=redis --set postgres.storageClassName= --set redis.storageClassName= > "$rendu"
 kubectl kustomize k8s > "$kust"
 python3 - "$rendu" "$kust" <<'PY'
 import json, re, sys, yaml
