@@ -52,9 +52,12 @@ spec:
           image: {{ include "guetteur.image" .Values.images.guetteur }}
           args:
             {{- range $cle, $valeur := .Values.guetteur.proprietes }}
-            {{- if not (kindIs "invalid" $valeur) }}
+            {{- if and (not (kindIs "invalid" $valeur)) (not (and (eq $cle "configuration") (eq $.Values.configuration.source "nfs"))) }}
             - --guetteur.{{ $cle }}={{ $valeur }}
             {{- end }}
+            {{- end }}
+            {{- if eq .Values.configuration.source "nfs" }}
+            - --guetteur.versionnee.racine={{ .Values.configuration.nfs.montage }}
             {{- end }}
             {{- if .Values.export.enabled }}
             - --guetteur.export.dossier={{ .Values.export.dossier }}
@@ -129,6 +132,11 @@ spec:
             runAsUser: 10001
             allowPrivilegeEscalation: false
           volumeMounts:
+            {{- if eq .Values.configuration.source "nfs" }}
+            - name: configuration
+              mountPath: {{ .Values.configuration.nfs.montage }}
+              readOnly: true
+            {{- else }}
             # Un fichier à la fois (subPath) : un ConfigMap monté en dossier contient des liens « ..data » que le chargeur,
             # qui lit récursivement, verrait en double (« commande en double »).
             {{- range $chemin, $_ := .Files.Glob "files/configuration/*.cfg" }}
@@ -136,6 +144,7 @@ spec:
               mountPath: /config/{{ base $chemin }}
               subPath: {{ base $chemin }}
               readOnly: true
+            {{- end }}
             {{- end }}
             {{- if .Values.export.enabled }}
             - name: export
@@ -167,8 +176,12 @@ spec:
               readOnly: true
       volumes:
         - name: configuration
+          {{- if eq .Values.configuration.source "nfs" }}
+          {{- toYaml .Values.configuration.nfs.volume | nindent 10 }}
+          {{- else }}
           configMap:
             name: {{ include "guetteur.configuration.nom" . }}
+          {{- end }}
         {{- if .Values.export.enabled }}
         - name: export
           {{- toYaml .Values.export.volume | nindent 10 }}

@@ -42,6 +42,20 @@ secrets:
   creer: false
   valeurs: {}
 
+# D'où Guetteur lit ses fichiers .cfg de supervision :
+#  - « nfs » : un dossier du nœud, monté depuis le NFS (comme l'export), avec un sous-dossier par application. C'est la configuration
+#    versionnée (docs/configuration-versionnee.md) : chaque version est gardée en base, activée à chaud (sans redémarrer les pods), avec
+#    retour arrière. Il faut Redis et PostgreSQL ; le nœud doit monter le NFS (docs/exploitation/configuration-nfs.md).
+#  - « configmap » : les fichiers de charts/guetteur/files/configuration dans un ConfigMap ; un fichier modifié redéploie les pods.
+configuration:
+  source: nfs
+  nfs:
+    montage: /nas
+    volume:
+      hostPath:
+        path: /mnt/guetteur-config
+        type: Directory
+
 guetteur:
   # Trois réplicas qui se partagent les hôtes (GUETTEUR_PARTAGE_TOTAL suit ce nombre). Changer ce nombre change le découpage :
   # les états Redis repartent de zéro (docs/partage-de-charge.md). Valider d'abord : --verifier k8s/configuration <nombre>.

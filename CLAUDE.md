@@ -69,6 +69,11 @@ aussi la configuration à chaud. Un réplica sans Redis cesse de contrôler apr�
 `com.homelab.guetteur.versionnee`, câblage dans `ConfigurationVersionnee`. Voir `docs/configuration-versionnee.md` et les
 réglages `guetteur.versionnee.*` de `application.properties`.
 
+## Configuration sur le NFS
+
+Depuis le 2026-12-19 la chart lit les `.cfg` sur le NFS (`configuration.source: nfs`, configuration versionnée) : `laptop:/mnt/backups/guetteur-config/homelab/`.
+Source de vérité : `k8s/configuration/` ; `scripts/publier-configuration.sh` les publie. `docs/exploitation/configuration-nfs.md`.
+
 ## Chart Helm
 
 `charts/guetteur` : mêmes objets que `k8s/`. Après toute modification des `.cfg` ou des dashboards de `k8s/` : `scripts/synchroniser-chart.sh`,
