@@ -16,6 +16,7 @@ public class Activite implements Traitement.Observateur {
     private final LongAdder sautes = new LongAdder();
     private final LongAdder sansReponse = new LongAdder();
     private final LongAdder resultats = new LongAdder();
+    private final LongAdder echecs = new LongAdder();
     private final LongSupplier millis;
     private volatile long dernierEchecSuite;
     private volatile Ordonnanceur.Bilan dernier = new Ordonnanceur.Bilan(0, 0, 0, 0, 0, 0, 0);
@@ -38,6 +39,11 @@ public class Activite implements Traitement.Observateur {
     /** La suite d'un résultat (base, journal, notification) a échoué. */
     public void echecSuite() {
         dernierEchecSuite = millis.getAsLong();
+        echecs.increment();
+    }
+
+    long echecs() {
+        return echecs.sum();
     }
 
     long resultats() {

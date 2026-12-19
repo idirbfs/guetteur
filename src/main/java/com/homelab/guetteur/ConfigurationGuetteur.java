@@ -30,6 +30,7 @@ import com.homelab.guetteur.suivi.CommandesExternes;
 import com.homelab.guetteur.suivi.Journal;
 import com.homelab.guetteur.suivi.MagasinRedis;
 import com.homelab.guetteur.suivi.Sauvegarde;
+import com.homelab.guetteur.versionnee.Cheffe;
 import com.homelab.guetteur.versionnee.Suiveur;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import java.time.Duration;
@@ -318,13 +319,22 @@ class ConfigurationGuetteur {
     @Bean(destroyMethod = CLOSE)
     @ConditionalOnExpression("${guetteur.metriques.port:0} > 0")
     ServeurMetriques serveurMetriques(GuetteurProperties reglages, Donnees donnees,
-            ObjectProvider<KafkaControles> kafka, Activite activite) {
+            ObjectProvider<KafkaControles> kafka, Activite activite, ObjectProvider<Repartiteur> repartiteur,
+            ObjectProvider<Cheffe> cheffe) {
         // GET /ready : la sonde de disponibilité du StatefulSet (voir Disponibilite)
         var m = reglages.metriques();
         var disponibilite = new Disponibilite(reglages.execution().active(), () -> donnees.surveilles().size(), activite,
                 System::currentTimeMillis, m.resultatsAttendus(), m.fenetreEchec());
-        var serveur = new ServeurMetriques(new MetriquesPrometheus(donnees,
-                kafka.getIfAvailable() == null ? null : kafka.getObject()::perdus, activite), disponibilite);
+        var p = reglages.partage();
+        var verrous = new java.util.LinkedHashMap<String, java.util.function.BooleanSupplier>();
+        repartiteur.ifAvailable(r -> verrous.put("repartition", r::estChef));
+        cheffe.ifAvailable(c -> verrous.put("configuration", c::detenu));
+        if (GuetteurApplication.verrouSecours() != null) {
+            verrous.put("secours", GuetteurApplication.verrouSecours()::detenu);
+        }
+        var metriques = new MetriquesPrometheus(donnees, kafka.getIfAvailable() == null ? null : kafka.getObject()::perdus,
+                activite).avecVerrous(verrous).avecPartage(p.mode(), p.total() <= 1 ? 0 : indicePartage(reglages), p.total());
+        var serveur = new ServeurMetriques(metriques, disponibilite);
         serveur.demarrer(new java.net.InetSocketAddress(reglages.metriques().adresse(), reglages.metriques().port()));
         return serveur;
     }

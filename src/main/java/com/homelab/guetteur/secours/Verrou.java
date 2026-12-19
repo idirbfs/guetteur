@@ -40,6 +40,7 @@ public class Verrou implements AutoCloseable {
     private final String moi = UUID.randomUUID().toString();
     private final Duration duree;
     private ScheduledExecutorService gardien;
+    private volatile boolean detenu;
 
     public Verrou(String url, String cle, Duration duree) {
         this.client = RedisClient.create(url);
@@ -49,7 +50,13 @@ public class Verrou implements AutoCloseable {
     }
 
     public boolean prendre() {
-        return "OK".equals(connexion.sync().set(cle, moi, SetArgs.Builder.nx().px(duree.toMillis())));
+        detenu = "OK".equals(connexion.sync().set(cle, moi, SetArgs.Builder.nx().px(duree.toMillis())));
+        return detenu;
+    }
+
+    /** Le résultat du dernier essai de prise ou de renouvellement : ce porteur tient-il le verrou ? (sans appeler Redis) */
+    public boolean detenu() {
+        return detenu;
     }
 
     /** Bloque tant qu'une autre instance travaille. */
@@ -75,7 +82,8 @@ public class Verrou implements AutoCloseable {
     public boolean renouveler() {
         Long garde = connexion.sync().eval(RENOUVELER, ScriptOutputType.INTEGER, new String[] {cle}, moi,
                 String.valueOf(duree.toMillis()));
-        return garde == 1;
+        detenu = garde == 1;
+        return detenu;
     }
 
     public void garder(Runnable perdu) {
@@ -94,6 +102,7 @@ public class Verrou implements AutoCloseable {
 
     @Override
     public void close() {
+        detenu = false;
         if (gardien != null) {
             gardien.shutdownNow();
         }

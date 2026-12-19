@@ -30,6 +30,10 @@ images:
   redis:
     depot: redis
     etiquette: 7-alpine
+  # Exporteur de métriques de Redis (sidecar des pods Redis répliqués : redis_up, rôle, mémoire, clients, réplication)
+  redisExporter:
+    depot: oliver006/redis_exporter
+    etiquette: v1.62.0
 
 # Secret des mots de passe, créé hors de Git par scripts/secrets-k8s.sh : clés base-motdepasse, redis-motdepasse, redis-url,
 # thruk-htpasswd, thruk-cle. « creer: true » le fabrique à partir de « valeurs » (essais seulement : les valeurs passent par Helm).

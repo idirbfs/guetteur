@@ -60,7 +60,7 @@ public class Repartiteur implements AutoCloseable {
     private Set<Integer> dernierVus = Set.of();
     private long vusDepuis;
     private long dernierCalcul;
-    private boolean etaitChef;
+    private volatile boolean etaitChef;
     private long generationVue;
     private Set<String> miens = Set.of();
     private Set<String> tous = Set.of();
@@ -102,6 +102,11 @@ public class Repartiteur implements AutoCloseable {
      * Un réplica qui revient après un redémarrage la trouve tout de suite ; le tout premier attend que la présence se
      * stabilise.
      */
+    /** Ce réplica était chef au dernier tour (sans appeler le registre). */
+    public boolean estChef() {
+        return etaitChef;
+    }
+
     public Affectation attendre() {
         long dernierAvis = 0;
         var recherche = new Recherche();

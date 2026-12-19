@@ -112,6 +112,18 @@ class MetriquesDemarrageTest {
     }
 
     @Test
+    void leModeDePartageEstServiAvecSansVerrouEnModeStatique() throws Exception {
+        int port = portLibre();
+        try (var contexte = application("guetteur.metriques.port=" + port).run()) {
+            var connexion = (HttpURLConnection) URI.create("http://127.0.0.1:" + port + "/metrics").toURL()
+                    .openConnection();
+            String texte = new String(connexion.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(texte.contains("guetteur_partage_info{mode=\"statique\",indice=\"0\",total=\"1\"} 1\n"), texte);
+            assertTrue(!texte.contains("guetteur_verrou_detenu"), "en mode statique aucun verrou n'existe : " + texte);
+        }
+    }
+
+    @Test
     void sansPortAucunServeurDeMetriques() throws Exception {
         try (var contexte = application().run()) {
             assertNull(contexte.getBeanProvider(ServeurMetriques.class).getIfAvailable());
