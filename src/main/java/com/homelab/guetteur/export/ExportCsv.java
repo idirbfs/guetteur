@@ -70,7 +70,7 @@ public class ExportCsv {
     }
 
     /** createTempFile crée en 0600 : un lecteur d'un autre compte (le NFS, un autre pod) ne pourrait pas lire le fichier. */
-    private static void lisiblePourTous(Path chemin) throws IOException {
+    static void lisiblePourTous(Path chemin) throws IOException {
         try {
             Files.setPosixFilePermissions(chemin, PosixFilePermissions.fromString("rw-r--r--"));
         } catch (UnsupportedOperationException e) {
@@ -88,7 +88,7 @@ public class ExportCsv {
         texte.append('\n');
     }
 
-    private static String champ(String valeur) {
+    static String champ(String valeur) {
         if (valeur.indexOf(',') < 0 && valeur.indexOf('"') < 0 && valeur.indexOf('\n') < 0 && valeur.indexOf('\r') < 0) {
             return valeur;
         }

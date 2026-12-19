@@ -35,6 +35,7 @@ class ExportDemarrageTest {
                     host_name alpha
                     service_description Charge
                     check_command c
+                    max_check_attempts 1
                 }
                 """);
     }
@@ -56,6 +57,26 @@ class ExportDemarrageTest {
             }
             assertTrue(Files.exists(fichier), "le fichier doit apparaître au bout d'une seconde environ");
             assertTrue(Files.readString(fichier).contains(",alpha,Charge,"));
+        }
+    }
+
+    @Test
+    void avecUnDossierChaqueControleEstJournalise() throws Exception {
+        configurer();
+        try (var contexte = application("guetteur.export.dossier=" + sortie, "guetteur.export.intervalle=1h").run()) {
+            var cible = contexte.getBean(com.homelab.guetteur.livestatus.Donnees.class).trouver("alpha", "Charge")
+                    .orElseThrow();
+            var traitement = contexte.getBean(com.homelab.guetteur.execution.Traitement.class);
+            traitement.appliquer(cible, new com.homelab.guetteur.execution.ResultatControle(2, "panne", "", "", 10));
+            traitement.appliquer(cible, new com.homelab.guetteur.execution.ResultatControle(0, "revenu", "", "", 10));
+            String texte;
+            try (var fichiers = Files.list(sortie)) {
+                var journal = fichiers.filter(p -> p.getFileName().toString().startsWith("controles-")).findFirst()
+                        .orElseThrow();
+                texte = Files.readString(journal);
+            }
+            assertTrue(texte.contains(",alpha,Charge,CRITICAL,HARD,1/1,ALARME,panne,"), texte);
+            assertTrue(texte.contains(",alpha,Charge,OK,HARD,1/1,CONTRE_ALARME,revenu,"), texte);
         }
     }
 
