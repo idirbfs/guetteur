@@ -75,7 +75,8 @@ réglages `guetteur.versionnee.*` de `application.properties`.
 (`export/JournalControles`, un observateur de `Traitement`). `guetteur.kafka.serveurs` : un message JSON par contrôle
 (`export/KafkaControles`, envoi asynchrone par une file bornée). `guetteur.metriques.port` : `GET /metrics` Prometheus
 (`metriques/MetriquesPrometheus`, `ServeurMetriques`, `Activite`). Dashboards Grafana dans `k8s/dashboards/*.json` (ConfigMap étiqueté
-`grafana_dashboard`), collecte par `k8s/podmonitor.yaml`. Une nouvelle métrique : test dans `MetriquesPrometheusTest` d'abord. Vérifier la
+`grafana_dashboard`), collecte par `k8s/podmonitor.yaml`. `GET /ready` (même port) est la `readinessProbe` du StatefulSet : `metriques/Disponibilite`,
+prête après `min(objets, 3)` résultats traités, acquise une fois ; avec `minReadySeconds`, elle fait attendre la mise à jour. Une nouvelle métrique : test dans `MetriquesPrometheusTest` d'abord. Vérifier la
 syntaxe PromQL d'un dashboard contre le Prometheus du cluster avant de pousser. Voir `docs/exploitation/` (catalogue :
 `fonctionnalites.md`).
 

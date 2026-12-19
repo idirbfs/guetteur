@@ -30,6 +30,8 @@ spec:
   # Deux réplicas qui se partagent les hôtes (GUETTEUR_PARTAGE_TOTAL). Changer ce nombre change le découpage : modifier
   # aussi GUETTEUR_PARTAGE_TOTAL, et revérifier la configuration (--verifier REPERTOIRE TOTAL). Les états Redis repartent de zéro.
   replicas: 2
+  # Un pod disponible doit le rester 20 s avant que la mise à jour passe au suivant.
+  minReadySeconds: 20
   serviceName: guetteur
   podManagementPolicy: Parallel
   updateStrategy:
@@ -96,6 +98,16 @@ spec:
             exec:
               command: ["nc", "-z", "127.0.0.1", "6558"]
             periodSeconds: 20
+            failureThreshold: 3
+          # Disponibilité : le pod a traité ses premiers résultats de contrôle (voir metriques/Disponibilite.java). C'est ce qui
+          # fait attendre la mise à jour (RollingUpdate) avant de remplacer le pod suivant ; une fois acquise, elle ne se
+          # perd plus. Un pod qui ne devient jamais disponible arrête le déploiement, l'autre pod reste en place.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: metriques
+            periodSeconds: 5
+            timeoutSeconds: 2
             failureThreshold: 3
           resources:
             requests:

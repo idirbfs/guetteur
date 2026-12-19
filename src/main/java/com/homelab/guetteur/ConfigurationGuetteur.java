@@ -10,6 +10,7 @@ import com.homelab.guetteur.export.ExportCsv;
 import com.homelab.guetteur.export.JournalControles;
 import com.homelab.guetteur.export.KafkaControles;
 import com.homelab.guetteur.metriques.Activite;
+import com.homelab.guetteur.metriques.Disponibilite;
 import com.homelab.guetteur.metriques.MetriquesPrometheus;
 import com.homelab.guetteur.metriques.ServeurMetriques;
 import com.homelab.guetteur.repartition.DureesMesurees;
@@ -311,8 +312,11 @@ class ConfigurationGuetteur {
     @ConditionalOnExpression("${guetteur.metriques.port:0} > 0")
     ServeurMetriques serveurMetriques(GuetteurProperties reglages, Donnees donnees,
             ObjectProvider<KafkaControles> kafka, Activite activite) {
+        // GET /ready : la sonde de disponibilité du StatefulSet (voir Disponibilite)
+        var disponibilite = new Disponibilite(reglages.execution().active(), () -> donnees.surveilles().size(), activite,
+                System::currentTimeMillis);
         var serveur = new ServeurMetriques(new MetriquesPrometheus(donnees,
-                kafka.getIfAvailable() == null ? null : kafka.getObject()::perdus, activite));
+                kafka.getIfAvailable() == null ? null : kafka.getObject()::perdus, activite), disponibilite);
         serveur.demarrer(new java.net.InetSocketAddress(reglages.metriques().adresse(), reglages.metriques().port()));
         return serveur;
     }
@@ -342,7 +346,7 @@ class ConfigurationGuetteur {
     @Bean
     Traitement traitement(Donnees donnees, Journal journal, Suivi suivi, Notificateur notificateur,
             Dependances dependances, GuetteurProperties reglages, ObjectProvider<JournalControles> journalControles,
-            ObjectProvider<KafkaControles> kafkaControles) {
+            ObjectProvider<KafkaControles> kafkaControles, Activite activite) {
         var oscillations = new Oscillations(donnees, (cible, type) -> {
             journal.oscillation(cible, type.equals("FLAPPINGSTART"));
             notificateur.annoncer(cible, type, "", "");
@@ -351,6 +355,7 @@ class ConfigurationGuetteur {
         // avant la notification
         var observateurs = new ArrayList<Traitement.Observateur>(List.of(journal, suivi, oscillations, notificateur));
         journalControles.ifAvailable(observateurs::add);
+        observateurs.add(activite);
         kafkaControles.ifAvailable(observateurs::add);
         if (!reglages.mesures().url().isBlank()) {
             var mesures = new Mesures(URI.create(reglages.mesures().url()));
@@ -366,6 +371,7 @@ class ConfigurationGuetteur {
         }
         var traitement = new Traitement(ConfigurationGuetteur::maintenant, observateurs);
         traitement.injoignableSi(dependances::injoignable);
+        traitement.surEchecSuite(activite::echecSuite);
         return traitement;
     }
 

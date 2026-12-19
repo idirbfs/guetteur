@@ -14,10 +14,17 @@ public class ServeurMetriques implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(ServeurMetriques.class);
 
     private final MetriquesPrometheus metriques;
+    private final Disponibilite disponibilite;
     private HttpServer serveur;
 
     public ServeurMetriques(MetriquesPrometheus metriques) {
+        this(metriques, null);
+    }
+
+    /** @param disponibilite sert {@code GET /ready} ; {@code null} : ce chemin n'existe pas */
+    public ServeurMetriques(MetriquesPrometheus metriques, Disponibilite disponibilite) {
         this.metriques = metriques;
+        this.disponibilite = disponibilite;
     }
 
     public void demarrer(InetSocketAddress adresse) {
@@ -41,6 +48,17 @@ public class ServeurMetriques implements AutoCloseable {
                 throw e;
             }
         });
+        if (disponibilite != null) {
+            serveur.createContext("/ready", echange -> {
+                try (echange) {
+                    String raison = disponibilite.prete() ? null : disponibilite.raison();
+                    byte[] octets = (raison == null ? "pret\n" : raison + "\n").getBytes(StandardCharsets.UTF_8);
+                    echange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+                    echange.sendResponseHeaders(raison == null ? 200 : 503, octets.length);
+                    echange.getResponseBody().write(octets);
+                }
+            });
+        }
         serveur.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         serveur.start();
         LOG.info("Métriques Prometheus à l'écoute sur {}", serveur.getAddress());
