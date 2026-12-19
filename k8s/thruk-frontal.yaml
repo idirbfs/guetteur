@@ -37,7 +37,7 @@ spec:
         - name: gitea-registry
       initContainers:
         - name: configuration
-          image: registry.homelab.local/spring-boot/guetteur-thruk:b7143187
+          image: registry.homelab.local/spring-boot/guetteur-thruk:78402587
           command: ["sh", "-ec"]
           args:
             - sed "s/@CLE@/$(cat /cle/secret.key)/" /modele/frontal.conf > /thruk_local.d/frontal.conf
@@ -56,7 +56,7 @@ spec:
               mountPath: /thruk_local.d
       containers:
         - name: thruk
-          image: registry.homelab.local/spring-boot/guetteur-thruk:b7143187
+          image: registry.homelab.local/spring-boot/guetteur-thruk:78402587
           ports:
             - containerPort: 8080
           readinessProbe:
