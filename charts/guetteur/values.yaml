@@ -17,10 +17,10 @@ imagePullSecrets:
 images:
   guetteur:
     depot: registry.homelab.local/spring-boot/guetteur
-    etiquette: fbdc31fb
+    etiquette: 0a7bfa64
   thruk:
     depot: registry.homelab.local/spring-boot/guetteur-thruk
-    etiquette: fbdc31fb
+    etiquette: 0a7bfa64
   postgres:
     depot: postgres
     etiquette: 17-alpine
