@@ -75,6 +75,17 @@ class MetriquesPrometheusTest {
     }
 
     @Test
+    void auDessusDuPlafondLesObjetsEnAttenteNeComptentQueLesJamaisControles() {
+        ok("Charge", 1_000_000_000L);
+        maj("Disque \"/\"", Map.of("has_been_checked", 1, "state", 2, "state_type", 1, "last_hard_state", 2,
+                "last_state_change", 1_000_000_000L, "execution_time", 0.25));
+        // l'hôte alpha n'a jamais été contrôlé : un seul objet en attente, et un OK ancien dont la série est omise
+        String t = new MetriquesPrometheus(donnees, null).avecPlafond(1, java.time.Duration.ofHours(1)).texte();
+        assertTrue(t.contains("guetteur_services_en_attente 1\n"), t);
+        assertTrue(t.contains("guetteur_series_omises 1\n"), t);
+    }
+
+    @Test
     void auDessusDuPlafondUnServiceRevenuAOkRecemmentGardeSaSerie() {
         long maintenant = System.currentTimeMillis() / 1000;
         ok("Charge", maintenant - 60);

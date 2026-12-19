@@ -82,6 +82,7 @@ public class MetriquesPrometheus {
     public String texte() {
         var surveilles = donnees.surveilles();
         var controles = surveilles.stream().filter(s -> nombre(s.ligne().get("has_been_checked")) == 1).toList();
+        int jamaisControles = surveilles.size() - controles.size();
         int omises = 0;
         if (controles.size() > plafond) {
             long limite = System.currentTimeMillis() / 1000 - recent.toSeconds();
@@ -109,7 +110,7 @@ public class MetriquesPrometheus {
         entete(sortie, "guetteur_series_omises", "Objets contrôlés sans série (au-dessus du plafond, ils sont OK depuis longtemps)", GAUGE);
         sortie.append("guetteur_series_omises ").append(omises).append('\n');
         entete(sortie, "guetteur_services_en_attente", "Objets jamais contrôlés depuis le démarrage", GAUGE);
-        sortie.append("guetteur_services_en_attente ").append(surveilles.size() - controles.size()).append('\n');
+        sortie.append("guetteur_services_en_attente ").append(jamaisControles).append('\n');
         entete(sortie, "guetteur_objets", "Objets surveillés par ce réplica", GAUGE);
         long services = surveilles.stream().filter(s -> s.definition().service() != null).count();
         sortie.append("guetteur_objets{type=\"hote\"} ").append(surveilles.size() - services).append('\n');
