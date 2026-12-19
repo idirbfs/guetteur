@@ -69,6 +69,13 @@ aussi la configuration à chaud. Un réplica sans Redis cesse de contrôler apr�
 `com.homelab.guetteur.versionnee`, câblage dans `ConfigurationVersionnee`. Voir `docs/configuration-versionnee.md` et les
 réglages `guetteur.versionnee.*` de `application.properties`.
 
+## Qualité
+
+`docs/qualite.md` : analyse SonarQube (`mvn verify -Pcouverture`, `sonar-project.properties`), règles respectées (complexité cognitive
+sous 16, pas de littéral dupliqué trois fois, littéral à gauche des comparaisons), points de sécurité revus (`// NOSONAR` avec raison).
+Tout réglage va dans `src/main/resources/application.properties` avec son commentaire : `ProprietesCoherenceTest` l'exige et compare
+les valeurs écrites aux défauts du code.
+
 ## Exports, métriques, dashboards
 
 `guetteur.export.dossier` : instantané `services[-N].csv` (`export/ExportCsv`) et journal `controles[-N]-AAAA-MM-JJ.csv`

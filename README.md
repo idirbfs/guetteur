@@ -53,6 +53,7 @@ Diagrammes (format draw.io, avec export PNG) :
 | [`partage-de-charge.md`](docs/partage-de-charge.md) | deux instances ou plus : découpage statique, répartition dynamique, chef et présence |
 | [`nrpe-interne.md`](docs/nrpe-interne.md) | le client NRPE intégré (sans processus), protocole et options |
 | [`preuve-livestatus.md`](docs/preuve-livestatus.md) | validation de Thruk contre Livestatus ; à rejouer à chaque montée de version de Thruk |
+| [`qualite.md`](docs/qualite.md) | SonarQube : lancer l'analyse, couverture, ce qui a été corrigé, points de sécurité revus |
 
 ### Mesures (`docs/`)
 
@@ -78,7 +79,8 @@ Diagrammes (format draw.io, avec export PNG) :
 Prérequis : le **JDK 25 complet** pour Maven (le JDK de `JAVA_HOME` peut être plus ancien, voir `CLAUDE.md`).
 
 ```bash
-mvn test                      # près de 400 tests
+mvn test                      # plus de 400 tests
+mvn verify -Pcouverture       # avec la couverture JaCoCo (voir docs/qualite.md pour SonarQube)
 mvn package                   # jar : target/guetteur-0.0.1-SNAPSHOT.jar
 mvn spring-boot:run           # Guetteur de démonstration : un hôte, un service, Livestatus sur 127.0.0.1:6558
 

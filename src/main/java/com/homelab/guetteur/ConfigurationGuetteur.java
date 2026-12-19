@@ -170,7 +170,7 @@ class ConfigurationGuetteur {
     /** L'indice de ce réplica ; {@code auto} lit l'ordinal du nom d'hôte (le pod d'un StatefulSet). */
     private static int indicePartage(GuetteurProperties reglages) {
         var partage = reglages.partage();
-        String nom = System.getenv("HOSTNAME");
+        String nom = System.getenv("HOSTNAME");  // NOSONAR S5304 : HOSTNAME donne l'ordinal du pod (guetteur-1), rien de secret
         if (nom == null) {
             try {
                 nom = java.net.InetAddress.getLocalHost().getHostName();

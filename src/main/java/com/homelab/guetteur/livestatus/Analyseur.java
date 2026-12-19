@@ -197,7 +197,7 @@ public final class Analyseur {
 
     private Predicate<Object> expressionReguliere(String motif, int options) {
         try {
-            Pattern p = Pattern.compile(motif, options);
+            Pattern p = Pattern.compile(motif, options);  // NOSONAR S2631 S5852 : motif de l'utilisateur de Livestatus, borné par une échéance (classe Borne)
             // échéance commune à toutes les lignes de la requête
             long echeance = System.nanoTime() + limites.dureeRegexMax().toNanos();
             return v -> p.matcher(new Borne(String.valueOf(v), echeance)).find();

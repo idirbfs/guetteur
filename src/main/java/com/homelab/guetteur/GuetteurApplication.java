@@ -20,11 +20,11 @@ public class GuetteurApplication {
         // --verifier RÉPERTOIRE [TOTAL [dynamique]] : TOTAL réplicas (guetteur.partage.total), 1 par défaut ; dynamique :
         // guetteur.partage.mode=dynamique
         if (args.length >= 2 && args.length <= 4 && "--verifier".equals(args[0])) {
-            System.exit(Verification.executer(Path.of(args[1]), System.out, args.length >= 3 ? Integer.parseInt(args[2]) : 1,
+            System.exit(Verification.executer(Path.of(args[1]), System.out, args.length >= 3 ? Integer.parseInt(args[2]) : 1,  // NOSONAR S1147 S106 : outil en ligne de commande, le code de sortie est le résultat
                     args.length == 4 && "dynamique".equals(args[3])));
         }
         if (args.length > 0 && "--worker".equals(args[0])) {
-            System.exit(ProgrammeWorker.executer(args, System.out));
+            System.exit(ProgrammeWorker.executer(args, System.out));  // NOSONAR S1147 S106 : programme worker en ligne de commande, le code de sortie est le résultat
         }
         var application = new SpringApplication(GuetteurApplication.class);
         // avant de créer quoi que ce soit : ni port ouvert ni contrôle tant qu'une autre instance travaille
@@ -52,7 +52,7 @@ public class GuetteurApplication {
         verrou.garder(() -> {
             LoggerFactory.getLogger(GuetteurApplication.class)
                     .error("Une autre instance a pris la main : arrêt immédiat, sans écrire les états");
-            Runtime.getRuntime().halt(REDEMARRER);
+            Runtime.getRuntime().halt(REDEMARRER);  // NOSONAR S1147 : arrêt voulu, le code 75 demande au superviseur de processus de relancer
         });
         // rendu après la fermeture du contexte, donc après la dernière sauvegarde des états
         SpringApplication.getShutdownHandlers().add(verrou::close);

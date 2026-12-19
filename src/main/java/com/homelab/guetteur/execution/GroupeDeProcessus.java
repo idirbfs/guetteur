@@ -42,7 +42,7 @@ final class GroupeDeProcessus {
             }
         }
         try {
-            new ProcessBuilder("/bin/kill", "-s", "KILL", "--", "-" + pid).redirectErrorStream(true)
+            new ProcessBuilder("/bin/kill", "-s", "KILL", "--", "-" + pid).redirectErrorStream(true)  // NOSONAR S4721 : commande fixe, seul le numéro de groupe vient du processus lancé
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor(500, TimeUnit.MILLISECONDS);
         } catch (IOException e) {
             // sans /bin/kill, l'appelant tue au moins le processus

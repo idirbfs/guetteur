@@ -66,11 +66,11 @@ final class ClientNrpe {
 
     private static Socket chiffrer(Socket brute, String hote, int port, long fin, Duration delai) throws IOException {
         try {
-            var contexte = SSLContext.getInstance("TLS");
+            var contexte = SSLContext.getInstance("TLS");  // NOSONAR S4423 S5527 : NRPE parle en TLS anonyme (ADH) sans certificat, comme check_nrpe ; protection = allowed_hosts de l'agent
             contexte.init(null, null, null);
             var socket = (SSLSocket) contexte.getSocketFactory().createSocket(brute, hote, port, true);
             socket.setEnabledProtocols(new String[] {"TLSv1.2"});
-            socket.setEnabledCipherSuites(Arrays.stream(socket.getSupportedCipherSuites())
+            socket.setEnabledCipherSuites(Arrays.stream(socket.getSupportedCipherSuites())  // NOSONAR S4423 : suites anonymes imposées par le protocole NRPE des agents existants
                     .filter(s -> s.contains(TLS_ANONYME)).toArray(String[]::new));
             socket.setSoTimeout(restant(fin));
             socket.startHandshake();

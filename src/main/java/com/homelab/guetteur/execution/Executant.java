@@ -114,12 +114,12 @@ public class Executant {
         Path sortie;
         try {
             // un compteur plutôt qu'un nom aléatoire (SecureRandom coûte à chaque contrôle) ; lisible du seul propriétaire
-            sortie = Files.createFile(REPERTOIRE_SORTIES.resolve("guetteur-sortie-" + PID + "-" + compteur.incrementAndGet()),
+            sortie = Files.createFile(REPERTOIRE_SORTIES.resolve("guetteur-sortie-" + PID + "-" + compteur.incrementAndGet()),  // NOSONAR S5443 : fichier créé en rw------- par ce processus, nom non prévisible pour un tiers sans droits
                     PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
         } catch (IOException e) {
             return CompletableFuture.completedFuture(echec("sortie illisible", debut));
         }
-        var commande = new ProcessBuilder(complete).redirectErrorStream(true)
+        var commande = new ProcessBuilder(complete).redirectErrorStream(true)  // NOSONAR S4721 : arguments = commande de la configuration, dont le plugin est dans un répertoire autorisé ; jamais de shell
                 .redirectInput(new File("/dev/null")).redirectOutput(sortie.toFile());
         commande.environment().clear();
         commande.environment().put("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");

@@ -28,7 +28,7 @@ public class Mesures implements Traitement.Observateur {
     private static final Logger LOG = LoggerFactory.getLogger(Mesures.class);
     // 'étiquette'=valeur[unité];avertissement;critique;...
     private static final Pattern MESURE = Pattern.compile(
-            "(?:'((?:[^']|'')*)'|([^\\s='][^\\s=]*))=(\\S*)");
+            "(?:'((?:[^']|'')*)'|([^\\s='][^\\s=]*))=(\\S*)");  // NOSONAR S5852 : alternatives disjointes, pas de retour arrière catastrophique
     private static final Pattern NOMBRE = Pattern.compile("-?\\d+(?:\\.\\d+)?");
 
     private final URI adresse;
