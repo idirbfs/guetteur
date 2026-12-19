@@ -120,6 +120,36 @@ class KafkaControlesTest {
     }
 
     @Test
+    void unProducteurImpossibleACreerNeFaitPasEchouerEtEstReessayeApresUnDelai() {
+        var millis = new java.util.concurrent.atomic.AtomicLong(1_000_000);
+        var appels = new java.util.concurrent.atomic.AtomicInteger();
+        kafka = new KafkaControles(() -> {
+            if (appels.incrementAndGet() == 1) {
+                throw new org.apache.kafka.common.KafkaException("No resolvable bootstrap urls");
+            }
+            return producteur;
+        }, "t", 0, () -> 0L, Runnable::run, millis::get);
+        resultat(0, 0, 0, 1, 1, "un");
+        assertEquals(1, kafka.perdus());
+        resultat(0, 0, 0, 1, 1, "deux");
+        assertEquals(1, appels.get(), "pas de nouvel essai avant le délai");
+        assertEquals(2, kafka.perdus());
+        millis.addAndGet(31_000);
+        resultat(0, 0, 0, 1, 1, "trois");
+        assertEquals(2, appels.get());
+        assertEquals(1, producteur.history().size());
+        assertEquals(2, kafka.perdus());
+    }
+
+    @Test
+    void laFermetureSansProducteurCreeNeLeveRien() {
+        var jamais = new KafkaControles(() -> {
+            throw new org.apache.kafka.common.KafkaException("absent");
+        }, "t", 0, () -> 0L, Runnable::run, () -> 0L);
+        jamais.close();
+    }
+
+    @Test
     void laFermetureVideLeProducteur() {
         kafka.close();
         assertTrue(producteur.closed());
