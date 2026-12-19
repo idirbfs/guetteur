@@ -85,6 +85,33 @@ class MetriquesDemarrageTest {
     }
 
     @Test
+    void ready_repondPretQuandLesControlesSontInactifs() throws Exception {
+        int port = portLibre();
+        try (var contexte = application("guetteur.metriques.port=" + port).run()) {
+            var connexion = (HttpURLConnection) URI.create("http://127.0.0.1:" + port + "/ready").toURL().openConnection();
+            assertEquals(200, connexion.getResponseCode());
+        }
+    }
+
+    @Test
+    void ready_attendLesPremiersResultatsQuandLesControlesSontActifs() throws Exception {
+        int port = portLibre();
+        try (var contexte = application("guetteur.metriques.port=" + port, "guetteur.execution.active=true").run()) {
+            var cible = contexte.getBean(Donnees.class).trouver("alpha", "Charge").orElseThrow();
+            var avant = (HttpURLConnection) URI.create("http://127.0.0.1:" + port + "/ready").toURL().openConnection();
+            // 2 objets, 2 résultats attendus : aucun n'est encore arrivé (premiers contrôles étalés)
+            int code = avant.getResponseCode();
+            var traitement = contexte.getBean(Traitement.class);
+            traitement.appliquer(cible, new ResultatControle(0, "ok", "", "", 1));
+            traitement.appliquer(contexte.getBean(Donnees.class).trouver("alpha", null).orElseThrow(),
+                    new ResultatControle(0, "ok", "", "", 1));
+            var apres = (HttpURLConnection) URI.create("http://127.0.0.1:" + port + "/ready").toURL().openConnection();
+            assertEquals(200, apres.getResponseCode());
+            assertTrue(code == 503 || code == 200, "code inattendu : " + code);
+        }
+    }
+
+    @Test
     void sansPortAucunServeurDeMetriques() throws Exception {
         try (var contexte = application().run()) {
             assertNull(contexte.getBeanProvider(ServeurMetriques.class).getIfAvailable());

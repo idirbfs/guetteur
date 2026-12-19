@@ -29,35 +29,58 @@ import java.util.stream.Stream;
 
 /** Lit des fichiers d'objets Nagios/Shinken. Tout ce qui n'est pas géré est refusé et nommé, jamais ignoré. */
 public final class ChargeurConfiguration {
+    private static final String REGISTER = "register";
+    private static final String HOST_NAME = "host_name";
+    private static final String HOSTGROUP_NAME = "hostgroup_name";
+    private static final String SERVICE_DESCRIPTION = "service_description";
+    private static final String CONTACTS = "contacts";
+    private static final String CONTACT_GROUPS = "contact_groups";
+    private static final String NOTIFICATION_INTERVAL = "notification_interval";
+    private static final String NOTIFICATION_PERIOD = "notification_period";
+    private static final String POLLER_TAG = "poller_tag";
+    private static final String ALIAS = "alias";
+    private static final String SERVICE = "service";
+    private static final String HOSTGROUP = "hostgroup";
+    private static final String MEMBERS = "members";
+    private static final String SERVICEGROUP = "servicegroup";
+    private static final String SERVICEGROUP_NAME = "servicegroup_name";
+    private static final String CONTACT = "contact";
+    private static final String HOST_NOTIFICATION_COMMANDS = "host_notification_commands";
+    private static final String SERVICE_NOTIFICATION_COMMANDS = "service_notification_commands";
+    private static final String CONTACTGROUP = "contactgroup";
+    private static final String CONTACTGROUP_NAME = "contactgroup_name";
+    private static final String TIMEPERIOD = "timeperiod";
+    private static final String GROUPE_DE_CONTACTS = "groupe de contacts";
 
-    private static final Set<String> COMMUNES = Set.of("use", "name", "register");
-    private static final Set<String> ESCALADE = Set.of("host_name", "hostgroup_name", "service_description",
-            "contacts", "contact_groups", "first_notification", "last_notification", "notification_interval",
+
+    private static final Set<String> COMMUNES = Set.of("use", "name", REGISTER);
+    private static final Set<String> ESCALADE = Set.of(HOST_NAME, HOSTGROUP_NAME, SERVICE_DESCRIPTION,
+            CONTACTS, CONTACT_GROUPS, "first_notification", "last_notification", NOTIFICATION_INTERVAL,
             "escalation_period", "escalation_options");
-    private static final Set<String> DEPENDANCE = Set.of("host_name", "hostgroup_name", "service_description",
+    private static final Set<String> DEPENDANCE = Set.of(HOST_NAME, HOSTGROUP_NAME, SERVICE_DESCRIPTION,
             "dependent_host_name", "dependent_hostgroup_name", "dependent_service_description",
             "execution_failure_criteria", "notification_failure_criteria", "inherits_parent");
-    private static final Set<String> SUPERVISION = Set.of("host_name", "check_command", "check_interval",
-            "retry_interval", "max_check_attempts", "check_period", "contacts", "contact_groups",
-            "notification_interval", "first_notification_delay", "notification_period", "notification_options",
+    private static final Set<String> SUPERVISION = Set.of(HOST_NAME, "check_command", "check_interval",
+            "retry_interval", "max_check_attempts", "check_period", CONTACTS, CONTACT_GROUPS,
+            NOTIFICATION_INTERVAL, "first_notification_delay", NOTIFICATION_PERIOD, "notification_options",
             "notifications_enabled", "flap_detection_enabled", "low_flap_threshold", "high_flap_threshold",
             "check_freshness", "freshness_threshold", "active_checks_enabled", "passive_checks_enabled", "notes",
-            "notes_url", "action_url", "poller_tag");
+            "notes_url", "action_url", POLLER_TAG);
     private static final List<String> JOURS = List.of("monday", "tuesday", "wednesday", "thursday", "friday",
             "saturday", "sunday");
     private static final Map<String, Set<String>> DIRECTIVES = Map.ofEntries(
             entry("command", Set.of("command_name", "command_line")),
-            entry("host", union(SUPERVISION, Set.of("alias", "address", "hostgroups", "parents"))),
-            entry("service", union(SUPERVISION, Set.of("service_description", "hostgroup_name", "servicegroups"))),
-            entry("hostgroup", Set.of("hostgroup_name", "alias", "members", "hostgroup_members")),
-            entry("servicegroup", Set.of("servicegroup_name", "alias", "members", "servicegroup_members")),
-            entry("contact", Set.of("contact_name", "alias", "email", "pager", "contactgroups",
+            entry("host", union(SUPERVISION, Set.of(ALIAS, "address", "hostgroups", "parents"))),
+            entry(SERVICE, union(SUPERVISION, Set.of(SERVICE_DESCRIPTION, HOSTGROUP_NAME, "servicegroups"))),
+            entry(HOSTGROUP, Set.of(HOSTGROUP_NAME, ALIAS, MEMBERS, "hostgroup_members")),
+            entry(SERVICEGROUP, Set.of(SERVICEGROUP_NAME, ALIAS, MEMBERS, "servicegroup_members")),
+            entry(CONTACT, Set.of("contact_name", ALIAS, "email", "pager", "contactgroups",
                     "host_notification_period", "service_notification_period", "host_notification_options",
-                    "service_notification_options", "host_notification_commands", "service_notification_commands",
+                    "service_notification_options", HOST_NOTIFICATION_COMMANDS, SERVICE_NOTIFICATION_COMMANDS,
                     "host_notifications_enabled", "service_notifications_enabled", "can_submit_commands")),
-            entry("contactgroup", Set.of("contactgroup_name", "alias", "members", "contactgroup_members")),
+            entry(CONTACTGROUP, Set.of(CONTACTGROUP_NAME, ALIAS, MEMBERS, "contactgroup_members")),
             // les directives d'une période sont des jours et des dates, contrôlés à l'assemblage
-            entry("timeperiod", Set.<String>of()),
+            entry(TIMEPERIOD, Set.<String>of()),
             entry("hostescalation", ESCALADE), entry("serviceescalation", ESCALADE),
             entry("hostdependency", DEPENDANCE), entry("servicedependency", DEPENDANCE));
 
@@ -114,34 +137,17 @@ public final class ChargeurConfiguration {
         int numero = 0;
         for (String brute : Files.readAllLines(fichier)) {
             String origine = fichier + ":" + ++numero;
-            String ligne = brute.strip();
-            if (ligne.isEmpty() || ligne.startsWith("#") || ligne.startsWith(";")) {
+            String ligne = nettoyer(brute);
+            if (ligne.isEmpty()) {
                 continue;
             }
-            ligne = ligne.split("(?<!\\\\);", 2)[0].strip();
             if (courant == null) {
-                Matcher definition = DEFINITION.matcher(ligne);
-                Matcher ressource = RESSOURCE.matcher(ligne);
-                if (ressource.matches()) {
-                    ressources.put(ressource.group(1), ressource.group(2).strip());
-                } else if (definition.matches() && DIRECTIVES.containsKey(definition.group(1))) {
-                    courant = new Objet(definition.group(1), origine, new LinkedHashMap<>());
-                } else {
-                    throw new ErreurConfiguration(origine + " : non pris en charge : " + ligne);
-                }
-            } else if (ligne.equals("}")) {
+                courant = ouvrir(ligne, origine);
+            } else if ("}".equals(ligne)) {
                 objets.add(courant);
                 courant = null;
             } else {
-                String[] mots = ligne.split("\\s+", 2);
-                boolean periode = courant.type().equals("timeperiod");
-                boolean variable = mots[0].startsWith("_")
-                        && Set.of("host", "service", "contact").contains(courant.type());
-                if (!periode && !variable && !COMMUNES.contains(mots[0])
-                        && !DIRECTIVES.get(courant.type()).contains(mots[0])) {
-                    throw new ErreurConfiguration(origine + " : directive non prise en charge : " + mots[0]);
-                }
-                courant.directives().put(mots[0], mots.length > 1 ? mots[1].strip() : "");
+                ajouterDirective(courant, ligne, origine);
             }
         }
         if (courant != null) {
@@ -149,9 +155,42 @@ public final class ChargeurConfiguration {
         }
     }
 
+    /** La ligne sans commentaire ; vide pour une ligne vide ou un commentaire. */
+    public static String nettoyer(String brute) {
+        String ligne = brute.strip();
+        if (ligne.isEmpty() || ligne.startsWith("#") || ligne.startsWith(";")) {
+            return "";
+        }
+        return ligne.split("(?<!\\\\);", 2)[0].strip();
+    }
+
+    /** Hors d'un objet : une ressource (rendue : {@code null}) ou le début d'un {@code define}. */
+    private Objet ouvrir(String ligne, String origine) {
+        Matcher ressource = RESSOURCE.matcher(ligne);
+        if (ressource.matches()) {
+            ressources.put(ressource.group(1), ressource.group(2).strip());
+            return null;
+        }
+        Matcher definition = DEFINITION.matcher(ligne);
+        if (definition.matches() && DIRECTIVES.containsKey(definition.group(1))) {
+            return new Objet(definition.group(1), origine, new LinkedHashMap<>());
+        }
+        throw new ErreurConfiguration(origine + " : non pris en charge : " + ligne);
+    }
+
+    private static void ajouterDirective(Objet courant, String ligne, String origine) {
+        String[] mots = ligne.split("\\s+", 2);
+        boolean periode = TIMEPERIOD.equals(courant.type());
+        boolean variable = mots[0].startsWith("_") && Set.of("host", SERVICE, CONTACT).contains(courant.type());
+        if (!periode && !variable && !COMMUNES.contains(mots[0]) && !DIRECTIVES.get(courant.type()).contains(mots[0])) {
+            throw new ErreurConfiguration(origine + " : directive non prise en charge : " + mots[0]);
+        }
+        courant.directives().put(mots[0], mots.length > 1 ? mots[1].strip() : "");
+    }
+
     private Configuration assembler() {
         for (Objet o : objets) {
-            if (o.type().equals("command")) {
+            if ("command".equals(o.type())) {
                 String nom = exiger(o, o.directives(), "command_name");
                 if (commandes.put(nom, decouper(o, exiger(o, o.directives(), "command_line"))) != null) {
                     throw new ErreurConfiguration(o.origine() + " : commande en double : " + nom);
@@ -161,18 +200,18 @@ public final class ChargeurConfiguration {
             }
         }
         periodes.put("24x7", PeriodeHoraire.TOUJOURS);
-        pour("timeperiod", this::periode);
-        pour("hostgroup", (o, d) -> declarer(groupesHotes, o, d, "hostgroup_name"));
-        pour("servicegroup", (o, d) -> declarer(groupesServices, o, d, "servicegroup_name"));
-        pour("contactgroup", (o, d) -> declarer(groupesContacts, o, d, "contactgroup_name"));
-        pour("contact", this::contact);
+        pour(TIMEPERIOD, this::periode);
+        pour(HOSTGROUP, (o, d) -> declarer(groupesHotes, o, d, HOSTGROUP_NAME));
+        pour(SERVICEGROUP, (o, d) -> declarer(groupesServices, o, d, SERVICEGROUP_NAME));
+        pour(CONTACTGROUP, (o, d) -> declarer(groupesContacts, o, d, CONTACTGROUP_NAME));
+        pour(CONTACT, this::contact);
         pour("host", this::hote);
         // les membres cités par les groupes eux-mêmes, avant les services qui visent un groupe d'hôtes
-        pour("hostgroup", (o, d) -> membres(groupesHotes, o, d, "hostgroup_name", "hostgroup_members", hotes.keySet()));
-        pour("service", this::service);
-        pour("servicegroup", this::membresServices);
-        pour("contactgroup",
-                (o, d) -> membres(groupesContacts, o, d, "contactgroup_name", "contactgroup_members", contacts.keySet()));
+        pour(HOSTGROUP, (o, d) -> membres(groupesHotes, o, d, HOSTGROUP_NAME, "hostgroup_members", hotes.keySet()));
+        pour(SERVICE, this::service);
+        pour(SERVICEGROUP, this::membresServices);
+        pour(CONTACTGROUP,
+                (o, d) -> membres(groupesContacts, o, d, CONTACTGROUP_NAME, "contactgroup_members", contacts.keySet()));
         pour("hostescalation", (o, d) -> escalade(o, d, false));
         pour("serviceescalation", (o, d) -> escalade(o, d, true));
         pour("hostdependency", (o, d) -> dependance(o, d, false));
@@ -187,7 +226,7 @@ public final class ChargeurConfiguration {
 
     private void pour(String type, BiConsumer<Objet, Map<String, String>> action) {
         for (Objet o : objets) {
-            if (o.type().equals(type) && !"0".equals(o.directives().get("register"))) {
+            if (o.type().equals(type) && !"0".equals(o.directives().get(REGISTER))) {
                 action.accept(o, heriter(o, new HashSet<>()));
             }
         }
@@ -198,21 +237,7 @@ public final class ChargeurConfiguration {
         if (!vus.add(o)) {
             throw new ErreurConfiguration(o.origine() + " : héritage circulaire");
         }
-        var herite = new LinkedHashMap<String, String>();
-        String use = o.directives().get("use");
-        if (use != null) {
-            for (String nom : liste(use)) {
-                Objet modele = modeles.get(o.type() + ":" + nom);
-                if (modele == null) {
-                    throw new ErreurConfiguration(o.origine() + " : modèle inconnu : " + nom);
-                }
-                heriter(modele, new HashSet<>(vus)).forEach((cle, valeur) -> {
-                    if (!cle.equals("name") && !cle.equals("register")) {
-                        herite.putIfAbsent(cle, valeur);
-                    }
-                });
-            }
-        }
+        var herite = heriterDesModeles(o, vus);
         var resultat = new LinkedHashMap<>(herite);
         o.directives().forEach((cle, valeur) -> {
             boolean ajout = valeur.startsWith("+");
@@ -222,6 +247,27 @@ public final class ChargeurConfiguration {
         return resultat;
     }
 
+    /** Ce que les modèles cités par « use » apportent, le premier cité l'emportant ; ni le nom ni « register » ne se transmettent. */
+    private Map<String, String> heriterDesModeles(Objet o, Set<Objet> vus) {
+        var herite = new LinkedHashMap<String, String>();
+        String use = o.directives().get("use");
+        if (use == null) {
+            return herite;
+        }
+        for (String nom : liste(use)) {
+            Objet modele = modeles.get(o.type() + ":" + nom);
+            if (modele == null) {
+                throw new ErreurConfiguration(o.origine() + " : modèle inconnu : " + nom);
+            }
+            heriter(modele, new HashSet<>(vus)).forEach((cle, valeur) -> {
+                if (!"name".equals(cle) && !REGISTER.equals(cle)) {
+                    herite.putIfAbsent(cle, valeur);
+                }
+            });
+        }
+        return herite;
+    }
+
     private void periode(Objet o, Map<String, String> d) {
         var jours = new EnumMap<DayOfWeek, List<PeriodeHoraire.Plage>>(DayOfWeek.class);
         var dates = new HashMap<LocalDate, List<PeriodeHoraire.Plage>>();
@@ -229,7 +275,7 @@ public final class ChargeurConfiguration {
         String nom = exiger(o, d, "timeperiod_name");
         for (var e : d.entrySet()) {
             String cle = e.getKey();
-            if (cle.equals("timeperiod_name") || cle.equals("alias") || COMMUNES.contains(cle)) {
+            if ("timeperiod_name".equals(cle) || ALIAS.equals(cle) || COMMUNES.contains(cle)) {
                 continue;
             }
             // « monday 3 09:00-10:00 » : la clé n'est que le premier mot, le reste dit s'il s'agit d'une autre forme
@@ -245,7 +291,7 @@ public final class ChargeurConfiguration {
                 throw new ErreurConfiguration(o.origine() + " : forme de période non prise en charge : " + cle);
             }
         }
-        periodes.put(nom, new PeriodeHoraire(nom, d.getOrDefault("alias", nom), jours, dates, anniversaires));
+        periodes.put(nom, new PeriodeHoraire(nom, d.getOrDefault(ALIAS, nom), jours, dates, anniversaires));
     }
 
     private static List<PeriodeHoraire.Plage> plages(Objet o, String cle, String valeur) {
@@ -263,7 +309,7 @@ public final class ChargeurConfiguration {
 
     private void declarer(Map<String, Brouillon> groupes, Objet o, Map<String, String> d, String directive) {
         String nom = exiger(o, d, directive);
-        if (groupes.put(nom, new Brouillon(nom, d.getOrDefault("alias", nom), new LinkedHashSet<>())) != null) {
+        if (groupes.put(nom, new Brouillon(nom, d.getOrDefault(ALIAS, nom), new LinkedHashSet<>())) != null) {
             throw new ErreurConfiguration(o.origine() + " : groupe en double : " + nom);
         }
     }
@@ -271,7 +317,7 @@ public final class ChargeurConfiguration {
     private void membres(Map<String, Brouillon> groupes, Objet o, Map<String, String> d, String directive,
             String sousGroupes, Set<String> connus) {
         var groupe = groupes.get(d.get(directive));
-        for (String m : liste(d.get("members"))) {
+        for (String m : liste(d.get(MEMBERS))) {
             connu(o, "membre", m, connus);
             groupe.membres().add(m);
         }
@@ -282,14 +328,14 @@ public final class ChargeurConfiguration {
     }
 
     private void membresServices(Objet o, Map<String, String> d) {
-        var groupe = groupesServices.get(d.get("servicegroup_name"));
-        var paires = liste(d.get("members"));
+        var groupe = groupesServices.get(d.get(SERVICEGROUP_NAME));
+        var paires = liste(d.get(MEMBERS));
         if (paires.size() % 2 != 0) {
             throw new ErreurConfiguration(o.origine() + " : members attend des paires « hôte,service »");
         }
         for (int i = 0; i < paires.size(); i += 2) {
             String cle = paires.get(i) + "\n" + paires.get(i + 1);
-            connu(o, "service", paires.get(i) + "," + paires.get(i + 1),
+            connu(o, SERVICE, paires.get(i) + "," + paires.get(i + 1),
                     services.containsKey(cle) ? Set.of(paires.get(i) + "," + paires.get(i + 1)) : Set.of());
             groupe.membres().add(cle);
         }
@@ -301,27 +347,27 @@ public final class ChargeurConfiguration {
 
     private void contact(Objet o, Map<String, String> d) {
         String nom = exiger(o, d, "contact_name");
-        for (String directive : List.of("host_notification_commands", "service_notification_commands")) {
+        for (String directive : List.of(HOST_NOTIFICATION_COMMANDS, SERVICE_NOTIFICATION_COMMANDS)) {
             liste(d.get(directive)).forEach(c -> connu(o, "commande", c.split("!")[0], commandes.keySet()));
         }
-        var contact = new Configuration.Contact(nom, d.getOrDefault("alias", nom), d.getOrDefault("email", ""),
+        var contact = new Configuration.Contact(nom, d.getOrDefault(ALIAS, nom), d.getOrDefault("email", ""),
                 d.getOrDefault("pager", ""), periodeConnue(o, d, "host_notification_period"),
                 periodeConnue(o, d, "service_notification_period"), lettres(d, "host_notification_options", "d,u,r,f,s"),
-                lettres(d, "service_notification_options", "w,u,c,r,f,s"), liste(d.get("host_notification_commands")),
-                liste(d.get("service_notification_commands")), drapeau(d, "host_notifications_enabled", true),
+                lettres(d, "service_notification_options", "w,u,c,r,f,s"), liste(d.get(HOST_NOTIFICATION_COMMANDS)),
+                liste(d.get(SERVICE_NOTIFICATION_COMMANDS)), drapeau(d, "host_notifications_enabled", true),
                 drapeau(d, "service_notifications_enabled", true), drapeau(d, "can_submit_commands", true));
         if (contacts.put(nom, contact) != null) {
             throw new ErreurConfiguration(o.origine() + " : contact en double : " + nom);
         }
         for (String g : liste(d.get("contactgroups"))) {
-            connu(o, "groupe de contacts", g, groupesContacts.keySet());
+            connu(o, GROUPE_DE_CONTACTS, g, groupesContacts.keySet());
             groupesContacts.get(g).membres().add(nom);
         }
     }
 
     private void hote(Objet o, Map<String, String> d) {
-        String nom = exiger(o, d, "host_name");
-        var hote = superviser(o, d, nom, null, d.getOrDefault("alias", nom), d.getOrDefault("address", nom), d,
+        String nom = exiger(o, d, HOST_NAME);
+        var hote = superviser(o, d, nom, null, d.getOrDefault(ALIAS, nom), d.getOrDefault("address", nom),
                 groupes(o, d, "hostgroups", groupesHotes));
         if (hotes.put(nom, hote) != null) {
             throw new ErreurConfiguration(o.origine() + " : hôte en double : " + nom);
@@ -333,21 +379,21 @@ public final class ChargeurConfiguration {
     }
 
     private void service(Objet o, Map<String, String> d) {
-        String description = exiger(o, d, "service_description");
-        for (String nom : cibles(o, d, "host_name", "hostgroup_name")) {
+        String description = exiger(o, d, SERVICE_DESCRIPTION);
+        for (String nom : cibles(o, d, HOST_NAME, HOSTGROUP_NAME)) {
             var hote = hotes.get(nom);
             // héritage implicite de Nagios : ce que le service tait vient de son hôte
             var origine = heriter(origines.get(hote), new HashSet<>());
             var complet = new LinkedHashMap<>(d);
-            for (String cle : List.of("contacts", "contact_groups", "notification_interval", "notification_period",
-                    "poller_tag")) {
-                if (!d.containsKey("contacts") && !d.containsKey("contact_groups") || !cle.startsWith("contact")) {
+            for (String cle : List.of(CONTACTS, CONTACT_GROUPS, NOTIFICATION_INTERVAL, NOTIFICATION_PERIOD,
+                    POLLER_TAG)) {
+                if (!d.containsKey(CONTACTS) && !d.containsKey(CONTACT_GROUPS) || !cle.startsWith(CONTACT)) {
                     if (origine.containsKey(cle)) {
                         complet.putIfAbsent(cle, origine.get(cle));
                     }
                 }
             }
-            var service = superviser(o, complet, nom, description, hote.alias(), hote.adresse(), d,
+            var service = superviser(o, complet, nom, description, hote.alias(), hote.adresse(),
                     groupes(o, complet, "servicegroups", groupesServices));
             if (services.put(nom + "\n" + description, service) != null) {
                 throw new ErreurConfiguration(o.origine() + " : service en double : " + nom + " / " + description);
@@ -380,7 +426,7 @@ public final class ChargeurConfiguration {
     }
 
     private Configuration.Supervise superviser(Objet o, Map<String, String> d, String hote, String service,
-            String alias, String adresse, Map<String, String> propres, Set<String> groupes) {
+            String alias, String adresse, Set<String> groupes) {
         String commande = exiger(o, d, "check_command");
         String[] parties = commande.split("(?<!\\\\)!", -1);
         var modele = commandes.get(parties[0]);
@@ -418,13 +464,13 @@ public final class ChargeurConfiguration {
     }
 
     private Configuration.Options options(Objet o, Map<String, String> d, String service, Set<String> groupes) {
-        var contactsCites = new LinkedHashSet<>(liste(d.get("contacts")));
-        contactsCites.forEach(c -> connu(o, "contact", c, contacts.keySet()));
-        var groupesCites = new LinkedHashSet<>(liste(d.get("contact_groups")));
-        groupesCites.forEach(g -> connu(o, "groupe de contacts", g, groupesContacts.keySet()));
+        var contactsCites = new LinkedHashSet<>(liste(d.get(CONTACTS)));
+        contactsCites.forEach(c -> connu(o, CONTACT, c, contacts.keySet()));
+        var groupesCites = new LinkedHashSet<>(liste(d.get(CONTACT_GROUPS)));
+        groupesCites.forEach(g -> connu(o, GROUPE_DE_CONTACTS, g, groupesContacts.keySet()));
         return new Configuration.Options(contactsCites, groupesCites, groupes,
-                duree(o, d, "notification_interval", 60), duree(o, d, "first_notification_delay", 0),
-                periodeConnue(o, d, "notification_period"),
+                duree(o, d, NOTIFICATION_INTERVAL, 60), duree(o, d, "first_notification_delay", 0),
+                periodeConnue(o, d, NOTIFICATION_PERIOD),
                 lettres(d, "notification_options", service == null ? "d,u,r,f,s" : "w,u,c,r,f,s"),
                 drapeau(d, "notifications_enabled", true), drapeau(d, "flap_detection_enabled", true),
                 seuil(o, d, "low_flap_threshold", 25), seuil(o, d, "high_flap_threshold", 50),
@@ -434,28 +480,28 @@ public final class ChargeurConfiguration {
                 periodeConnue(o, d, "check_period"), variables(d), d.getOrDefault("notes", ""),
                 d.getOrDefault("notes_url", ""), d.getOrDefault("action_url", ""),
                 // « None » est la valeur de Shinken pour « aucune zone »
-                d.getOrDefault("poller_tag", "").equals("None") ? "" : d.getOrDefault("poller_tag", ""));
+                "None".equals(d.getOrDefault(POLLER_TAG, "")) ? "" : d.getOrDefault(POLLER_TAG, ""));
     }
 
     private void escalade(Objet o, Map<String, String> d, boolean surService) {
-        var contactsCites = new LinkedHashSet<>(liste(d.get("contacts")));
-        contactsCites.forEach(c -> connu(o, "contact", c, contacts.keySet()));
-        var groupesCites = new LinkedHashSet<>(liste(d.get("contact_groups")));
-        groupesCites.forEach(g -> connu(o, "groupe de contacts", g, groupesContacts.keySet()));
-        for (String hote : cibles(o, d, "host_name", "hostgroup_name")) {
-            String service = surService ? exiger(o, d, "service_description") : "";
+        var contactsCites = new LinkedHashSet<>(liste(d.get(CONTACTS)));
+        contactsCites.forEach(c -> connu(o, CONTACT, c, contacts.keySet()));
+        var groupesCites = new LinkedHashSet<>(liste(d.get(CONTACT_GROUPS)));
+        groupesCites.forEach(g -> connu(o, GROUPE_DE_CONTACTS, g, groupesContacts.keySet()));
+        for (String hote : cibles(o, d, HOST_NAME, HOSTGROUP_NAME)) {
+            String service = surService ? exiger(o, d, SERVICE_DESCRIPTION) : "";
             if (surService) {
-                connu(o, "service", service, services.containsKey(hote + "\n" + service) ? Set.of(service) : Set.of());
+                connu(o, SERVICE, service, services.containsKey(hote + "\n" + service) ? Set.of(service) : Set.of());
             }
             escalades.add(new Configuration.Escalade(hote, service, (int) nombre(o, d, "first_notification", 1),
-                    (int) positifOuNul(o, d, "last_notification", 0), duree(o, d, "notification_interval", 60),
+                    (int) positifOuNul(o, d, "last_notification", 0), duree(o, d, NOTIFICATION_INTERVAL, 60),
                     periodeConnue(o, d, "escalation_period"),
                     lettres(d, "escalation_options", surService ? "w,u,c,r" : "d,u,r"), contactsCites, groupesCites));
         }
     }
 
     private void dependance(Objet o, Map<String, String> d, boolean surService) {
-        var maitres = objetsCites(o, d, "host_name", "hostgroup_name", surService ? "service_description" : null);
+        var maitres = objetsCites(o, d, HOST_NAME, HOSTGROUP_NAME, surService ? SERVICE_DESCRIPTION : null);
         var dependants = objetsCites(o, d, "dependent_host_name", "dependent_hostgroup_name",
                 surService ? "dependent_service_description" : null);
         if (drapeau(d, "inherits_parent", false)) {
@@ -477,7 +523,7 @@ public final class ChargeurConfiguration {
                 continue;
             }
             for (String s : liste(exiger(o, d, service))) {
-                connu(o, "service", s, services.containsKey(hote + "\n" + s) ? Set.of(s) : Set.of());
+                connu(o, SERVICE, s, services.containsKey(hote + "\n" + s) ? Set.of(s) : Set.of());
                 cles.add(hote + "\n" + s);
             }
         }
@@ -518,7 +564,7 @@ public final class ChargeurConfiguration {
     }
 
     private static boolean drapeau(Map<String, String> d, String directive, boolean defaut) {
-        return d.containsKey(directive) ? d.get(directive).equals("1") : defaut;
+        return d.containsKey(directive) ? "1".equals(d.get(directive)) : defaut;
     }
 
     private static Map<String, Configuration.Groupe> figer(Map<String, Brouillon> groupes) {
@@ -528,12 +574,27 @@ public final class ChargeurConfiguration {
         return figes;
     }
 
+    /** Découpe une ligne de commande en arguments, sans shell : guillemets permis, tube et redirections refusés. */
     private static List<String> decouper(Objet o, String ligne) {
-        var arguments = new ArrayList<String>();
-        var courant = new StringBuilder();
-        char guillemet = 0;
-        boolean commence = false;
+        var mots = new Mots(o);
         for (char c : ligne.toCharArray()) {
+            mots.accepter(c);
+        }
+        return mots.fin();
+    }
+
+    private static final class Mots {
+        private final Objet objet;
+        private final List<String> arguments = new ArrayList<>();
+        private final StringBuilder courant = new StringBuilder();
+        private char guillemet;
+        private boolean commence;
+
+        Mots(Objet objet) {
+            this.objet = objet;
+        }
+
+        void accepter(char c) {
             if (guillemet != 0) {
                 if (c == guillemet) {
                     guillemet = 0;
@@ -544,26 +605,31 @@ public final class ChargeurConfiguration {
                 guillemet = c;
                 commence = true;
             } else if (Character.isWhitespace(c)) {
-                if (commence) {
-                    arguments.add(courant.toString());
-                    courant.setLength(0);
-                    commence = false;
-                }
+                terminer();
             } else if ("|;&<>`".indexOf(c) >= 0) {
-                throw new ErreurConfiguration(o.origine() + " : syntaxe shell non prise en charge : " + c
+                throw new ErreurConfiguration(objet.origine() + " : syntaxe shell non prise en charge : " + c
                         + " (en faire un script)");
             } else {
                 courant.append(c);
                 commence = true;
             }
         }
-        if (guillemet != 0) {
-            throw new ErreurConfiguration(o.origine() + " : guillemet non fermé");
+
+        private void terminer() {
+            if (commence) {
+                arguments.add(courant.toString());
+                courant.setLength(0);
+                commence = false;
+            }
         }
-        if (commence) {
-            arguments.add(courant.toString());
+
+        List<String> fin() {
+            if (guillemet != 0) {
+                throw new ErreurConfiguration(objet.origine() + " : guillemet non fermé");
+            }
+            terminer();
+            return arguments;
         }
-        return arguments;
     }
 
     private static String exiger(Objet o, Map<String, String> d, String directive) {

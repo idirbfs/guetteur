@@ -21,7 +21,6 @@ public class Journal implements Traitement.Observateur {
     private static final List<String> ETATS_HOTE = List.of("UP", "DOWN", "UNREACHABLE");
     // shortcut: une requête rend au plus les N événements les plus récents de sa période ; pousser les filtres
     // d'hôte et de service dans le SQL si les rapports sur une longue période sont tronqués.
-    private static final int LIGNES_MAX = 200_000;
 
     public record Evenement(long instant, int classe, String type, String hote, String service, String contact,
             String commande, int etat, String typeEtat, int essai, String sortie, String options) {
@@ -30,8 +29,15 @@ public class Journal implements Traitement.Observateur {
     private final Base base;
     private final Donnees donnees;
     private final LongSupplier horloge;
+    private final int lignesMax;
 
     public Journal(Base base, Donnees donnees, LongSupplier horloge) {
+        this(base, donnees, horloge, 200_000);
+    }
+
+    /** @param lignesMax événements au plus rendus par une requête (les plus récents de la période) */
+    public Journal(Base base, Donnees donnees, LongSupplier horloge, int lignesMax) {
+        this.lignesMax = lignesMax;
         this.base = base;
         this.donnees = donnees;
         this.horloge = horloge;
@@ -106,8 +112,8 @@ public class Journal implements Traitement.Observateur {
         // répartition dynamique : les événements d'un hôte suivent l'hôte, quel que soit le réplica qui les a écrits
         String filtre = base.parHote() ? "(hote = any(?) or (hote = '' and replica = ?))" : "replica = ?";
         var parametres = base.parHote()
-                ? List.<Object>of(periode.depuis(), periode.jusqua(), base.hotes(), base.replica(), LIGNES_MAX)
-                : List.<Object>of(periode.depuis(), periode.jusqua(), base.replica(), LIGNES_MAX);
+                ? List.<Object>of(periode.depuis(), periode.jusqua(), base.hotes(), base.replica(), lignesMax)
+                : List.<Object>of(periode.depuis(), periode.jusqua(), base.replica(), lignesMax);
         var lignes = new ArrayList<Map<String, Object>>(base.sql()
                 .sql("select * from evenement where instant >= ? and instant <= ? and " + filtre
                         + " order by instant desc, id desc limit ?")

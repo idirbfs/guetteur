@@ -1,0 +1,17 @@
+{{- if .Values.dashboards.enabled }}
+{{- $dashboards := dict "en-panne-maintenant" "pannes" "technique" "technique" "sla" "sla" }}
+{{- range $fichier, $nom := $dashboards }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $.Values.noms.guetteur }}-dashboard-{{ $nom }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    grafana_dashboard: "1"
+    {{- include "guetteur.labels" $ | nindent 4 }}
+data:
+  {{ $fichier }}.json: |
+{{ $.Files.Get (printf "files/dashboards/%s.json" $fichier) | indent 4 }}
+{{- end }}
+{{- end }}

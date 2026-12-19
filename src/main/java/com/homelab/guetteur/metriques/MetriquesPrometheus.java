@@ -14,6 +14,9 @@ import java.util.function.LongSupplier;
  * dashboard décide de les masquer.
  */
 public class MetriquesPrometheus {
+    private static final String GAUGE = "gauge";
+    private static final String COUNTER = "counter";
+
 
     private static final String TYPE_CONTENU = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -55,34 +58,34 @@ public class MetriquesPrometheus {
                 controles, s -> nombre(s.ligne().get("last_state_change")));
         serie(sortie, "guetteur_duree_controle_secondes", "Durée du dernier contrôle", controles,
                 s -> nombre(s.ligne().get("execution_time")));
-        entete(sortie, "guetteur_services_en_attente", "Objets jamais contrôlés depuis le démarrage", "gauge");
+        entete(sortie, "guetteur_services_en_attente", "Objets jamais contrôlés depuis le démarrage", GAUGE);
         sortie.append("guetteur_services_en_attente ").append(surveilles.size() - controles.size()).append('\n');
-        entete(sortie, "guetteur_objets", "Objets surveillés par ce réplica", "gauge");
+        entete(sortie, "guetteur_objets", "Objets surveillés par ce réplica", GAUGE);
         long services = surveilles.stream().filter(s -> s.definition().service() != null).count();
         sortie.append("guetteur_objets{type=\"hote\"} ").append(surveilles.size() - services).append('\n');
         sortie.append("guetteur_objets{type=\"service\"} ").append(services).append('\n');
         if (perdusKafka != null) {
             simple(sortie, "guetteur_kafka_messages_perdus_total", "Messages de contrôle perdus avant d'atteindre Kafka",
-                    "counter", perdusKafka.getAsLong());
+                    COUNTER, perdusKafka.getAsLong());
         }
         if (activite != null) {
             var b = activite.dernier();
-            simple(sortie, "guetteur_controles_executes_total", "Contrôles exécutés depuis le démarrage", "counter",
+            simple(sortie, "guetteur_controles_executes_total", "Contrôles exécutés depuis le démarrage", COUNTER,
                     activite.executes());
             simple(sortie, "guetteur_creneaux_sautes_total", "Contrôles prévus mais non lancés à temps (surcharge)",
-                    "counter", activite.sautes());
-            simple(sortie, "guetteur_controles_sans_reponse_total", "Contrôles sans réponse (délai dépassé)", "counter",
+                    COUNTER, activite.sautes());
+            simple(sortie, "guetteur_controles_sans_reponse_total", "Contrôles sans réponse (délai dépassé)", COUNTER,
                     activite.sansReponse());
-            simple(sortie, "guetteur_controles_en_vol", "Contrôles en cours à l'instant du dernier bilan", "gauge",
+            simple(sortie, "guetteur_controles_en_vol", "Contrôles en cours à l'instant du dernier bilan", GAUGE,
                     b.enVol());
             entete(sortie, "guetteur_retard_lancement_secondes",
-                    "Écart entre l'heure prévue et le lancement, sur les 30 dernières secondes", "gauge");
+                    "Écart entre l'heure prévue et le lancement, sur les 30 dernières secondes", GAUGE);
             sortie.append("guetteur_retard_lancement_secondes{quantile=\"0.5\"} ").append(nombre(b.retardP50Ms() / 1000.0))
                     .append('\n');
             sortie.append("guetteur_retard_lancement_secondes{quantile=\"0.99\"} ")
                     .append(nombre(b.retardP99Ms() / 1000.0)).append('\n');
             simple(sortie, "guetteur_duree_moyenne_controle_secondes",
-                    "Durée moyenne d'un contrôle sur les 30 dernières secondes", "gauge", b.dureeMoyenneMs() / 1000.0);
+                    "Durée moyenne d'un contrôle sur les 30 dernières secondes", GAUGE, b.dureeMoyenneMs() / 1000.0);
         }
         jvm(sortie);
         return sortie.toString();
@@ -90,16 +93,16 @@ public class MetriquesPrometheus {
 
     private static void jvm(StringBuilder sortie) {
         var memoire = java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
-        simple(sortie, "guetteur_jvm_heap_utilise_octets", "Mémoire de tas utilisée", "gauge", memoire.getUsed());
-        simple(sortie, "guetteur_jvm_heap_max_octets", "Mémoire de tas maximale", "gauge",
+        simple(sortie, "guetteur_jvm_heap_utilise_octets", "Mémoire de tas utilisée", GAUGE, memoire.getUsed());
+        simple(sortie, "guetteur_jvm_heap_max_octets", "Mémoire de tas maximale", GAUGE,
                 memoire.getMax() > 0 ? memoire.getMax() : memoire.getCommitted());
-        simple(sortie, "guetteur_jvm_fils", "Fils actifs", "gauge",
+        simple(sortie, "guetteur_jvm_fils", "Fils actifs", GAUGE,
                 java.lang.management.ManagementFactory.getThreadMXBean().getThreadCount());
         long gcMs = java.lang.management.ManagementFactory.getGarbageCollectorMXBeans().stream()
                 .mapToLong(g -> Math.max(0, g.getCollectionTime())).sum();
-        simple(sortie, "guetteur_jvm_gc_secondes_total", "Temps cumulé passé à ramasser les miettes", "counter",
+        simple(sortie, "guetteur_jvm_gc_secondes_total", "Temps cumulé passé à ramasser les miettes", COUNTER,
                 gcMs / 1000.0);
-        simple(sortie, "guetteur_jvm_demarrage_timestamp_seconds", "Date de démarrage de la JVM, secondes epoch", "gauge",
+        simple(sortie, "guetteur_jvm_demarrage_timestamp_seconds", "Date de démarrage de la JVM, secondes epoch", GAUGE,
                 java.lang.management.ManagementFactory.getRuntimeMXBean().getStartTime() / 1000);
     }
 
@@ -114,7 +117,7 @@ public class MetriquesPrometheus {
 
     private static void serie(StringBuilder sortie, String nom, String aide, List<Donnees.Surveille> objets,
             java.util.function.ToDoubleFunction<Donnees.Surveille> valeur) {
-        entete(sortie, nom, aide, "gauge");
+        entete(sortie, nom, aide, GAUGE);
         for (var s : objets) {
             double v = valeur.applyAsDouble(s);
             sortie.append(nom).append("{hote=\"").append(echapper(s.definition().hote())).append("\",service=\"")

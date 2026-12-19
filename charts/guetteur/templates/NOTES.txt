@@ -1,0 +1,14 @@
+Guetteur {{ .Chart.AppVersion }} déployé dans l'espace de noms {{ .Release.Namespace }} : {{ .Values.guetteur.replicas }} réplicas.
+
+Avant le premier démarrage, le Secret « {{ .Values.secrets.nom }} » doit exister (clés base-motdepasse, redis-motdepasse, redis-url,
+thruk-htpasswd, thruk-cle) : scripts/secrets-k8s.sh le crée.
+
+Suivre la mise à jour (chaque pod attend d'avoir traité ses premiers contrôles) :
+  kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ .Values.noms.guetteur }}
+{{- if and .Values.ingress.enabled .Values.frontal.enabled }}
+
+Interface : http://{{ .Values.ingress.host }} (utilisateur thrukadmin).
+{{- else if .Values.frontal.enabled }}
+
+Interface : kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Values.noms.thruk }} 8080:80
+{{- end }}

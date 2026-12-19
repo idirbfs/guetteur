@@ -27,6 +27,16 @@ public class ExportCsv {
     private final Donnees donnees;
     private final Path fichier;
     private final LongSupplier horloge;
+    private String droits = DROITS_PAR_DEFAUT;
+
+    /** Droits des fichiers écrits : lisibles de tous, pour un lecteur d'un autre compte (NFS, autre pod). */
+    static final String DROITS_PAR_DEFAUT = "rw-r--r--";
+
+    /** @param droits droits POSIX des fichiers écrits, par exemple {@code rw-r--r--} */
+    public ExportCsv avecDroits(String droits) {
+        this.droits = droits;
+        return this;
+    }
 
     /** @param horloge secondes epoch UTC, pour la colonne {@code exporte_le} */
     public ExportCsv(Donnees donnees, Path fichier, LongSupplier horloge) {
@@ -59,7 +69,7 @@ public class ExportCsv {
             Path temporaire = Files.createTempFile(fichier.getParent(), "." + fichier.getFileName() + ".", ".tmp");
             try {
                 Files.writeString(temporaire, texte, StandardCharsets.UTF_8);
-                lisiblePourTous(temporaire);
+                appliquerDroits(temporaire, droits);
                 Files.move(temporaire, fichier, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } finally {
                 Files.deleteIfExists(temporaire);
@@ -70,9 +80,9 @@ public class ExportCsv {
     }
 
     /** createTempFile crée en 0600 : un lecteur d'un autre compte (le NFS, un autre pod) ne pourrait pas lire le fichier. */
-    static void lisiblePourTous(Path chemin) throws IOException {
+    static void appliquerDroits(Path chemin, String droits) throws IOException {
         try {
-            Files.setPosixFilePermissions(chemin, PosixFilePermissions.fromString("rw-r--r--"));
+            Files.setPosixFilePermissions(chemin, PosixFilePermissions.fromString(droits));
         } catch (UnsupportedOperationException e) {
             // système de fichiers sans droits POSIX : rien à régler
         }

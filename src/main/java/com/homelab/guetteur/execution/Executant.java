@@ -26,9 +26,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class Executant {
 
-    private static final int SORTIE_MAX = 8192;
     /** Donne au plugin son propre groupe de processus, pour le tuer avec ses enfants. */
-    private static final String SETSID = "/usr/bin/setsid";
 
     private final List<Path> repertoires;
     private final Duration delai;
@@ -42,6 +40,15 @@ public class Executant {
     private final java.util.concurrent.atomic.AtomicLong compteur = new java.util.concurrent.atomic.AtomicLong();
 
     private final boolean nrpeInterne;
+    private volatile int sortieMax = 8192;
+    private volatile String setsid = "/usr/bin/setsid";
+
+    /** @param sortieMax octets de sortie d'un plugin gardés ; @param setsid programme qui isole un plugin dans son groupe */
+    public Executant avecReglages(int sortieMax, String setsid) {
+        this.sortieMax = sortieMax;
+        this.setsid = setsid;
+        return this;
+    }
 
     public Executant(List<Path> repertoires, Duration delai) {
         this(repertoires, delai, true);
@@ -65,7 +72,7 @@ public class Executant {
     /** Vrai si le contrôle se fait par le réseau seul, sans processus. */
     public boolean sansProcessus(List<String> arguments) {
         return nrpeInterne && permet(arguments.getFirst())
-                && Path.of(arguments.getFirst()).getFileName().toString().equals("check_nrpe")
+                && "check_nrpe".equals(Path.of(arguments.getFirst()).getFileName().toString())
                 && OptionsCheckNrpe.lire(arguments.subList(1, arguments.size())).isPresent();
     }
 
@@ -92,7 +99,7 @@ public class Executant {
         if (!permet(plugin)) {
             return CompletableFuture.completedFuture(echec("plugin non autorisé : " + Path.of(plugin).normalize(), debut));
         }
-        if (nrpeInterne && Path.of(plugin).getFileName().toString().equals("check_nrpe")) {
+        if (nrpeInterne && "check_nrpe".equals(Path.of(plugin).getFileName().toString())) {
             var options = OptionsCheckNrpe.lire(arguments.subList(1, arguments.size()));
             if (options.isPresent()) {
                 return CompletableFuture.supplyAsync(() -> nrpe(options.get(), debut), fils);
@@ -102,17 +109,17 @@ public class Executant {
             return CompletableFuture.completedFuture(echec("lancement impossible : " + plugin, debut));
         }
         var complete = new ArrayList<String>(arguments.size() + 1);
-        complete.add(SETSID);
+        complete.add(setsid);
         complete.addAll(arguments);
         Path sortie;
         try {
             // un compteur plutôt qu'un nom aléatoire (SecureRandom coûte à chaque contrôle) ; lisible du seul propriétaire
-            sortie = Files.createFile(REPERTOIRE_SORTIES.resolve("guetteur-sortie-" + PID + "-" + compteur.incrementAndGet()),
+            sortie = Files.createFile(REPERTOIRE_SORTIES.resolve("guetteur-sortie-" + PID + "-" + compteur.incrementAndGet()),  // NOSONAR S5443 : fichier créé en rw------- par ce processus, nom non prévisible pour un tiers sans droits
                     PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
         } catch (IOException e) {
             return CompletableFuture.completedFuture(echec("sortie illisible", debut));
         }
-        var commande = new ProcessBuilder(complete).redirectErrorStream(true)
+        var commande = new ProcessBuilder(complete).redirectErrorStream(true)  // NOSONAR S4721 : arguments = commande de la configuration, dont le plugin est dans un répertoire autorisé ; jamais de shell
                 .redirectInput(new File("/dev/null")).redirectOutput(sortie.toFile());
         commande.environment().clear();
         commande.environment().put("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
@@ -151,9 +158,9 @@ public class Executant {
         return resultat;
     }
 
-    private static String contenu(Path sortie) {
+    private String contenu(Path sortie) {
         try (var entree = Files.newInputStream(sortie)) {
-            return new String(entree.readNBytes(SORTIE_MAX), StandardCharsets.UTF_8);
+            return new String(entree.readNBytes(sortieMax), StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

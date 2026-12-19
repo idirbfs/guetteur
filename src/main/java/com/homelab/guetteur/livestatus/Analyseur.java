@@ -1,5 +1,6 @@
 package com.homelab.guetteur.livestatus;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -13,36 +14,94 @@ import java.util.regex.PatternSyntaxException;
 
 public final class Analyseur {
 
-    private static final int LIGNES_MAX = 5000;
-    private static final int COLONNES_MAX = 500;
-    private static final long DUREE_REGEX_MAX_NS = 2_000_000_000L;
+    /** Bornes d'une requête : lignes, colonnes demandées, et durée qu'une expression régulière peut prendre. */
+    public record Limites(int lignesMax, int colonnesMax, Duration dureeRegexMax) {
+        public static final Limites DEFAUT = new Limites(5000, 500, Duration.ofSeconds(2));
+    }
 
+    private final Limites limites;
+
+    private static final String AND = "And";
     /** En-têtes sans effet sur le contenu des lignes : conservés pour le serveur et l'exécution. */
     private static final Set<String> ENTETES = Set.of("Sort", "Limit", "Offset", "ResponseHeader", "OutputFormat",
             "ColumnHeaders", "KeepAlive", "AuthUser", "Localtime");
 
-    private Analyseur() {
+    public Analyseur(Limites limites) {
+        this.limites = limites;
     }
 
+    /** Avec les bornes par défaut. */
     public static Demande analyser(List<String> lignes) {
-        String premiere = lignes.isEmpty() ? "" : lignes.getFirst();
-        if (premiere.startsWith("COMMAND ")) {
-            return new Commande(premiere.substring(8));
-        }
-        if (!premiere.startsWith("GET ")) {
-            throw new ErreurLql(400, "demande inconnue : " + premiere);
-        }
-        if (lignes.size() > LIGNES_MAX) {
-            throw new ErreurLql(400, "trop de lignes : " + lignes.size());
-        }
-        List<String> colonnes = new ArrayList<>();
-        List<Predicate<Map<String, Object>>> filtres = new ArrayList<>();
-        List<Stat> stats = new ArrayList<>();
-        Set<String> citees = new LinkedHashSet<>();
-        Map<String, String> entetes = new LinkedHashMap<>();
+        return new Analyseur(Limites.DEFAUT).lire(lignes);
+    }
+
+    /** Ce que les lignes d'en-tête d'une requête construisent, au fur et à mesure. */
+    private final class Construction {
+        final List<String> colonnes = new ArrayList<>();
+        final List<Predicate<Map<String, Object>>> filtres = new ArrayList<>();
+        final List<Stat> stats = new ArrayList<>();
+        final Set<String> citees = new LinkedHashSet<>();
+        final Map<String, String> entetes = new LinkedHashMap<>();
         // même pile que les filtres : ce que chacun impose à la colonne « time »
-        List<Periode> periodes = new ArrayList<>();
-        for (String ligne : lignes.subList(1, lignes.size())) {
+        final List<Periode> periodes = new ArrayList<>();
+
+        void colonnes(String valeur) {
+            for (String c : valeur.split("\\s+")) {
+                colonnes.add(c);
+                citees.add(c);
+            }
+            if (colonnes.size() > limites.colonnesMax()) {
+                throw new ErreurLql(400, "trop de colonnes : " + colonnes.size());
+            }
+        }
+
+        void filtre(String valeur) {
+            filtres.add(Analyseur.this.filtre(valeur, citees));
+            periodes.add(periode(valeur));
+        }
+
+        void combiner(String nom, String valeur) {
+            int n = entier(nom, valeur);
+            boolean et = AND.equals(nom);
+            Analyseur.this.combiner(filtres, n, et);
+            Periode p = null;
+            for (int i = 0; i < n; i++) {
+                Periode membre = periodes.removeLast();
+                p = p == null ? membre : et ? p.et(membre) : p.ou(membre);
+            }
+            periodes.add(p == null ? Periode.TOUT : p);
+        }
+
+        void nier(String nom) {
+            filtres.add(depiler(filtres, nom).negate());
+            periodes.removeLast();
+            periodes.add(Periode.TOUT);
+        }
+
+        void nierStat() {
+            if (stats.isEmpty()) {
+                throw new ErreurLql(400, "StatsNegate sans Stats");
+            }
+            stats.add(new Stat(null, null, stats.removeLast().filtre().negate()));
+        }
+
+        void entete(String nom, String valeur) {
+            if (!ENTETES.contains(nom)) {
+                throw new ErreurLql(400, "en-tête inconnu : " + nom);
+            }
+            if ("Sort".equals(nom)) {
+                // plusieurs Sort : conservés dans l'ordre
+                citees.add(valeur.split("\\s+")[0]);
+                entetes.merge(nom, valeur, (a, b) -> a + "\n" + b);
+                return;
+            }
+            if ("Limit".equals(nom) || "Offset".equals(nom)) {
+                entier(nom, valeur);
+            }
+            entetes.put(nom, valeur);
+        }
+
+        void ligne(String ligne) {
             int deuxPoints = ligne.indexOf(':');
             if (deuxPoints < 0) {
                 throw new ErreurLql(400, "ligne illisible : " + ligne);
@@ -50,69 +109,43 @@ public final class Analyseur {
             String nom = ligne.substring(0, deuxPoints);
             String valeur = ligne.substring(deuxPoints + 1).strip();
             switch (nom) {
-                case "Columns" -> {
-                    for (String c : valeur.split("\\s+")) {
-                        colonnes.add(c);
-                        citees.add(c);
-                    }
-                    if (colonnes.size() > COLONNES_MAX) {
-                        throw new ErreurLql(400, "trop de colonnes : " + colonnes.size());
-                    }
-                }
-                case "Filter" -> {
-                    filtres.add(filtre(valeur, citees));
-                    periodes.add(periode(valeur));
-                }
-                case "And", "Or" -> {
-                    int n = entier(nom, valeur);
-                    combiner(filtres, n, nom.equals("And"));
-                    Periode p = null;
-                    for (int i = 0; i < n; i++) {
-                        Periode membre = periodes.removeLast();
-                        p = p == null ? membre : nom.equals("And") ? p.et(membre) : p.ou(membre);
-                    }
-                    periodes.add(p == null ? Periode.TOUT : p);
-                }
-                case "Negate" -> {
-                    filtres.add(depiler(filtres, nom).negate());
-                    periodes.removeLast();
-                    periodes.add(Periode.TOUT);
-                }
+                case "Columns" -> colonnes(valeur);
+                case "Filter" -> filtre(valeur);
+                case AND, "Or" -> combiner(nom, valeur);
+                case "Negate" -> nier(nom);
                 case "Stats" -> stats.add(stat(valeur, citees));
                 case "StatsAnd" -> combinerStats(stats, entier(nom, valeur), true);
                 case "StatsOr" -> combinerStats(stats, entier(nom, valeur), false);
-                case "StatsNegate" -> {
-                    if (stats.isEmpty()) {
-                        throw new ErreurLql(400, "StatsNegate sans Stats");
-                    }
-                    stats.add(new Stat(null, null, stats.removeLast().filtre().negate()));
-                }
-                default -> {
-                    if (!ENTETES.contains(nom)) {
-                        throw new ErreurLql(400, "en-tête inconnu : " + nom);
-                    }
-                    if (nom.equals("Sort")) {
-                        // plusieurs Sort : conservés dans l'ordre
-                        citees.add(valeur.split("\\s+")[0]);
-                        entetes.merge(nom, valeur, (a, b) -> a + "\n" + b);
-                    } else {
-                        if (nom.equals("Limit") || nom.equals("Offset")) {
-                            entier(nom, valeur);
-                        }
-                        entetes.put(nom, valeur);
-                    }
-                }
+                case "StatsNegate" -> nierStat();
+                default -> entete(nom, valeur);
             }
         }
-        // liste parcourue plutôt que prédicats chaînés : pas de débordement de pile
-        Predicate<Map<String, Object>> tout = l -> filtres.stream().allMatch(f -> f.test(l));
-        return new Requete(premiere.substring(4).strip(), colonnes, tout, stats, citees, entetes,
-                periodes.stream().reduce(Periode.TOUT, Periode::et));
     }
 
-    private static Periode periode(String filtre) {
+    public Demande lire(List<String> lignes) {
+        String premiere = lignes.isEmpty() ? "" : lignes.getFirst();
+        if (premiere.startsWith("COMMAND ")) {
+            return new Commande(premiere.substring(8));
+        }
+        if (!premiere.startsWith("GET ")) {
+            throw new ErreurLql(400, "demande inconnue : " + premiere);
+        }
+        if (lignes.size() > limites.lignesMax()) {
+            throw new ErreurLql(400, "trop de lignes : " + lignes.size());
+        }
+        var c = new Construction();
+        for (String ligne : lignes.subList(1, lignes.size())) {
+            c.ligne(ligne);
+        }
+        // liste parcourue plutôt que prédicats chaînés : pas de débordement de pile
+        Predicate<Map<String, Object>> tout = l -> c.filtres.stream().allMatch(f -> f.test(l));
+        return new Requete(premiere.substring(4).strip(), c.colonnes, tout, c.stats, c.citees, c.entetes,
+                c.periodes.stream().reduce(Periode.TOUT, Periode::et));
+    }
+
+    private Periode periode(String filtre) {
         String[] mots = filtre.split(" ", 3);
-        if (mots.length < 3 || !mots[0].equals("time") || !mots[2].matches("\\d{1,18}")) {
+        if (mots.length < 3 || !"time".equals(mots[0]) || !mots[2].matches("\\d{1,18}")) {
             return Periode.TOUT;
         }
         long t = Long.parseLong(mots[2]);
@@ -124,7 +157,7 @@ public final class Analyseur {
         };
     }
 
-    private static Stat stat(String valeur, Set<String> citees) {
+    private Stat stat(String valeur, Set<String> citees) {
         String[] mots = valeur.split("\\s+");
         if (mots.length == 2 && Set.of("sum", "min", "max", "avg").contains(mots[0])) {
             citees.add(mots[1]);
@@ -133,7 +166,7 @@ public final class Analyseur {
         return new Stat(null, null, filtre(valeur, citees));
     }
 
-    private static Predicate<Map<String, Object>> filtre(String expression, Set<String> citees) {
+    private Predicate<Map<String, Object>> filtre(String expression, Set<String> citees) {
         String[] mots = expression.split(" ", 3);
         if (mots.length < 2) {
             throw new ErreurLql(400, "filtre illisible : " + expression);
@@ -162,19 +195,19 @@ public final class Analyseur {
         return inverse ? ligne.negate() : ligne;
     }
 
-    private static Predicate<Object> expressionReguliere(String motif, int options) {
+    private Predicate<Object> expressionReguliere(String motif, int options) {
         try {
-            Pattern p = Pattern.compile(motif, options);
+            Pattern p = Pattern.compile(motif, options);  // NOSONAR S2631 S5852 : motif de l'utilisateur de Livestatus, borné par une échéance (classe Borne)
             // échéance commune à toutes les lignes de la requête
-            long echeance = System.nanoTime() + DUREE_REGEX_MAX_NS;
+            long echeance = System.nanoTime() + limites.dureeRegexMax().toNanos();
             return v -> p.matcher(new Borne(String.valueOf(v), echeance)).find();
         } catch (PatternSyntaxException e) {
-            throw new ErreurLql(400, "expression invalide : " + motif);
+            throw new ErreurLql(400, "expression invalide : " + motif, e);
         }
     }
 
     /** Sur une liste : « >= » contient, « < » ne contient pas, « = » sans valeur teste le vide. */
-    private static boolean surListe(Collection<?> liste, String operateur, String attendu, Predicate<Object> test) {
+    private boolean surListe(Collection<?> liste, String operateur, String attendu, Predicate<Object> test) {
         return switch (operateur) {
             case "~", "~~", "=~" -> liste.stream().anyMatch(test);
             case ">=" -> liste.stream().anyMatch(e -> comparer(e, attendu) == 0);
@@ -215,7 +248,7 @@ public final class Analyseur {
         }
     }
 
-    private static int comparer(Object valeur, String attendu) {
+    private int comparer(Object valeur, String attendu) {
         if (valeur instanceof Number n) {
             try {
                 return Double.compare(n.doubleValue(), Double.parseDouble(attendu));
@@ -226,16 +259,16 @@ public final class Analyseur {
         return String.valueOf(valeur).compareTo(attendu);
     }
 
-    private static void combiner(List<Predicate<Map<String, Object>>> pile, int n, boolean et) {
+    private void combiner(List<Predicate<Map<String, Object>>> pile, int n, boolean et) {
         var membres = new ArrayList<Predicate<Map<String, Object>>>();
         for (int i = 0; i < n; i++) {
-            membres.add(depiler(pile, et ? "And" : "Or"));
+            membres.add(depiler(pile, et ? AND : "Or"));
         }
         pile.add(et ? l -> membres.stream().allMatch(f -> f.test(l))
                 : l -> membres.stream().anyMatch(f -> f.test(l)));
     }
 
-    private static void combinerStats(List<Stat> stats, int n, boolean et) {
+    private void combinerStats(List<Stat> stats, int n, boolean et) {
         if (n > stats.size()) {
             throw new ErreurLql(400, "pas assez de Stats à combiner : " + n);
         }
@@ -247,14 +280,14 @@ public final class Analyseur {
         stats.add(new Stat(null, null, pile.getFirst()));
     }
 
-    private static Predicate<Map<String, Object>> depiler(List<Predicate<Map<String, Object>>> pile, String entete) {
+    private Predicate<Map<String, Object>> depiler(List<Predicate<Map<String, Object>>> pile, String entete) {
         if (pile.isEmpty()) {
             throw new ErreurLql(400, "pas assez de filtres pour " + entete);
         }
         return pile.removeLast();
     }
 
-    private static int entier(String entete, String valeur) {
+    private int entier(String entete, String valeur) {
         try {
             int n = Integer.parseInt(valeur);
             if (n >= 0) {

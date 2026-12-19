@@ -33,7 +33,7 @@ final class ClientNrpe {
         String interdits = Security.getProperty("jdk.tls.disabledAlgorithms");
         if (interdits != null && interdits.contains("anon")) {
             Security.setProperty("jdk.tls.disabledAlgorithms",
-                    Arrays.stream(interdits.split(",")).map(String::strip).filter(a -> !a.equals("anon"))
+                    Arrays.stream(interdits.split(",")).map(String::strip).filter(a -> !"anon".equals(a))
                             .collect(java.util.stream.Collectors.joining(", ")));
         }
     }
@@ -44,12 +44,12 @@ final class ClientNrpe {
         long fin = System.nanoTime() + delai.toNanos();
         try (Socket brute = new Socket()) {
             try {
-                brute.connect(new InetSocketAddress(hote, port), restant(fin, delai));
+                brute.connect(new InetSocketAddress(hote, port), restant(fin));
             } catch (ConnectException e) {
                 throw new IOException("connect to address " + hote + " and port " + port + ": Connection refused", e);
             }
             Socket socket = tls ? chiffrer(brute, hote, port, fin, delai) : brute;
-            socket.setSoTimeout(restant(fin, delai));
+            socket.setSoTimeout(restant(fin));
             socket.getOutputStream().write(requete);
             socket.getOutputStream().flush();
             byte[] lu = lire(socket, fin, delai);
@@ -58,19 +58,21 @@ final class ClientNrpe {
             }
             return PaquetNrpe.lire(lu);
         } catch (SocketTimeoutException e) {
-            throw new SocketTimeoutException("CHECK_NRPE: Socket timeout after " + delai.toSeconds() + " seconds.");
+            var expiree = new SocketTimeoutException("CHECK_NRPE: Socket timeout after " + delai.toSeconds() + " seconds.");
+            expiree.initCause(e);
+            throw expiree;
         }
     }
 
     private static Socket chiffrer(Socket brute, String hote, int port, long fin, Duration delai) throws IOException {
         try {
-            var contexte = SSLContext.getInstance("TLS");
+            var contexte = SSLContext.getInstance("TLS");  // NOSONAR S4423 S5527 : NRPE parle en TLS anonyme (ADH) sans certificat, comme check_nrpe ; protection = allowed_hosts de l'agent
             contexte.init(null, null, null);
             var socket = (SSLSocket) contexte.getSocketFactory().createSocket(brute, hote, port, true);
             socket.setEnabledProtocols(new String[] {"TLSv1.2"});
-            socket.setEnabledCipherSuites(Arrays.stream(socket.getSupportedCipherSuites())
+            socket.setEnabledCipherSuites(Arrays.stream(socket.getSupportedCipherSuites())  // NOSONAR S4423 : suites anonymes imposées par le protocole NRPE des agents existants
                     .filter(s -> s.contains(TLS_ANONYME)).toArray(String[]::new));
-            socket.setSoTimeout(restant(fin, delai));
+            socket.setSoTimeout(restant(fin));
             socket.startHandshake();
             return socket;
         } catch (java.security.GeneralSecurityException e) {
@@ -83,7 +85,7 @@ final class ClientNrpe {
         byte[] tampon = new byte[PaquetNrpe.TAILLE];
         int total = 0;
         while (total < tampon.length) {
-            socket.setSoTimeout(restant(fin, delai));
+            socket.setSoTimeout(restant(fin));
             int n = socket.getInputStream().read(tampon, total, tampon.length - total);
             if (n < 0) {
                 break;
@@ -94,7 +96,7 @@ final class ClientNrpe {
     }
 
     /** Millisecondes avant l'échéance ; au moins 1, car 0 signifie « sans limite » pour une socket. */
-    private static int restant(long fin, Duration delai) throws SocketTimeoutException {
+    private static int restant(long fin) throws SocketTimeoutException {
         long ms = (fin - System.nanoTime()) / 1_000_000;
         if (ms <= 0) {
             throw new SocketTimeoutException();

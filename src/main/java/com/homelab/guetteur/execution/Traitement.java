@@ -32,6 +32,14 @@ public class Traitement {
 
     private volatile Predicate<Donnees.Surveille> injoignable = cible -> false;
 
+    private volatile Runnable echecSuite = () -> {
+    };
+
+    /** Appelé chaque fois que la suite d'un résultat (observateur) échoue : base injoignable, par exemple. */
+    public void surEchecSuite(Runnable action) {
+        this.echecSuite = action;
+    }
+
     public void injoignableSi(Predicate<Donnees.Surveille> condition) {
         this.injoignable = condition;
     }
@@ -63,6 +71,7 @@ public class Traitement {
                     // l'état est déjà à jour : une panne de la base ne doit pas arrêter les contrôles
                     LOG.error("Suite du résultat en échec : {} / {}", cible.definition().hote(),
                             cible.definition().service(), e);
+                    echecSuite.run();
                 }
             }
             return changements;

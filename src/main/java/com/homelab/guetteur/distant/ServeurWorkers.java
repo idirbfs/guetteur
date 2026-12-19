@@ -34,10 +34,16 @@ import org.slf4j.LoggerFactory;
 public class ServeurWorkers implements Distant, AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(ServeurWorkers.class);
-    private static final int SILENCE_MAX_MS = 20_000;
-    private static final int PRESENTATION_MS = 5_000;
-    private static final int PLACES_MAX = 2_000;
-    private static final Duration MARGE = Duration.ofSeconds(10);
+
+    /**
+     * Bornes des liaisons : silence toléré d'un worker, durée de la présentation (nom et jeton), places au plus retenues
+     * par worker, marge ajoutée au délai d'un contrôle avant de le déclarer sans réponse, présentations simultanées.
+     */
+    public record Bornes(Duration silenceMax, Duration presentation, int placesMax, Duration marge,
+            int presentationsSimultanees) {
+        public static final Bornes DEFAUT = new Bornes(Duration.ofSeconds(20), Duration.ofSeconds(5), 2_000,
+                Duration.ofSeconds(10), 64);
+    }
 
     private record Travail(long id, List<String> arguments, CompletableFuture<ResultatControle> attente) {
     }
@@ -66,12 +72,20 @@ public class ServeurWorkers implements Distant, AutoCloseable {
     private final Map<String, List<Liaison>> liaisons = new HashMap<>();
     private final Map<String, ArrayDeque<Travail>> attentes = new HashMap<>();
     private final ScheduledExecutorService echeancier;
-    private final Semaphore presentations = new Semaphore(64);
+    private final Semaphore presentations;
+    private final Bornes bornes;
     private long dernierId;
 
     /** {@code tls} nul : permis sur la boucle locale seulement, les commandes pouvant porter des secrets. */
     public ServeurWorkers(InetSocketAddress adresse, SSLContext tls, List<Jeton> jetons, Duration delai)
             throws IOException {
+        this(adresse, tls, jetons, delai, Bornes.DEFAUT);
+    }
+
+    public ServeurWorkers(InetSocketAddress adresse, SSLContext tls, List<Jeton> jetons, Duration delai, Bornes bornes)
+            throws IOException {
+        this.bornes = bornes;
+        this.presentations = new Semaphore(bornes.presentationsSimultanees());
         if (tls == null && !adresse.getAddress().isLoopbackAddress()) {
             throw new IllegalArgumentException("workers sur " + adresse + " : TLS obligatoire hors de la boucle locale");
         }
@@ -130,7 +144,7 @@ public class ServeurWorkers implements Distant, AutoCloseable {
             var choisie = libre;
             choisie.enVol.put(travail.id(), travail);
             choisie.echeances.put(travail.id(), echeancier.schedule(() -> conclure(choisie, travail.id(), null),
-                    delai.plus(MARGE).toMillis(), TimeUnit.MILLISECONDS));
+                    delai.plus(bornes.marge()).toMillis(), TimeUnit.MILLISECONDS));
             choisie.envois.add(Message.controle(travail.id(), travail.arguments()));
         }
     }
@@ -172,9 +186,9 @@ public class ServeurWorkers implements Distant, AutoCloseable {
         Liaison liaison = null;
         boolean enPresentation = true;
         // sur toute la présentation : un délai par lecture se contourne en envoyant un octet de temps en temps
-        var coupure = echeancier.schedule(() -> fermer(socket), PRESENTATION_MS, TimeUnit.MILLISECONDS);
+        var coupure = echeancier.schedule(() -> fermer(socket), bornes.presentation().toMillis(), TimeUnit.MILLISECONDS);
         try (socket) {
-            socket.setSoTimeout(PRESENTATION_MS);
+            socket.setSoTimeout((int) bornes.presentation().toMillis());
             var entree = new BufferedInputStream(socket.getInputStream());
             var sortie = socket.getOutputStream();
             var bonjour = Message.lire(entree);
@@ -187,9 +201,9 @@ public class ServeurWorkers implements Distant, AutoCloseable {
             coupure.cancel(false);
             presentations.release();
             enPresentation = false;
-            socket.setSoTimeout(SILENCE_MAX_MS);
+            socket.setSoTimeout((int) bornes.silenceMax().toMillis());
             Message.bienvenue(delai.toMillis()).ecrire(sortie);
-            liaison = new Liaison(socket, jeton.nom(), jeton.zone(), Math.min(bonjour.places(), PLACES_MAX));
+            liaison = new Liaison(socket, jeton.nom(), jeton.zone(), Math.min(bonjour.places(), bornes.placesMax()));
             var active = liaison;
             Thread ecrivain = Thread.ofVirtual().name("envoi-" + jeton.nom()).start(() -> envoyer(active, sortie));
             synchronized (this) {
@@ -198,9 +212,9 @@ public class ServeurWorkers implements Distant, AutoCloseable {
             LOG.info("Worker {} connecté (zone {}, {} places)", active.nom, active.zone, active.places);
             try {
                 for (var message = Message.lire(entree); message != null; message = Message.lire(entree)) {
-                    if (message.type().equals("resultat") && message.id() != null && message.resultat() != null) {
+                    if ("resultat".equals(message.type()) && message.id() != null && message.resultat() != null) {
                         conclure(active, message.id(), borner(message.resultat()));
-                    } else if (message.type().equals("vivant")) {
+                    } else if ("vivant".equals(message.type())) {
                         active.envois.add(Message.vivant());
                     }
                 }

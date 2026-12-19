@@ -1,0 +1,17 @@
+{{- if .Values.podMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ .Values.noms.guetteur }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app: {{ .Values.noms.guetteur }}
+  podMetricsEndpoints:
+    - port: metriques
+      path: /metrics
+      interval: {{ .Values.podMonitor.intervalle }}
+{{- end }}

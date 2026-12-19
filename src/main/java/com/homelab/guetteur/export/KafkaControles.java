@@ -13,6 +13,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
@@ -30,9 +31,21 @@ import tools.jackson.databind.json.JsonMapper;
 public class KafkaControles implements Traitement.Observateur, AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(KafkaControles.class);
-    private static final int FILE_MAX = 10_000;
 
-    private final Producer<String, String> producteur;
+    /**
+     * Bornes : messages gardés avant d'en perdre, délai avant de réessayer de créer un producteur qui n'a pas pu l'être
+     * (adresse du broker introuvable, par exemple), et attente de l'envoi des derniers messages à la fermeture.
+     */
+    public record Reglages(int fileMax, Duration reessai, Duration fermeture) {
+        public static final Reglages DEFAUT = new Reglages(10_000, Duration.ofSeconds(30), Duration.ofSeconds(5));
+    }
+
+    private Reglages reglages = Reglages.DEFAUT;
+
+    private final Supplier<Producer<String, String>> fabrique;
+    private final LongSupplier millis;
+    private Producer<String, String> producteur;
+    private long prochainEssai;
     private final String topic;
     private final int replica;
     private final LongSupplier horloge;
@@ -43,24 +56,38 @@ public class KafkaControles implements Traitement.Observateur, AutoCloseable {
     /** @param horloge secondes epoch UTC ; {@code envoi} : exécute l'envoi (un seul fil, pour garder l'ordre) */
     public KafkaControles(Producer<String, String> producteur, String topic, int replica, LongSupplier horloge,
             Executor envoi) {
-        this(producteur, topic, replica, horloge, envoi, null);
+        this(() -> producteur, topic, replica, horloge, envoi, System::currentTimeMillis, null);
+        this.producteur = producteur;
     }
 
-    /** Un fil dédié et une file de {@value #FILE_MAX} messages. */
-    public static KafkaControles avecFile(Producer<String, String> producteur, String topic, int replica,
-            LongSupplier horloge) {
-        var pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(FILE_MAX),
+    /**
+     * Le producteur est créé par {@code fabrique} au premier envoi, dans le fil d'envoi : une adresse de broker introuvable ne
+     * doit jamais empêcher Guetteur de démarrer. Un échec compte le message comme perdu et la création est retentée après
+     * 30 s. @param millis horloge de ces délais, en millisecondes
+     */
+    public KafkaControles(Supplier<Producer<String, String>> fabrique, String topic, int replica, LongSupplier horloge,
+            Executor envoi, LongSupplier millis) {
+        this(fabrique, topic, replica, horloge, envoi, millis, null);
+    }
+
+    /** Un fil dédié et une file de {@code reglages.fileMax()} messages. */
+    public static KafkaControles avecFile(Supplier<Producer<String, String>> fabrique, String topic, int replica,
+            LongSupplier horloge, Reglages reglages) {
+        var pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(reglages.fileMax()),
                 tache -> {
                     var fil = new Thread(tache, "kafka-controles");
                     fil.setDaemon(true);
                     return fil;
                 });
-        return new KafkaControles(producteur, topic, replica, horloge, pool, pool);
+        var kafka = new KafkaControles(fabrique, topic, replica, horloge, pool, System::currentTimeMillis, pool);
+        kafka.reglages = reglages;
+        return kafka;
     }
 
-    private KafkaControles(Producer<String, String> producteur, String topic, int replica, LongSupplier horloge,
-            Executor envoi, ExecutorService proprietaire) {
-        this.producteur = producteur;
+    private KafkaControles(Supplier<Producer<String, String>> fabrique, String topic, int replica, LongSupplier horloge,
+            Executor envoi, LongSupplier millis, ExecutorService proprietaire) {
+        this.fabrique = fabrique;
+        this.millis = millis;
         this.topic = topic;
         this.replica = replica;
         this.horloge = horloge;
@@ -96,7 +123,12 @@ public class KafkaControles implements Traitement.Observateur, AutoCloseable {
 
     private void envoyer(ProducerRecord<String, String> enregistrement) {
         try {
-            producteur.send(enregistrement, (metadonnees, erreur) -> {
+            var courant = producteur();
+            if (courant == null) {
+                perdu(new IllegalStateException("producteur Kafka indisponible"));
+                return;
+            }
+            courant.send(enregistrement, (metadonnees, erreur) -> {
                 if (erreur != null) {
                     perdu(erreur);
                 }
@@ -104,6 +136,20 @@ public class KafkaControles implements Traitement.Observateur, AutoCloseable {
         } catch (RuntimeException e) {
             perdu(e);
         }
+    }
+
+    /** Appelé par le seul fil d'envoi (ou, en essai, par l'appelant) : crée le producteur au besoin. */
+    private synchronized Producer<String, String> producteur() {
+        if (producteur == null && millis.getAsLong() >= prochainEssai) {
+            try {
+                producteur = fabrique.get();
+            } catch (RuntimeException e) {
+                prochainEssai = millis.getAsLong() + reglages.reessai().toMillis();
+                LOG.error("Kafka : producteur impossible à créer, nouvel essai dans {} s : {}", reglages.reessai().toSeconds(),
+                        e.toString());
+            }
+        }
+        return producteur;
     }
 
     private void perdu(Exception cause) {
@@ -127,6 +173,10 @@ public class KafkaControles implements Traitement.Observateur, AutoCloseable {
                 Thread.currentThread().interrupt();
             }
         }
-        producteur.close(Duration.ofSeconds(5));
+        synchronized (this) {
+            if (producteur != null) {
+                producteur.close(reglages.fermeture());
+            }
+        }
     }
 }

@@ -11,7 +11,6 @@ import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.function.LongSupplier;
 
 /**
@@ -34,12 +33,19 @@ public class JournalControles implements Traitement.Observateur {
     private final Path dossier;
     private final String prefixe;
     private final LongSupplier horloge;
+    private String droits = ExportCsv.DROITS_PAR_DEFAUT;
 
     /** @param horloge secondes epoch UTC */
     public JournalControles(Path dossier, String prefixe, LongSupplier horloge) {
         this.dossier = dossier.toAbsolutePath();
         this.prefixe = prefixe;
         this.horloge = horloge;
+    }
+
+    /** @param droits droits POSIX des fichiers créés, par exemple {@code rw-r--r--} */
+    public JournalControles avecDroits(String droits) {
+        this.droits = droits;
+        return this;
     }
 
     @Override
@@ -64,7 +70,7 @@ public class JournalControles implements Traitement.Observateur {
             Files.writeString(chemin, texte, StandardCharsets.UTF_8, StandardOpenOption.CREATE,
                     StandardOpenOption.APPEND);
             if (nouveau) {
-                ExportCsv.lisiblePourTous(chemin);
+                ExportCsv.appliquerDroits(chemin, droits);
             }
         } catch (IOException e) {
             throw new UncheckedIOException("journal des contrôles impossible : " + chemin, e);

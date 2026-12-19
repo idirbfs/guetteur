@@ -40,12 +40,27 @@ public final class Repartition {
      * différentes dans une même unité.
      */
     public static List<Unite> unites(Configuration c, Map<String, double[]> charges, int total) {
+        refuserEtiquettesDeServices(c);
+        var etiquettes = new HashMap<String, Integer>();
+        c.hotes().forEach(h -> etiquettes.put(h.hote(), etiquette(h, total)));
+        var unites = new ArrayList<Unite>();
+        for (var hotes : blocs(c).values()) {
+            unites.add(unite(hotes, etiquettes, charges));
+        }
+        return unites;
+    }
+
+    private static void refuserEtiquettesDeServices(Configuration c) {
         for (var service : c.services()) {
             if (service.options().variables().containsKey(ETIQUETTE)) {
                 throw new ErreurConfiguration("service " + service.hote() + "/" + service.service()
                         + " : poser _REPLICA sur l'hôte");
             }
         }
+    }
+
+    /** Les hôtes liés par un parent ou une dépendance restent ensemble : un bloc par racine. */
+    private static Map<String, List<String>> blocs(Configuration c) {
         var parent = new HashMap<String, String>();
         c.hotes().forEach(h -> parent.put(h.hote(), h.hote()));
         for (var h : c.hotes()) {
@@ -58,33 +73,36 @@ public final class Repartition {
         for (var h : c.hotes()) {
             membres.computeIfAbsent(racine(parent, h.hote()), r -> new ArrayList<>()).add(h.hote());
         }
-        var etiquettes = new HashMap<String, Integer>();
-        c.hotes().forEach(h -> etiquettes.put(h.hote(), etiquette(h, total)));
-        var unites = new ArrayList<Unite>();
-        for (var hotes : membres.values()) {
-            int epingle = -1;
-            String qui = null;
-            double[] charge = new double[Charge.CRENEAUX];
-            for (String hote : hotes) {
-                int e = etiquettes.get(hote);
-                if (e >= 0) {
-                    if (epingle >= 0 && e != epingle) {
-                        throw new ErreurConfiguration("hôtes " + qui + " et " + hote + " liés par un parent ou une dépendance : "
-                                + "_REPLICA " + epingle + " et " + e + " ; poser la même variable sur les deux");
-                    }
-                    epingle = e;
-                    qui = hote;
+        return membres;
+    }
+
+    /** Un bloc d'hôtes : son épinglage (le même pour tous ceux qui en portent un) et sa charge cumulée. */
+    private static Unite unite(List<String> hotes, Map<String, Integer> etiquettes, Map<String, double[]> charges) {
+        int epingle = -1;
+        String qui = null;
+        double[] charge = new double[Charge.CRENEAUX];
+        for (String hote : hotes) {
+            int e = etiquettes.get(hote);
+            if (e >= 0) {
+                if (epingle >= 0 && e != epingle) {
+                    throw new ErreurConfiguration("hôtes " + qui + " et " + hote + " liés par un parent ou une dépendance : "
+                            + "_REPLICA " + epingle + " et " + e + " ; poser la même variable sur les deux");
                 }
-                var c1 = charges.get(hote);
-                if (c1 != null) {
-                    for (int t = 0; t < charge.length; t++) {
-                        charge[t] += c1[t];
-                    }
-                }
+                epingle = e;
+                qui = hote;
             }
-            unites.add(new Unite(List.copyOf(hotes), epingle, charge));
+            ajouter(charge, charges.get(hote));
         }
-        return unites;
+        return new Unite(List.copyOf(hotes), epingle, charge);
+    }
+
+    private static void ajouter(double[] total, double[] ajout) {
+        if (ajout == null) {
+            return;
+        }
+        for (int t = 0; t < total.length; t++) {
+            total[t] += ajout[t];
+        }
     }
 
     /**
@@ -102,18 +120,7 @@ public final class Repartition {
         var charges = new HashMap<Integer, double[]>();
         membres.forEach(m -> charges.put(m, new double[Charge.CRENEAUX]));
         var resultat = new LinkedHashMap<String, Integer>();
-        var libres = new ArrayList<Unite>();
-        for (var u : unites) {
-            if (u.epingle() >= 0 && membres.contains(u.epingle())) {
-                poser(u, u.epingle(), charges, resultat);
-            } else {
-                if (u.epingle() >= 0) {
-                    avertir.accept("hôte " + u.hotes().get(0) + (u.hotes().size() > 1 ? " et ses liés" : "")
-                            + " : _REPLICA " + u.epingle() + " n'est pas vivant, supervisé ailleurs");
-                }
-                libres.add(u);
-            }
-        }
+        var libres = poserLesEpingles(unites, membres, charges, resultat, avertir);
         libres.sort(Comparator.comparingDouble(Unite::pointe).reversed().thenComparing(u -> u.hotes().get(0)));
         // d'abord, chacun reste chez son ancien propriétaire tant que celui-ci ne dépasse pas sa part (à la tolérance
         // près) : seuls les hôtes d'un réplica disparu, d'un réplica trop chargé ou nouveaux sont déplacés
@@ -129,18 +136,41 @@ public final class Repartition {
             }
         }
         for (var u : deplaces) {
-            int meilleur = -1;
-            double pointeMeilleure = Double.MAX_VALUE;
-            for (int m : membres) {
-                double p = pointeAvec(charges.get(m), u.charge());
-                if (p < pointeMeilleure - 1e-12) {
-                    pointeMeilleure = p;
-                    meilleur = m;
-                }
-            }
-            poser(u, meilleur, charges, resultat);
+            poser(u, leMoinsCharge(membres, charges, u), charges, resultat);
         }
         return resultat;
+    }
+
+    /** Pose les unités épinglées sur leur réplica vivant ; rend les autres, avec un avertissement pour un épinglage mort. */
+    private static List<Unite> poserLesEpingles(List<Unite> unites, List<Integer> membres, Map<Integer, double[]> charges,
+            Map<String, Integer> resultat, Consumer<String> avertir) {
+        var libres = new ArrayList<Unite>();
+        for (var u : unites) {
+            if (u.epingle() >= 0 && membres.contains(u.epingle())) {
+                poser(u, u.epingle(), charges, resultat);
+                continue;
+            }
+            if (u.epingle() >= 0) {
+                avertir.accept("hôte " + u.hotes().get(0) + (u.hotes().size() > 1 ? " et ses liés" : "")
+                        + " : _REPLICA " + u.epingle() + " n'est pas vivant, supervisé ailleurs");
+            }
+            libres.add(u);
+        }
+        return libres;
+    }
+
+    /** Le réplica dont la pointe de charge reste la plus basse avec cette unité ; le premier en cas d'égalité. */
+    private static int leMoinsCharge(List<Integer> membres, Map<Integer, double[]> charges, Unite u) {
+        int meilleur = -1;
+        double pointeMeilleure = Double.MAX_VALUE;
+        for (int m : membres) {
+            double p = pointeAvec(charges.get(m), u.charge());
+            if (p < pointeMeilleure - 1e-12) {
+                pointeMeilleure = p;
+                meilleur = m;
+            }
+        }
+        return meilleur;
     }
 
     /**

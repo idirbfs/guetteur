@@ -25,7 +25,7 @@ public class ValidateurEnsemble implements ValidationEnsemble {
     public Optional<String> refus(Map<String, Lot> ensemble) {
         Path temporaire;
         try {
-            temporaire = Files.createTempDirectory("guetteur-validation");
+            temporaire = Files.createTempDirectory("guetteur-validation");  // NOSONAR S5443 : createTempDirectory crée un répertoire rwx------
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

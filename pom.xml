@@ -12,6 +12,7 @@
   <artifactId>guetteur</artifactId>
   <version>0.0.1-SNAPSHOT</version>
   <properties>
+    <argLine></argLine>
     <java.version>25</java.version>
   </properties>
   <dependencies>
@@ -44,7 +45,7 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <argLine>--enable-native-access=ALL-UNNAMED</argLine>
+          <argLine>@{argLine} --enable-native-access=ALL-UNNAMED</argLine>
         </configuration>
       </plugin>
       <plugin>
@@ -65,4 +66,33 @@
       </plugin>
     </plugins>
   </build>
+  <profiles>
+    <!-- Couverture pour SonarQube : mvn verify -Pcouverture sonar:sonar (voir sonar-project.properties) -->
+    <profile>
+      <id>couverture</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>0.8.14</version>
+            <executions>
+              <execution>
+                <goals>
+                  <goal>prepare-agent</goal>
+                </goals>
+              </execution>
+              <execution>
+                <id>rapport</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>report</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

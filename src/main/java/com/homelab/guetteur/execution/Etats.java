@@ -5,6 +5,8 @@ import java.util.Map;
 
 /** Transition d'état Nagios : un problème est SOFT jusqu'au dernier essai, puis HARD. */
 public final class Etats {
+    private static final String LAST_HARD_STATE = "last_hard_state";
+
 
     private static final int SOFT = 0;
     private static final int HARD = 1;
@@ -21,20 +23,11 @@ public final class Etats {
     public static Map<String, Object> suivant(Map<String, Object> actuel, ResultatControle r, boolean hote,
             boolean injoignable, long maintenant) {
         int avant = entier(actuel, "state");
-        int etat = hote ? (r.code() <= 1 ? 0 : injoignable ? 2 : 1) : r.code();
+        int etat = hote ? etatHote(r.code(), injoignable) : r.code();
         int essais = entier(actuel, "max_check_attempts");
         boolean connu = entier(actuel, "has_been_checked") == 1;
-        int essai;
-        int type;
-        if (etat == 0) {
-            essai = 1;
-            type = HARD;
-        } else {
-            essai = !connu || avant == 0 ? 1
-                    : Math.min(essais, entier(actuel, "current_attempt")
-                            + (entier(actuel, "state_type") == SOFT ? 1 : 0));
-            type = essai >= essais ? HARD : SOFT;
-        }
+        int essai = etat == 0 ? 1 : essaiSuivant(actuel, avant, connu, essais);
+        int type = etat == 0 || essai >= essais ? HARD : SOFT;
         var changements = new HashMap<String, Object>();
         changements.put("state", etat);
         changements.put("state_type", type);
@@ -49,12 +42,28 @@ public final class Etats {
             changements.put("last_state", avant);
             changements.put("last_state_change", maintenant);
         }
-        if (type == HARD && (!connu || etat != entier(actuel, "last_hard_state"))) {
-            changements.put("last_hard_state", etat);
+        if (type == HARD && (!connu || etat != entier(actuel, LAST_HARD_STATE))) {
+            changements.put(LAST_HARD_STATE, etat);
             changements.put("last_hard_state_change", maintenant);
         }
-        changements.put("hard_state", type == HARD ? etat : entier(actuel, "last_hard_state"));
+        changements.put("hard_state", type == HARD ? etat : entier(actuel, LAST_HARD_STATE));
         return changements;
+    }
+
+    /** Un hôte répond ou non : UP, ou DOWN (UNREACHABLE derrière des parents en panne). */
+    private static int etatHote(int code, boolean injoignable) {
+        if (code <= 1) {
+            return 0;
+        }
+        return injoignable ? 2 : 1;
+    }
+
+    /** Premier échec : 1 ; échec qui continue : un essai de plus tant qu'il est SOFT, au plus {@code essais}. */
+    private static int essaiSuivant(Map<String, Object> actuel, int avant, boolean connu, int essais) {
+        if (!connu || avant == 0) {
+            return 1;
+        }
+        return Math.min(essais, entier(actuel, "current_attempt") + (entier(actuel, "state_type") == SOFT ? 1 : 0));
     }
 
     private static int entier(Map<String, Object> ligne, String colonne) {

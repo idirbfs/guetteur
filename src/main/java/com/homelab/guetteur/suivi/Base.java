@@ -25,13 +25,18 @@ public final class Base implements AutoCloseable {
      *        ne traite que ses événements et ses notifications
      */
     public Base(String url, String utilisateur, String motDePasse, int replica, int replicas) {
+        this(url, utilisateur, motDePasse, replica, replicas, 10);
+    }
+
+    /** @param connexionsMax taille maximale du pool de connexions : au moins le nombre de retours de contrôle parallèles */
+    public Base(String url, String utilisateur, String motDePasse, int replica, int replicas, int connexionsMax) {
         this.replica = replica;
         this.replicas = replicas;
         var reglages = new HikariConfig();
         reglages.setJdbcUrl(url);
         reglages.setUsername(utilisateur);
         reglages.setPassword(motDePasse);
-        reglages.setMaximumPoolSize(10);
+        reglages.setMaximumPoolSize(connexionsMax);
         source = new HikariDataSource(reglages);
         Flyway.configure().dataSource(source).locations("classpath:db/migration").load().migrate();
         sql = JdbcClient.create(source);

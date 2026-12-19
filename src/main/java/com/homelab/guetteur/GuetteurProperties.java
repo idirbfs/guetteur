@@ -10,12 +10,17 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record GuetteurProperties(@DefaultValue("") String configuration, @DefaultValue Execution execution,
         @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis, @DefaultValue MesuresReglages mesures, @DefaultValue Workers workers, @DefaultValue Secours secours, @DefaultValue Partage partage,
         @DefaultValue Versionnee versionnee, @DefaultValue Export export, @DefaultValue Kafka kafka,
-        @DefaultValue Metriques metriques) {
+        @DefaultValue Metriques metriques, @DefaultValue Suivi suivi, @DefaultValue Notification notification) {
+    private static final String BOUCLE_LOCALE = "127.0.0.1";
+
 
     /** {@code port} à 0 : pas de workers distants. */
-    public record Workers(@DefaultValue("0") int port, @DefaultValue("127.0.0.1") String adresse,
+    public record Workers(@DefaultValue("0") int port, @DefaultValue(BOUCLE_LOCALE) String adresse,
             @DefaultValue("") String jetons, @DefaultValue("") String magasin, @DefaultValue("") String motDePasse,
-            @DefaultValue("") String temoin) {
+            @DefaultValue("") String temoin, @DefaultValue("15s") Duration surveillance,
+            @DefaultValue("20s") Duration silenceMax, @DefaultValue("5s") Duration presentation,
+            @DefaultValue("2000") int placesMax, @DefaultValue("10s") Duration marge,
+            @DefaultValue("64") int presentationsSimultanees) {
     }
 
     /**
@@ -32,7 +37,7 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
             @DefaultValue("10s") Duration isolement) {
 
         public Partage {
-            if (!mode.equals("statique") && !mode.equals("dynamique")) {
+            if (!"statique".equals(mode) && !"dynamique".equals(mode)) {
                 throw new IllegalArgumentException("guetteur.partage.mode = « " + mode + " » : statique ou dynamique");
             }
             if (dynamique(mode) && !isolement.isZero() && isolement.compareTo(presence) >= 0) {
@@ -47,7 +52,7 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
         }
 
         private static boolean dynamique(String mode) {
-            return mode.equals("dynamique");
+            return "dynamique".equals(mode);
         }
     }
 
@@ -59,8 +64,10 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
     public record Versionnee(@DefaultValue("") String racine, @DefaultValue("") String locale,
             @DefaultValue("1m") Duration scrutation, @DefaultValue("5s") Duration activation,
             @DefaultValue("5s") Duration suivi, @DefaultValue("1h") Duration annonce, @DefaultValue("0") int port,
-            @DefaultValue("127.0.0.1") String adresse, @DefaultValue("") String jetons,
-            @DefaultValue("") String magasin, @DefaultValue("") String motDePasse) {
+            @DefaultValue(BOUCLE_LOCALE) String adresse, @DefaultValue("") String jetons,
+            @DefaultValue("") String magasin, @DefaultValue("") String motDePasse,
+            @DefaultValue("15s") Duration dureeVerrou, @DefaultValue("2m") Duration attenteAmorcage,
+            @DefaultValue("1000000") int corpsMax) {
 
         public boolean actif() {
             return !racine.isBlank();
@@ -72,18 +79,24 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
      * {@code services-<indice>.csv} avec plusieurs réplicas, chacun écrivant les hôtes qu'il garde) est réécrit en entier
      * toutes les {@code intervalle}.
      */
-    public record Export(@DefaultValue("") String dossier, @DefaultValue("1m") Duration intervalle) {
+    public record Export(@DefaultValue("") String dossier, @DefaultValue("1m") Duration intervalle,
+            @DefaultValue("rw-r--r--") String droits) {
     }
 
     /**
      * Publication de chaque contrôle sur un topic Kafka (JSON, clé {@code hote/service}). {@code serveurs} vide : pas de
      * publication. Chaque réplica publie ses propres contrôles.
      */
-    public record Kafka(@DefaultValue("") String serveurs, @DefaultValue("guetteur.controles") String topic) {
+    public record Kafka(@DefaultValue("") String serveurs, @DefaultValue("guetteur.controles") String topic,
+            @DefaultValue("10000") int fileMax, @DefaultValue("30s") Duration reessai,
+            @DefaultValue("5s") Duration fermeture, @DefaultValue("all") String acks,
+            @DefaultValue("20ms") Duration linger, @DefaultValue("2s") Duration attenteMax,
+            @DefaultValue("10s") Duration delaiRequete, @DefaultValue("30s") Duration delaiLivraison) {
     }
 
     /** Métriques Prometheus ({@code GET /metrics}). {@code port} à 0 : pas de serveur. Hors boucle locale : à l'intérieur du cluster seulement. */
-    public record Metriques(@DefaultValue("0") int port, @DefaultValue("127.0.0.1") String adresse) {
+    public record Metriques(@DefaultValue("0") int port, @DefaultValue(BOUCLE_LOCALE) String adresse,
+            @DefaultValue("3") int resultatsAttendus, @DefaultValue("60s") Duration fenetreEchec) {
     }
 
     public record Secours(@DefaultValue("false") boolean actif, @DefaultValue("guetteur:chef") String cle,
@@ -91,20 +104,36 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
     }
 
     /** {@code url} : écriture au protocole InfluxDB ; {@code graphe} : lien posé sur chaque objet dans Thruk. */
-    public record MesuresReglages(@DefaultValue("") String url, @DefaultValue("") String graphe) {
+    public record MesuresReglages(@DefaultValue("") String url, @DefaultValue("") String graphe,
+            @DefaultValue("2s") Duration intervalle, @DefaultValue("200000") int fileMax, @DefaultValue("5000") int lot,
+            @DefaultValue("3s") Duration delaiConnexion, @DefaultValue("10s") Duration delai) {
     }
 
     /** Sans URL : les états sont perdus à l'arrêt. */
-    public record Redis(@DefaultValue("") String url, @DefaultValue("guetteur:etats") String cle) {
+    public record Redis(@DefaultValue("") String url, @DefaultValue("guetteur:etats") String cle,
+            @DefaultValue("1s") Duration sauvegarde) {
     }
 
     /** Sans URL : H2 en mémoire. */
     public record Stockage(@DefaultValue("") String url, @DefaultValue("") String utilisateur,
-            @DefaultValue("") String motDePasse) {
+            @DefaultValue("") String motDePasse, @DefaultValue("10") int connexionsMax) {
+    }
+
+    /** Tâches de fond du suivi : le « tic » (arrêts, acquittements), l'actualisation des périodes, la veille du journal. */
+    public record Suivi(@DefaultValue("1s") Duration tic, @DefaultValue("30s") Duration periodes,
+            @DefaultValue("30s") Duration journal, @DefaultValue("200000") int journalLignesMax) {
+    }
+
+    /** Envoi des notifications : cadence, abandon après un délai, attente maximale entre deux essais, lot par passage. */
+    public record Notification(@DefaultValue("2s") Duration envoi, @DefaultValue("24h") Duration abandon,
+            @DefaultValue("10m") Duration attenteMax, @DefaultValue("50") int lot) {
     }
 
     public record Execution(@DefaultValue("false") boolean active, @DefaultValue("200") int paralleles,
             @DefaultValue("10s") Duration delai, @DefaultValue("/usr/lib/nagios/plugins") List<Path> repertoiresPlugins,
-            @DefaultValue("true") boolean nrpeInterne, @DefaultValue("5000") int parallelesReseau) {
+            @DefaultValue("true") boolean nrpeInterne, @DefaultValue("5000") int parallelesReseau,
+            @DefaultValue("8192") int sortieMax, @DefaultValue("8") int retoursParalleles,
+            @DefaultValue("/usr/bin/setsid") String setsid, @DefaultValue("15s") Duration fraicheur,
+            @DefaultValue("30s") Duration bilan) {
     }
 }

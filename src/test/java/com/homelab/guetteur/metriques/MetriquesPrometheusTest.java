@@ -174,6 +174,44 @@ class MetriquesPrometheusTest {
     }
 
     @Test
+    void leServeurRepondSurReadyAvecLaRaisonQuandLePodNEstPasPret() throws Exception {
+        var prete = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var disponibilite = new Disponibilite(true, () -> 5, new Activite(), System::currentTimeMillis) {
+            @Override
+            public boolean prete() {
+                return prete.get();
+            }
+
+            @Override
+            public String raison() {
+                return "0 résultat sur 3 attendus";
+            }
+        };
+        try (var serveur = new ServeurMetriques(new MetriquesPrometheus(donnees, null), disponibilite)) {
+            serveur.demarrer(new java.net.InetSocketAddress("127.0.0.1", 0));
+            var non = (HttpURLConnection) URI.create("http://127.0.0.1:" + serveur.port() + "/ready").toURL()
+                    .openConnection();
+            assertEquals(503, non.getResponseCode());
+            assertEquals("0 résultat sur 3 attendus\n", new String(non.getErrorStream().readAllBytes(), StandardCharsets.UTF_8));
+            prete.set(true);
+            var oui = (HttpURLConnection) URI.create("http://127.0.0.1:" + serveur.port() + "/ready").toURL()
+                    .openConnection();
+            assertEquals(200, oui.getResponseCode());
+            assertEquals("pret\n", new String(oui.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test
+    void sansDisponibiliteReadyN_existePas() throws Exception {
+        try (var serveur = new ServeurMetriques(new MetriquesPrometheus(donnees, null))) {
+            serveur.demarrer(new java.net.InetSocketAddress("127.0.0.1", 0));
+            var c = (HttpURLConnection) URI.create("http://127.0.0.1:" + serveur.port() + "/ready").toURL()
+                    .openConnection();
+            assertEquals(404, c.getResponseCode());
+        }
+    }
+
+    @Test
     void leServeurRepondSurMetricsEnTexteEtRefuseLeReste() throws Exception {
         maj("Charge", Map.of("has_been_checked", 1, "state", 2, "last_hard_state", 2));
         try (var serveur = new ServeurMetriques(new MetriquesPrometheus(donnees, null))) {

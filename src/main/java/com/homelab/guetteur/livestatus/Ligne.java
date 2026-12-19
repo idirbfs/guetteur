@@ -60,28 +60,21 @@ public final class Ligne extends AbstractMap<String, Object> {
         }
     }
 
+    /** Rendu par {@link #deLObjetLie} quand la colonne ne vient ni d'une valeur propre ni de l'hôte ou du service lié. */
+    private static final Object AUCUNE = new Object();
+
     @Override
     public Object get(Object cle) {
         if (!(cle instanceof String colonne)) {
             return null;
         }
         if (!defauts.containsKey(colonne)) {
-            // préfixe de sa propre table : seules les lignes d'hôte et de service l'acceptent
-            String prefixe = services != null ? "host_" : defauts.containsKey("description") ? "service_" : null;
-            return prefixe != null && colonne.startsWith(prefixe) ? get(colonne.substring(prefixe.length())) : null;
+            return prefixee(colonne);
         }
-        // une valeur propre l'emporte : le journal garde les noms d'objets qui n'existent plus
         if (hote != null || service != null) {
-            Object propre = valeurs.get(colonne);
-            if (propre != null) {
-                return propre;
-            }
-            String nom = colonne.startsWith("current_") ? colonne.substring(8) : colonne;
-            if (hote != null && nom.startsWith("host_")) {
-                return hote.get(nom.substring(5));
-            }
-            if (service != null && nom.startsWith("service_")) {
-                return service.get(nom.substring(8));
+            Object lue = deLObjetLie(colonne);
+            if (lue != AUCUNE) {
+                return lue;
             }
         }
         if (services != null && colonne.startsWith("num_services")) {
@@ -89,6 +82,28 @@ public final class Ligne extends AbstractMap<String, Object> {
         }
         Object valeur = valeurs.get(colonne);
         return valeur != null ? valeur : defauts.get(colonne);
+    }
+
+    /** Colonne inconnue : préfixe de sa propre table, que seules les lignes d'hôte et de service acceptent. */
+    private Object prefixee(String colonne) {
+        String prefixe = services != null ? "host_" : defauts.containsKey("description") ? "service_" : null;
+        return prefixe != null && colonne.startsWith(prefixe) ? get(colonne.substring(prefixe.length())) : null;
+    }
+
+    /** Une valeur propre l'emporte (le journal garde les noms d'objets qui n'existent plus), puis l'hôte ou le service lié. */
+    private Object deLObjetLie(String colonne) {
+        Object propre = valeurs.get(colonne);
+        if (propre != null) {
+            return propre;
+        }
+        String nom = colonne.startsWith("current_") ? colonne.substring(8) : colonne;
+        if (hote != null && nom.startsWith("host_")) {
+            return hote.get(nom.substring(5));
+        }
+        if (service != null && nom.startsWith("service_")) {
+            return service.get(nom.substring(8));
+        }
+        return AUCUNE;
     }
 
     private int compter(String colonne) {
@@ -99,8 +114,8 @@ public final class Ligne extends AbstractMap<String, Object> {
             case "num_services_unknown" -> 3;
             default -> -1;
         };
-        boolean attente = colonne.equals("num_services_pending");
-        if (colonne.equals("num_services")) {
+        boolean attente = "num_services_pending".equals(colonne);
+        if ("num_services".equals(colonne)) {
             return services.size();
         }
         int n = 0;

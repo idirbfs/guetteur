@@ -42,8 +42,6 @@ class ConfigurationVersionnee {
 
     private static final Logger LOG = LoggerFactory.getLogger(ConfigurationVersionnee.class);
     private static final String CLE_CHEFFE = "guetteur:configuration:chef";
-    private static final Duration DUREE_VERROU = Duration.ofSeconds(15);
-    private static final Duration ATTENTE_AMORCAGE = Duration.ofMinutes(2);
 
     /** La connexion à la base, propre à cette fonction (tables communes à toutes les instances, sans réplica). */
     static final class BaseConfiguration implements DisposableBean {
@@ -85,7 +83,7 @@ class ConfigurationVersionnee {
 
     @Bean(destroyMethod = "close")
     Cheffe cheffe(GuetteurProperties reglages) {
-        return new Cheffe(reglages.redis().url(), CLE_CHEFFE, DUREE_VERROU);
+        return new Cheffe(reglages.redis().url(), CLE_CHEFFE, reglages.versionnee().dureeVerrou());
     }
 
     /** La vérification de Guetteur, appliquée à un ensemble écrit dans un répertoire temporaire. */
@@ -102,7 +100,7 @@ class ConfigurationVersionnee {
     @Bean
     Scrutateur scrutateur(GuetteurProperties reglages, DepotVersions depot, ValidationEnsemble validation, Cheffe cheffe) {
         return new Scrutateur(Path.of(reglages.versionnee().racine()), depot, validation, cheffe,
-                ConfigurationVersionnee::maintenant, reglages.versionnee().annonce());
+                ConfigurationVersionnee::maintenant);
     }
 
     @Bean
@@ -121,7 +119,7 @@ class ConfigurationVersionnee {
         Path locale = v.locale().isBlank() ? Path.of(System.getProperty("java.io.tmpdir"), "guetteur-configuration")
                 : Path.of(v.locale());
         var suiveur = new Suiveur(depot, materialiseur, locale);
-        suiveur.amorcer(ATTENTE_AMORCAGE, () -> {
+        suiveur.amorcer(v.attenteAmorcage(), () -> {
             if (cheffe.getAsBoolean()) {
                 scrutateur.scruter(false);
                 activateur.activer();
@@ -160,7 +158,7 @@ class ConfigurationVersionnee {
                     + " guetteur.versionnee.magasin (TLS)");
         }
         var serveur = new ServeurConfiguration(depot, JetonsApplications.lire(Path.of(v.jetons())),
-                ConfigurationVersionnee::maintenant, v.annonce());
+                ConfigurationVersionnee::maintenant, v.annonce()).avecCorpsMax(v.corpsMax());
         serveur.demarrer(new InetSocketAddress(v.adresse(), v.port()),
                 v.magasin().isBlank() ? null : Tls.serveur(Path.of(v.magasin()), v.motDePasse()));
         return serveur;

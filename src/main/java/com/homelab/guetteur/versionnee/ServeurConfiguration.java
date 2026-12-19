@@ -27,15 +27,23 @@ import tools.jackson.databind.json.JsonMapper;
  * toucher qu'à son application.
  */
 public class ServeurConfiguration implements AutoCloseable {
+    private static final String JETON_AUTRE_APPLICATION = "ce jeton n'est pas celui de l'application ";
+    private static final String ACTIVABLE_LE = "activableLe";
+    private static final String LOT_INCONNU = "lot inconnu";
+
 
     private static final Logger LOG = LoggerFactory.getLogger(ServeurConfiguration.class);
-    private static final int CORPS_MAX = 1_000_000;
 
     private static final class Refus extends RuntimeException {
         final int code;
 
         Refus(int code, String message) {
             super(message);
+            this.code = code;
+        }
+
+        Refus(int code, String message, Throwable cause) {
+            super(message, cause);
             this.code = code;
         }
     }
@@ -48,6 +56,7 @@ public class ServeurConfiguration implements AutoCloseable {
     private final LongSupplier horloge;
     private final Duration validiteAnnonce;
     private HttpServer serveur;
+    private volatile int corpsMax = 1_000_000;
 
     public ServeurConfiguration(DepotVersions depot, JetonsApplications jetons, LongSupplier horloge,
             Duration validiteAnnonce) {
@@ -55,6 +64,12 @@ public class ServeurConfiguration implements AutoCloseable {
         this.jetons = jetons;
         this.horloge = horloge;
         this.validiteAnnonce = validiteAnnonce;
+    }
+
+    /** @param corpsMax octets au plus d'un corps de requête ; au-delà : 413 */
+    public ServeurConfiguration avecCorpsMax(int corpsMax) {
+        this.corpsMax = corpsMax;
+        return this;
     }
 
     /** @param tls {@code null} : HTTP en clair (réservé à la boucle locale) */
@@ -110,24 +125,24 @@ public class ServeurConfiguration implements AutoCloseable {
     private Reponse router(HttpExchange echange) throws IOException {
         String methode = echange.getRequestMethod();
         String[] s = echange.getRequestURI().getPath().replaceAll("^/+|/+$", "").split("/");
-        if (s.length < 2 || !s[0].equals("configuration")) {
+        if (s.length < 2 || !"configuration".equals(s[0])) {
             throw new Refus(404, "route inconnue");
         }
-        if (s.length == 2 && s[1].equals("annonces")) {
+        if (s.length == 2 && "annonces".equals(s[1])) {
             exiger(methode, "POST");
             return annoncer(echange);
         }
-        if (s.length == 4 && s[1].equals("applications") && s[3].equals("lots")) {
+        if (s.length == 4 && "applications".equals(s[1]) && "lots".equals(s[3])) {
             exiger(methode, "GET");
             autoriser(echange, s[2]);
             return new Reponse(200, depot.lots(s[2]).stream().map(ServeurConfiguration::vue).toList());
         }
-        if (s.length == 4 && s[1].equals("applications") && s[3].equals("retour")) {
+        if (s.length == 4 && "applications".equals(s[1]) && "retour".equals(s[3])) {
             exiger(methode, "POST");
             autoriser(echange, s[2]);
             return retour(echange, s[2]);
         }
-        if (s.length == 4 && s[1].equals("lots") && s[3].equals("annuler")) {
+        if (s.length == 4 && "lots".equals(s[1]) && "annuler".equals(s[3])) {
             exiger(methode, "POST");
             return annuler(echange, s[2]);
         }
@@ -149,7 +164,7 @@ public class ServeurConfiguration implements AutoCloseable {
 
     private void autoriser(HttpExchange echange, String application) {
         if (!authentifier(echange).equals(application)) {
-            throw new Refus(403, "ce jeton n'est pas celui de l'application " + application);
+            throw new Refus(403, JETON_AUTRE_APPLICATION + application);
         }
     }
 
@@ -158,9 +173,9 @@ public class ServeurConfiguration implements AutoCloseable {
         var corps = corps(echange);
         String application = texte(corps, "application");
         if (!jeton.equals(application)) {
-            throw new Refus(403, "ce jeton n'est pas celui de l'application " + application);
+            throw new Refus(403, JETON_AUTRE_APPLICATION + application);
         }
-        long activation = date(corps, "activableLe", true);
+        long activation = date(corps, ACTIVABLE_LE, true);
         long maintenant = horloge.getAsLong();
         if (activation < maintenant) {
             throw new Refus(400, "activableLe est dans le passé");
@@ -172,9 +187,9 @@ public class ServeurConfiguration implements AutoCloseable {
 
     private Reponse annuler(HttpExchange echange, String identifiant) {
         String jeton = authentifier(echange);
-        Lot lot = depot.lot(numero(identifiant)).orElseThrow(() -> new Refus(404, "lot inconnu"));
+        Lot lot = depot.lot(numero(identifiant)).orElseThrow(() -> new Refus(404, LOT_INCONNU));
         if (!jeton.equals(lot.application())) {
-            throw new Refus(403, "ce jeton n'est pas celui de l'application " + lot.application());
+            throw new Refus(403, JETON_AUTRE_APPLICATION + lot.application());
         }
         if (lot.statut() != Statut.PROGRAMME) {
             throw new Refus(409, "seul un lot programmé s'annule, celui-ci est " + lot.statut());
@@ -189,7 +204,7 @@ public class ServeurConfiguration implements AutoCloseable {
         if (!(brut instanceof Number numero)) {
             throw new Refus(400, "lot manquant");
         }
-        Lot source = depot.lot(numero.longValue()).orElseThrow(() -> new Refus(404, "lot inconnu"));
+        Lot source = depot.lot(numero.longValue()).orElseThrow(() -> new Refus(404, LOT_INCONNU));
         if (!source.application().equals(application)) {
             throw new Refus(409, "ce lot est celui d'une autre application");
         }
@@ -198,7 +213,7 @@ public class ServeurConfiguration implements AutoCloseable {
         }
         long maintenant = horloge.getAsLong();
         // une date passée ferait passer le retour derrière le lot actif, qui resterait en place : tout de suite
-        long activation = corps.containsKey("activableLe") ? Math.max(date(corps, "activableLe", false), maintenant)
+        long activation = corps.containsKey(ACTIVABLE_LE) ? Math.max(date(corps, ACTIVABLE_LE, false), maintenant)
                 : maintenant;
         long id = depot.copierLot(source.id(), activation, maintenant);
         depot.remplacerProgrammes(application, activation, id);
@@ -209,7 +224,7 @@ public class ServeurConfiguration implements AutoCloseable {
         try {
             return Long.parseLong(texte);
         } catch (NumberFormatException e) {
-            throw new Refus(404, "lot inconnu");
+            throw new Refus(404, LOT_INCONNU);
         }
     }
 
@@ -225,9 +240,9 @@ public class ServeurConfiguration implements AutoCloseable {
         return vue;
     }
 
-    private static Map<String, Object> corps(HttpExchange echange) throws IOException {
-        byte[] octets = echange.getRequestBody().readNBytes(CORPS_MAX + 1);
-        if (octets.length > CORPS_MAX) {
+    private Map<String, Object> corps(HttpExchange echange) throws IOException {
+        byte[] octets = echange.getRequestBody().readNBytes(corpsMax + 1);
+        if (octets.length > corpsMax) {
             throw new Refus(413, "corps trop gros");
         }
         try {
@@ -238,7 +253,7 @@ public class ServeurConfiguration implements AutoCloseable {
             }
             return corps;
         } catch (tools.jackson.core.JacksonException e) {
-            throw new Refus(400, "corps JSON illisible");
+            throw new Refus(400, "corps JSON illisible", e);
         }
     }
 

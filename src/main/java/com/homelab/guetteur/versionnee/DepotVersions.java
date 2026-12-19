@@ -16,6 +16,8 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code replica}) : la base est le seul lieu où elles se mettent d'accord.
  */
 public class DepotVersions {
+    private static final String SQL_LOT = "select id, application, origine, activation, statut, cree_le, raison from config_lot";
+
 
     private final Base base;
 
@@ -72,19 +74,19 @@ public class DepotVersions {
     }
 
     public Optional<Lot> lot(long id) {
-        return base.sql().sql("select id, application, origine, activation, statut, cree_le, raison from config_lot"
+        return base.sql().sql(SQL_LOT
                 + " where id = ?").param(id).query((r, n) -> lire(r)).optional();
     }
 
     /** Les lots d'une application, le plus récent d'abord. */
     public List<Lot> lots(String application) {
-        return base.sql().sql("select id, application, origine, activation, statut, cree_le, raison from config_lot"
+        return base.sql().sql(SQL_LOT
                 + " where application = ? order by id desc").param(application).query((r, n) -> lire(r)).list();
     }
 
     /** Les lots programmés ou actifs d'une application dont la date est passée, le plus récent d'abord. */
     public List<Lot> lotsEchus(String application, long maintenant) {
-        return base.sql().sql("select id, application, origine, activation, statut, cree_le, raison from config_lot"
+        return base.sql().sql(SQL_LOT
                 + " where application = ? and statut in ('PROGRAMME', 'ACTIF') and activation <= ?"
                 + " order by activation desc, id desc").params(application, maintenant).query((r, n) -> lire(r)).list();
     }

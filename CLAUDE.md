@@ -69,6 +69,29 @@ aussi la configuration à chaud. Un réplica sans Redis cesse de contrôler apr�
 `com.homelab.guetteur.versionnee`, câblage dans `ConfigurationVersionnee`. Voir `docs/configuration-versionnee.md` et les
 réglages `guetteur.versionnee.*` de `application.properties`.
 
+## Chart Helm
+
+`charts/guetteur` : mêmes objets que `k8s/`. Après toute modification des `.cfg` ou des dashboards de `k8s/` : `scripts/synchroniser-chart.sh`,
+puis `scripts/verifier-chart.sh` (lint strict et rendu identique à kustomize). Détail : `charts/guetteur/README.md`.
+
+## Qualité
+
+`docs/qualite.md` : analyse SonarQube (`mvn verify -Pcouverture`, `sonar-project.properties`), règles respectées (complexité cognitive
+sous 16, pas de littéral dupliqué trois fois, littéral à gauche des comparaisons), points de sécurité revus (`// NOSONAR` avec raison).
+Tout réglage va dans `src/main/resources/application.properties` avec son commentaire : `ProprietesCoherenceTest` l'exige et compare
+les valeurs écrites aux défauts du code.
+
+## Exports, métriques, dashboards
+
+`guetteur.export.dossier` : instantané `services[-N].csv` (`export/ExportCsv`) et journal `controles[-N]-AAAA-MM-JJ.csv`
+(`export/JournalControles`, un observateur de `Traitement`). `guetteur.kafka.serveurs` : un message JSON par contrôle
+(`export/KafkaControles`, envoi asynchrone par une file bornée). `guetteur.metriques.port` : `GET /metrics` Prometheus
+(`metriques/MetriquesPrometheus`, `ServeurMetriques`, `Activite`). Dashboards Grafana dans `k8s/dashboards/*.json` (ConfigMap étiqueté
+`grafana_dashboard`), collecte par `k8s/podmonitor.yaml`. `GET /ready` (même port) est la `readinessProbe` du StatefulSet : `metriques/Disponibilite`,
+prête après `min(objets, 3)` résultats traités, acquise une fois ; avec `minReadySeconds`, elle fait attendre la mise à jour. Une nouvelle métrique : test dans `MetriquesPrometheusTest` d'abord. Vérifier la
+syntaxe PromQL d'un dashboard contre le Prometheus du cluster avant de pousser. Voir `docs/exploitation/` (catalogue :
+`fonctionnalites.md`).
+
 ## Cluster du homelab (Argo CD)
 
 Dépôt `https://gitea.homelab.local/spring-boot/guetteur.git`, même chaîne que APP0000 : `ci.yaml` (tests par Kaniko sur

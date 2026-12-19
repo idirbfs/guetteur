@@ -26,19 +26,30 @@ import org.slf4j.LoggerFactory;
 public class Mesures implements Traitement.Observateur {
 
     private static final Logger LOG = LoggerFactory.getLogger(Mesures.class);
-    private static final int FILE_MAX = 200_000;
-    private static final int LOT = 5_000;
     // 'étiquette'=valeur[unité];avertissement;critique;...
     private static final Pattern MESURE = Pattern.compile(
-            "(?:'((?:[^']|'')*)'|([^\\s='][^\\s=]*))=(\\S*)");
+            "(?:'((?:[^']|'')*)'|([^\\s='][^\\s=]*))=(\\S*)");  // NOSONAR S5852 : alternatives disjointes, pas de retour arrière catastrophique
     private static final Pattern NOMBRE = Pattern.compile("-?\\d+(?:\\.\\d+)?");
 
     private final URI adresse;
-    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
-    private final LinkedBlockingDeque<String> file = new LinkedBlockingDeque<>(FILE_MAX);
+    private final HttpClient client;
+    private final LinkedBlockingDeque<String> file;
+    private final Reglages reglages;
+
+    /** File d'attente, taille d'un envoi, délai de connexion et délai d'une requête. */
+    public record Reglages(int fileMax, int lot, Duration delaiConnexion, Duration delai) {
+        public static final Reglages DEFAUT = new Reglages(200_000, 5_000, Duration.ofSeconds(3), Duration.ofSeconds(10));
+    }
 
     public Mesures(URI adresse) {
+        this(adresse, Reglages.DEFAUT);
+    }
+
+    public Mesures(URI adresse, Reglages reglages) {
         this.adresse = adresse;
+        this.reglages = reglages;
+        this.client = HttpClient.newBuilder().connectTimeout(reglages.delaiConnexion()).build();
+        this.file = new LinkedBlockingDeque<>(reglages.fileMax());
     }
 
     /** Ajoute aux objets sans {@code action_url} un lien vers leur graphe. */
@@ -106,10 +117,10 @@ public class Mesures implements Traitement.Observateur {
 
     /** Vide la file par lots. Un lot refusé est remis en tête et attend le passage suivant. */
     public void envoyer() {
-        var lot = new ArrayList<String>(LOT);
-        while (file.drainTo(lot, LOT) > 0) {
+        var lot = new ArrayList<String>(reglages.lot());
+        while (file.drainTo(lot, reglages.lot()) > 0) {
             try {
-                var reponse = client.send(HttpRequest.newBuilder(adresse).timeout(Duration.ofSeconds(10))
+                var reponse = client.send(HttpRequest.newBuilder(adresse).timeout(reglages.delai())
                         .POST(HttpRequest.BodyPublishers.ofString(String.join("\n", lot))).build(),
                         HttpResponse.BodyHandlers.discarding());
                 if (reponse.statusCode() == 400) {

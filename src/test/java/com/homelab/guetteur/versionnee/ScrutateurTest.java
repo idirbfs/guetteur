@@ -36,8 +36,7 @@ class ScrutateurTest {
     void ouvrir() {
         base = Base.memoire();
         depot = new DepotVersions(base);
-        scrutateur = new Scrutateur(racine, depot, ensemble -> validation.refus(ensemble), chef::get, horloge::get,
-                Duration.ofHours(1));
+        scrutateur = new Scrutateur(racine, depot, ensemble -> validation.refus(ensemble), chef::get, horloge::get);
     }
 
     @AfterEach
@@ -112,7 +111,7 @@ class ScrutateurTest {
     @Test
     void uneRacineAbsenteOuUnDossierSansCfgNeCreeRienEtNeRetireRien() throws IOException {
         var absente = new Scrutateur(racine.resolve("nulle-part"), depot, e -> Optional.empty(), () -> true,
-                horloge::get, Duration.ofHours(1));
+                horloge::get);
         absente.scruter(false);
         assertTrue(depot.lots("web").isEmpty());
 
@@ -207,7 +206,7 @@ class ScrutateurTest {
         assertTrue(depot.lots("web").isEmpty());
         var enPanne = new Scrutateur(racine, depot, e -> Optional.empty(), () -> {
             throw new IllegalStateException("redis en panne");
-        }, horloge::get, Duration.ofHours(1));
+        }, horloge::get);
         enPanne.scruter(false);
         assertTrue(depot.lots("web").isEmpty());
     }
