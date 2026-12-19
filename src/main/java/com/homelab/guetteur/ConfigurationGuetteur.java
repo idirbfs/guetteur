@@ -333,7 +333,7 @@ class ConfigurationGuetteur {
             verrous.put("secours", GuetteurApplication.verrouSecours()::detenu);
         }
         var metriques = new MetriquesPrometheus(donnees, kafka.getIfAvailable() == null ? null : kafka.getObject()::perdus,
-                activite).avecVerrous(verrous).avecPartage(p.mode(), p.total() <= 1 ? 0 : indicePartage(reglages), p.total());
+                activite).avecPlafond(reglages.metriques().objetsAvecSeries(), reglages.metriques().fenetreRecente()).avecVerrous(verrous).avecPartage(p.mode(), p.total() <= 1 ? 0 : indicePartage(reglages), p.total());
         var serveur = new ServeurMetriques(metriques, disponibilite);
         serveur.demarrer(new java.net.InetSocketAddress(reglages.metriques().adresse(), reglages.metriques().port()));
         return serveur;

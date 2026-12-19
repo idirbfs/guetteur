@@ -96,7 +96,8 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
 
     /** Métriques Prometheus ({@code GET /metrics}). {@code port} à 0 : pas de serveur. Hors boucle locale : à l'intérieur du cluster seulement. */
     public record Metriques(@DefaultValue("0") int port, @DefaultValue(BOUCLE_LOCALE) String adresse,
-            @DefaultValue("3") int resultatsAttendus, @DefaultValue("60s") Duration fenetreEchec) {
+            @DefaultValue("3") int resultatsAttendus, @DefaultValue("60s") Duration fenetreEchec,
+            @DefaultValue("10000") int objetsAvecSeries, @DefaultValue("1h") Duration fenetreRecente) {
     }
 
     public record Secours(@DefaultValue("false") boolean actif, @DefaultValue("guetteur:chef") String cle,
