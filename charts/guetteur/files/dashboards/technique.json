@@ -1053,7 +1053,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "patroni_primary",
+          "expr": "max by (name) (patroni_primary)",
           "legendFormat": "{{name}}"
         }
       ],
@@ -1215,7 +1215,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "guetteur_verrou_detenu",
+          "expr": "max by (pod, verrou) (guetteur_verrou_detenu)",
           "legendFormat": "{{pod}} · {{verrou}}"
         }
       ],
@@ -2178,7 +2178,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "guetteur_retard_lancement_secondes{pod=~\"$pod\"}",
+          "expr": "max by (pod, quantile) (guetteur_retard_lancement_secondes{pod=~\"$pod\"})",
           "legendFormat": "{{pod}} p{{quantile}}"
         }
       ],
@@ -2503,7 +2503,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "redis_memory_used_bytes",
+          "expr": "max by (pod) (redis_memory_used_bytes)",
           "legendFormat": "{{pod}}"
         }
       ],
@@ -2562,7 +2562,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(redis_commands_processed_total[2m])",
+          "expr": "max by (pod) (rate(redis_commands_processed_total[2m]))",
           "legendFormat": "{{pod}}"
         }
       ],
@@ -2621,7 +2621,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "scalar(max(redis_master_repl_offset)) - redis_slave_repl_offset",
+          "expr": "max by (pod) (scalar(max(redis_master_repl_offset)) - redis_slave_repl_offset)",
           "legendFormat": "{{pod}}"
         }
       ],
@@ -2885,7 +2885,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "scalar(max(patroni_xlog_location)) - patroni_xlog_received_location",
+          "expr": "max by (name) (scalar(max(patroni_xlog_location)) - patroni_xlog_received_location)",
           "legendFormat": "{{name}}"
         }
       ],
@@ -2944,7 +2944,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "patroni_postgres_timeline",
+          "expr": "max by (name) (patroni_postgres_timeline)",
           "legendFormat": "{{name}}"
         }
       ],
@@ -3274,7 +3274,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "container_memory_working_set_bytes{namespace=\"guetteur\",container=\"guetteur\",pod=~\"$pod\"}",
+          "expr": "max by (pod) (container_memory_working_set_bytes{namespace=\"guetteur\",container=\"guetteur\",pod=~\"$pod\"})",
           "legendFormat": "{{pod}}"
         },
         {
@@ -3342,7 +3342,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "guetteur_jvm_heap_utilise_octets{pod=~\"$pod\"}",
+          "expr": "max by (pod) (guetteur_jvm_heap_utilise_octets{pod=~\"$pod\"})",
           "legendFormat": "utilisé {{pod}}"
         },
         {
@@ -3351,7 +3351,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "guetteur_jvm_heap_max_octets{pod=~\"$pod\"}",
+          "expr": "max by (pod) (guetteur_jvm_heap_max_octets{pod=~\"$pod\"})",
           "legendFormat": "max {{pod}}"
         }
       ],
@@ -3496,7 +3496,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "guetteur_jvm_fils{pod=~\"$pod\"}",
+          "expr": "max by (pod) (guetteur_jvm_fils{pod=~\"$pod\"})",
           "legendFormat": "fils {{pod}}"
         },
         {
@@ -3505,7 +3505,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(guetteur_jvm_gc_secondes_total{pod=~\"$pod\"}[5m])",
+          "expr": "max by (pod) (rate(guetteur_jvm_gc_secondes_total{pod=~\"$pod\"}[5m]))",
           "legendFormat": "GC s/s {{pod}}"
         }
       ],
