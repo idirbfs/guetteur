@@ -1,0 +1,176 @@
+# Deux Guetteur (guetteur-0 et guetteur-1) se partagent les hôtes (voir docs/partage-de-charge.md). Livestatus reste lié à
+# 127.0.0.1 dans chaque pod, sans Service : un Thruk voisin (second conteneur) le lit, le Thruk frontal les agrège par HTTP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.noms.guetteur }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  # Sans adresse de cluster : donne leur nom DNS stable aux pods (guetteur-0.guetteur), que le frontal interroge.
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: {{ .Values.noms.guetteur }}
+  ports:
+    - name: thruk
+      port: 8080
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Values.noms.guetteur }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.guetteur.replicas }}
+  minReadySeconds: {{ .Values.guetteur.minReadySeconds }}
+  serviceName: {{ .Values.noms.guetteur }}
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app: {{ .Values.noms.guetteur }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.noms.guetteur }}
+    spec:
+      {{- with .Values.guetteur.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: guetteur
+          image: {{ include "guetteur.image" .Values.images.guetteur }}
+          args:
+            {{- range $cle, $valeur := .Values.guetteur.proprietes }}
+            {{- if not (kindIs "invalid" $valeur) }}
+            - --guetteur.{{ $cle }}={{ $valeur }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.export.enabled }}
+            - --guetteur.export.dossier={{ .Values.export.dossier }}
+            {{- end }}
+          ports:
+            - name: metriques
+              containerPort: {{ default 9102 (index .Values.guetteur.proprietes "metriques.port" | int) }}
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: {{ .Values.guetteur.javaOptions | quote }}
+            - name: GUETTEUR_PARTAGE_TOTAL
+              value: {{ .Values.guetteur.replicas | quote }}
+            # « auto » : l'ordinal du nom du pod (guetteur-1 donne 1)
+            - name: GUETTEUR_PARTAGE_INDICE
+              value: {{ .Values.guetteur.indicePartage | quote }}
+            - name: GUETTEUR_BASE_URL
+              {{- if .Values.postgres.enabled }}
+              value: jdbc:postgresql://{{ .Values.noms.postgres }}:5432/{{ .Values.postgres.base }}
+              {{- else }}
+              value: {{ required "baseExterne.url est obligatoire quand postgres.enabled est faux" .Values.baseExterne.url | quote }}
+              {{- end }}
+            - name: GUETTEUR_BASE_UTILISATEUR
+              value: {{ ternary .Values.postgres.utilisateur .Values.baseExterne.utilisateur .Values.postgres.enabled | quote }}
+            - name: GUETTEUR_BASE_MOTDEPASSE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "guetteur.secret" . }}
+                  key: base-motdepasse
+            - name: GUETTEUR_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "guetteur.secret" . }}
+                  key: redis-url
+            {{- with .Values.guetteur.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # Livestatus écoute sur 127.0.0.1 : le kubelet ne peut pas sonder le port depuis l'extérieur du pod.
+          startupProbe:
+            exec:
+              command: ["nc", "-z", "127.0.0.1", "6558"]
+            periodSeconds: {{ .Values.guetteur.sondes.demarrage.periode }}
+            failureThreshold: {{ .Values.guetteur.sondes.demarrage.echecs }}
+          livenessProbe:
+            exec:
+              command: ["nc", "-z", "127.0.0.1", "6558"]
+            periodSeconds: {{ .Values.guetteur.sondes.vivacite.periode }}
+            failureThreshold: {{ .Values.guetteur.sondes.vivacite.echecs }}
+          # Disponibilité : le pod a traité ses premiers résultats de contrôle (metriques/Disponibilite.java) ; une fois
+          # acquise, elle ne se perd plus. C'est elle qui fait attendre la mise à jour avant de remplacer le pod suivant.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: metriques
+            periodSeconds: {{ .Values.guetteur.sondes.disponibilite.periode }}
+            timeoutSeconds: {{ .Values.guetteur.sondes.disponibilite.delai }}
+            failureThreshold: {{ .Values.guetteur.sondes.disponibilite.echecs }}
+          resources:
+            {{- toYaml .Values.guetteur.resources | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            # Un fichier à la fois (subPath) : un ConfigMap monté en dossier contient des liens « ..data » que le chargeur,
+            # qui lit récursivement, verrait en double (« commande en double »).
+            {{- range $chemin, $_ := .Files.Glob "files/configuration/*.cfg" }}
+            - name: configuration
+              mountPath: /config/{{ base $chemin }}
+              subPath: {{ base $chemin }}
+              readOnly: true
+            {{- end }}
+            {{- if .Values.export.enabled }}
+            - name: export
+              mountPath: {{ .Values.export.dossier }}
+            {{- end }}
+        - name: thruk
+          image: {{ include "guetteur.image" .Values.images.thruk }}
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.thruk.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: thruk-htpasswd
+              mountPath: /etc/thruk/htpasswd
+              subPath: htpasswd
+              readOnly: true
+            # La clé que les Thruk frontaux présentent pour interroger celui-ci : la même pour tous les pods.
+            - name: thruk-cle
+              mountPath: /var/lib/thruk/secret.key
+              subPath: secret.key
+              readOnly: true
+      volumes:
+        - name: configuration
+          configMap:
+            name: {{ include "guetteur.configuration.nom" . }}
+        {{- if .Values.export.enabled }}
+        - name: export
+          {{- toYaml .Values.export.volume | nindent 10 }}
+        {{- end }}
+        - name: thruk-htpasswd
+          secret:
+            secretName: {{ include "guetteur.secret" . }}
+            items:
+              - key: thruk-htpasswd
+                path: htpasswd
+        - name: thruk-cle
+          secret:
+            secretName: {{ include "guetteur.secret" . }}
+            items:
+              - key: thruk-cle
+                path: secret.key

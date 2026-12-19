@@ -1,0 +1,19 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: donnees-depuis-guetteur
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [{{ .Values.noms.postgres }}, {{ .Values.noms.redis }}]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: {{ .Values.noms.guetteur }}
+{{- end }}

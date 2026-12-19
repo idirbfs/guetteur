@@ -1,0 +1,7 @@
+apiVersion: v2
+name: guetteur
+description: Guetteur, moteur de supervision (Livestatus, Thruk) avec PostgreSQL, Redis, Thruk frontal, métriques et dashboards
+type: application
+version: 0.1.0
+appVersion: "0.0.1"
+keywords: [supervision, nagios, livestatus, thruk]

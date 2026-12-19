@@ -1,0 +1,129 @@
+# Valeurs par défaut = le déploiement du homelab (espace de noms guetteur, k8s/ du dépôt). Un autre cluster surcharge ce qui change :
+#   helm install guetteur charts/guetteur -n guetteur --create-namespace -f mes-valeurs.yaml
+
+# Noms des objets (et valeur de l'étiquette « app »). Ne les changer que sur une installation neuve : le Service « postgres » et
+# le Service « guetteur » (noms DNS des pods) sont lus par l'application et par le Thruk frontal.
+noms:
+  guetteur: guetteur
+  postgres: postgres
+  redis: redis
+  thruk: thruk
+  frontal: thruk-frontal
+
+imagePullSecrets:
+  - name: gitea-registry
+
+# Les trois images sont construites par .gitea/workflows/deploy.yaml (étiquette : les 8 premiers caractères du commit).
+images:
+  guetteur:
+    depot: registry.homelab.local/spring-boot/guetteur
+    etiquette: fbdc31fb
+  thruk:
+    depot: registry.homelab.local/spring-boot/guetteur-thruk
+    etiquette: fbdc31fb
+  postgres:
+    depot: postgres
+    etiquette: 17-alpine
+  redis:
+    depot: redis
+    etiquette: 7-alpine
+
+# Secret des mots de passe, créé hors de Git par scripts/secrets-k8s.sh : clés base-motdepasse, redis-motdepasse, redis-url,
+# thruk-htpasswd, thruk-cle. « creer: true » le fabrique à partir de « valeurs » (essais seulement : les valeurs passent par Helm).
+secrets:
+  nom: guetteur-secrets
+  creer: false
+  valeurs: {}
+
+guetteur:
+  # Deux réplicas qui se partagent les hôtes (GUETTEUR_PARTAGE_TOTAL suit ce nombre). Changer ce nombre change le découpage :
+  # les états Redis repartent de zéro (docs/partage-de-charge.md).
+  replicas: 2
+  # « auto » : l'ordinal du nom du pod (guetteur-1 donne 1)
+  indicePartage: auto
+  nodeSelector:
+    kubernetes.io/hostname: mbelfares
+  # Réglages Guetteur : chaque entrée devient « --guetteur.<clé>=<valeur> ». Toute clé de application.properties convient
+  # (docs/exploitation/reference-parametres.md). Mettre une clé à null la retire.
+  proprietes:
+    configuration: /config
+    execution.active: "true"
+    execution.repertoires-plugins: /usr/lib/monitoring-plugins
+    execution.paralleles: "20"
+    kafka.serveurs: kafka.kafka.svc.cluster.local:9092
+    metriques.port: "9102"
+    metriques.adresse: 0.0.0.0
+  # Variables d'environnement en plus (liste « name / value » ou « valueFrom »).
+  env: []
+  javaOptions: "-XX:MaxRAMPercentage=65"
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 768Mi}
+  # Sonde de disponibilité : le pod a traité ses premiers résultats (GET /ready) ; minReadySeconds fait attendre la mise à jour.
+  minReadySeconds: 20
+  sondes:
+    demarrage: {periode: 5, echecs: 36}
+    vivacite: {periode: 20, echecs: 3}
+    disponibilite: {periode: 5, delai: 2, echecs: 3}
+
+# Export CSV (--guetteur.export.dossier=/export). Le volume est libre : par défaut le dossier du nœud qui monte le NFS des
+# sauvegardes (docs/exploitation/export-et-integrations.md, section 6). « enabled: false » : pas d'export.
+export:
+  enabled: true
+  dossier: /export
+  volume:
+    hostPath:
+      path: /mnt/guetteur-export
+      type: Directory
+
+# Base : PostgreSQL du chart, ou une base existante (postgres.enabled: false et baseExterne).
+postgres:
+  enabled: true
+  utilisateur: guetteur
+  base: guetteur
+  stockage: 5Gi
+  storageClassName: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+baseExterne:
+  url: ""          # jdbc:postgresql://hôte:5432/base
+  utilisateur: guetteur
+
+redis:
+  enabled: true
+  stockage: 1Gi
+  storageClassName: ""
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# Thruk : un Thruk voisin dans chaque pod Guetteur, et un Thruk frontal qui les agrège.
+thruk:
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+frontal:
+  enabled: true
+  nodeSelector:
+    kubernetes.io/hostname: mbelfares
+
+ingress:
+  enabled: true
+  className: nginx
+  host: guetteur.homelab.local
+  annotations: {}
+  tls: []
+
+# Seuls les pods Guetteur atteignent PostgreSQL et Redis.
+networkPolicy:
+  enabled: true
+
+# Prometheus (opérateur) collecte /metrics de chaque réplica : exige le CRD PodMonitor.
+podMonitor:
+  enabled: true
+  intervalle: 30s
+
+# Les trois dashboards Grafana (ConfigMap étiquetés grafana_dashboard).
+dashboards:
+  enabled: true

@@ -102,6 +102,7 @@ fictifs), `outils/graphes.sh` (InfluxDB et Grafana), `outils/configtool.sh` et `
 | `src/main/java/com/homelab/guetteur/` | le code : `config` (lecture des `.cfg`), `execution` (ordonnanceur, plugins, NRPE), `alerte` (notifications, oscillations, dépendances), `livestatus`, `suivi` (états, journal, commentaires), `repartition` (partage de charge), `secours`, `distant` (workers), `versionnee` (configuration versionnée), `export` (CSV, Kafka), `metriques` (Prometheus), `mesures` (InfluxDB) |
 | `src/test/` | les tests (JUnit 5) |
 | `k8s/` | manifestes Kubernetes pour Argo CD (kustomize), `configuration/*.cfg` de la supervision du homelab, `dashboards/*.json` (Grafana), `podmonitor.yaml` |
+| `charts/guetteur/` | chart Helm équivalent aux manifestes de `k8s/` ([`README`](charts/guetteur/README.md)) |
 | `thruk/` | image de Thruk voisin |
 | `scripts/`, `outils/` | lancement, génération de charge, Secrets, Thruk, workers, graphes |
 | `.gitea/workflows/` | `ci.yaml` (tests par branche), `deploy.yaml` (image et manifestes sur `main`) |
@@ -109,7 +110,7 @@ fictifs), `outils/graphes.sh` (InfluxDB et Grafana), `outils/configtool.sh` et `
 
 ## Déploiement
 
-Dépôt `https://gitea.homelab.local/spring-boot/guetteur.git`. Un push sur `main` construit deux images
+Dépôt `https://gitea.homelab.local/spring-boot/guetteur.git`. Autre voie d'installation : le chart Helm ([`charts/guetteur`](charts/guetteur/README.md)). Un push sur `main` construit deux images
 (`registry.homelab.local/spring-boot/guetteur` et `guetteur-thruk`), réécrit les manifestes et Argo CD synchronise l'espace de noms
 `guetteur`. Interface : `http://guetteur.homelab.local` (Thruk). Détail et chaîne complète :
 [`docs/exploitation/mise-en-service.md`](docs/exploitation/mise-en-service.md), section 4. Ce que la mise à jour garantit ou non :

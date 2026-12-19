@@ -1,0 +1,109 @@
+{{- if .Values.frontal.enabled }}
+# Thruk frontal : l'interface. Il interroge le Thruk voisin de chaque Guetteur (backends « http », avec la clé du Secret) :
+# Livestatus reste lié à 127.0.0.1 dans chaque pod. Le modèle de configuration porte @CLE@ ; l'initContainer le remplace par la
+# clé, qui n'est jamais dans Git ni dans les valeurs.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.noms.thruk }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: {{ .Values.noms.frontal }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.noms.frontal }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ .Values.noms.frontal }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.noms.frontal }}
+      annotations:
+        # un changement du nombre de réplicas change le modèle : le frontal redémarre pour le relire
+        checksum/modele: {{ include (print $.Template.BasePath "/configmap-thruk-frontal.yaml") . | sha256sum }}
+    spec:
+      {{- with .Values.frontal.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: configuration
+          image: {{ include "guetteur.image" .Values.images.thruk }}
+          command: ["sh", "-ec"]
+          args:
+            - sed "s/@CLE@/$(cat /cle/secret.key)/" /modele/frontal.conf > /thruk_local.d/frontal.conf
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: modele
+              mountPath: /modele
+              readOnly: true
+            - name: cle
+              mountPath: /cle
+              readOnly: true
+            - name: thruk-local
+              mountPath: /thruk_local.d
+      containers:
+        - name: thruk
+          image: {{ include "guetteur.image" .Values.images.thruk }}
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.thruk.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: thruk-htpasswd
+              mountPath: /etc/thruk/htpasswd
+              subPath: htpasswd
+              readOnly: true
+            - name: thruk-local
+              mountPath: /etc/thruk/thruk_local.d
+              readOnly: true
+      volumes:
+        - name: modele
+          configMap:
+            name: {{ .Values.noms.frontal }}
+        - name: cle
+          secret:
+            secretName: {{ include "guetteur.secret" . }}
+            items:
+              - key: thruk-cle
+                path: secret.key
+        - name: thruk-htpasswd
+          secret:
+            secretName: {{ include "guetteur.secret" . }}
+            items:
+              - key: thruk-htpasswd
+                path: htpasswd
+        - name: thruk-local
+          emptyDir:
+            medium: Memory
+{{- end }}

@@ -69,6 +69,11 @@ aussi la configuration à chaud. Un réplica sans Redis cesse de contrôler apr�
 `com.homelab.guetteur.versionnee`, câblage dans `ConfigurationVersionnee`. Voir `docs/configuration-versionnee.md` et les
 réglages `guetteur.versionnee.*` de `application.properties`.
 
+## Chart Helm
+
+`charts/guetteur` : mêmes objets que `k8s/`. Après toute modification des `.cfg` ou des dashboards de `k8s/` : `scripts/synchroniser-chart.sh`,
+puis `scripts/verifier-chart.sh` (lint strict et rendu identique à kustomize). Détail : `charts/guetteur/README.md`.
+
 ## Qualité
 
 `docs/qualite.md` : analyse SonarQube (`mvn verify -Pcouverture`, `sonar-project.properties`), règles respectées (complexité cognitive

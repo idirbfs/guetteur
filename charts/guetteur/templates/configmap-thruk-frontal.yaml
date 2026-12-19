@@ -1,0 +1,25 @@
+{{- if .Values.frontal.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.noms.frontal }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+data:
+  # @CLE@ est remplacé au démarrage du pod par la clé thruk-cle du Secret ; un backend « http » par réplica de Guetteur.
+  frontal.conf: |
+    <Component Thruk::Backend>
+    {{- range $i := until (int .Values.guetteur.replicas) }}
+      <peer>
+        name = Guetteur {{ $i }}
+        id = guetteur{{ $i }}
+        type = http
+        <options>
+          peer = http://{{ $.Values.noms.guetteur }}-{{ $i }}.{{ $.Values.noms.guetteur }}:8080/thruk/
+          auth = @CLE@
+        </options>
+      </peer>
+    {{- end }}
+    </Component>
+{{- end }}
