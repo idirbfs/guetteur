@@ -7,6 +7,7 @@ import com.homelab.guetteur.alerte.Oscillations;
 import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.config.Partage;
 import com.homelab.guetteur.export.ExportCsv;
+import com.homelab.guetteur.export.JournalControles;
 import com.homelab.guetteur.repartition.DureesMesurees;
 import com.homelab.guetteur.repartition.Repartiteur;
 import com.homelab.guetteur.repartition.RegistreRedis;
@@ -266,6 +267,15 @@ class ConfigurationGuetteur {
         return export;
     }
 
+    /** Une ligne par contrôle (alarmes et contre-alarmes comprises), ajoutée à un fichier par jour. */
+    @Bean
+    @ConditionalOnExpression("!'${guetteur.export.dossier:}'.isEmpty()")
+    JournalControles journalControles(GuetteurProperties reglages) {
+        int total = reglages.partage().total();
+        String prefixe = total <= 1 ? "controles" : "controles-" + indicePartage(reglages);
+        return new JournalControles(Path.of(reglages.export().dossier()), prefixe, ConfigurationGuetteur::maintenant);
+    }
+
     @Bean
     Executant executant(GuetteurProperties reglages) {
         return new Executant(reglages.execution().repertoiresPlugins(), reglages.execution().delai(),
@@ -290,7 +300,7 @@ class ConfigurationGuetteur {
 
     @Bean
     Traitement traitement(Donnees donnees, Journal journal, Suivi suivi, Notificateur notificateur,
-            Dependances dependances, GuetteurProperties reglages) {
+            Dependances dependances, GuetteurProperties reglages, ObjectProvider<JournalControles> journalControles) {
         var oscillations = new Oscillations(donnees, (cible, type) -> {
             journal.oscillation(cible, type.equals("FLAPPINGSTART"));
             notificateur.annoncer(cible, type, "", "");
@@ -298,6 +308,7 @@ class ConfigurationGuetteur {
         // dans cet ordre : le journal d'abord ; le suivi lève les acquittements et l'oscillation est connue
         // avant la notification
         var observateurs = new ArrayList<Traitement.Observateur>(List.of(journal, suivi, oscillations, notificateur));
+        journalControles.ifAvailable(observateurs::add);
         if (!reglages.mesures().url().isBlank()) {
             var mesures = new Mesures(URI.create(reglages.mesures().url()));
             mesures.lier(donnees, reglages.mesures().graphe());
