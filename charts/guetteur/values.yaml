@@ -73,7 +73,9 @@ guetteur:
     partage.mode: dynamique
     execution.active: "true"
     execution.repertoires-plugins: /usr/lib/monitoring-plugins
-    execution.paralleles: "20"
+    # Processus simultanés (check_tcp, check_http, check_ssh…). À 20, un pod ne lançait que 6 contrôles par seconde : avec 15 600 services le retard
+    # s'accumulait (p99 de 300 à 500 s, 3 000 objets jamais contrôlés par pod) alors que le CPU restait à 0,1 cœur.
+    execution.paralleles: "150"
     kafka.serveurs: kafka.kafka.svc.cluster.local:9092
     metriques.port: "9102"
     metriques.adresse: 0.0.0.0
