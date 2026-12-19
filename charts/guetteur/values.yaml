@@ -174,7 +174,13 @@ ingress:
   enabled: true
   className: nginx
   host: guetteur.homelab.local
-  annotations: {}
+  # Les sessions de Thruk (et le jeton CSRF des formulaires : acquitter, arrêt planifié…) vivent dans le pod qui les a créées : sans affinité,
+  # le POST arrive sur un autre pod du frontal et Thruk répond « CSRF Security Alert ». Le cookie colle un navigateur à un pod.
+  annotations:
+    nginx.ingress.kubernetes.io/affinity: cookie
+    nginx.ingress.kubernetes.io/affinity-mode: persistent
+    nginx.ingress.kubernetes.io/session-cookie-name: guetteur-thruk
+    nginx.ingress.kubernetes.io/session-cookie-max-age: "28800"
   tls: []
 
 # Seuls les pods Guetteur atteignent PostgreSQL et Redis.
