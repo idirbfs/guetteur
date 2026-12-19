@@ -69,6 +69,11 @@ kubectl -n guetteur patch secret guetteur-secrets --type merge \
 
 ## Répartition dynamique
 
+> **En prod depuis le 2026-12-19** (chart Helm, `guetteur.proprietes.partage.mode: dynamique`, 3 réplicas, Redis répliqué avec sentinelles). Le passage de statique à
+> dynamique abandonne les états `guetteur:etats:<indice>` : tout est revérifié en un intervalle, et les problèmes déjà ouverts sont notifiés une nouvelle fois (le
+> dernier numéro de notification vit dans l'état). Pendant la mise à jour roulante, les anciens pods (statiques) et les nouveaux (dynamiques) contrôlent
+> en double quelques minutes. Le dashboard « Guetteur : technique » montre le chef (verrou `repartition`) et les objets de chaque pod.
+
 `guetteur.partage.mode=dynamique` (variable `GUETTEUR_PARTAGE_MODE`). Plus besoin d'étiquettes : le nombre de réplicas
 vivants et la charge mesurée décident. Conception : `docs/superpowers/specs/2026-12-15-repartition-dynamique-design.md`.
 

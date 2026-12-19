@@ -54,6 +54,9 @@ guetteur:
   # (docs/exploitation/reference-parametres.md). Mettre une clé à null la retire.
   proprietes:
     configuration: /config
+    # dynamique : un chef (verrou Redis) répartit les hôtes entre les Guetteur vivants selon la charge, et un autre reprend les hôtes
+    # d'un pod tombé (environ 45 s). statique : découpage fixe (_REPLICA ou hash du nom), aucun verrou. docs/partage-de-charge.md
+    partage.mode: dynamique
     execution.active: "true"
     execution.repertoires-plugins: /usr/lib/monitoring-plugins
     execution.paralleles: "20"

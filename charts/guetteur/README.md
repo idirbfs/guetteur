@@ -25,6 +25,7 @@ Les valeurs par défaut sont celles du homelab (nœud `mbelfares`, hostPath `/mn
 |---|---|
 | `images.guetteur.etiquette`, `images.thruk.etiquette` | version déployée (8 premiers caractères du commit, voir `deploy.yaml`) |
 | `guetteur.replicas`, `frontal.replicas` | nombre de Guetteur (3 par défaut) et de Thruk frontaux (3) ; change `GUETTEUR_PARTAGE_TOTAL`, le découpage des hôtes et les backends du Thruk frontal |
+| `guetteur.proprietes.partage\.mode` | `dynamique` (défaut du chart) : un chef répartit les hôtes ; `null` retire le réglage : statique, hash du nom ou `_REPLICA` |
 | `guetteur.proprietes.<clé>` | tout réglage `guetteur.<clé>` de `application.properties` (`--guetteur.<clé>=…`) ; `null` retire un défaut. Exemple : `--set guetteur.proprietes.kafka\\.serveurs=null` |
 | `guetteur.nodeSelector`, `frontal.nodeSelector` | placement (vider pour un cluster sans nœud dédié) |
 | `export.enabled`, `export.volume` | export CSV ; le volume est libre (hostPath, PVC, nfs…) |

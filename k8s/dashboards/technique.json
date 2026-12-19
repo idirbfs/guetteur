@@ -1059,8 +1059,8 @@
       ],
       "options": {
         "mergeValues": true,
-        "showValue": "never",
-        "alignValue": "left",
+        "showValue": "auto",
+        "alignValue": "center",
         "rowHeight": 0.8,
         "legend": {
           "showLegend": false
@@ -1099,8 +1099,12 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "text",
+                "color": "#6e6e6e",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
               }
             ]
           }
@@ -1136,8 +1140,8 @@
       ],
       "options": {
         "mergeValues": true,
-        "showValue": "never",
-        "alignValue": "left",
+        "showValue": "auto",
+        "alignValue": "center",
         "rowHeight": 0.8,
         "legend": {
           "showLegend": false
@@ -1176,8 +1180,12 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "text",
+                "color": "#6e6e6e",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
               }
             ]
           }
@@ -1213,8 +1221,8 @@
       ],
       "options": {
         "mergeValues": true,
-        "showValue": "never",
-        "alignValue": "left",
+        "showValue": "auto",
+        "alignValue": "center",
         "rowHeight": 0.8,
         "legend": {
           "showLegend": false
@@ -1253,8 +1261,12 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "text",
+                "color": "#6e6e6e",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
               }
             ]
           }
