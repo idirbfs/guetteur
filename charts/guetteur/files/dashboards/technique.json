@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "30s",
   "time": {
     "from": "now-6h",
@@ -997,7 +997,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(guetteur_verrou_detenu)",
+          "expr": "sum(guetteur_verrou_detenu) or vector(0)",
           "instant": true
         }
       ],
@@ -1044,7 +1044,7 @@
         "x": 0,
         "y": 13,
         "w": 8,
-        "h": 6
+        "h": 8
       },
       "targets": [
         {
@@ -1125,7 +1125,7 @@
         "x": 8,
         "y": 13,
         "w": 8,
-        "h": 6
+        "h": 8
       },
       "targets": [
         {
@@ -1206,7 +1206,7 @@
         "x": 16,
         "y": 13,
         "w": 8,
-        "h": 6
+        "h": 8
       },
       "targets": [
         {
@@ -1281,7 +1281,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 19,
+        "y": 21,
         "w": 24,
         "h": 1
       },
@@ -1298,9 +1298,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 20,
+        "y": 22,
         "w": 24,
-        "h": 6
+        "h": 8
       },
       "targets": [
         {
@@ -1417,18 +1417,7 @@
               "Value #H": 8,
               "Value #I": 9
             },
-            "renameByName": {
-              "pod": "Pod",
-              "Value #A": "Objets",
-              "Value #B": "Contrôles/s",
-              "Value #C": "Retard p50",
-              "Value #D": "Retard p99",
-              "Value #E": "Durée moyenne",
-              "Value #F": "En cours",
-              "Value #G": "Sautés (1 h)",
-              "Value #H": "Échecs d'écriture (1 h)",
-              "Value #I": "Démarré depuis"
-            }
+            "renameByName": {}
           }
         },
         {
@@ -1457,9 +1446,37 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Contrôles/s"
+              "options": "pod"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Pod"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Objets"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Contrôles/s"
+              },
               {
                 "id": "decimals",
                 "value": 2
@@ -1469,9 +1486,13 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Retard p50"
+              "options": "Value #C"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Retard p50"
+              },
               {
                 "id": "unit",
                 "value": "s"
@@ -1485,9 +1506,13 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Retard p99"
+              "options": "Value #D"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Retard p99"
+              },
               {
                 "id": "unit",
                 "value": "s"
@@ -1527,9 +1552,13 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Durée moyenne"
+              "options": "Value #E"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Durée moyenne"
+              },
               {
                 "id": "unit",
                 "value": "s"
@@ -1543,9 +1572,25 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Sautés (1 h)"
+              "options": "Value #F"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "En cours"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #G"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Sautés (1 h)"
+              },
               {
                 "id": "decimals",
                 "value": 0
@@ -1577,9 +1622,13 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Échecs d'écriture (1 h)"
+              "options": "Value #H"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Échecs d'écriture (1 h)"
+              },
               {
                 "id": "decimals",
                 "value": 0
@@ -1611,9 +1660,13 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Démarré depuis"
+              "options": "Value #I"
             },
             "properties": [
+              {
+                "id": "displayName",
+                "value": "Démarré depuis"
+              },
               {
                 "id": "unit",
                 "value": "s"
@@ -1634,7 +1687,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 30,
         "w": 24,
         "h": 1
       },
@@ -1651,7 +1704,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 31,
         "w": 6,
         "h": 5
       },
@@ -1715,9 +1768,9 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 27,
+        "y": 31,
         "w": 9,
-        "h": 5
+        "h": 9
       },
       "targets": [
         {
@@ -1735,8 +1788,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -1775,9 +1827,9 @@
       },
       "gridPos": {
         "x": 15,
-        "y": 27,
+        "y": 31,
         "w": 9,
-        "h": 5
+        "h": 9
       },
       "targets": [
         {
@@ -1804,8 +1856,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -1844,9 +1895,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 40,
         "w": 8,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -1882,8 +1933,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -1922,9 +1972,9 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 32,
+        "y": 40,
         "w": 8,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -1951,8 +2001,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -1991,9 +2040,9 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 32,
+        "y": 40,
         "w": 8,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -2011,8 +2060,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -2051,9 +2099,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 49,
         "w": 12,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -2080,8 +2128,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -2120,9 +2167,9 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 38,
+        "y": 49,
         "w": 12,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -2140,8 +2187,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -2176,7 +2222,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 58,
         "w": 24,
         "h": 1
       },
@@ -2193,7 +2239,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 45,
+        "y": 59,
         "w": 4,
         "h": 4
       },
@@ -2270,7 +2316,7 @@
       },
       "gridPos": {
         "x": 4,
-        "y": 45,
+        "y": 59,
         "w": 4,
         "h": 4
       },
@@ -2326,7 +2372,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 45,
+        "y": 59,
         "w": 4,
         "h": 4
       },
@@ -2382,15 +2428,15 @@
     {
       "id": 54,
       "type": "stat",
-      "title": "Taux de succès des lectures",
-      "description": "",
+      "title": "Commandes par seconde",
+      "description": "Toutes les commandes Redis, tous pods.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
-        "y": 45,
+        "y": 59,
         "w": 4,
         "h": 4
       },
@@ -2401,7 +2447,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum(rate(redis_keyspace_hits_total[5m])) / clamp_min(sum(rate(redis_keyspace_hits_total[5m])) + sum(rate(redis_keyspace_misses_total[5m])), 1)",
+          "expr": "sum(rate(redis_commands_processed_total[2m]))",
           "instant": true
         }
       ],
@@ -2420,7 +2466,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
+          "unit": "none",
           "decimals": 1,
           "thresholds": {
             "mode": "absolute",
@@ -2446,9 +2492,9 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 45,
+        "y": 59,
         "w": 8,
-        "h": 4
+        "h": 9
       },
       "targets": [
         {
@@ -2466,8 +2512,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -2506,9 +2551,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 49,
+        "y": 68,
         "w": 8,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -2526,8 +2571,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -2566,9 +2610,9 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 49,
+        "y": 68,
         "w": 8,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -2577,7 +2621,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(redis_master_repl_offset) - redis_slave_repl_offset",
+          "expr": "scalar(max(redis_master_repl_offset)) - redis_slave_repl_offset",
           "legendFormat": "{{pod}}"
         }
       ],
@@ -2586,8 +2630,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -2626,9 +2669,9 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 49,
+        "y": 68,
         "w": 8,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -2646,8 +2689,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -2682,7 +2724,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 55,
+        "y": 77,
         "w": 24,
         "h": 1
       },
@@ -2699,7 +2741,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 56,
+        "y": 78,
         "w": 4,
         "h": 4
       },
@@ -2776,7 +2818,7 @@
       },
       "gridPos": {
         "x": 4,
-        "y": 56,
+        "y": 78,
         "w": 4,
         "h": 4
       },
@@ -2832,9 +2874,9 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 56,
+        "y": 78,
         "w": 8,
-        "h": 4
+        "h": 9
       },
       "targets": [
         {
@@ -2843,7 +2885,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(patroni_xlog_location) - patroni_xlog_received_location",
+          "expr": "scalar(max(patroni_xlog_location)) - patroni_xlog_received_location",
           "legendFormat": "{{name}}"
         }
       ],
@@ -2852,8 +2894,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -2892,9 +2933,9 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 56,
+        "y": 78,
         "w": 8,
-        "h": 4
+        "h": 9
       },
       "targets": [
         {
@@ -2912,8 +2953,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -2948,7 +2988,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 87,
         "w": 24,
         "h": 1
       },
@@ -2965,9 +3005,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 88,
         "w": 8,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -2985,8 +3025,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -3025,9 +3064,9 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 61,
+        "y": 88,
         "w": 8,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -3045,8 +3084,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -3085,9 +3123,9 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 61,
+        "y": 88,
         "w": 8,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -3105,8 +3143,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -3141,7 +3178,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 67,
+        "y": 97,
         "w": 24,
         "h": 1
       },
@@ -3158,9 +3195,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 98,
         "w": 8,
-        "h": 7
+        "h": 9
       },
       "targets": [
         {
@@ -3187,8 +3224,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -3227,9 +3263,9 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 68,
+        "y": 98,
         "w": 8,
-        "h": 7
+        "h": 9
       },
       "targets": [
         {
@@ -3256,8 +3292,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -3296,9 +3331,9 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 68,
+        "y": 98,
         "w": 8,
-        "h": 7
+        "h": 9
       },
       "targets": [
         {
@@ -3325,8 +3360,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -3365,9 +3399,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 75,
+        "y": 107,
         "w": 12,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -3412,8 +3446,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
@@ -3452,9 +3485,9 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 75,
+        "y": 107,
         "w": 12,
-        "h": 6
+        "h": 9
       },
       "targets": [
         {
@@ -3481,8 +3514,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
-            "max"
+            "lastNotNull"
           ]
         },
         "tooltip": {
