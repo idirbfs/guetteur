@@ -169,7 +169,7 @@ public final class Analyseur {
             long echeance = System.nanoTime() + DUREE_REGEX_MAX_NS;
             return v -> p.matcher(new Borne(String.valueOf(v), echeance)).find();
         } catch (PatternSyntaxException e) {
-            throw new ErreurLql(400, "expression invalide : " + motif);
+            throw new ErreurLql(400, "expression invalide : " + motif, e);
         }
     }
 

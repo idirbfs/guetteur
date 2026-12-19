@@ -11,9 +11,11 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
         @DefaultValue Stockage base, @DefaultValue("365") int conservationJours, @DefaultValue Redis redis, @DefaultValue MesuresReglages mesures, @DefaultValue Workers workers, @DefaultValue Secours secours, @DefaultValue Partage partage,
         @DefaultValue Versionnee versionnee, @DefaultValue Export export, @DefaultValue Kafka kafka,
         @DefaultValue Metriques metriques) {
+    private static final String BOUCLE_LOCALE = "127.0.0.1";
+
 
     /** {@code port} à 0 : pas de workers distants. */
-    public record Workers(@DefaultValue("0") int port, @DefaultValue("127.0.0.1") String adresse,
+    public record Workers(@DefaultValue("0") int port, @DefaultValue(BOUCLE_LOCALE) String adresse,
             @DefaultValue("") String jetons, @DefaultValue("") String magasin, @DefaultValue("") String motDePasse,
             @DefaultValue("") String temoin) {
     }
@@ -59,7 +61,7 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
     public record Versionnee(@DefaultValue("") String racine, @DefaultValue("") String locale,
             @DefaultValue("1m") Duration scrutation, @DefaultValue("5s") Duration activation,
             @DefaultValue("5s") Duration suivi, @DefaultValue("1h") Duration annonce, @DefaultValue("0") int port,
-            @DefaultValue("127.0.0.1") String adresse, @DefaultValue("") String jetons,
+            @DefaultValue(BOUCLE_LOCALE) String adresse, @DefaultValue("") String jetons,
             @DefaultValue("") String magasin, @DefaultValue("") String motDePasse) {
 
         public boolean actif() {
@@ -83,7 +85,7 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
     }
 
     /** Métriques Prometheus ({@code GET /metrics}). {@code port} à 0 : pas de serveur. Hors boucle locale : à l'intérieur du cluster seulement. */
-    public record Metriques(@DefaultValue("0") int port, @DefaultValue("127.0.0.1") String adresse) {
+    public record Metriques(@DefaultValue("0") int port, @DefaultValue(BOUCLE_LOCALE) String adresse) {
     }
 
     public record Secours(@DefaultValue("false") boolean actif, @DefaultValue("guetteur:chef") String cle,

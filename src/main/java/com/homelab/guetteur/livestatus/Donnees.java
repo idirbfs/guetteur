@@ -21,7 +21,22 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Tables servies par Livestatus, construites depuis la configuration ; les états y sont mis à jour en place. */
-public class Donnees {
+public final class Donnees {
+    private static final String HAS_BEEN_CHECKED = "has_been_checked";
+    private static final String HOSTGROUPS = "hostgroups";
+    private static final String SERVICEGROUPS = "servicegroups";
+    private static final String TIMEPERIODS = "timeperiods";
+    private static final String HOSTS = "hosts";
+    private static final String SERVICES = "services";
+    private static final String ALIAS = "alias";
+    private static final String DESCRIPTION = "description";
+    private static final String MEMBERS = "members";
+    private static final String STATUS = "status";
+    private static final String COLUMNS = "columns";
+    private static final String CONTACTS = "contacts";
+    private static final String STATE = "state";
+    private static final String CHECK_PING = "check_ping";
+
 
     /** Un hôte ou un service à contrôler, avec la ligne qui porte son état. */
     public record Surveille(Configuration.Supervise definition, Ligne ligne) {
@@ -74,7 +89,7 @@ public class Donnees {
     public Donnees() {
         this(demonstration());
         long maintenant = Instant.now().getEpochSecond();
-        surveilles().forEach(s -> s.ligne().maj(Map.of("has_been_checked", 1, "plugin_output",
+        surveilles().forEach(s -> s.ligne().maj(Map.of(HAS_BEEN_CHECKED, 1, "plugin_output",
                 "PING OK - démonstration", "last_check", maintenant, "next_check", maintenant + 60,
                 "last_state_change", maintenant)));
     }
@@ -83,9 +98,9 @@ public class Donnees {
         colonnes.forEach((table, types) -> defautsPar.put(table, defauts(types)));
         this.etat = construire(configuration, null, new ArrayList<>());
         actualiserPeriodes(LocalDateTime.now());
-        fournir("hostgroups", p -> groupesHotes(etat));
-        fournir("servicegroups", p -> groupesServices(etat));
-        fournir("timeperiods", p -> periodes(etat, LocalDateTime.now()));
+        fournir(HOSTGROUPS, p -> groupesHotes(etat));
+        fournir(SERVICEGROUPS, p -> groupesServices(etat));
+        fournir(TIMEPERIODS, p -> periodes(etat, LocalDateTime.now()));
     }
 
     /**
@@ -129,8 +144,8 @@ public class Donnees {
      */
     private Etat construire(Configuration configuration, Etat ancien, List<Surveille> nouveaux) {
         long maintenant = Instant.now().getEpochSecond();
-        var defautsHotes = defauts(colonnes.get("hosts"));
-        var defautsServices = defauts(colonnes.get("services"));
+        var defautsHotes = defauts(colonnes.get(HOSTS));
+        var defautsServices = defauts(colonnes.get(SERVICES));
         var anciens = ancien == null ? Map.<String, Surveille>of() : ancien.parNom();
 
         var servicesConfigures = new HashMap<String, List<Configuration.Supervise>>();
@@ -154,9 +169,9 @@ public class Donnees {
             var valeurs = valeurs(d);
             valeurs.put("name", d.hote());
             valeurs.put("display_name", d.hote());
-            valeurs.put("alias", d.alias());
+            valeurs.put(ALIAS, d.alias());
             valeurs.put("address", d.adresse());
-            valeurs.put("services", nomsParHote.getOrDefault(d.hote(), List.of()));
+            valeurs.put(SERVICES, nomsParHote.getOrDefault(d.hote(), List.of()));
             var ligne = new Ligne(defautsHotes, valeurs, null,
                     servicesParHote.computeIfAbsent(d.hote(), h -> new ArrayList<>()));
             hotes.put(d.hote(), ligne);
@@ -173,7 +188,7 @@ public class Donnees {
                 continue;
             }
             var valeurs = valeurs(d);
-            valeurs.put("description", d.service());
+            valeurs.put(DESCRIPTION, d.service());
             valeurs.put("display_name", d.service());
             var ligne = new Ligne(defautsServices, valeurs, hotes.get(d.hote()), null);
             servicesParHote.get(d.hote()).add(ligne);
@@ -191,7 +206,7 @@ public class Donnees {
 
         var descriptions = new ArrayList<Map<String, Object>>();
         colonnes.forEach((table, types) -> types.forEach((nom, type) -> descriptions
-                .add(Map.of("table", table, "name", nom, "type", type, "description", ""))));
+                .add(Map.of("table", table, "name", nom, "type", type, DESCRIPTION, ""))));
 
         var parNom = new HashMap<String, Surveille>();
         var servicesDe = new HashMap<String, List<Surveille>>();
@@ -210,26 +225,26 @@ public class Donnees {
 
         var contacts = new ArrayList<Map<String, Object>>();
         for (var c : configuration.contacts().values()) {
-            contacts.add(Map.of("name", c.nom(), "alias", c.alias(), "email", c.email(), "pager", c.pager(),
+            contacts.add(Map.of("name", c.nom(), ALIAS, c.alias(), "email", c.email(), "pager", c.pager(),
                     "groups", groupesDe(configuration.groupesContacts(), c.nom()), "can_submit_commands",
                     c.commandes() ? 1 : 0,
                     "in_host_notification_period", 1, "in_service_notification_period", 1));
         }
         var groupesContacts = configuration.groupesContacts().values().stream()
-                .map(g -> Map.<String, Object>of("name", g.nom(), "alias", g.alias(), "members", g.membres())).toList();
+                .map(g -> Map.<String, Object>of("name", g.nom(), ALIAS, g.alias(), MEMBERS, g.membres())).toList();
 
-        Map<String, List<Map<String, Object>>> autres = Map.of("status", List.of(statut), "columns", descriptions,
-                "commands", commandes, "contacts", contacts, "contactgroups", groupesContacts);
+        Map<String, List<Map<String, Object>>> autres = Map.of(STATUS, List.of(statut), COLUMNS, descriptions,
+                "commands", commandes, CONTACTS, contacts, "contactgroups", groupesContacts);
         var tables = new LinkedHashMap<String, Table>();
         colonnes.forEach((nom, types) -> {
-            if (ancien != null && (nom.equals("status") || nom.equals("columns"))) {
+            if (ancien != null && (nom.equals(STATUS) || nom.equals(COLUMNS))) {
                 // la ligne « status » porte les réglages généraux, que la sauvegarde suit : elle ne change pas
                 tables.put(nom, ancien.tables().get(nom));
                 return;
             }
             List<Map<String, Object>> lignes = switch (nom) {
-                case "hosts" -> List.copyOf(hotes.values());
-                case "services" -> Collections.unmodifiableList(services);
+                case HOSTS -> List.copyOf(hotes.values());
+                case SERVICES -> Collections.unmodifiableList(services);
                 default -> {
                     var defauts = defauts(types);
                     yield autres.getOrDefault(nom, List.of()).stream()
@@ -252,25 +267,25 @@ public class Donnees {
      */
     public boolean visible(String table, Map<String, Object> ligne, String utilisateur) {
         return switch (table) {
-            case "hosts" -> contient(ligne.get("contacts"), utilisateur);
-            case "services" -> contient(ligne.get("contacts"), utilisateur)
+            case HOSTS -> contient(ligne.get(CONTACTS), utilisateur);
+            case SERVICES -> contient(ligne.get(CONTACTS), utilisateur)
                     || contient(ligne.get("host_contacts"), utilisateur);
             case "comments", "downtimes", "log" -> objetVisible((String) ligne.get("host_name"),
                     (String) ligne.get("service_description"), utilisateur);
-            case "hostgroups" -> ((List<?>) ligne.get("members")).stream()
+            case HOSTGROUPS -> ((List<?>) ligne.get(MEMBERS)).stream()
                     .allMatch(m -> objetVisible((String) m, "", utilisateur));
-            case "servicegroups" -> ((List<?>) ligne.get("members")).stream().map(m -> (List<?>) m)
+            case SERVICEGROUPS -> ((List<?>) ligne.get(MEMBERS)).stream().map(m -> (List<?>) m)
                     .allMatch(m -> objetVisible((String) m.get(0), (String) m.get(1), utilisateur));
-            case "contacts" -> utilisateur.equals(ligne.get("name"));
-            case "contactgroups" -> contient(ligne.get("members"), utilisateur);
-            case "status", "columns", "commands", "timeperiods" -> true;
+            case CONTACTS -> utilisateur.equals(ligne.get("name"));
+            case "contactgroups" -> contient(ligne.get(MEMBERS), utilisateur);
+            case STATUS, COLUMNS, "commands", TIMEPERIODS -> true;
             default -> false;
         };
     }
 
     private boolean objetVisible(String hote, String service, String utilisateur) {
         return trouver(hote, service)
-                .map(s -> visible(s.definition().service() == null ? "hosts" : "services", s.ligne(), utilisateur))
+                .map(s -> visible(s.definition().service() == null ? HOSTS : SERVICES, s.ligne(), utilisateur))
                 .orElse(false);
     }
 
@@ -317,7 +332,7 @@ public class Donnees {
                 }
             });
             var v = new HashMap<String, Object>();
-            v.put("contacts", List.copyOf(contacts));
+            v.put(CONTACTS, List.copyOf(contacts));
             v.put("contact_groups", List.copyOf(o.groupesContacts()));
             v.put("groups", d.service() == null ? groupesHotesDe.getOrDefault(d.hote(), List.of())
                     : groupesServicesDe.getOrDefault(d.hote() + "\n" + d.service(), List.of()));
@@ -343,7 +358,7 @@ public class Donnees {
             v.put("active_checks_enabled", o.actifs() ? 1 : 0);
             v.put("accept_passive_checks", o.passifs() ? 1 : 0);
             v.put("check_period", o.periodeControle());
-            v.keySet().retainAll(defautsPar.get(d.service() == null ? "hosts" : "services").keySet());
+            v.keySet().retainAll(defautsPar.get(d.service() == null ? HOSTS : SERVICES).keySet());
             s.ligne().maj(v);
         }
     }
@@ -368,17 +383,17 @@ public class Donnees {
                     .map(Surveille::ligne).toList();
             var v = compteurs(services);
             v.put("name", g.nom());
-            v.put("alias", g.alias());
-            v.put("members", g.membres());
+            v.put(ALIAS, g.alias());
+            v.put(MEMBERS, g.membres());
             v.put("members_with_state", hotes.stream()
-                    .map(h -> List.of(h.get("name"), h.get("state"), h.get("has_been_checked"))).toList());
+                    .map(h -> List.of(h.get("name"), h.get(STATE), h.get(HAS_BEEN_CHECKED))).toList());
             v.put("num_hosts", hotes.size());
             v.put("num_hosts_up", compter(hotes, 0));
             v.put("num_hosts_down", compter(hotes, 1));
             v.put("num_hosts_unreach", compter(hotes, 2));
             v.put("num_hosts_pending", attente(hotes));
-            v.put("worst_host_state", pire(hotes, "state", List.of(1, 2, 0)));
-            lignes.add(new Ligne(defautsPar.get("hostgroups"), v, null, null));
+            v.put("worst_host_state", pire(hotes, STATE, List.of(1, 2, 0)));
+            lignes.add(new Ligne(defautsPar.get(HOSTGROUPS), v, null, null));
         }
         return lignes;
     }
@@ -391,11 +406,11 @@ public class Donnees {
                     .map(p -> trouver(e, (String) p.get(0), (String) p.get(1)).orElseThrow().ligne()).toList();
             var v = compteurs(services);
             v.put("name", g.nom());
-            v.put("alias", g.alias());
-            v.put("members", paires);
-            v.put("members_with_state", services.stream().map(s -> List.of(s.get("host_name"), s.get("description"),
-                    s.get("state"), s.get("has_been_checked"))).toList());
-            lignes.add(new Ligne(defautsPar.get("servicegroups"), v, null, null));
+            v.put(ALIAS, g.alias());
+            v.put(MEMBERS, paires);
+            v.put("members_with_state", services.stream().map(s -> List.of(s.get("host_name"), s.get(DESCRIPTION),
+                    s.get(STATE), s.get(HAS_BEEN_CHECKED))).toList());
+            lignes.add(new Ligne(defautsPar.get(SERVICEGROUPS), v, null, null));
         }
         return lignes;
     }
@@ -410,18 +425,18 @@ public class Donnees {
         }
         v.put("num_services", services.size());
         v.put("num_services_pending", attente(services));
-        v.put("worst_service_state", pire(services, "state", List.of(2, 3, 1, 0)));
+        v.put("worst_service_state", pire(services, STATE, List.of(2, 3, 1, 0)));
         v.put("worst_service_hard_state", pire(services, "last_hard_state", List.of(2, 3, 1, 0)));
         return v;
     }
 
     private static int compter(List<Ligne> lignes, int etat) {
-        return (int) lignes.stream().filter(l -> Integer.valueOf(1).equals(l.get("has_been_checked"))
-                && Integer.valueOf(etat).equals(l.get("state"))).count();
+        return (int) lignes.stream().filter(l -> Integer.valueOf(1).equals(l.get(HAS_BEEN_CHECKED))
+                && Integer.valueOf(etat).equals(l.get(STATE))).count();
     }
 
     private static int attente(List<Ligne> lignes) {
-        return (int) lignes.stream().filter(l -> !Integer.valueOf(1).equals(l.get("has_been_checked"))).count();
+        return (int) lignes.stream().filter(l -> !Integer.valueOf(1).equals(l.get(HAS_BEEN_CHECKED))).count();
     }
 
     private static int pire(List<Ligne> lignes, String colonne, List<Integer> duPireAuMeilleur) {
@@ -431,8 +446,8 @@ public class Donnees {
 
     private List<Map<String, Object>> periodes(Etat e, LocalDateTime instant) {
         return e.configuration().periodes().values().stream().<Map<String, Object>>map(p -> new Ligne(
-                defautsPar.get("timeperiods"),
-                Map.of("name", p.nom(), "alias", p.alias(), "in", p.contient(instant) ? 1 : 0), null, null)).toList();
+                defautsPar.get(TIMEPERIODS),
+                Map.of("name", p.nom(), ALIAS, p.alias(), "in", p.contient(instant) ? 1 : 0), null, null)).toList();
     }
 
     public Optional<Table> table(String nom) {
@@ -465,7 +480,7 @@ public class Donnees {
     }
 
     public Ligne statut() {
-        return (Ligne) etat.tables().get("status").lignes().getFirst();
+        return (Ligne) etat.tables().get(STATUS).lignes().getFirst();
     }
 
     /** Ligne d'une table annexe, qui donne aussi les colonnes {@code host_*} et {@code service_*} de son objet. */
@@ -507,9 +522,9 @@ public class Donnees {
         var minute = Duration.ofMinutes(1);
         return new Configuration(
                 List.of(new Configuration.Supervise("guetteur-demo", null, "Hôte de démonstration", "127.0.0.1",
-                        "check_ping", List.of("check_ping"), minute, minute, 3)),
+                        CHECK_PING, List.of(CHECK_PING), minute, minute, 3)),
                 List.of(new Configuration.Supervise("guetteur-demo", "ping", "Hôte de démonstration", "127.0.0.1",
-                        "check_ping", List.of("check_ping"), minute, minute, 3)));
+                        CHECK_PING, List.of(CHECK_PING), minute, minute, 3)));
     }
 
     private static Map<String, Object> defauts(Map<String, String> types) {

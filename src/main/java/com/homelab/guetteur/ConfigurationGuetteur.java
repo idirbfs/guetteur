@@ -61,6 +61,8 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 @EnableConfigurationProperties(GuetteurProperties.class)
 class ConfigurationGuetteur {
+    private static final String CLOSE = "close";
+
 
     /** La configuration complète (tous les hôtes, avant partage), remplacée à chaque rechargement. */
     private volatile com.homelab.guetteur.config.Configuration complete;
@@ -131,7 +133,7 @@ class ConfigurationGuetteur {
     }
 
     /** Le chef de la répartition dynamique : un seul par cluster, le verrou passe à un autre s'il tombe. */
-    @Bean(destroyMethod = "close")
+    @Bean(destroyMethod = CLOSE)
     @ConditionalOnExpression("'${guetteur.partage.mode:statique}' == 'dynamique'")
     Repartiteur repartiteur(GuetteurProperties reglages, ObjectProvider<Suiveur> suiveur) {
         var p = reglages.partage();
@@ -179,7 +181,7 @@ class ConfigurationGuetteur {
     }
 
     /** Relit les états avant tout le reste : le suivi et les notifications en dépendent. */
-    @Bean(destroyMethod = "close")
+    @Bean(destroyMethod = CLOSE)
     @ConditionalOnExpression("!'${guetteur.redis.url:}'.isEmpty()")
     Sauvegarde sauvegarde(GuetteurProperties reglages, Donnees donnees) {
         var redis = reglages.redis();
@@ -200,7 +202,7 @@ class ConfigurationGuetteur {
         return sauvegarde;
     }
 
-    @Bean(destroyMethod = "close")
+    @Bean(destroyMethod = CLOSE)
     Base base(GuetteurProperties reglages, Donnees donnees) {
         var b = reglages.base();
         int total = reglages.partage().total();
@@ -308,7 +310,7 @@ class ConfigurationGuetteur {
     }
 
     /** État de chaque service pour Prometheus et Grafana (voir {@code guetteur.metriques.*}). */
-    @Bean(destroyMethod = "close")
+    @Bean(destroyMethod = CLOSE)
     @ConditionalOnExpression("${guetteur.metriques.port:0} > 0")
     ServeurMetriques serveurMetriques(GuetteurProperties reglages, Donnees donnees,
             ObjectProvider<KafkaControles> kafka, Activite activite) {
@@ -451,7 +453,7 @@ class ConfigurationGuetteur {
                 }, secondes, secondes, TimeUnit.SECONDS);
     }
 
-    @Bean(destroyMethod = "close")
+    @Bean(destroyMethod = CLOSE)
     @ConditionalOnExpression("${guetteur.workers.port:0} > 0")
     ServeurWorkers serveurWorkers(GuetteurProperties reglages) throws IOException {
         var w = reglages.workers();
@@ -463,7 +465,7 @@ class ConfigurationGuetteur {
                 Jeton.lire(Path.of(w.jetons())), reglages.execution().delai());
     }
 
-    @Bean(initMethod = "demarrer", destroyMethod = "close")
+    @Bean(initMethod = "demarrer", destroyMethod = CLOSE)
     @ConditionalOnBooleanProperty("guetteur.execution.active")
     Ordonnanceur ordonnanceur(GuetteurProperties reglages, Donnees donnees, Traitement traitement,
             Executant executant, Dependances dependances, ObjectProvider<ServeurWorkers> serveurWorkers,

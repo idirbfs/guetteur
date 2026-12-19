@@ -102,7 +102,7 @@ class ConfigurationVersionnee {
     @Bean
     Scrutateur scrutateur(GuetteurProperties reglages, DepotVersions depot, ValidationEnsemble validation, Cheffe cheffe) {
         return new Scrutateur(Path.of(reglages.versionnee().racine()), depot, validation, cheffe,
-                ConfigurationVersionnee::maintenant, reglages.versionnee().annonce());
+                ConfigurationVersionnee::maintenant);
     }
 
     @Bean

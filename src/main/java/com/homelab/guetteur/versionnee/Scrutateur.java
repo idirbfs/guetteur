@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -40,18 +39,16 @@ public class Scrutateur {
     private final ValidationEnsemble validation;
     private final BooleanSupplier chef;
     private final LongSupplier horloge;
-    private final Duration validiteAnnonce;
     /** L'état vu par le scan précédent, par application : deux scans identiques de suite rendent un état stable. */
     private final Map<String, String> vus = new HashMap<>();
 
     public Scrutateur(Path racine, DepotVersions depot, ValidationEnsemble validation, BooleanSupplier chef,
-            LongSupplier horloge, Duration validiteAnnonce) {
+            LongSupplier horloge) {
         this.racine = racine;
         this.depot = depot;
         this.validation = validation;
         this.chef = chef;
         this.horloge = horloge;
-        this.validiteAnnonce = validiteAnnonce;
     }
 
     /** @param exigerStabilite vrai : un état n'est retenu que s'il est identique à celui du scan précédent */

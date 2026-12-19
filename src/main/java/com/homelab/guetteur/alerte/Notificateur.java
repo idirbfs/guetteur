@@ -33,6 +33,11 @@ import tools.jackson.databind.json.JsonMapper;
  * Livraison « au moins une fois » : une demande n'est marquée envoyée qu'après le succès de la commande.
  */
 public class Notificateur implements Traitement.Observateur {
+    private static final String CURRENT_NOTIFICATION_NUMBER = "current_notification_number";
+    private static final String LAST_NOTIFICATION = "last_notification";
+    private static final String STATE = "state";
+    private static final String PLUGIN_OUTPUT = "plugin_output";
+
 
     private static final Logger LOG = LoggerFactory.getLogger(Notificateur.class);
     private static final Pattern MACRO = Pattern.compile("\\$([A-Z0-9_]+)\\$");
@@ -56,7 +61,7 @@ public class Notificateur implements Traitement.Observateur {
     private final Executant executant;
     private final LongSupplier horloge;
     private final Supplier<LocalDateTime> heure;
-    private volatile Map<String, List<Configuration.Escalade>> escalades = new HashMap<>();
+    private volatile Map<String, List<Configuration.Escalade>> escalades;
     /** État annoncé par la dernière alerte d'un objet, et heure avant laquelle ne rien envoyer. */
     private final Map<Donnees.Surveille, Integer> etatsAnnonces = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Donnees.Surveille, Long> pasAvant = new java.util.concurrent.ConcurrentHashMap<>();
@@ -144,14 +149,14 @@ public class Notificateur implements Traitement.Observateur {
     @Override
     public void apres(Donnees.Surveille cible, Traitement.Transition t) {
         var ligne = cible.ligne();
-        int numero = entier(ligne.get("current_notification_number"));
+        int numero = entier(ligne.get(CURRENT_NOTIFICATION_NUMBER));
         if (t.etat() == 0) {
             if (numero > 0) {
                 etatsAnnonces.remove(cible);
                 if (permis(cible) && accepte(cible.definition().options().optionsNotification(), 'r')) {
                     demander(cible, "RECOVERY", numero, "", "");
                 }
-                ligne.maj(Map.of("current_notification_number", 0, "last_notification", 0L));
+                ligne.maj(Map.of(CURRENT_NOTIFICATION_NUMBER, 0, LAST_NOTIFICATION, 0L));
             }
             return;
         }
@@ -160,7 +165,7 @@ public class Notificateur implements Traitement.Observateur {
         }
         var options = cible.definition().options();
         long maintenant = horloge.getAsLong();
-        long derniere = ligne.get("last_notification") instanceof Number n ? n.longValue() : 0;
+        long derniere = ligne.get(LAST_NOTIFICATION) instanceof Number n ? n.longValue() : 0;
         long intervalle = intervalle(cible, numero);
         // inconnu après un redémarrage : si une alerte était déjà partie, c'était pour l'état d'avant ce résultat
         Integer annonce = etatsAnnonces.getOrDefault(cible, numero > 0 ? t.etatAvant() : -1);
@@ -175,7 +180,7 @@ public class Notificateur implements Traitement.Observateur {
         }
         if (demander(cible, "PROBLEM", numero + 1, "", "") > 0) {
             etatsAnnonces.put(cible, t.etat());
-            ligne.maj(Map.of("current_notification_number", numero + 1, "last_notification", maintenant));
+            ligne.maj(Map.of(CURRENT_NOTIFICATION_NUMBER, numero + 1, LAST_NOTIFICATION, maintenant));
         }
     }
 
@@ -183,7 +188,7 @@ public class Notificateur implements Traitement.Observateur {
     public void annoncer(Donnees.Surveille cible, String type, String auteur, String commentaire) {
         boolean pendantUnArret = type.startsWith("DOWNTIME") || type.equals("CUSTOM");
         if (permisSauf(cible, pendantUnArret, type.startsWith("FLAPPING"))) {
-            demander(cible, type, entier(cible.ligne().get("current_notification_number")), auteur, commentaire);
+            demander(cible, type, entier(cible.ligne().get(CURRENT_NOTIFICATION_NUMBER)), auteur, commentaire);
         }
     }
 
@@ -205,7 +210,7 @@ public class Notificateur implements Traitement.Observateur {
     }
 
     private List<Configuration.Escalade> escaladesActives(Donnees.Surveille cible, int numero) {
-        int etat = entier(cible.ligne().get("state"));
+        int etat = entier(cible.ligne().get(STATE));
         char lettre = etat == 0 ? 'r' : lettre(cible, etat);
         var d = cible.definition();
         return escalades.getOrDefault(d.hote() + "\n" + (d.service() == null ? "" : d.service()), List.of()).stream()
@@ -226,7 +231,7 @@ public class Notificateur implements Traitement.Observateur {
         var configuration = donnees.configuration();
         var d = cible.definition();
         boolean service = d.service() != null;
-        int etat = entier(cible.ligne().get("state"));
+        int etat = entier(cible.ligne().get(STATE));
         var destinataires = new LinkedHashSet<String>();
         var actives = escaladesActives(cible, numero);
         for (var e : actives) {
@@ -263,7 +268,7 @@ public class Notificateur implements Traitement.Observateur {
                         .params(horloge.getAsLong(), d.hote(), service ? d.service() : "", nom, commande,
                                 JsonMapper.shared().writeValueAsString(arguments), etat,
                                 nom + " " + type + " " + numero + " " + objet + " " + nomEtat,
-                                String.valueOf(cible.ligne().get("plugin_output")).replace("\0", ""), base.replica())
+                                String.valueOf(cible.ligne().get(PLUGIN_OUTPUT)).replace("\0", ""), base.replica())
                         .update();
                 ecrites++;
             }
@@ -290,12 +295,12 @@ public class Notificateur implements Traitement.Observateur {
         macros.put("HOSTNAME", d.hote());
         macros.put("HOSTALIAS", d.alias());
         macros.put("HOSTADDRESS", d.adresse());
-        macros.put("HOSTSTATE", ETATS_HOTE.get(entier(hote.get("state"))));
-        macros.put("HOSTOUTPUT", String.valueOf(hote.get("plugin_output")));
+        macros.put("HOSTSTATE", ETATS_HOTE.get(entier(hote.get(STATE))));
+        macros.put("HOSTOUTPUT", String.valueOf(hote.get(PLUGIN_OUTPUT)));
         macros.put("HOSTPERFDATA", String.valueOf(hote.get("perf_data")));
         macros.put("SERVICEDESC", service ? d.service() : "");
-        macros.put("SERVICESTATE", service ? ETATS_SERVICE.get(entier(ligne.get("state"))) : "");
-        macros.put("SERVICEOUTPUT", service ? String.valueOf(ligne.get("plugin_output")) : "");
+        macros.put("SERVICESTATE", service ? ETATS_SERVICE.get(entier(ligne.get(STATE))) : "");
+        macros.put("SERVICEOUTPUT", service ? String.valueOf(ligne.get(PLUGIN_OUTPUT)) : "");
         macros.put("SERVICEPERFDATA", service ? String.valueOf(ligne.get("perf_data")) : "");
         macros.put("LONGDATETIME", maintenant.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
         macros.put("SHORTDATETIME", maintenant.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));

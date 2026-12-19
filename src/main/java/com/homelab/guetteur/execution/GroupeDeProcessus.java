@@ -34,9 +34,10 @@ final class GroupeDeProcessus {
     static void tuer(long pid) {
         if (KILL != null) {
             try {
+                @SuppressWarnings("unused") // invokeExact exige le type de retour exact : le résultat est ignoré
                 int ignore = (int) KILL.invokeExact(-(int) pid, SIGKILL);
                 return;
-            } catch (Throwable e) {
+            } catch (Throwable e) { // NOSONAR java:S1181 : invokeExact déclare Throwable ; le repli ci-dessous couvre toute panne
                 // repli ci-dessous
             }
         }

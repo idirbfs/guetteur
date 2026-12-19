@@ -5,6 +5,8 @@ import java.util.Map;
 
 /** Transition d'état Nagios : un problème est SOFT jusqu'au dernier essai, puis HARD. */
 public final class Etats {
+    private static final String LAST_HARD_STATE = "last_hard_state";
+
 
     private static final int SOFT = 0;
     private static final int HARD = 1;
@@ -49,11 +51,11 @@ public final class Etats {
             changements.put("last_state", avant);
             changements.put("last_state_change", maintenant);
         }
-        if (type == HARD && (!connu || etat != entier(actuel, "last_hard_state"))) {
-            changements.put("last_hard_state", etat);
+        if (type == HARD && (!connu || etat != entier(actuel, LAST_HARD_STATE))) {
+            changements.put(LAST_HARD_STATE, etat);
             changements.put("last_hard_state_change", maintenant);
         }
-        changements.put("hard_state", type == HARD ? etat : entier(actuel, "last_hard_state"));
+        changements.put("hard_state", type == HARD ? etat : entier(actuel, LAST_HARD_STATE));
         return changements;
     }
 

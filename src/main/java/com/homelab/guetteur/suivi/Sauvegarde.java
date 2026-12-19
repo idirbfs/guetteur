@@ -49,7 +49,6 @@ public class Sauvegarde implements AutoCloseable {
             "execute_service_checks", "execute_host_checks");
 
     private final Magasin magasin;
-    private final Donnees donnees;
     private final String statut;
     private final boolean partage;
     private final Map<String, Ligne> lignes = new LinkedHashMap<>();
@@ -66,7 +65,6 @@ public class Sauvegarde implements AutoCloseable {
      */
     public Sauvegarde(Magasin magasin, Donnees donnees, int indiceDynamique) {
         this.magasin = magasin;
-        this.donnees = donnees;
         this.partage = indiceDynamique >= 0;
         this.statut = partage ? STATUT + ":" + indiceDynamique : STATUT;
         for (var s : donnees.surveilles()) {

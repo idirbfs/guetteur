@@ -9,6 +9,8 @@ import java.util.function.BiConsumer;
 
 /** Détection d'oscillation de Nagios : changements pondérés sur les 21 derniers états. */
 public class Oscillations implements Traitement.Observateur {
+    private static final String IS_FLAPPING = "is_flapping";
+
 
     private static final int HISTORIQUE = 21;
 
@@ -36,8 +38,8 @@ public class Oscillations implements Traitement.Observateur {
     }
 
     private static void calmer(java.util.List<Donnees.Surveille> objets) {
-        objets.stream().filter(s -> Integer.valueOf(1).equals(s.ligne().get("is_flapping")))
-                .forEach(s -> s.ligne().maj(Map.of("is_flapping", 0)));
+        objets.stream().filter(s -> Integer.valueOf(1).equals(s.ligne().get(IS_FLAPPING)))
+                .forEach(s -> s.ligne().maj(Map.of(IS_FLAPPING, 0)));
     }
 
     @Override
@@ -53,9 +55,9 @@ public class Oscillations implements Traitement.Observateur {
         var options = cible.definition().options();
         boolean actif = Integer.valueOf(1).equals(ligne.get("flap_detection_enabled"))
                 && Integer.valueOf(1).equals(donnees.statut().get("enable_flap_detection"));
-        boolean avant = Integer.valueOf(1).equals(ligne.get("is_flapping"));
+        boolean avant = Integer.valueOf(1).equals(ligne.get(IS_FLAPPING));
         boolean apres = actif && (avant ? pourcentage >= options.seuilBas() : pourcentage >= options.seuilHaut());
-        ligne.maj(Map.of("percent_state_change", pourcentage, "is_flapping", apres ? 1 : 0));
+        ligne.maj(Map.of("percent_state_change", pourcentage, IS_FLAPPING, apres ? 1 : 0));
         if (apres != avant) {
             annonce.accept(cible, apres ? "FLAPPINGSTART" : "FLAPPINGSTOP");
         }

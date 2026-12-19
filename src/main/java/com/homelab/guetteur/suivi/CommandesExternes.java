@@ -16,6 +16,13 @@ import org.slf4j.LoggerFactory;
 
 /** Commandes externes Nagios envoyées par Thruk. Les arguments ne sont jamais journalisés. */
 public class CommandesExternes {
+    private static final String SCHEDULE = "SCHEDULE_";
+    private static final String ACTIVE_CHECKS_ENABLED = "active_checks_enabled";
+    private static final String NOTIFICATIONS_ENABLED = "notifications_enabled";
+    private static final String ACCEPT_PASSIVE_CHECKS = "accept_passive_checks";
+    private static final String ENABLE = "ENABLE_";
+    private static final String DISABLE = "DISABLE_";
+
 
     private static final Logger LOG = LoggerFactory.getLogger(CommandesExternes.class);
     private static final Pattern FORME = Pattern.compile("\\[\\d+] ([A-Z0-9_]+)(?:;(.*))?");
@@ -67,23 +74,23 @@ public class CommandesExternes {
             String f = force ? "FORCED_" : "";
             BiConsumer<Donnees.Surveille, String[]> relance =
                     (c, a) -> planificateur.relancer(c, Long.parseLong(a[0]), force);
-            parObjet("SCHEDULE_" + f + "SVC_CHECK", Portee.SVC, 1, relance);
-            parObjet("SCHEDULE_" + f + "HOST_CHECK", Portee.HOTE, 1, relance);
-            parObjet("SCHEDULE_" + f + "HOST_SVC_CHECKS", Portee.SERVICES, 1, relance);
+            parObjet(SCHEDULE + f + "SVC_CHECK", Portee.SVC, 1, relance);
+            parObjet(SCHEDULE + f + "HOST_CHECK", Portee.HOTE, 1, relance);
+            parObjet(SCHEDULE + f + "HOST_SVC_CHECKS", Portee.SERVICES, 1, relance);
         }
 
-        interrupteur("SVC_CHECK", Portee.SVC, "active_checks_enabled");
-        interrupteur("HOST_CHECK", Portee.HOTE, "active_checks_enabled");
-        interrupteur("HOST_SVC_CHECKS", Portee.SERVICES, "active_checks_enabled");
-        interrupteur("SVC_NOTIFICATIONS", Portee.SVC, "notifications_enabled");
-        interrupteur("HOST_NOTIFICATIONS", Portee.HOTE, "notifications_enabled");
-        interrupteur("HOST_SVC_NOTIFICATIONS", Portee.SERVICES, "notifications_enabled");
-        interrupteur("PASSIVE_SVC_CHECKS", Portee.SVC, "accept_passive_checks");
-        interrupteur("PASSIVE_HOST_CHECKS", Portee.HOTE, "accept_passive_checks");
+        interrupteur("SVC_CHECK", Portee.SVC, ACTIVE_CHECKS_ENABLED);
+        interrupteur("HOST_CHECK", Portee.HOTE, ACTIVE_CHECKS_ENABLED);
+        interrupteur("HOST_SVC_CHECKS", Portee.SERVICES, ACTIVE_CHECKS_ENABLED);
+        interrupteur("SVC_NOTIFICATIONS", Portee.SVC, NOTIFICATIONS_ENABLED);
+        interrupteur("HOST_NOTIFICATIONS", Portee.HOTE, NOTIFICATIONS_ENABLED);
+        interrupteur("HOST_SVC_NOTIFICATIONS", Portee.SERVICES, NOTIFICATIONS_ENABLED);
+        interrupteur("PASSIVE_SVC_CHECKS", Portee.SVC, ACCEPT_PASSIVE_CHECKS);
+        interrupteur("PASSIVE_HOST_CHECKS", Portee.HOTE, ACCEPT_PASSIVE_CHECKS);
         interrupteur("SVC_FLAP_DETECTION", Portee.SVC, "flap_detection_enabled");
         interrupteur("HOST_FLAP_DETECTION", Portee.HOTE, "flap_detection_enabled");
-        general("NOTIFICATIONS", "enable_notifications", "ENABLE_", "DISABLE_");
-        general("FLAP_DETECTION", "enable_flap_detection", "ENABLE_", "DISABLE_");
+        general("NOTIFICATIONS", "enable_notifications", ENABLE, DISABLE);
+        general("FLAP_DETECTION", "enable_flap_detection", ENABLE, DISABLE);
         general("EXECUTING_SVC_CHECKS", "execute_service_checks", "START_", "STOP_");
         general("EXECUTING_HOST_CHECKS", "execute_host_checks", "START_", "STOP_");
 
@@ -116,7 +123,7 @@ public class CommandesExternes {
     }
 
     private static void passif(Traitement traitement, Donnees.Surveille cible, String[] a) {
-        if (!Integer.valueOf(1).equals(cible.ligne().get("accept_passive_checks"))) {
+        if (!Integer.valueOf(1).equals(cible.ligne().get(ACCEPT_PASSIVE_CHECKS))) {
             return;
         }
         int code = Integer.parseInt(a[0]);
@@ -144,8 +151,8 @@ public class CommandesExternes {
     }
 
     private void interrupteur(String suffixe, Portee portee, String colonne) {
-        parObjet("ENABLE_" + suffixe, portee, 0, (c, a) -> c.ligne().maj(Map.of(colonne, 1)));
-        parObjet("DISABLE_" + suffixe, portee, 0, (c, a) -> c.ligne().maj(Map.of(colonne, 0)));
+        parObjet(ENABLE + suffixe, portee, 0, (c, a) -> c.ligne().maj(Map.of(colonne, 1)));
+        parObjet(DISABLE + suffixe, portee, 0, (c, a) -> c.ligne().maj(Map.of(colonne, 0)));
     }
 
     private void general(String suffixe, String colonne, String oui, String non) {

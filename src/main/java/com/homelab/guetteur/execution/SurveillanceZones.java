@@ -14,6 +14,8 @@ import org.slf4j.LoggerFactory;
  * porte l'alerte.
  */
 public class SurveillanceZones {
+    private static final String ZONE = "zone ";
+
 
     private static final Logger LOG = LoggerFactory.getLogger(SurveillanceZones.class);
     private static final double PERIME = 10.0;
@@ -34,9 +36,9 @@ public class SurveillanceZones {
         this.horloge = horloge;
         this.demarrage = horloge.getAsLong();
         zones().keySet().forEach(zone -> {
-            var service = donnees.trouver(temoin, "zone " + zone);
+            var service = donnees.trouver(temoin, ZONE + zone);
             if (service.isEmpty() || service.get().definition().options().actifs()) {
-                throw new ErreurConfiguration("zone " + zone + " : déclarer sur l'hôte témoin « " + temoin
+                throw new ErreurConfiguration(ZONE + zone + " : déclarer sur l'hôte témoin « " + temoin
                         + " » (guetteur.workers.temoin) le service « zone " + zone + " » avec active_checks_enabled 0");
             }
         });
@@ -61,7 +63,7 @@ public class SurveillanceZones {
                     : muets > 0 ? new ResultatControle(1, muets + " contrôle(s) sans résultat dans la zone " + zone,
                             "", "", 0)
                     : new ResultatControle(0, presents + " worker(s) pour la zone " + zone, "", "", 0);
-            donnees.trouver(temoin, "zone " + zone).ifPresent(service -> traitement.appliquer(service, etat));
+            donnees.trouver(temoin, ZONE + zone).ifPresent(service -> traitement.appliquer(service, etat));
         });
     }
 

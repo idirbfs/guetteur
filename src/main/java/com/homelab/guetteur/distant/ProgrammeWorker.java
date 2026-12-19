@@ -12,8 +12,11 @@ import java.util.Set;
 
 /** La ligne de commande {@code --worker} : un processus sans Spring, sans base ni Redis. */
 public final class ProgrammeWorker {
+    private static final String SERVEUR = "serveur";
+    private static final String JETON_FICHIER = "jeton-fichier";
 
-    private static final Set<String> CONNUES = Set.of("serveur", "nom", "jeton-fichier", "ca", "plugins", "places");
+
+    private static final Set<String> CONNUES = Set.of(SERVEUR, "nom", JETON_FICHIER, "ca", "plugins", "places");
     private static final String USAGE = """
             Usage : --worker --serveur=hôte:port[,secours:port] --nom=NOM --jeton-fichier=FICHIER
                     [--ca=CERTIFICAT.pem] [--plugins=/usr/lib/nagios/plugins] [--places=100]""";
@@ -46,12 +49,12 @@ public final class ProgrammeWorker {
             }
             options.put(cle, paire[1]);
         }
-        for (String requise : new String[] {"serveur", "nom", "jeton-fichier"}) {
+        for (String requise : new String[] {SERVEUR, "nom", JETON_FICHIER}) {
             if (!options.containsKey(requise)) {
                 throw new IllegalArgumentException("--" + requise + " est obligatoire");
             }
         }
-        var serveurs = Arrays.stream(options.get("serveur").split(",")).map(adresse -> {
+        var serveurs = Arrays.stream(options.get(SERVEUR).split(",")).map(adresse -> {
             int deux = adresse.lastIndexOf(':');
             if (deux < 1) {
                 throw new IllegalArgumentException("adresse sans port : " + adresse);
@@ -59,7 +62,7 @@ public final class ProgrammeWorker {
             return new InetSocketAddress(adresse.substring(0, deux), Integer.parseInt(adresse.substring(deux + 1)));
         }).toList();
         return new Worker(serveurs, options.containsKey("ca") ? Tls.client(Path.of(options.get("ca"))) : null,
-                options.get("nom"), Files.readString(Path.of(options.get("jeton-fichier"))).strip(),
+                options.get("nom"), Files.readString(Path.of(options.get(JETON_FICHIER))).strip(),
                 Integer.parseInt(options.getOrDefault("places", "100")),
                 Arrays.stream(options.getOrDefault("plugins", "/usr/lib/nagios/plugins").split(",")).map(Path::of)
                         .toList());

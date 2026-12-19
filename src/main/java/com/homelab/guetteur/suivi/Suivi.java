@@ -11,7 +11,12 @@ import org.slf4j.LoggerFactory;
 import java.util.function.LongSupplier;
 
 /** Commentaires, acquittements et downtimes : en mémoire pour Thruk, en base pour le redémarrage. */
-public class Suivi implements Traitement.Observateur {
+public final class Suivi implements Traitement.Observateur {
+    private static final String COMMENTS = "comments";
+    private static final String DOWNTIMES = "downtimes";
+    private static final String WHERE_HOTE_ANY = " where hote = any(?)";
+    private static final String SERVICE = "service";
+
 
     public static final int SAISI = 1;
     public static final int ACQUITTEMENT = 4;
@@ -50,8 +55,8 @@ public class Suivi implements Traitement.Observateur {
         this.donnees = donnees;
         this.horloge = horloge;
         charger();
-        donnees.fournir("comments", periode -> lignesCommentaires());
-        donnees.fournir("downtimes", periode -> lignesArrets());
+        donnees.fournir(COMMENTS, periode -> lignesCommentaires());
+        donnees.fournir(DOWNTIMES, periode -> lignesArrets());
     }
 
     /** Appelé au début et à la fin d'un downtime, pour les notifications. */
@@ -86,26 +91,26 @@ public class Suivi implements Traitement.Observateur {
 
     /** {@code hotes} nul : toute la base. */
     private List<Commentaire> commentairesDe(String[] hotes) {
-        var requete = base.sql().sql("select * from commentaire" + (hotes == null ? "" : " where hote = any(?)")
+        var requete = base.sql().sql("select * from commentaire" + (hotes == null ? "" : WHERE_HOTE_ANY)
                 + " order by id");
         return (hotes == null ? requete : requete.param(hotes)).query((r, n) -> new Commentaire(r.getLong("id"),
-                r.getInt("type_entree"), r.getString("hote"), r.getString("service"), r.getString("auteur"),
+                r.getInt("type_entree"), r.getString("hote"), r.getString(SERVICE), r.getString("auteur"),
                 r.getString("texte"), r.getLong("saisi_le"), r.getInt("persistant") == 1)).list();
     }
 
     private List<Arret> arretsDe(String[] hotes) {
-        var requete = base.sql().sql("select * from arret" + (hotes == null ? "" : " where hote = any(?)")
+        var requete = base.sql().sql("select * from arret" + (hotes == null ? "" : WHERE_HOTE_ANY)
                 + " order by id");
         return (hotes == null ? requete : requete.param(hotes)).query((r, n) -> new Arret(r.getLong("id"),
-                r.getString("hote"), r.getString("service"), r.getString("auteur"), r.getString("texte"),
+                r.getString("hote"), r.getString(SERVICE), r.getString("auteur"), r.getString("texte"),
                 r.getLong("saisi_le"), r.getLong("debut"), r.getLong("fin"), r.getInt("fixe") == 1,
                 r.getLong("duree"), r.getLong("actif_le"))).list();
     }
 
     private void acquittementsDe(String[] hotes) {
-        var requete = base.sql().sql("select * from acquittement" + (hotes == null ? "" : " where hote = any(?)"));
+        var requete = base.sql().sql("select * from acquittement" + (hotes == null ? "" : WHERE_HOTE_ANY));
         (hotes == null ? requete : requete.param(hotes))
-                .query((r, n) -> Map.entry(donnees.trouver(r.getString("hote"), r.getString("service")),
+                .query((r, n) -> Map.entry(donnees.trouver(r.getString("hote"), r.getString(SERVICE)),
                         new Acquittement(r.getInt("genre"), r.getLong("commentaire"))))
                 .list().forEach(e -> e.getKey().ifPresent(cible -> acquittements.put(cible, e.getValue())));
     }
@@ -292,7 +297,7 @@ public class Suivi implements Traitement.Observateur {
             }
         }
         var ack = acquittements.get(cible);
-        cible.ligne().maj(Map.of("comments", ids, "comments_with_info", infos, "downtimes", idsArrets,
+        cible.ligne().maj(Map.of(COMMENTS, ids, "comments_with_info", infos, DOWNTIMES, idsArrets,
                 "downtimes_with_info", infosArrets, "scheduled_downtime_depth", profondeur,
                 "acknowledged", ack == null ? 0 : 1, "acknowledgement_type", ack == null ? 0 : ack.genre()));
     }
@@ -305,7 +310,7 @@ public class Suivi implements Traitement.Observateur {
                     Map.entry("entry_type", c.typeEntree()), Map.entry("type", 1), Map.entry("source", 1),
                     Map.entry("persistent", c.persistant() ? 1 : 0), Map.entry("is_service", c.service().isEmpty() ? 0 : 1));
             if (donnees.trouver(c.hote(), c.service()).isPresent()) {
-                lignes.add(donnees.annexe("comments", v, c.hote(), c.service()));
+                lignes.add(donnees.annexe(COMMENTS, v, c.hote(), c.service()));
             }
         }
         return lignes;
@@ -320,7 +325,7 @@ public class Suivi implements Traitement.Observateur {
                     Map.entry("fixed", a.fixe() ? 1 : 0), Map.entry("duration", a.duree()),
                     Map.entry("type", a.actifLe() > 0 ? 0 : 1), Map.entry("is_service", a.service().isEmpty() ? 0 : 1));
             if (donnees.trouver(a.hote(), a.service()).isPresent()) {
-                lignes.add(donnees.annexe("downtimes", v, a.hote(), a.service()));
+                lignes.add(donnees.annexe(DOWNTIMES, v, a.hote(), a.service()));
             }
         }
         return lignes;

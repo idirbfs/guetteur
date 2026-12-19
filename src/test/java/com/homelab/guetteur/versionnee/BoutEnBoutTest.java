@@ -64,7 +64,7 @@ class BoutEnBoutTest {
                 return Optional.of(e.getMessage());
             }
         });
-        scrutateur = new Scrutateur(nas, depot, validation, () -> true, horloge::get, Duration.ofHours(1));
+        scrutateur = new Scrutateur(nas, depot, validation, () -> true, horloge::get);
         activateur = new Activateur(depot, validation, () -> true, horloge::get);
         var depotUn = new DepotVersions(baseUn);
         var depotDeux = new DepotVersions(baseDeux);
