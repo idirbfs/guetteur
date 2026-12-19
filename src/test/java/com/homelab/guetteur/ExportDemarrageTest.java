@@ -97,6 +97,18 @@ class ExportDemarrageTest {
     }
 
     @Test
+    void unBrokerKafkaIntrouvableNEmpecheJamaisLeDemarrage() throws Exception {
+        configurer();
+        try (var contexte = application("guetteur.kafka.serveurs=introuvable.invalide:9092").run()) {
+            var cible = contexte.getBean(com.homelab.guetteur.livestatus.Donnees.class).trouver("alpha", "Charge")
+                    .orElseThrow();
+            contexte.getBean(com.homelab.guetteur.execution.Traitement.class)
+                    .appliquer(cible, new com.homelab.guetteur.execution.ResultatControle(2, "panne", "", "", 10));
+            assertNotNull(contexte.getBean(com.homelab.guetteur.export.KafkaControles.class));
+        }
+    }
+
+    @Test
     void sansServeursKafkaRienNEstPublie() throws Exception {
         configurer();
         try (var contexte = application().run()) {

@@ -296,7 +296,7 @@ class ConfigurationGuetteur {
         proprietes.put("max.block.ms", "2000");
         proprietes.put("request.timeout.ms", "10000");
         proprietes.put("delivery.timeout.ms", "30000");
-        return KafkaControles.avecFile(new org.apache.kafka.clients.producer.KafkaProducer<>(proprietes),
+        return KafkaControles.avecFile(() -> new org.apache.kafka.clients.producer.KafkaProducer<>(proprietes),
                 reglages.kafka().topic(), indice, ConfigurationGuetteur::maintenant);
     }
 
