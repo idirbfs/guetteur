@@ -31,10 +31,16 @@ import tools.jackson.databind.json.JsonMapper;
 public class KafkaControles implements Traitement.Observateur, AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(KafkaControles.class);
-    private static final int FILE_MAX = 10_000;
 
-    /** Délai avant de réessayer de créer un producteur qui n'a pas pu l'être (adresse du broker introuvable, par exemple). */
-    private static final long REESSAI_MS = 30_000;
+    /**
+     * Bornes : messages gardés avant d'en perdre, délai avant de réessayer de créer un producteur qui n'a pas pu l'être
+     * (adresse du broker introuvable, par exemple), et attente de l'envoi des derniers messages à la fermeture.
+     */
+    public record Reglages(int fileMax, Duration reessai, Duration fermeture) {
+        public static final Reglages DEFAUT = new Reglages(10_000, Duration.ofSeconds(30), Duration.ofSeconds(5));
+    }
+
+    private Reglages reglages = Reglages.DEFAUT;
 
     private final Supplier<Producer<String, String>> fabrique;
     private final LongSupplier millis;
@@ -64,16 +70,18 @@ public class KafkaControles implements Traitement.Observateur, AutoCloseable {
         this(fabrique, topic, replica, horloge, envoi, millis, null);
     }
 
-    /** Un fil dédié et une file de {@value #FILE_MAX} messages. */
+    /** Un fil dédié et une file de {@code reglages.fileMax()} messages. */
     public static KafkaControles avecFile(Supplier<Producer<String, String>> fabrique, String topic, int replica,
-            LongSupplier horloge) {
-        var pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(FILE_MAX),
+            LongSupplier horloge, Reglages reglages) {
+        var pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(reglages.fileMax()),
                 tache -> {
                     var fil = new Thread(tache, "kafka-controles");
                     fil.setDaemon(true);
                     return fil;
                 });
-        return new KafkaControles(fabrique, topic, replica, horloge, pool, System::currentTimeMillis, pool);
+        var kafka = new KafkaControles(fabrique, topic, replica, horloge, pool, System::currentTimeMillis, pool);
+        kafka.reglages = reglages;
+        return kafka;
     }
 
     private KafkaControles(Supplier<Producer<String, String>> fabrique, String topic, int replica, LongSupplier horloge,
@@ -136,8 +144,9 @@ public class KafkaControles implements Traitement.Observateur, AutoCloseable {
             try {
                 producteur = fabrique.get();
             } catch (RuntimeException e) {
-                prochainEssai = millis.getAsLong() + REESSAI_MS;
-                LOG.error("Kafka : producteur impossible à créer, nouvel essai dans 30 s : {}", e.toString());
+                prochainEssai = millis.getAsLong() + reglages.reessai().toMillis();
+                LOG.error("Kafka : producteur impossible à créer, nouvel essai dans {} s : {}", reglages.reessai().toSeconds(),
+                        e.toString());
             }
         }
         return producteur;
@@ -166,7 +175,7 @@ public class KafkaControles implements Traitement.Observateur, AutoCloseable {
         }
         synchronized (this) {
             if (producteur != null) {
-                producteur.close(Duration.ofSeconds(5));
+                producteur.close(reglages.fermeture());
             }
         }
     }

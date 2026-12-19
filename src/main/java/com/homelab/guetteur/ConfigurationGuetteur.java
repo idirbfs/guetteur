@@ -32,6 +32,7 @@ import com.homelab.guetteur.suivi.MagasinRedis;
 import com.homelab.guetteur.suivi.Sauvegarde;
 import com.homelab.guetteur.versionnee.Suiveur;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.concurrent.atomic.AtomicReference;
@@ -187,7 +188,7 @@ class ConfigurationGuetteur {
         var redis = reglages.redis();
         var sauvegarde = new Sauvegarde(new MagasinRedis(redis.url(), cleRedis(reglages)), donnees,
                 reglages.partage().dynamique() ? indicePartage(reglages) : -1);
-        repeter("sauvegarde", sauvegarde::ecrire, 1);
+        repeter("sauvegarde", sauvegarde::ecrire, redis.sauvegarde());
         donnees.surChangement(new Donnees.Ecouteur() {
             @Override
             public void ajoutes(List<Donnees.Surveille> objets) {
@@ -208,7 +209,7 @@ class ConfigurationGuetteur {
         int total = reglages.partage().total();
         int indice = total <= 1 ? 0 : indicePartage(reglages);
         var base = b.url().isBlank() ? Base.memoire(java.util.UUID.randomUUID().toString(), indice, total)
-                : new Base(b.url(), b.utilisateur(), b.motDePasse(), indice, total);
+                : new Base(b.url(), b.utilisateur(), b.motDePasse(), indice, total, b.connexionsMax());
         if (reglages.partage().dynamique()) {
             Runnable limiter = () -> base.limiterAuxHotes(donnees.surveilles().stream()
                     .filter(s -> s.definition().service() == null).map(s -> s.definition().hote()).toList());
@@ -230,7 +231,7 @@ class ConfigurationGuetteur {
 
     @Bean
     Journal journal(Base base, Donnees donnees, GuetteurProperties reglages) {
-        var journal = new Journal(base, donnees, ConfigurationGuetteur::maintenant);
+        var journal = new Journal(base, donnees, ConfigurationGuetteur::maintenant, reglages.suivi().journalLignesMax());
         var jour = new AtomicReference<>(LocalDate.now());
         repeter("journal", () -> {
             var aujourdhui = LocalDate.now();
@@ -238,15 +239,16 @@ class ConfigurationGuetteur {
                 journal.etatsCourants();
                 journal.purger(reglages.conservationJours());
             }
-        }, 30);
+        }, reglages.suivi().journal());
         return journal;
     }
 
     @Bean
-    Suivi suivi(Base base, Donnees donnees, Journal journal, ObjectProvider<Sauvegarde> sauvegarde) {
+    Suivi suivi(Base base, Donnees donnees, Journal journal, ObjectProvider<Sauvegarde> sauvegarde,
+            GuetteurProperties reglages) {
         sauvegarde.getIfAvailable();
         var suivi = new Suivi(base, donnees, ConfigurationGuetteur::maintenant, journal);
-        repeter("tic", suivi::tic, 1);
+        repeter("tic", suivi::tic, reglages.suivi().tic());
         donnees.surChangement(new Donnees.Ecouteur() {
             @Override
             public void ajoutes(List<Donnees.Surveille> objets) {
@@ -258,7 +260,7 @@ class ConfigurationGuetteur {
                 suivi.retirer(objets);
             }
         });
-        repeter("periodes", () -> donnees.actualiserPeriodes(LocalDateTime.now()), 30);
+        repeter("periodes", () -> donnees.actualiserPeriodes(LocalDateTime.now()), reglages.suivi().periodes());
         return suivi;
     }
 
@@ -269,7 +271,7 @@ class ConfigurationGuetteur {
         int total = reglages.partage().total();
         String nom = total <= 1 ? "services.csv" : "services-" + indicePartage(reglages) + ".csv";
         var export = new ExportCsv(donnees, Path.of(reglages.export().dossier()).resolve(nom),
-                ConfigurationGuetteur::maintenant);
+                ConfigurationGuetteur::maintenant).avecDroits(reglages.export().droits());
         repeter("export-csv", export::ecrire, (int) Math.max(1, reglages.export().intervalle().toSeconds()));
         return export;
     }
@@ -280,7 +282,8 @@ class ConfigurationGuetteur {
     JournalControles journalControles(GuetteurProperties reglages) {
         int total = reglages.partage().total();
         String prefixe = total <= 1 ? "controles" : "controles-" + indicePartage(reglages);
-        return new JournalControles(Path.of(reglages.export().dossier()), prefixe, ConfigurationGuetteur::maintenant);
+        return new JournalControles(Path.of(reglages.export().dossier()), prefixe, ConfigurationGuetteur::maintenant)
+                .avecDroits(reglages.export().droits());
     }
 
     /** Chaque contrôle publié sur Kafka (voir {@code guetteur.kafka.*}) ; un envoi lent ne ralentit pas les contrôles. */
@@ -293,14 +296,16 @@ class ConfigurationGuetteur {
         proprietes.put("client.id", "guetteur-" + indice);
         proprietes.put("key.serializer", "org.apache.kafka.common.serialization.StringSerializer");
         proprietes.put("value.serializer", "org.apache.kafka.common.serialization.StringSerializer");
-        proprietes.put("acks", "all");
-        proprietes.put("linger.ms", "20");
-        // Kafka absent : l'envoi attend au plus 2 s la connaissance du topic, dans son fil, jamais dans un contrôle
-        proprietes.put("max.block.ms", "2000");
-        proprietes.put("request.timeout.ms", "10000");
-        proprietes.put("delivery.timeout.ms", "30000");
+        var k = reglages.kafka();
+        proprietes.put("acks", k.acks());
+        proprietes.put("linger.ms", String.valueOf(k.linger().toMillis()));
+        // Kafka absent : l'envoi attend au plus « attente-max » la connaissance du topic, dans son fil, jamais dans un contrôle
+        proprietes.put("max.block.ms", String.valueOf(k.attenteMax().toMillis()));
+        proprietes.put("request.timeout.ms", String.valueOf(k.delaiRequete().toMillis()));
+        proprietes.put("delivery.timeout.ms", String.valueOf(k.delaiLivraison().toMillis()));
         return KafkaControles.avecFile(() -> new org.apache.kafka.clients.producer.KafkaProducer<>(proprietes),
-                reglages.kafka().topic(), indice, ConfigurationGuetteur::maintenant);
+                reglages.kafka().topic(), indice, ConfigurationGuetteur::maintenant,
+                new KafkaControles.Reglages(k.fileMax(), k.reessai(), k.fermeture()));
     }
 
     /** Cumul de l'activité de l'ordonnanceur, pour les métriques. */
@@ -315,8 +320,9 @@ class ConfigurationGuetteur {
     ServeurMetriques serveurMetriques(GuetteurProperties reglages, Donnees donnees,
             ObjectProvider<KafkaControles> kafka, Activite activite) {
         // GET /ready : la sonde de disponibilité du StatefulSet (voir Disponibilite)
+        var m = reglages.metriques();
         var disponibilite = new Disponibilite(reglages.execution().active(), () -> donnees.surveilles().size(), activite,
-                System::currentTimeMillis);
+                System::currentTimeMillis, m.resultatsAttendus(), m.fenetreEchec());
         var serveur = new ServeurMetriques(new MetriquesPrometheus(donnees,
                 kafka.getIfAvailable() == null ? null : kafka.getObject()::perdus, activite), disponibilite);
         serveur.demarrer(new java.net.InetSocketAddress(reglages.metriques().adresse(), reglages.metriques().port()));
@@ -325,16 +331,19 @@ class ConfigurationGuetteur {
 
     @Bean
     Executant executant(GuetteurProperties reglages) {
-        return new Executant(reglages.execution().repertoiresPlugins(), reglages.execution().delai(),
-                reglages.execution().nrpeInterne());
+        var e = reglages.execution();
+        return new Executant(e.repertoiresPlugins(), e.delai(), e.nrpeInterne()).avecReglages(e.sortieMax(), e.setsid());
     }
 
     @Bean
-    Notificateur notificateur(Base base, Donnees donnees, Journal journal, Suivi suivi, Executant executant) {
+    Notificateur notificateur(Base base, Donnees donnees, Journal journal, Suivi suivi, Executant executant,
+            GuetteurProperties reglages) {
         var notificateur = new Notificateur(base, donnees, journal, executant, ConfigurationGuetteur::maintenant,
                 LocalDateTime::now);
+        var n = reglages.notification();
+        notificateur.avecReglages(n.abandon(), n.attenteMax(), n.lot());
         suivi.surArret((cible, type) -> notificateur.annoncer(cible, type, "", ""));
-        repeter("envoi", notificateur::envoyer, 2);
+        repeter("envoi", notificateur::envoyer, n.envoi());
         return notificateur;
     }
 
@@ -360,7 +369,9 @@ class ConfigurationGuetteur {
         observateurs.add(activite);
         kafkaControles.ifAvailable(observateurs::add);
         if (!reglages.mesures().url().isBlank()) {
-            var mesures = new Mesures(URI.create(reglages.mesures().url()));
+            var m = reglages.mesures();
+            var mesures = new Mesures(URI.create(m.url()),
+                    new Mesures.Reglages(m.fileMax(), m.lot(), m.delaiConnexion(), m.delai()));
             mesures.lier(donnees, reglages.mesures().graphe());
             donnees.surChangement(new Donnees.Ecouteur() {
                 @Override
@@ -368,7 +379,7 @@ class ConfigurationGuetteur {
                     mesures.lier(donnees, reglages.mesures().graphe());
                 }
             });
-            repeter("mesures", mesures::envoyer, 2);
+            repeter("mesures", mesures::envoyer, m.intervalle());
             observateurs.add(mesures);
         }
         var traitement = new Traitement(ConfigurationGuetteur::maintenant, observateurs);
@@ -442,6 +453,10 @@ class ConfigurationGuetteur {
     }
 
     private static void repeter(String nom, Runnable tache, int secondes) {
+        repeter(nom, tache, Duration.ofSeconds(secondes));
+    }
+
+    private static void repeter(String nom, Runnable tache, Duration periode) {
         Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name(nom).factory())
                 .scheduleAtFixedRate(() -> {
                     try {
@@ -450,7 +465,7 @@ class ConfigurationGuetteur {
                         // une exception arrêterait la répétition sans bruit
                         LoggerFactory.getLogger(ConfigurationGuetteur.class).error("Tâche {} en échec", nom, ex);
                     }
-                }, secondes, secondes, TimeUnit.SECONDS);
+                }, periode.toMillis(), periode.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     @Bean(destroyMethod = CLOSE)
@@ -462,7 +477,9 @@ class ConfigurationGuetteur {
         }
         return new ServeurWorkers(new InetSocketAddress(w.adresse(), w.port()),
                 w.magasin().isBlank() ? null : Tls.serveur(Path.of(w.magasin()), w.motDePasse()),
-                Jeton.lire(Path.of(w.jetons())), reglages.execution().delai());
+                Jeton.lire(Path.of(w.jetons())), reglages.execution().delai(),
+                new ServeurWorkers.Bornes(w.silenceMax(), w.presentation(), w.placesMax(), w.marge(),
+                        w.presentationsSimultanees()));
     }
 
     @Bean(initMethod = "demarrer", destroyMethod = CLOSE)
@@ -471,7 +488,7 @@ class ConfigurationGuetteur {
             Executant executant, Dependances dependances, ObjectProvider<ServeurWorkers> serveurWorkers,
             Activite activite) {
         var ordonnanceur = new Ordonnanceur(donnees, executant, traitement, reglages.execution().paralleles(),
-                reglages.execution().parallelesReseau());
+                reglages.execution().parallelesReseau(), reglages.execution().retoursParalleles());
         ordonnanceur.suspendreSi(dependances::bloqueControle);
         // enregistré en dernier : à un retrait, il arrête les contrôles avant que les états ne soient écrits
         donnees.surChangement(new Donnees.Ecouteur() {
@@ -489,16 +506,17 @@ class ConfigurationGuetteur {
             ordonnanceur.deporter(serveur);
             // première vérification après 15 s : le temps pour les workers de se connecter
             repeter("zones", new SurveillanceZones(donnees, serveur::workers, traitement,
-                    reglages.workers().temoin(), ConfigurationGuetteur::maintenant)::verifier, 15);
+                    reglages.workers().temoin(), ConfigurationGuetteur::maintenant)::verifier,
+                    reglages.workers().surveillance());
         });
         var fraicheur = new Fraicheur(donnees, ordonnanceur, ConfigurationGuetteur::maintenant);
-        repeter("fraicheur", fraicheur::verifier, 15);
+        repeter("fraicheur", fraicheur::verifier, reglages.execution().fraicheur());
         var journal = LoggerFactory.getLogger(Ordonnanceur.class);
         repeter("bilan", () -> {
             var bilan = ordonnanceur.bilan();
-            journal.info("30 s : {}", bilan);
+            journal.info("{} s : {}", reglages.execution().bilan().toSeconds(), bilan);
             activite.ajouter(bilan);
-        }, 30);
+        }, reglages.execution().bilan());
         return ordonnanceur;
     }
 }

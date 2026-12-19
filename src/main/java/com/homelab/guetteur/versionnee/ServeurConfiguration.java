@@ -33,7 +33,6 @@ public class ServeurConfiguration implements AutoCloseable {
 
 
     private static final Logger LOG = LoggerFactory.getLogger(ServeurConfiguration.class);
-    private static final int CORPS_MAX = 1_000_000;
 
     private static final class Refus extends RuntimeException {
         final int code;
@@ -57,6 +56,7 @@ public class ServeurConfiguration implements AutoCloseable {
     private final LongSupplier horloge;
     private final Duration validiteAnnonce;
     private HttpServer serveur;
+    private volatile int corpsMax = 1_000_000;
 
     public ServeurConfiguration(DepotVersions depot, JetonsApplications jetons, LongSupplier horloge,
             Duration validiteAnnonce) {
@@ -64,6 +64,12 @@ public class ServeurConfiguration implements AutoCloseable {
         this.jetons = jetons;
         this.horloge = horloge;
         this.validiteAnnonce = validiteAnnonce;
+    }
+
+    /** @param corpsMax octets au plus d'un corps de requête ; au-delà : 413 */
+    public ServeurConfiguration avecCorpsMax(int corpsMax) {
+        this.corpsMax = corpsMax;
+        return this;
     }
 
     /** @param tls {@code null} : HTTP en clair (réservé à la boucle locale) */
@@ -234,9 +240,9 @@ public class ServeurConfiguration implements AutoCloseable {
         return vue;
     }
 
-    private static Map<String, Object> corps(HttpExchange echange) throws IOException {
-        byte[] octets = echange.getRequestBody().readNBytes(CORPS_MAX + 1);
-        if (octets.length > CORPS_MAX) {
+    private Map<String, Object> corps(HttpExchange echange) throws IOException {
+        byte[] octets = echange.getRequestBody().readNBytes(corpsMax + 1);
+        if (octets.length > corpsMax) {
             throw new Refus(413, "corps trop gros");
         }
         try {

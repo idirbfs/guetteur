@@ -76,8 +76,7 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
     /** Sous le nombre de connexions à la base : chaque retour peut en demander une. */
     static final int RETOURS_PARALLELES = 8;
     public static final int PARALLELES_RESEAU = 5000;
-    private final ExecutorService retours =
-            Executors.newFixedThreadPool(RETOURS_PARALLELES, Thread.ofPlatform().daemon().name("retour-", 0).factory());
+    private final ExecutorService retours;
     private volatile Distant distant;
     private final ConcurrentLinkedQueue<long[]> mesures = new ConcurrentLinkedQueue<>();
 
@@ -92,6 +91,17 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
     /** @param paralleles processus lancés en même temps ; @param parallelesReseau contrôles réseau en même temps */
     public Ordonnanceur(Donnees donnees, Executant executant, Traitement traitement, int paralleles,
             int parallelesReseau) {
+        this(donnees, executant, traitement, paralleles, parallelesReseau, RETOURS_PARALLELES);
+    }
+
+    /**
+     * @param retoursParalleles retours de contrôle traités en même temps (suite : base, journal) ; sous le nombre de
+     *        connexions à la base, car chaque retour peut en demander une
+     */
+    public Ordonnanceur(Donnees donnees, Executant executant, Traitement traitement, int paralleles,
+            int parallelesReseau, int retoursParalleles) {
+        this.retours = Executors.newFixedThreadPool(retoursParalleles,
+                Thread.ofPlatform().daemon().name("retour-", 0).factory());
         this.traitement = traitement;
         this.donnees = donnees;
         this.executant = executant;

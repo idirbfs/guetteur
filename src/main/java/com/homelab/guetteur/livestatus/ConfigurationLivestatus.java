@@ -14,6 +14,6 @@ class ConfigurationLivestatus {
     ServeurLivestatus serveurLivestatus(LivestatusProperties reglages, Donnees donnees,
             CommandesExternes commandes) {
         return new ServeurLivestatus(new InetSocketAddress(reglages.adresse(), reglages.port()), donnees,
-                reglages.delaiLecture(), commandes::executer);
+                reglages.delaiLecture(), commandes::executer, reglages.bornes());
     }
 }

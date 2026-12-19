@@ -1,5 +1,6 @@
 package com.homelab.guetteur.metriques;
 
+import java.time.Duration;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 
@@ -15,16 +16,26 @@ import java.util.function.LongSupplier;
  */
 public class Disponibilite {
 
-    private static final int RESULTATS_ATTENDUS = 3;
-    private static final long FENETRE_ECHEC_MS = 60_000;
-
     private final boolean controlesActifs;
     private final IntSupplier objets;
     private final Activite activite;
     private final LongSupplier millis;
+    private final int resultatsAttendus;
+    private final long fenetreEchecMs;
     private volatile boolean acquise;
 
     public Disponibilite(boolean controlesActifs, IntSupplier objets, Activite activite, LongSupplier millis) {
+        this(controlesActifs, objets, activite, millis, 3, Duration.ofSeconds(60));
+    }
+
+    /**
+     * @param resultatsAttendus résultats à traiter avant d'être disponible (au plus le nombre d'objets)
+     * @param fenetreEchec durée pendant laquelle un échec d'écriture d'une suite de résultat empêche la disponibilité
+     */
+    public Disponibilite(boolean controlesActifs, IntSupplier objets, Activite activite, LongSupplier millis,
+            int resultatsAttendus, Duration fenetreEchec) {
+        this.resultatsAttendus = resultatsAttendus;
+        this.fenetreEchecMs = fenetreEchec.toMillis();
         this.controlesActifs = controlesActifs;
         this.objets = objets;
         this.activite = activite;
@@ -50,14 +61,14 @@ public class Disponibilite {
         if (n == 0) {
             return null;
         }
-        long attendus = Math.min(n, RESULTATS_ATTENDUS);
+        long attendus = Math.min(n, resultatsAttendus);
         long traites = activite.resultats();
         if (traites < attendus) {
             return traites + (traites > 1 ? " résultats" : " résultat") + " sur " + attendus + " attendus";
         }
         long dernier = activite.dernierEchecSuite();
-        if (dernier > 0 && millis.getAsLong() - dernier < FENETRE_ECHEC_MS) {
-            return "échec d'écriture des résultats il y a moins de 60 s";
+        if (dernier > 0 && millis.getAsLong() - dernier < fenetreEchecMs) {
+            return "échec d'écriture des résultats il y a moins de " + fenetreEchecMs / 1000 + " s";
         }
         return null;
     }

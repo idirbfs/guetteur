@@ -26,9 +26,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class Executant {
 
-    private static final int SORTIE_MAX = 8192;
     /** Donne au plugin son propre groupe de processus, pour le tuer avec ses enfants. */
-    private static final String SETSID = "/usr/bin/setsid";
 
     private final List<Path> repertoires;
     private final Duration delai;
@@ -42,6 +40,15 @@ public class Executant {
     private final java.util.concurrent.atomic.AtomicLong compteur = new java.util.concurrent.atomic.AtomicLong();
 
     private final boolean nrpeInterne;
+    private volatile int sortieMax = 8192;
+    private volatile String setsid = "/usr/bin/setsid";
+
+    /** @param sortieMax octets de sortie d'un plugin gardés ; @param setsid programme qui isole un plugin dans son groupe */
+    public Executant avecReglages(int sortieMax, String setsid) {
+        this.sortieMax = sortieMax;
+        this.setsid = setsid;
+        return this;
+    }
 
     public Executant(List<Path> repertoires, Duration delai) {
         this(repertoires, delai, true);
@@ -102,7 +109,7 @@ public class Executant {
             return CompletableFuture.completedFuture(echec("lancement impossible : " + plugin, debut));
         }
         var complete = new ArrayList<String>(arguments.size() + 1);
-        complete.add(SETSID);
+        complete.add(setsid);
         complete.addAll(arguments);
         Path sortie;
         try {
@@ -151,9 +158,9 @@ public class Executant {
         return resultat;
     }
 
-    private static String contenu(Path sortie) {
+    private String contenu(Path sortie) {
         try (var entree = Files.newInputStream(sortie)) {
-            return new String(entree.readNBytes(SORTIE_MAX), StandardCharsets.UTF_8);
+            return new String(entree.readNBytes(sortieMax), StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

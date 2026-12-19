@@ -1,5 +1,6 @@
 package com.homelab.guetteur.livestatus;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -13,20 +14,29 @@ import java.util.regex.PatternSyntaxException;
 
 public final class Analyseur {
 
-    private static final int LIGNES_MAX = 5000;
-    private static final int COLONNES_MAX = 500;
-    private static final long DUREE_REGEX_MAX_NS = 2_000_000_000L;
+    /** Bornes d'une requête : lignes, colonnes demandées, et durée qu'une expression régulière peut prendre. */
+    public record Limites(int lignesMax, int colonnesMax, Duration dureeRegexMax) {
+        public static final Limites DEFAUT = new Limites(5000, 500, Duration.ofSeconds(2));
+    }
 
-    /** En-têtes sans effet sur le contenu des lignes : conservés pour le serveur et l'exécution. */
+    private final Limites limites;
+
     private static final String AND = "And";
+    /** En-têtes sans effet sur le contenu des lignes : conservés pour le serveur et l'exécution. */
     private static final Set<String> ENTETES = Set.of("Sort", "Limit", "Offset", "ResponseHeader", "OutputFormat",
             "ColumnHeaders", "KeepAlive", "AuthUser", "Localtime");
 
-    private Analyseur() {
+    public Analyseur(Limites limites) {
+        this.limites = limites;
+    }
+
+    /** Avec les bornes par défaut. */
+    public static Demande analyser(List<String> lignes) {
+        return new Analyseur(Limites.DEFAUT).lire(lignes);
     }
 
     /** Ce que les lignes d'en-tête d'une requête construisent, au fur et à mesure. */
-    private static final class Construction {
+    private final class Construction {
         final List<String> colonnes = new ArrayList<>();
         final List<Predicate<Map<String, Object>>> filtres = new ArrayList<>();
         final List<Stat> stats = new ArrayList<>();
@@ -40,20 +50,20 @@ public final class Analyseur {
                 colonnes.add(c);
                 citees.add(c);
             }
-            if (colonnes.size() > COLONNES_MAX) {
+            if (colonnes.size() > limites.colonnesMax()) {
                 throw new ErreurLql(400, "trop de colonnes : " + colonnes.size());
             }
         }
 
         void filtre(String valeur) {
-            filtres.add(Analyseur.filtre(valeur, citees));
+            filtres.add(Analyseur.this.filtre(valeur, citees));
             periodes.add(periode(valeur));
         }
 
         void combiner(String nom, String valeur) {
             int n = entier(nom, valeur);
             boolean et = AND.equals(nom);
-            Analyseur.combiner(filtres, n, et);
+            Analyseur.this.combiner(filtres, n, et);
             Periode p = null;
             for (int i = 0; i < n; i++) {
                 Periode membre = periodes.removeLast();
@@ -112,7 +122,7 @@ public final class Analyseur {
         }
     }
 
-    public static Demande analyser(List<String> lignes) {
+    public Demande lire(List<String> lignes) {
         String premiere = lignes.isEmpty() ? "" : lignes.getFirst();
         if (premiere.startsWith("COMMAND ")) {
             return new Commande(premiere.substring(8));
@@ -120,7 +130,7 @@ public final class Analyseur {
         if (!premiere.startsWith("GET ")) {
             throw new ErreurLql(400, "demande inconnue : " + premiere);
         }
-        if (lignes.size() > LIGNES_MAX) {
+        if (lignes.size() > limites.lignesMax()) {
             throw new ErreurLql(400, "trop de lignes : " + lignes.size());
         }
         var c = new Construction();
@@ -133,7 +143,7 @@ public final class Analyseur {
                 c.periodes.stream().reduce(Periode.TOUT, Periode::et));
     }
 
-    private static Periode periode(String filtre) {
+    private Periode periode(String filtre) {
         String[] mots = filtre.split(" ", 3);
         if (mots.length < 3 || !"time".equals(mots[0]) || !mots[2].matches("\\d{1,18}")) {
             return Periode.TOUT;
@@ -147,7 +157,7 @@ public final class Analyseur {
         };
     }
 
-    private static Stat stat(String valeur, Set<String> citees) {
+    private Stat stat(String valeur, Set<String> citees) {
         String[] mots = valeur.split("\\s+");
         if (mots.length == 2 && Set.of("sum", "min", "max", "avg").contains(mots[0])) {
             citees.add(mots[1]);
@@ -156,7 +166,7 @@ public final class Analyseur {
         return new Stat(null, null, filtre(valeur, citees));
     }
 
-    private static Predicate<Map<String, Object>> filtre(String expression, Set<String> citees) {
+    private Predicate<Map<String, Object>> filtre(String expression, Set<String> citees) {
         String[] mots = expression.split(" ", 3);
         if (mots.length < 2) {
             throw new ErreurLql(400, "filtre illisible : " + expression);
@@ -185,11 +195,11 @@ public final class Analyseur {
         return inverse ? ligne.negate() : ligne;
     }
 
-    private static Predicate<Object> expressionReguliere(String motif, int options) {
+    private Predicate<Object> expressionReguliere(String motif, int options) {
         try {
             Pattern p = Pattern.compile(motif, options);
             // échéance commune à toutes les lignes de la requête
-            long echeance = System.nanoTime() + DUREE_REGEX_MAX_NS;
+            long echeance = System.nanoTime() + limites.dureeRegexMax().toNanos();
             return v -> p.matcher(new Borne(String.valueOf(v), echeance)).find();
         } catch (PatternSyntaxException e) {
             throw new ErreurLql(400, "expression invalide : " + motif, e);
@@ -197,7 +207,7 @@ public final class Analyseur {
     }
 
     /** Sur une liste : « >= » contient, « < » ne contient pas, « = » sans valeur teste le vide. */
-    private static boolean surListe(Collection<?> liste, String operateur, String attendu, Predicate<Object> test) {
+    private boolean surListe(Collection<?> liste, String operateur, String attendu, Predicate<Object> test) {
         return switch (operateur) {
             case "~", "~~", "=~" -> liste.stream().anyMatch(test);
             case ">=" -> liste.stream().anyMatch(e -> comparer(e, attendu) == 0);
@@ -238,7 +248,7 @@ public final class Analyseur {
         }
     }
 
-    private static int comparer(Object valeur, String attendu) {
+    private int comparer(Object valeur, String attendu) {
         if (valeur instanceof Number n) {
             try {
                 return Double.compare(n.doubleValue(), Double.parseDouble(attendu));
@@ -249,7 +259,7 @@ public final class Analyseur {
         return String.valueOf(valeur).compareTo(attendu);
     }
 
-    private static void combiner(List<Predicate<Map<String, Object>>> pile, int n, boolean et) {
+    private void combiner(List<Predicate<Map<String, Object>>> pile, int n, boolean et) {
         var membres = new ArrayList<Predicate<Map<String, Object>>>();
         for (int i = 0; i < n; i++) {
             membres.add(depiler(pile, et ? AND : "Or"));
@@ -258,7 +268,7 @@ public final class Analyseur {
                 : l -> membres.stream().anyMatch(f -> f.test(l)));
     }
 
-    private static void combinerStats(List<Stat> stats, int n, boolean et) {
+    private void combinerStats(List<Stat> stats, int n, boolean et) {
         if (n > stats.size()) {
             throw new ErreurLql(400, "pas assez de Stats à combiner : " + n);
         }
@@ -270,14 +280,14 @@ public final class Analyseur {
         stats.add(new Stat(null, null, pile.getFirst()));
     }
 
-    private static Predicate<Map<String, Object>> depiler(List<Predicate<Map<String, Object>>> pile, String entete) {
+    private Predicate<Map<String, Object>> depiler(List<Predicate<Map<String, Object>>> pile, String entete) {
         if (pile.isEmpty()) {
             throw new ErreurLql(400, "pas assez de filtres pour " + entete);
         }
         return pile.removeLast();
     }
 
-    private static int entier(String entete, String valeur) {
+    private int entier(String entete, String valeur) {
         try {
             int n = Integer.parseInt(valeur);
             if (n >= 0) {

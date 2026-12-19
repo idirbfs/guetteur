@@ -47,9 +47,9 @@ public class Notificateur implements Traitement.Observateur {
             "SERVICEPERFDATA", "HOSTPERFDATA", "LONGDATETIME", "SHORTDATETIME", "DATE", "TIME", "TIMET");
     private static final List<String> ETATS_SERVICE = List.of("OK", "WARNING", "CRITICAL", "UNKNOWN");
     private static final List<String> ETATS_HOTE = List.of("UP", "DOWN", "UNREACHABLE");
-    private static final long ABANDON_APRES_S = 86_400;
-    private static final long ATTENTE_MAX_S = 600;
-    private static final int LOT = 50;
+    private volatile long abandonApresS = 86_400;
+    private volatile long attenteMaxS = 600;
+    private volatile int lot = 50;
 
     private record Demande(long id, String hote, String service, String contact, String commande, String arguments,
             int etat, String sortie, int essais, long creeLe) {
@@ -135,6 +135,18 @@ public class Notificateur implements Traitement.Observateur {
                 }
             }
         }
+    }
+
+    /**
+     * @param abandon délai après lequel une notification qui échoue est abandonnée
+     * @param attenteMax attente maximale entre deux essais (elle croît de 30 s par essai)
+     * @param lot demandes envoyées par passage
+     */
+    public Notificateur avecReglages(java.time.Duration abandon, java.time.Duration attenteMax, int lot) {
+        this.abandonApresS = abandon.toSeconds();
+        this.attenteMaxS = attenteMax.toSeconds();
+        this.lot = lot;
+        return this;
     }
 
     /** Silence imposé de l'extérieur : les dépendances. */
@@ -363,13 +375,13 @@ public class Notificateur implements Traitement.Observateur {
         int envoyees;
         do {
             envoyees = envoyerUnLot();
-        } while (envoyees == LOT);
+        } while (envoyees == lot);
     }
 
     private int envoyerUnLot() {
         // répartition dynamique : une notification en attente suit son hôte, pas le réplica qui l'a créée
-        var parametres = base.parHote() ? List.<Object>of(horloge.getAsLong(), base.hotes(), LOT)
-                : List.<Object>of(horloge.getAsLong(), base.replica(), LOT);
+        var parametres = base.parHote() ? List.<Object>of(horloge.getAsLong(), base.hotes(), lot)
+                : List.<Object>of(horloge.getAsLong(), base.replica(), lot);
         var demandes = base.sql()
                 .sql("select * from notification where statut = 'ATTENTE' and prochain_le <= ? and "
                         + (base.parHote() ? "hote = any(?)" : "replica = ?") + " order by id limit ?")
@@ -413,10 +425,10 @@ public class Notificateur implements Traitement.Observateur {
         }
         int essais = d.essais() + 1;
         long maintenant = horloge.getAsLong();
-        boolean abandon = maintenant - d.creeLe() >= ABANDON_APRES_S;
+        boolean abandon = maintenant - d.creeLe() >= abandonApresS;
         base.sql().sql("update notification set statut = ?, essais = ?, prochain_le = ? where id = ?")
                 .params(abandon ? "ECHEC" : "ATTENTE", essais,
-                        maintenant + Math.min(ATTENTE_MAX_S, 30L * essais), d.id()).update();
+                        maintenant + Math.min(attenteMaxS, 30L * essais), d.id()).update();
         LOG.error("Notification {} vers {} en échec (essai {}{}), code {}", nomSeul(d.commande()), d.contact(),
                 essais, abandon ? ", abandonnée" : "", resultat.code());
     }

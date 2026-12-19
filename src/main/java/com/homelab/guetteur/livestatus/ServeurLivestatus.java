@@ -23,11 +23,17 @@ import org.slf4j.LoggerFactory;
 public class ServeurLivestatus implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(ServeurLivestatus.class);
-    private static final int TAILLE_MAX = 1 << 20;
-    private static final int CONNEXIONS_MAX = 100;
-    private static final int JOURNAL_MAX = 8000;
 
-    private final Semaphore places = new Semaphore(CONNEXIONS_MAX);
+    /**
+     * Bornes du serveur : connexions simultanées, octets d'une demande, caractères d'une demande dans le journal, et
+     * bornes de l'analyse d'une requête.
+     */
+    public record Reglages(int connexionsMax, int tailleMax, int journalMax, Analyseur.Limites requete) {
+        public static final Reglages DEFAUT = new Reglages(100, 1 << 20, 8000, Analyseur.Limites.DEFAUT);
+    }
+
+    private final Reglages reglages;
+    private final Semaphore places;
 
     private final ServerSocket ecoute;
     private final Donnees donnees;
@@ -36,11 +42,18 @@ public class ServeurLivestatus implements AutoCloseable {
 
     public ServeurLivestatus(InetSocketAddress adresse, Donnees donnees, Duration delaiLecture) {
         this(adresse, donnees, delaiLecture, c -> LOG.warn("Livestatus : commande non prise en charge : {}",
-                apercu(List.of("COMMAND " + c))));
+                apercu(List.of("COMMAND " + c), Reglages.DEFAUT.journalMax())));
     }
 
     public ServeurLivestatus(InetSocketAddress adresse, Donnees donnees, Duration delaiLecture,
             Consumer<String> commandes) {
+        this(adresse, donnees, delaiLecture, commandes, Reglages.DEFAUT);
+    }
+
+    public ServeurLivestatus(InetSocketAddress adresse, Donnees donnees, Duration delaiLecture,
+            Consumer<String> commandes, Reglages reglages) {
+        this.reglages = reglages;
+        this.places = new Semaphore(reglages.connexionsMax());
         this.commandes = commandes;
         this.donnees = donnees;
         this.delaiLecture = delaiLecture;
@@ -68,7 +81,7 @@ public class ServeurLivestatus implements AutoCloseable {
             try {
                 Socket client = ecoute.accept();
                 if (!places.tryAcquire()) {
-                    LOG.warn("Livestatus : plus de {} connexions, client refusé", CONNEXIONS_MAX);
+                    LOG.warn("Livestatus : plus de {} connexions, client refusé", reglages.connexionsMax());
                     client.close();
                     continue;
                 }
@@ -124,7 +137,7 @@ public class ServeurLivestatus implements AutoCloseable {
             } else if (System.nanoTime() - debut > delaiLecture.toNanos()) {
                 throw new SocketTimeoutException("demande trop lente");
             }
-            if (++taille > TAILLE_MAX) {
+            if (++taille > reglages.tailleMax()) {
                 throw new ErreurLql(400, "requête trop grosse");
             }
             if (octet != '\n') {
@@ -145,13 +158,13 @@ public class ServeurLivestatus implements AutoCloseable {
 
     /** Rend vrai si la connexion reste ouverte. */
     private boolean traiter(List<String> lignes, Socket client) throws IOException {
-        LOG.debug("Livestatus reçu :\n{}", apercu(lignes));
+        LOG.debug("Livestatus reçu :\n{}", apercu(lignes, reglages.journalMax()));
         boolean fixed16 = lignes.contains("ResponseHeader: fixed16");
         boolean garder = lignes.contains("KeepAlive: on");
         int code = 200;
         byte[] corps;
         try {
-            switch (Analyseur.analyser(lignes)) {
+            switch (new Analyseur(reglages.requete()).lire(lignes)) {
                 case Commande commande -> {
                     // Thruk peut envoyer plusieurs commandes sans ligne vide entre elles
                     lignes.stream().filter(l -> l.startsWith("COMMAND ")).forEach(l -> commandes.accept(l.substring(8)));
@@ -160,11 +173,11 @@ public class ServeurLivestatus implements AutoCloseable {
                 case Requete requete -> corps = repondre(requete);
             }
         } catch (ErreurLql e) {
-            LOG.warn("LQL non pris en charge : {}\n{}", e.getMessage(), apercu(lignes));
+            LOG.warn("LQL non pris en charge : {}\n{}", e.getMessage(), apercu(lignes, reglages.journalMax()));
             code = e.code();
             corps = message(e);
         } catch (RuntimeException e) {
-            LOG.error("Livestatus : échec de la requête\n{}", apercu(lignes), e);
+            LOG.error("Livestatus : échec de la requête\n{}", apercu(lignes, reglages.journalMax()), e);
             code = 400;
             corps = "erreur interne\n".getBytes(StandardCharsets.UTF_8);
         }
@@ -189,14 +202,14 @@ public class ServeurLivestatus implements AutoCloseable {
     }
 
     /** Pour le journal : jamais les arguments d'une commande (secrets possibles), taille bornée. */
-    private static String apercu(List<String> lignes) {
+    private static String apercu(List<String> lignes, int journalMax) {
         String texte = lignes.stream()
                 .map(l -> l.startsWith("COMMAND")
                         ? l.replaceFirst("^(COMMAND \\[\\d*\\] [A-Z0-9_]+)?.*", "$1 (arguments masqués)")
                         : l)
                 .map(l -> l.replaceAll("\\p{Cntrl}", "?"))
                 .collect(Collectors.joining("\n"));
-        return texte.length() > JOURNAL_MAX ? texte.substring(0, JOURNAL_MAX) + "…" : texte;
+        return texte.length() > journalMax ? texte.substring(0, journalMax) + "…" : texte;
     }
 
     private static byte[] message(ErreurLql e) {
