@@ -80,7 +80,7 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
      * toutes les {@code intervalle}.
      */
     public record Export(@DefaultValue("") String dossier, @DefaultValue("1m") Duration intervalle,
-            @DefaultValue("rw-r--r--") String droits) {
+            @DefaultValue("rw-r--r--") String droits, @DefaultValue("200000") int journalFileMax) {
     }
 
     /**

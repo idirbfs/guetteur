@@ -283,8 +283,9 @@ class ConfigurationGuetteur {
     JournalControles journalControles(GuetteurProperties reglages) {
         int total = reglages.partage().total();
         String prefixe = total <= 1 ? "controles" : "controles-" + indicePartage(reglages);
-        return new JournalControles(Path.of(reglages.export().dossier()), prefixe, ConfigurationGuetteur::maintenant)
+        var journal = new JournalControles(Path.of(reglages.export().dossier()), prefixe, ConfigurationGuetteur::maintenant)
                 .avecDroits(reglages.export().droits());
+        return reglages.export().journalFileMax() > 0 ? journal.avecFile(reglages.export().journalFileMax()) : journal;
     }
 
     /** Chaque contrôle publié sur Kafka (voir {@code guetteur.kafka.*}) ; un envoi lent ne ralentit pas les contrôles. */

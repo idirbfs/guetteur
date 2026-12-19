@@ -78,6 +78,30 @@ class JournalControlesTest {
     }
 
     @Test
+    void avecUneFileLesLignesSontEcritesEnLotParUnFilDedieSansBloquerLAppelant() throws Exception {
+        journal = new JournalControles(sortie, "controles", horloge::get).avecFile(100);
+        resultat(charge(), true, 0, 0, 0, 1, 1, "OK - un");
+        resultat(charge(), true, 0, 0, 0, 1, 1, "OK - deux");
+        resultat(charge(), true, 0, 0, 0, 1, 1, "OK - trois");
+        journal.close();
+        var l = lignes();
+        assertEquals(4, l.size(), l.toString());
+        assertEquals(ENTETE, l.get(0));
+        assertTrue(l.get(1).contains("OK - un") && l.get(2).contains("OK - deux") && l.get(3).contains("OK - trois"), l.toString());
+        assertEquals(0, journal.perdues());
+    }
+
+    @Test
+    void avecUneFileUneEcritureImpossibleCompteLesLignesPerduesSansLever() throws Exception {
+        Files.writeString(sortie.resolve("fichier"), "x");
+        journal = new JournalControles(sortie.resolve("fichier"), "controles", horloge::get).avecFile(100);
+        resultat(charge(), true, 0, 0, 0, 1, 1, "OK - un");
+        resultat(charge(), true, 0, 0, 0, 1, 1, "OK - deux");
+        journal.close();
+        assertEquals(2, journal.perdues());
+    }
+
+    @Test
     void unSuccesEstJournaliseAvecSesMesuresEtSaDuree() throws IOException {
         resultat(charge(), true, 0, 0, 0, 1, 1, "OK - charge 1");
         assertEquals(ENTETE, lignes().get(0));
