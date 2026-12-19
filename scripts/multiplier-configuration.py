@@ -54,6 +54,9 @@ def main():
     p.add_argument("repertoire", nargs="?", default="k8s/configuration")
     p.add_argument("--facteur", type=int, required=True, help="nombre total d'exemplaires de chaque hôte, l'original compris")
     p.add_argument("--exclure", default="", help="fichier « hote;service » : services à ne pas cloner")
+    p.add_argument("--sans-commande", action="append", default=[],
+                   help="ne pas cloner les services dont la commande commence par ce nom (répétable), par exemple check_nrpe_cmd : "
+                        "cent clones d'un service NRPE saturent l'agent de la machine (« Connection reset », charge qui monte)")
     p.add_argument("--sortie", required=True)
     a = p.parse_args()
     exclus = set()
@@ -68,7 +71,8 @@ def main():
               "# Supprimer ce fichier du NFS ramène la supervision à l'original.\n" % a.facteur]
     nb_hotes = nb_services = 0
     for nom, hote in hotes.items():
-        a_cloner = [s for s in services.get(nom, []) if (nom, dict(s)["service_description"]) not in exclus]
+        a_cloner = [s for s in services.get(nom, []) if (nom, dict(s)["service_description"]) not in exclus
+                    and not any(dict(s).get("check_command", "").split("!")[0] == c for c in a.sans_commande)]
         if not a_cloner:
             continue
         for k in range(2, a.facteur + 1):
