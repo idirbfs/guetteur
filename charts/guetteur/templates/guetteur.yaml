@@ -53,12 +53,13 @@ spec:
                     operator: In
                     values:
                       {{- toYaml . | nindent 22 }}
-        podAntiAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - labelSelector:
-                matchLabels:
-                  app: {{ $.Values.noms.guetteur }}
-              topologyKey: kubernetes.io/hostname
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: {{ $.Values.noms.guetteur }}
       tolerations:
         - key: node-role.kubernetes.io/control-plane
           operator: Exists
