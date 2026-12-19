@@ -69,6 +69,16 @@ aussi la configuration à chaud. Un réplica sans Redis cesse de contrôler apr�
 `com.homelab.guetteur.versionnee`, câblage dans `ConfigurationVersionnee`. Voir `docs/configuration-versionnee.md` et les
 réglages `guetteur.versionnee.*` de `application.properties`.
 
+## Exports, métriques, dashboards
+
+`guetteur.export.dossier` : instantané `services[-N].csv` (`export/ExportCsv`) et journal `controles[-N]-AAAA-MM-JJ.csv`
+(`export/JournalControles`, un observateur de `Traitement`). `guetteur.kafka.serveurs` : un message JSON par contrôle
+(`export/KafkaControles`, envoi asynchrone par une file bornée). `guetteur.metriques.port` : `GET /metrics` Prometheus
+(`metriques/MetriquesPrometheus`, `ServeurMetriques`, `Activite`). Dashboards Grafana dans `k8s/dashboards/*.json` (ConfigMap étiqueté
+`grafana_dashboard`), collecte par `k8s/podmonitor.yaml`. Une nouvelle métrique : test dans `MetriquesPrometheusTest` d'abord. Vérifier la
+syntaxe PromQL d'un dashboard contre le Prometheus du cluster avant de pousser. Voir `docs/exploitation/` (catalogue :
+`fonctionnalites.md`).
+
 ## Cluster du homelab (Argo CD)
 
 Dépôt `https://gitea.homelab.local/spring-boot/guetteur.git`, même chaîne que APP0000 : `ci.yaml` (tests par Kaniko sur
