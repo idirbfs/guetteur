@@ -34,6 +34,35 @@ Les valeurs par défaut sont celles du homelab (nœud `mbelfares`, hostPath `/mn
 | `networkPolicy.enabled`, `podMonitor.enabled`, `dashboards.enabled` | à couper sans NetworkPolicy, sans opérateur Prometheus ou sans Grafana |
 | `secrets.nom`, `secrets.creer` | Secret existant (défaut) ou créé par le chart (`secrets.valeurs`, pour des essais : les valeurs passent par Helm) |
 
+## Réplication de PostgreSQL et de Redis
+
+Par défaut un seul pod chacun, comme `k8s/`. Pour tolérer la perte d'un pod :
+
+```bash
+helm upgrade --install guetteur charts/guetteur -n guetteur --set redis.replicas=3 --set postgres.replicas=3
+```
+
+| | Redis (`redis.replicas` > 1) | PostgreSQL (`postgres.replicas` > 1) |
+|---|---|---|
+| Moteur | Redis 7 + une **sentinelle** par pod | **Patroni** (image Spilo `ghcr.io/zalando/spilo-17`) |
+| Rôles | un maître, les autres suivent | un primaire, les autres en réplication continue |
+| Élection | majorité des sentinelles (`redis.sentinel.quorum`, 2 pour 3) | verrou dans l'API Kubernetes (objets `endpoints` du cluster `postgres-ha`) |
+| Adresse de Guetteur | `redis-sentinel://…/0?sentinelMasterId=guetteur` : il suit le maître | Service `postgres`, qui ne vise que le pod `role=master` : adresse inchangée |
+| Bascule mesurée (essai du 2026-12-19) | **7 s**, données gardées, ancien maître revenu en réplica | **4 s**, données gardées, ancien primaire revenu en réplica |
+| Réplication | asynchrone : les dernières secondes d'états peuvent manquer (elles se refont) | asynchrone, ou `postgres.patroni.synchrone: true` (rien ne se perd, une écriture attend un réplica) |
+
+- **Trois pods** : le quorum de 2 sentinelles et l'élection de Patroni exigent une majorité ; avec deux pods la perte d'un seul bloque la bascule.
+- **Placement** : un pod par nœud autant que possible (`antiAffinite`, préférence). PostgreSQL et Redis n'ont pas de `nodeSelector` : leurs images
+  viennent de Docker Hub et de `ghcr.io`, que les nœuds savent tirer (l'image Spilo pèse 600 Mo). Guetteur reste, lui, sur son nœud de confiance du registre.
+- **Un seul mot de passe** (`base-motdepasse`) sert au superutilisateur, à la réplication et à l'application ; `redis-motdepasse` à Redis et aux sentinelles
+  (les sentinelles elles-mêmes n'ont pas de mot de passe : réseau du cluster seulement).
+- **Passer de 1 à 3 sur une base existante** n'est pas une montée de version : les données ne se déplacent pas. Sauvegarder (`pg_dump`), installer le
+  PostgreSQL répliqué (nouveaux volumes), restaurer. Pour Redis, rien à faire : les états se refont en un intervalle de contrôle.
+- **Ce que cela ne supprime pas** : pendant la bascule de PostgreSQL (quelques secondes) les résultats dont la suite ne peut pas s'écrire perdent leur événement
+  et leur notification (`Suite du résultat en échec`, limite A2 de `docs/exploitation/limites-et-manques.md`). La réplication raccourcit la panne, elle ne la rend pas
+  invisible.
+- Un `PodDisruptionBudget` (`maxUnavailable: 1`) protège chaque ensemble des évictions volontaires.
+
 ## Ce que le chart garde de la conception
 
 - Le nom du ConfigMap des `.cfg` porte un condensé de son contenu : modifier une supervision redéploie les pods un à un.
@@ -50,7 +79,7 @@ Le modèle du Thruk frontal est généré par le chart (un backend par réplica)
 
 ## Limites
 
-- L'étiquette d'image n'est pas réécrite par `deploy.yaml` (il réécrit `k8s/`) : la passer avec `--set images.guetteur.etiquette=…`
-  ou la committer dans `values.yaml`.
+- `deploy.yaml` réécrit aussi les étiquettes `images.guetteur` et `images.thruk` de `values.yaml` à chaque déploiement sur `main` ; pour un autre
+  cluster, les passer avec `--set images.guetteur.etiquette=…`. Une étiquette antérieure à la sonde `/ready` ne devient jamais prête.
 - Des PVC de PostgreSQL et de Redis qui existent déjà sont repris tels quels si les noms (`noms.*`) n'ont pas changé.
 - Pas de `helm test` ni de dépôt de charts publié.

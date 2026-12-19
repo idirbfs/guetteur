@@ -1,0 +1,151 @@
+{{- if and .Values.redis.enabled (gt (int .Values.redis.replicas) 1) }}
+{{- $nom := .Values.noms.redis }}
+{{- $n := int .Values.redis.replicas }}
+# Redis répliqué : N pods, chacun avec une sentinelle. Un pod est maître, les autres le suivent ; si le maître disparaît, la majorité
+# des sentinelles (quorum) en élit un autre en quelques secondes. Guetteur se connecte par les sentinelles (redis-sentinel://) :
+# il suit le maître sans changer de réglage. La réplication est asynchrone : une écriture que le maître n'avait pas encore
+# transmise se perd à la bascule (ce sont des états qui se refont en un intervalle de contrôle).
+# Sans adresse de cluster : donne leur nom DNS stable aux pods (redis-0.redis), que les sentinelles et Guetteur utilisent.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $nom }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: {{ $nom }}
+  ports:
+    - name: redis
+      port: 6379
+    - name: sentinelle
+      port: 26379
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $nom }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: {{ $nom }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $nom }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $nom }}
+  replicas: {{ $n }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: {{ $nom }}
+  template:
+    metadata:
+      labels:
+        app: {{ $nom }}
+      annotations:
+        checksum/scripts: {{ include (print $.Template.BasePath "/redis-ha-scripts.yaml") . | sha256sum | trunc 16 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+      {{- if .Values.redis.antiAffinite }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: {{ $nom }}
+      {{- end }}
+      containers:
+        - name: redis
+          image: {{ include "guetteur.image" .Values.images.redis }}
+          command: ["sh", "/scripts/redis.sh"]
+          ports:
+            - name: redis
+              containerPort: 6379
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "guetteur.secret" . }}
+                  key: redis-motdepasse
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -a \"$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 6379
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: donnees
+              mountPath: /data
+            - name: scripts
+              mountPath: /scripts
+        - name: sentinelle
+          image: {{ include "guetteur.image" .Values.images.redis }}
+          command: ["sh", "/scripts/sentinelle.sh"]
+          ports:
+            - name: sentinelle
+              containerPort: 26379
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "guetteur.secret" . }}
+                  key: redis-motdepasse
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "-p", "26379", "ping"]
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $nom }}-scripts
+  volumeClaimTemplates:
+    - metadata:
+        name: donnees
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.redis.storageClassName }}
+        storageClassName: {{ .Values.redis.storageClassName }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.redis.stockage }}
+{{- end }}

@@ -83,11 +83,22 @@ spec:
                 secretKeyRef:
                   name: {{ include "guetteur.secret" . }}
                   key: base-motdepasse
+            {{- if gt (int .Values.redis.replicas) 1 }}
+            # Redis répliqué : Guetteur passe par les sentinelles et suit le maître (le mot de passe vient du Secret)
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "guetteur.secret" . }}
+                  key: redis-motdepasse
+            - name: GUETTEUR_REDIS_URL
+              value: {{ include "guetteur.redis.sentinelles" . | quote }}
+            {{- else }}
             - name: GUETTEUR_REDIS_URL
               valueFrom:
                 secretKeyRef:
                   name: {{ include "guetteur.secret" . }}
                   key: redis-url
+            {{- end }}
             {{- with .Values.guetteur.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

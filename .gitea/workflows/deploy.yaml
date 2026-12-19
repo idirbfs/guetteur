@@ -139,9 +139,12 @@ jobs:
           # Deux images, dans k8s/statefulset.yaml et k8s/thruk-frontal.yaml : « <dépôt>: » (Guetteur) ne reconnaît pas « <dépôt>-thruk: ».
           BASE="registry.homelab.local/$(echo ${REPO} | tr A-Z a-z)"
           sed -i "s|image: ${BASE}:.*|image: ${BASE}:${SHORT_SHA}|; s|image: ${BASE}-thruk:.*|image: ${BASE}-thruk:${SHORT_SHA}|" k8s/statefulset.yaml k8s/thruk-frontal.yaml
+          # Le chart Helm (charts/guetteur) porte les mêmes étiquettes d'image : « etiquette: <8 caractères hexadécimaux> » (celles de
+          # PostgreSQL, Redis et Spilo n'ont pas cette forme).
+          sed -i "s|^\(    etiquette: \)[0-9a-f]\{8\}\$|\1${SHORT_SHA}|" charts/guetteur/values.yaml
           git config user.email "bot@homelab.local"
           git config user.name "homelab-bot"
-          git add k8s/statefulset.yaml k8s/thruk-frontal.yaml
+          git add k8s/statefulset.yaml k8s/thruk-frontal.yaml charts/guetteur/values.yaml
           git commit -m "chore: deploy ${SHORT_SHA} [skip ci]"
           git push
           # L'application Argo « guetteur » n'est plus créée ici : elle est déclarée dans l'app root (dépôt homelab/argocd, guetteur.yaml).

@@ -79,6 +79,22 @@ export:
 # Base : PostgreSQL du chart, ou une base existante (postgres.enabled: false et baseExterne).
 postgres:
   enabled: true
+  # 1 : un seul pod (image postgres, comme les manifestes de k8s/). Plus : PostgreSQL répliqué sous Patroni (image Spilo), un
+  # primaire et des réplicas en réplication continue avec bascule automatique ; compter 3 pour tolérer la perte d'un pod.
+  # Passer de 1 à 3 sur une base existante n'est pas une montée de version : sauvegarder (pg_dump) et restaurer dans la nouvelle base.
+  replicas: 1
+  # un pod par nœud autant que possible (préférence, pas obligation)
+  antiAffinite: true
+  patroni:
+    image:
+      depot: ghcr.io/zalando/spilo-17
+      etiquette: 4.0-p3
+    version: "17"
+    # réplication synchrone : une transaction validée est sur un réplica aussi (rien ne se perd à la bascule, mais une écriture
+    # attend le réplica ; sans réplica joignable Patroni repasse en asynchrone)
+    synchrone: false
+    # paramètres PostgreSQL (postgresql.conf) en plus de ceux de Spilo
+    parametres: {}
   utilisateur: guetteur
   base: guetteur
   stockage: 5Gi
@@ -92,6 +108,17 @@ baseExterne:
 
 redis:
   enabled: true
+  # 1 : un seul pod. Plus (3 conseillé) : Redis répliqué avec une sentinelle par pod ; Guetteur se connecte par les sentinelles
+  # et suit le maître. Réplication asynchrone : à la bascule, les dernières secondes d'états peuvent manquer (ils se refont).
+  replicas: 1
+  antiAffinite: true
+  sentinel:
+    maitre: guetteur
+    # sentinelles qui doivent s'accorder pour déclarer le maître en panne (majorité de replicas : 2 pour 3)
+    quorum: 2
+    # ms sans réponse avant de déclarer le maître en panne ; durée maximale d'une bascule
+    delaiPanne: 5000
+    delaiBascule: 30000
   stockage: 1Gi
   storageClassName: ""
   resources:

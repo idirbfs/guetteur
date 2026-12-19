@@ -16,4 +16,10 @@ spec:
         - podSelector:
             matchLabels:
               app: {{ .Values.noms.guetteur }}
+        {{- if or (gt (int .Values.postgres.replicas) 1) (gt (int .Values.redis.replicas) 1) }}
+        # réplication et sentinelles : les pods de PostgreSQL et de Redis se parlent entre eux
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [{{ .Values.noms.postgres }}, {{ .Values.noms.redis }}]}
+        {{- end }}
 {{- end }}

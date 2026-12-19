@@ -27,3 +27,13 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- define "guetteur.image" -}}
 {{ .depot }}:{{ .etiquette }}
 {{- end }}
+
+{{/* L'URL de Guetteur vers des sentinelles : redis-sentinel://:mot-de-passe@s0:26379,s1:26379,…/0?sentinelMasterId=maître */}}
+{{- define "guetteur.redis.sentinelles" -}}
+{{- $nom := .Values.noms.redis -}}
+{{- $hotes := list -}}
+{{- range $i := until (int .Values.redis.replicas) -}}
+{{- $hotes = append $hotes (printf "%s-%d.%s:26379" $nom $i $nom) -}}
+{{- end -}}
+redis-sentinel://:$(REDIS_PASSWORD)@{{ join "," $hotes }}/0?sentinelMasterId={{ .Values.redis.sentinel.maitre }}
+{{- end }}
