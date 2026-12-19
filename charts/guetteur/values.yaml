@@ -62,8 +62,11 @@ guetteur:
   replicas: 3
   # « auto » : l'ordinal du nom du pod (guetteur-1 donne 1)
   indicePartage: auto
-  nodeSelector:
-    kubernetes.io/hostname: mbelfares
+  # Un Guetteur par nœud, sur ces nœuds seulement (le plan de contrôle est toléré). Chaque nœud doit monter le NFS (export.volume et
+  # configuration.nfs.volume : /mnt/guetteur-export et /mnt/guetteur-config, voir docs/exploitation/configuration-nfs.md) et faire confiance
+  # au certificat du registre. Liste vide : « nodeSelector ».
+  noeuds: [mbelfares, master, worker-2]
+  nodeSelector: {}
   # Réglages Guetteur : chaque entrée devient « --guetteur.<clé>=<valeur> ». Toute clé de application.properties convient
   # (docs/exploitation/reference-parametres.md). Mettre une clé à null la retire.
   proprietes:
@@ -85,8 +88,9 @@ guetteur:
   resources:
     # 15 600 services (essai ×100) : jusqu'à 1,5 cœur et 1,5 Gi en régime établi, bien plus au démarrage (tous les premiers contrôles à la fois).
     # Avec 1 cœur et 768 Mi, /ready dépassait son délai et le pod était retiré du service.
-    requests: {cpu: 500m, memory: 1Gi}
-    limits: {cpu: "4", memory: 3Gi}
+    # 100 000 contrôles par minute : environ 37 000 objets par pod, 3,5 à 4 Gi de mémoire (le tas JVM est à 65 % de la limite).
+    requests: {cpu: 500m, memory: 2Gi}
+    limits: {cpu: "4", memory: 5Gi}
   # Sonde de disponibilité : le pod a traité ses premiers résultats (GET /ready) ; minReadySeconds fait attendre la mise à jour.
   minReadySeconds: 20
   sondes:
