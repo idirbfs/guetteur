@@ -38,6 +38,7 @@ Point d'entrée : [`docs/exploitation/README.md`](docs/exploitation/README.md).
 | [`limites-et-manques.md`](docs/exploitation/limites-et-manques.md) | ce qui manque ou est limité, par ordre de traitement |
 | [`export-et-integrations.md`](docs/exploitation/export-et-integrations.md) | brancher un hyperviseur : CSV, journal des contrôles (alarmes, contre-alarmes), Kafka, NFS |
 | [`metriques-et-dashboards.md`](docs/exploitation/metriques-et-dashboards.md) | métriques Prometheus, trois dashboards Grafana, alertes à brancher |
+| [`configuration-nfs.md`](docs/exploitation/configuration-nfs.md) | les `.cfg` de supervision sur le NFS : où, comment les modifier et les publier, ce qui se passe si le NFS tombe |
 | [`migration-ha.md`](docs/exploitation/migration-ha.md) | passer la prod sur la chart Helm avec PostgreSQL et Redis répliqués : bascule, restauration, retour arrière |
 | [`supervision-homelab.md`](docs/exploitation/supervision-homelab.md) | machines, agents NRPE, ingresses et sondes de vivacité surveillés ; comment les étendre |
 | [`guide-architecture-guetteur.md`](docs/exploitation/guide-architecture-guetteur.md) | lecture du diagramme, parcours d'un contrôle, SOFT et HARD, notifications, workers, comparaison avec Shinken |
