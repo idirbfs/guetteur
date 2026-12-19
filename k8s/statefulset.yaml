@@ -51,7 +51,7 @@ spec:
         - name: gitea-registry
       containers:
         - name: guetteur
-          image: registry.homelab.local/spring-boot/guetteur:b1f902f8
+          image: registry.homelab.local/spring-boot/guetteur:d2af1386
           args:
             - --guetteur.configuration=/config
             - --guetteur.execution.active=true
@@ -132,7 +132,7 @@ spec:
             - name: export
               mountPath: /export
         - name: thruk
-          image: registry.homelab.local/spring-boot/guetteur-thruk:b1f902f8
+          image: registry.homelab.local/spring-boot/guetteur-thruk:d2af1386
           ports:
             - containerPort: 8080
           readinessProbe:
