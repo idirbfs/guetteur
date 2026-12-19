@@ -58,7 +58,7 @@ spec:
             - --guetteur.configuration=/config
             - --guetteur.execution.active=true
             - --guetteur.execution.repertoires-plugins=/usr/lib/monitoring-plugins
-            - --guetteur.execution.paralleles=20
+            - --guetteur.execution.paralleles=150
             - --guetteur.export.dossier=/export
             - --guetteur.kafka.serveurs=kafka.kafka.svc.cluster.local:9092
             - --guetteur.metriques.port=9102
