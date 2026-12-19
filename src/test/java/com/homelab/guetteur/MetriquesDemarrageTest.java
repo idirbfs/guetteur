@@ -70,6 +70,21 @@ class MetriquesDemarrageTest {
     }
 
     @Test
+    void lActiviteDeLOrdonnanceurEtLaJvmSontServies() throws Exception {
+        int port = portLibre();
+        try (var contexte = application("guetteur.metriques.port=" + port).run()) {
+            contexte.getBean(com.homelab.guetteur.metriques.Activite.class)
+                    .ajouter(new com.homelab.guetteur.execution.Ordonnanceur.Bilan(12, 0, 0, 2, 1, 2, 3));
+            var connexion = (HttpURLConnection) URI.create("http://127.0.0.1:" + port + "/metrics").toURL()
+                    .openConnection();
+            String texte = new String(connexion.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(texte.contains("guetteur_controles_executes_total 12\n"), texte);
+            assertTrue(texte.contains("guetteur_jvm_heap_utilise_octets "), texte);
+            assertTrue(texte.contains("guetteur_objets{type=\"service\"} 1\n"), texte);
+        }
+    }
+
+    @Test
     void sansPortAucunServeurDeMetriques() throws Exception {
         try (var contexte = application().run()) {
             assertNull(contexte.getBeanProvider(ServeurMetriques.class).getIfAvailable());
