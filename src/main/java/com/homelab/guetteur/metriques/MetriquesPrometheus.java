@@ -29,6 +29,8 @@ public class MetriquesPrometheus {
     private String modePartage;
     private int indicePartage;
     private int totalPartage;
+    private int plafond = Integer.MAX_VALUE;
+    private java.time.Duration recent = java.time.Duration.ofHours(1);
 
     /** @param perdusKafka messages Kafka perdus depuis le démarrage, ou {@code null} : Kafka n'est pas actif */
     public MetriquesPrometheus(Donnees donnees, LongSupplier perdusKafka) {
@@ -56,6 +58,23 @@ public class MetriquesPrometheus {
         return this;
     }
 
+    /**
+     * Borne le nombre d'objets qui ont des séries : une série par objet et par métrique (huit) ferait tomber Prometheus à
+     * 100 000 services. Au-dessus de {@code plafond} objets contrôlés, seuls en gardent ceux qui ne sont pas OK, qui sont acquittés ou
+     * en arrêt planifié, ou dont l'état a changé depuis {@code recent} (le retour à OK d'une panne reste visible).
+     */
+    public MetriquesPrometheus avecPlafond(int plafond, java.time.Duration recent) {
+        this.plafond = plafond;
+        this.recent = recent;
+        return this;
+    }
+
+    private boolean interessant(Donnees.Surveille s, long limite) {
+        var l = s.ligne();
+        return nombre(l.get("state")) != 0 || nombre(l.get("last_hard_state")) != 0 || nombre(l.get("acknowledged")) > 0
+                || nombre(l.get("scheduled_downtime_depth")) > 0 || nombre(l.get("last_state_change")) >= limite;
+    }
+
     static String typeContenu() {
         return TYPE_CONTENU;
     }
@@ -63,6 +82,13 @@ public class MetriquesPrometheus {
     public String texte() {
         var surveilles = donnees.surveilles();
         var controles = surveilles.stream().filter(s -> nombre(s.ligne().get("has_been_checked")) == 1).toList();
+        int omises = 0;
+        if (controles.size() > plafond) {
+            long limite = System.currentTimeMillis() / 1000 - recent.toSeconds();
+            var gardes = controles.stream().filter(s -> interessant(s, limite)).toList();
+            omises = controles.size() - gardes.size();
+            controles = gardes;
+        }
         var sortie = new StringBuilder();
         serie(sortie, "guetteur_etat", "État courant : 0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN (hôte : 0 UP, 1 DOWN, 2 UNREACHABLE)",
                 controles, s -> nombre(s.ligne().get("state")));
@@ -80,6 +106,8 @@ public class MetriquesPrometheus {
                 s -> nombre(s.ligne().get("execution_time")));
         serie(sortie, "guetteur_dernier_controle_timestamp_seconds", "Date du dernier contrôle, secondes epoch", controles,
                 s -> nombre(s.ligne().get("last_check")));
+        entete(sortie, "guetteur_series_omises", "Objets contrôlés sans série (au-dessus du plafond, ils sont OK depuis longtemps)", GAUGE);
+        sortie.append("guetteur_series_omises ").append(omises).append('\n');
         entete(sortie, "guetteur_services_en_attente", "Objets jamais contrôlés depuis le démarrage", GAUGE);
         sortie.append("guetteur_services_en_attente ").append(surveilles.size() - controles.size()).append('\n');
         entete(sortie, "guetteur_objets", "Objets surveillés par ce réplica", GAUGE);

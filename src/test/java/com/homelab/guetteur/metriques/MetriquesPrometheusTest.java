@@ -58,6 +58,41 @@ class MetriquesPrometheusTest {
         return new MetriquesPrometheus(donnees, null).texte();
     }
 
+    private void ok(String service, long dernierChangement) {
+        maj(service, Map.of("has_been_checked", 1, "state", 0, "state_type", 1, "last_hard_state", 0,
+                "last_state_change", dernierChangement, "execution_time", 0.01));
+    }
+
+    @Test
+    void auDessusDuPlafondLesServicesOkAnciensNontPasDeSerieMaisLesPannesOui() {
+        ok("Charge", 1_000_000_000L);
+        maj("Disque \"/\"", Map.of("has_been_checked", 1, "state", 2, "state_type", 1, "last_hard_state", 2,
+                "last_state_change", 1_000_000_000L, "execution_time", 0.25));
+        String t = new MetriquesPrometheus(donnees, null).avecPlafond(1, java.time.Duration.ofHours(1)).texte();
+        assertFalse(t.contains("guetteur_etat{hote=\"alpha\",service=\"Charge\"}"), t);
+        assertTrue(t.contains("guetteur_etat{hote=\"alpha\",service=\"Disque \\\"/\\\"\"} 2\n"), t);
+        assertTrue(t.contains("guetteur_series_omises 1\n"), t);
+    }
+
+    @Test
+    void auDessusDuPlafondUnServiceRevenuAOkRecemmentGardeSaSerie() {
+        long maintenant = System.currentTimeMillis() / 1000;
+        ok("Charge", maintenant - 60);
+        maj("Disque \"/\"", Map.of("has_been_checked", 1, "state", 2, "state_type", 1, "last_hard_state", 2,
+                "last_state_change", maintenant, "execution_time", 0.25));
+        String t = new MetriquesPrometheus(donnees, null).avecPlafond(1, java.time.Duration.ofHours(1)).texte();
+        assertTrue(t.contains("guetteur_panne{hote=\"alpha\",service=\"Charge\"} 0\n"), t);
+        assertTrue(t.contains("guetteur_series_omises 0\n"), t);
+    }
+
+    @Test
+    void sousLePlafondToutEstExporteEtRienNEstOmis() {
+        ok("Charge", 1_000_000_000L);
+        String t = new MetriquesPrometheus(donnees, null).avecPlafond(5, java.time.Duration.ofHours(1)).texte();
+        assertTrue(t.contains("guetteur_etat{hote=\"alpha\",service=\"Charge\"} 0\n"), t);
+        assertTrue(t.contains("guetteur_series_omises 0\n"), t);
+    }
+
     @Test
     void unServiceJamaisControleNAPasDEtatMaisEstCompteEnAttente() {
         String t = texte();
