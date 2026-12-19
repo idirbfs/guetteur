@@ -11,6 +11,7 @@ resources:
   - statefulset.yaml
   - thruk-frontal.yaml
   - ingress.yaml
+  - podmonitor.yaml
 configMapGenerator:
   - name: guetteur-configuration
     files:
@@ -22,3 +23,12 @@ configMapGenerator:
   - name: thruk-frontal
     files:
       - configuration-thruk/frontal.conf
+  # Dashboard « en panne maintenant » : le conteneur secondaire de Grafana (monitoring) charge les ConfigMap étiquetées
+  # grafana_dashboard dans tous les namespaces. Pas de condensé dans le nom : le dashboard garde un seul ConfigMap.
+  - name: guetteur-dashboard-pannes
+    files:
+      - dashboards/en-panne-maintenant.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"

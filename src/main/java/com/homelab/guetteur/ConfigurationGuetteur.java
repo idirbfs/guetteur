@@ -9,6 +9,8 @@ import com.homelab.guetteur.config.Partage;
 import com.homelab.guetteur.export.ExportCsv;
 import com.homelab.guetteur.export.JournalControles;
 import com.homelab.guetteur.export.KafkaControles;
+import com.homelab.guetteur.metriques.MetriquesPrometheus;
+import com.homelab.guetteur.metriques.ServeurMetriques;
 import com.homelab.guetteur.repartition.DureesMesurees;
 import com.homelab.guetteur.repartition.Repartiteur;
 import com.homelab.guetteur.repartition.RegistreRedis;
@@ -295,6 +297,17 @@ class ConfigurationGuetteur {
         proprietes.put("delivery.timeout.ms", "30000");
         return KafkaControles.avecFile(new org.apache.kafka.clients.producer.KafkaProducer<>(proprietes),
                 reglages.kafka().topic(), indice, ConfigurationGuetteur::maintenant);
+    }
+
+    /** État de chaque service pour Prometheus et Grafana (voir {@code guetteur.metriques.*}). */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnExpression("${guetteur.metriques.port:0} > 0")
+    ServeurMetriques serveurMetriques(GuetteurProperties reglages, Donnees donnees,
+            ObjectProvider<KafkaControles> kafka) {
+        var serveur = new ServeurMetriques(new MetriquesPrometheus(donnees,
+                kafka.getIfAvailable() == null ? null : kafka.getObject()::perdus));
+        serveur.demarrer(new java.net.InetSocketAddress(reglages.metriques().adresse(), reglages.metriques().port()));
+        return serveur;
     }
 
     @Bean
