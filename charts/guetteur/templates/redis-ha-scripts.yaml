@@ -1,0 +1,60 @@
+{{- if and .Values.redis.enabled (gt (int .Values.redis.replicas) 1) }}
+{{- $nom := .Values.noms.redis }}
+{{- $n := int .Values.redis.replicas }}
+# Scripts de démarrage de Redis et de sa sentinelle (le nom du pod détermine son rôle de départ).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $nom }}-scripts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+data:
+  # Qui est le maître ? Celui que disent les autres sentinelles ; à défaut (premier démarrage), le pod 0.
+  maitre.sh: |
+    #!/bin/sh
+    moi="$(hostname).{{ $nom }}"
+    for i in $(seq 0 {{ sub $n 1 }}); do
+      h="{{ $nom }}-$i.{{ $nom }}"
+      [ "$h" = "$moi" ] && continue
+      m=$(redis-cli -h "$h" -p 26379 --raw sentinel get-master-addr-by-name {{ .Values.redis.sentinel.maitre }} 2>/dev/null | head -1)
+      if [ -n "$m" ]; then echo "$m"; exit 0; fi
+    done
+    echo "{{ $nom }}-0.{{ $nom }}"
+  redis.sh: |
+    #!/bin/sh
+    set -e
+    moi="$(hostname).{{ $nom }}"
+    maitre=$(sh /scripts/maitre.sh)
+    cat > /data/redis.conf <<CONF
+    port 6379
+    dir /data
+    appendonly yes
+    requirepass $REDIS_PASSWORD
+    masterauth $REDIS_PASSWORD
+    replica-announce-ip $(hostname -i)
+    CONF
+    # le maître désigné est soi-même : rester maître ; sinon suivre le maître (une adresse injoignable est corrigée par la sentinelle)
+    case "$maitre" in
+      "$moi"|"$(hostname -i)") ;;
+      *) echo "replicaof $maitre 6379" >> /data/redis.conf ;;
+    esac
+    exec redis-server /data/redis.conf
+  sentinelle.sh: |
+    #!/bin/sh
+    set -e
+    maitre=$(sh /scripts/maitre.sh)
+    cat > /tmp/sentinel.conf <<CONF
+    port 26379
+    dir /tmp
+    sentinel resolve-hostnames yes
+    sentinel announce-hostnames yes
+    sentinel announce-ip $(hostname).{{ $nom }}
+    sentinel monitor {{ .Values.redis.sentinel.maitre }} $maitre 6379 {{ .Values.redis.sentinel.quorum }}
+    sentinel auth-pass {{ .Values.redis.sentinel.maitre }} $REDIS_PASSWORD
+    sentinel down-after-milliseconds {{ .Values.redis.sentinel.maitre }} {{ .Values.redis.sentinel.delaiPanne }}
+    sentinel failover-timeout {{ .Values.redis.sentinel.maitre }} {{ .Values.redis.sentinel.delaiBascule }}
+    sentinel parallel-syncs {{ .Values.redis.sentinel.maitre }} 1
+    CONF
+    exec redis-sentinel /tmp/sentinel.conf
+{{- end }}

@@ -1,0 +1,263 @@
+{{- if and .Values.postgres.enabled (gt (int .Values.postgres.replicas) 1) }}
+{{- $nom := .Values.noms.postgres }}
+{{- $p := .Values.postgres }}
+# PostgreSQL répliqué, piloté par Patroni (image Spilo). Un pod est primaire, les autres le suivent en réplication continue ;
+# l'élection du primaire passe par l'API Kubernetes (objets « endpoints » du Role ci-dessous). Patroni pose l'étiquette
+# role=master sur le primaire : le Service « {{ $nom }} » ne vise que lui, donc l'adresse de Guetteur ne change jamais.
+# Réplication asynchrone par défaut : une transaction validée sur le primaire peut manquer à la bascule (postgres.patroni.synchrone).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $nom }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $nom }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create, delete, deletecollection, get, list, patch, update, watch]
+  - apiGroups: [""]
+    resources: [endpoints]
+    verbs: [create, delete, deletecollection, get, list, patch, update, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, patch, update, watch]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $nom }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $nom }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $nom }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $nom }}-scripts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+data:
+  # Appelé une seule fois, par le tout premier primaire : crée l'utilisateur et la base de l'application.
+  creer-base.sh: |
+    #!/bin/sh
+    # Patroni lance ce script sans les variables d'environnement du conteneur : le mot de passe vient d'un fichier monté.
+    mdp=$(cat /secrets-guetteur/base-motdepasse)
+    psql "$1" -v ON_ERROR_STOP=1 -v utilisateur={{ $p.utilisateur | quote }} -v base={{ $p.base | quote }} -v mdp="$mdp" <<'SQL'
+    CREATE ROLE :"utilisateur" LOGIN PASSWORD :'mdp';
+    CREATE DATABASE :"base" OWNER :"utilisateur";
+    SQL
+---
+# Le Service du primaire : l'étiquette role=master est posée par Patroni.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $nom }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: {{ $nom }}
+    role: master
+  ports:
+    - name: postgres
+      port: 5432
+---
+# Les noms DNS stables des pods (postgres-0.postgres-pods) pour la réplication.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $nom }}-pods
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: {{ $nom }}
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $nom }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: {{ $nom }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $nom }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "guetteur.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $nom }}-pods
+  replicas: {{ $p.replicas }}
+  podManagementPolicy: OrderedReady
+  selector:
+    matchLabels:
+      app: {{ $nom }}
+  template:
+    metadata:
+      labels:
+        app: {{ $nom }}
+        cluster-name: {{ $nom }}-ha
+    spec:
+      serviceAccountName: {{ $nom }}
+      # utilisateur postgres de l'image Spilo
+      securityContext:
+        runAsUser: 101
+        runAsGroup: 103
+        fsGroup: 103
+      {{- if $p.antiAffinite }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: {{ $nom }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: {{ include "guetteur.image" $p.patroni.image }}
+          ports:
+            - containerPort: 5432
+              name: postgres
+            - containerPort: 8008
+              name: patroni
+          env:
+            - name: PGVERSION
+              value: {{ $p.patroni.version | quote }}
+            # le nom du cluster Patroni (objets « endpoints » du verrou) ne doit pas être celui du Service : ils se disputeraient
+            - name: SCOPE
+              value: {{ $nom }}-ha
+            - name: PGROOT
+              value: /home/postgres/pgdata/pgroot
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: DCS_ENABLE_KUBERNETES_API
+              value: "true"
+            - name: KUBERNETES_SCOPE_LABEL
+              value: cluster-name
+            - name: KUBERNETES_ROLE_LABEL
+              value: role
+            - name: KUBERNETES_LABELS
+              value: '{"app": "{{ $nom }}", "cluster-name": "{{ $nom }}-ha"}'
+            - name: ALLOW_NOSSL
+              value: "true"
+            # un seul mot de passe (clé base-motdepasse) pour le superutilisateur, la réplication et l'application
+            - name: PGPASSWORD_SUPERUSER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "guetteur.secret" . }}
+                  key: base-motdepasse
+            - name: PGUSER_STANDBY
+              value: standby
+            - name: PGPASSWORD_STANDBY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "guetteur.secret" . }}
+                  key: base-motdepasse
+            - name: SPILO_CONFIGURATION
+              value: |
+                bootstrap:
+                  post_init: /scripts-guetteur/creer-base.sh
+                  dcs:
+                    {{- if $p.patroni.synchrone }}
+                    synchronous_mode: true
+                    {{- end }}
+                    {{- if $p.patroni.parametres }}
+                    postgresql:
+                      parameters:
+                        {{- range $cle, $valeur := $p.patroni.parametres }}
+                        {{ $cle }}: {{ $valeur | quote }}
+                        {{- end }}
+                    {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /readiness
+              port: 8008
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /liveness
+              port: 8008
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            {{- toYaml $p.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: donnees
+              mountPath: /home/postgres/pgdata
+            - name: scripts
+              mountPath: /scripts-guetteur
+            - name: secret-base
+              mountPath: /secrets-guetteur
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $nom }}-scripts
+            defaultMode: 0755
+        - name: secret-base
+          secret:
+            secretName: {{ include "guetteur.secret" . }}
+            items:
+              - key: base-motdepasse
+                path: base-motdepasse
+  volumeClaimTemplates:
+    - metadata:
+        name: donnees
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if $p.storageClassName }}
+        storageClassName: {{ $p.storageClassName }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $p.stockage }}
+{{- end }}
