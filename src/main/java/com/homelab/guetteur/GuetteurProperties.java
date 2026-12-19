@@ -34,7 +34,7 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
             @DefaultValue("10s") Duration isolement) {
 
         public Partage {
-            if (!mode.equals("statique") && !mode.equals("dynamique")) {
+            if (!"statique".equals(mode) && !"dynamique".equals(mode)) {
                 throw new IllegalArgumentException("guetteur.partage.mode = « " + mode + " » : statique ou dynamique");
             }
             if (dynamique(mode) && !isolement.isZero() && isolement.compareTo(presence) >= 0) {
@@ -49,7 +49,7 @@ public record GuetteurProperties(@DefaultValue("") String configuration, @Defaul
         }
 
         private static boolean dynamique(String mode) {
-            return mode.equals("dynamique");
+            return "dynamique".equals(mode);
         }
     }
 

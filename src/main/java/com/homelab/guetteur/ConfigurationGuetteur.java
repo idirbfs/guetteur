@@ -350,7 +350,7 @@ class ConfigurationGuetteur {
             Dependances dependances, GuetteurProperties reglages, ObjectProvider<JournalControles> journalControles,
             ObjectProvider<KafkaControles> kafkaControles, Activite activite) {
         var oscillations = new Oscillations(donnees, (cible, type) -> {
-            journal.oscillation(cible, type.equals("FLAPPINGSTART"));
+            journal.oscillation(cible, "FLAPPINGSTART".equals(type));
             notificateur.annoncer(cible, type, "", "");
         });
         // dans cet ordre : le journal d'abord ; le suivi lève les acquittements et l'oscillation est connue

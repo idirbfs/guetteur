@@ -14,6 +14,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
@@ -210,26 +211,14 @@ public final class Donnees {
 
         var parNom = new HashMap<String, Surveille>();
         var servicesDe = new HashMap<String, List<Surveille>>();
-        for (var s : surveilles) {
-            var d = s.definition();
-            parNom.put(d.hote() + "\n" + (d.service() == null ? "" : d.service()), s);
-            if (d.service() != null) {
-                servicesDe.computeIfAbsent(d.hote(), h -> new ArrayList<>()).add(s);
-            }
-        }
+        indexer(surveilles, parNom, servicesDe);
 
         decrireLesObjets(configuration, nouveaux);
 
         var commandes = surveilles.stream().map(s -> s.definition().commande().split("!")[0]).distinct()
                 .map(nom -> Map.<String, Object>of("name", nom, "line", nom)).toList();
 
-        var contacts = new ArrayList<Map<String, Object>>();
-        for (var c : configuration.contacts().values()) {
-            contacts.add(Map.of("name", c.nom(), ALIAS, c.alias(), "email", c.email(), "pager", c.pager(),
-                    "groups", groupesDe(configuration.groupesContacts(), c.nom()), "can_submit_commands",
-                    c.commandes() ? 1 : 0,
-                    "in_host_notification_period", 1, "in_service_notification_period", 1));
-        }
+        var contacts = lignesDeContacts(configuration);
         var groupesContacts = configuration.groupesContacts().values().stream()
                 .map(g -> Map.<String, Object>of("name", g.nom(), ALIAS, g.alias(), MEMBERS, g.membres())).toList();
 
@@ -315,6 +304,29 @@ public final class Donnees {
     }
 
     /** Ce qui ne change pas après le chargement : groupes, contacts, parenté. Seuls les objets {@code a} sont décrits. */
+    /** Index des objets par « hôte\nservice » (service vide pour un hôte) et des services par hôte. */
+    private static void indexer(List<Surveille> surveilles, Map<String, Surveille> parNom,
+            Map<String, List<Surveille>> servicesDe) {
+        for (var s : surveilles) {
+            var d = s.definition();
+            parNom.put(d.hote() + "\n" + (d.service() == null ? "" : d.service()), s);
+            if (d.service() != null) {
+                servicesDe.computeIfAbsent(d.hote(), h -> new ArrayList<>()).add(s);
+            }
+        }
+    }
+
+    private List<Map<String, Object>> lignesDeContacts(Configuration configuration) {
+        var contacts = new ArrayList<Map<String, Object>>();
+        for (var c : configuration.contacts().values()) {
+            contacts.add(Map.of("name", c.nom(), ALIAS, c.alias(), "email", c.email(), "pager", c.pager(),
+                    "groups", groupesDe(configuration.groupesContacts(), c.nom()), "can_submit_commands",
+                    c.commandes() ? 1 : 0,
+                    "in_host_notification_period", 1, "in_service_notification_period", 1));
+        }
+        return contacts;
+    }
+
     private void decrireLesObjets(Configuration configuration, List<Surveille> a) {
         var groupesHotesDe = appartenances(configuration.groupesHotes());
         var groupesServicesDe = appartenances(configuration.groupesServices());
@@ -323,44 +335,57 @@ public final class Donnees {
                 .forEach(p -> enfants.computeIfAbsent(p, x -> new ArrayList<>()).add(h.hote())));
         for (var s : a) {
             var d = s.definition();
-            var o = d.options();
-            var contacts = new LinkedHashSet<>(o.contacts());
-            o.groupesContacts().forEach(g -> {
-                var groupe = configuration.groupesContacts().get(g);
-                if (groupe != null) {
-                    contacts.addAll(groupe.membres());
-                }
-            });
-            var v = new HashMap<String, Object>();
-            v.put(CONTACTS, List.copyOf(contacts));
-            v.put("contact_groups", List.copyOf(o.groupesContacts()));
-            v.put("groups", d.service() == null ? groupesHotesDe.getOrDefault(d.hote(), List.of())
-                    : groupesServicesDe.getOrDefault(d.hote() + "\n" + d.service(), List.of()));
-            if (d.service() == null) {
-                v.put("parents", o.parents());
-                v.put("childs", enfants.getOrDefault(d.hote(), List.of()));
-            }
-            // les variables « _X » ne sont pas exposées : elles portent souvent des mots de passe
-            v.put("notes", o.notes());
-            v.put("notes_url", o.urlNotes());
-            v.put("action_url", o.urlAction());
-            v.put("notes_expanded", o.notes());
-            v.put("notes_url_expanded", o.urlNotes());
-            v.put("action_url_expanded", o.urlAction());
-            v.put("notification_interval", o.intervalleNotification().toMillis() / 60_000.0);
-            v.put("first_notification_delay", o.delaiNotification().toMillis() / 60_000.0);
-            v.put("notification_period", o.periodeNotification());
-            v.put("notifications_enabled", o.notifications() ? 1 : 0);
-            v.put("flap_detection_enabled", o.flapping() ? 1 : 0);
-            v.put("low_flap_threshold", o.seuilBas());
-            v.put("high_flap_threshold", o.seuilHaut());
-            v.put("check_freshness", o.fraicheur() ? 1 : 0);
-            v.put("active_checks_enabled", o.actifs() ? 1 : 0);
-            v.put("accept_passive_checks", o.passifs() ? 1 : 0);
-            v.put("check_period", o.periodeControle());
+            var v = description(d, contactsDe(d.options(), configuration),
+                    d.service() == null ? groupesHotesDe.getOrDefault(d.hote(), List.of())
+                            : groupesServicesDe.getOrDefault(d.hote() + "\n" + d.service(), List.of()),
+                    enfants.getOrDefault(d.hote(), List.of()));
             v.keySet().retainAll(defautsPar.get(d.service() == null ? HOSTS : SERVICES).keySet());
             s.ligne().maj(v);
         }
+    }
+
+    /** Les contacts de l'objet et les membres de ses groupes de contacts. */
+    private static Set<String> contactsDe(Configuration.Options o, Configuration configuration) {
+        var contacts = new LinkedHashSet<>(o.contacts());
+        o.groupesContacts().forEach(g -> {
+            var groupe = configuration.groupesContacts().get(g);
+            if (groupe != null) {
+                contacts.addAll(groupe.membres());
+            }
+        });
+        return contacts;
+    }
+
+    private static Map<String, Object> description(Configuration.Supervise d, Set<String> contacts, List<String> groupes,
+            List<String> enfants) {
+        var o = d.options();
+        var v = new HashMap<String, Object>();
+        v.put(CONTACTS, List.copyOf(contacts));
+        v.put("contact_groups", List.copyOf(o.groupesContacts()));
+        v.put("groups", groupes);
+        if (d.service() == null) {
+            v.put("parents", o.parents());
+            v.put("childs", enfants);
+        }
+        // les variables « _X » ne sont pas exposées : elles portent souvent des mots de passe
+        v.put("notes", o.notes());
+        v.put("notes_url", o.urlNotes());
+        v.put("action_url", o.urlAction());
+        v.put("notes_expanded", o.notes());
+        v.put("notes_url_expanded", o.urlNotes());
+        v.put("action_url_expanded", o.urlAction());
+        v.put("notification_interval", o.intervalleNotification().toMillis() / 60_000.0);
+        v.put("first_notification_delay", o.delaiNotification().toMillis() / 60_000.0);
+        v.put("notification_period", o.periodeNotification());
+        v.put("notifications_enabled", o.notifications() ? 1 : 0);
+        v.put("flap_detection_enabled", o.flapping() ? 1 : 0);
+        v.put("low_flap_threshold", o.seuilBas());
+        v.put("high_flap_threshold", o.seuilHaut());
+        v.put("check_freshness", o.fraicheur() ? 1 : 0);
+        v.put("active_checks_enabled", o.actifs() ? 1 : 0);
+        v.put("accept_passive_checks", o.passifs() ? 1 : 0);
+        v.put("check_period", o.periodeControle());
+        return v;
     }
 
     private static Map<String, List<String>> appartenances(Map<String, Configuration.Groupe> groupes) {

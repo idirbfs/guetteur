@@ -1,5 +1,6 @@
 package com.homelab.guetteur.versionnee;
 
+import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.config.ErreurConfiguration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -26,22 +27,13 @@ public record FichierDecoupe(List<ObjetCfg> objets, Map<String, String> ressourc
         int numero = 0;
         for (String brute : texte.split("\r\n|\r|\n")) {
             numero++;
-            String ligne = brute.strip();
-            if (ligne.isEmpty() || ligne.startsWith("#") || ligne.startsWith(";")) {
+            String ligne = ChargeurConfiguration.nettoyer(brute);
+            if (ligne.isEmpty()) {
                 continue;
             }
-            ligne = ligne.split("(?<!\\\\);", 2)[0].strip();
             if (courant == null) {
-                var definition = DEFINITION.matcher(ligne);
-                var ressource = RESSOURCE.matcher(ligne);
-                if (ressource.matches()) {
-                    ressources.put(ressource.group(1), ressource.group(2).strip());
-                } else if (definition.matches()) {
-                    courant = new ObjetCfg(definition.group(1), new LinkedHashMap<>());
-                } else {
-                    throw new ErreurConfiguration("ligne " + numero + " : non pris en charge : " + ligne);
-                }
-            } else if (ligne.equals("}")) {
+                courant = ouvrir(ligne, numero, ressources);
+            } else if ("}".equals(ligne)) {
                 objets.add(courant);
                 courant = null;
             } else {
@@ -53,6 +45,20 @@ public record FichierDecoupe(List<ObjetCfg> objets, Map<String, String> ressourc
             throw new ErreurConfiguration("définition non fermée : " + courant.type());
         }
         return new FichierDecoupe(List.copyOf(objets), java.util.Collections.unmodifiableMap(ressources));
+    }
+
+    /** Hors d'un objet : une ressource (rendue : {@code null}, ajoutée à {@code ressources}) ou le début d'un {@code define}. */
+    private static ObjetCfg ouvrir(String ligne, int numero, Map<String, String> ressources) {
+        var ressource = RESSOURCE.matcher(ligne);
+        if (ressource.matches()) {
+            ressources.put(ressource.group(1), ressource.group(2).strip());
+            return null;
+        }
+        var definition = DEFINITION.matcher(ligne);
+        if (definition.matches()) {
+            return new ObjetCfg(definition.group(1), new LinkedHashMap<>());
+        }
+        throw new ErreurConfiguration("ligne " + numero + " : non pris en charge : " + ligne);
     }
 
     /** Le fichier canonique que lit {@code ChargeurConfiguration}. */

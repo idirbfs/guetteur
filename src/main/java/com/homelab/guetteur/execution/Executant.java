@@ -92,7 +92,7 @@ public class Executant {
         if (!permet(plugin)) {
             return CompletableFuture.completedFuture(echec("plugin non autorisé : " + Path.of(plugin).normalize(), debut));
         }
-        if (nrpeInterne && Path.of(plugin).getFileName().toString().equals("check_nrpe")) {
+        if (nrpeInterne && "check_nrpe".equals(Path.of(plugin).getFileName().toString())) {
             var options = OptionsCheckNrpe.lire(arguments.subList(1, arguments.size()));
             if (options.isPresent()) {
                 return CompletableFuture.supplyAsync(() -> nrpe(options.get(), debut), fils);

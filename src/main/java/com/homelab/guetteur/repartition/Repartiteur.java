@@ -30,6 +30,8 @@ import org.slf4j.LoggerFactory;
  * réduit. Le chef n'est pas un point unique : s'il tombe, le verrou expire et un autre le remplace.
  */
 public class Repartiteur implements AutoCloseable {
+    private static final long AVIS_TOUTES_LES_MS = 10_000;
+
 
     private static final Logger LOG = LoggerFactory.getLogger(Repartiteur.class);
 
@@ -102,35 +104,55 @@ public class Repartiteur implements AutoCloseable {
      */
     public Affectation attendre() {
         long dernierAvis = 0;
-        Affectation trouvee = null;
-        long limite = 0;
+        var recherche = new Recherche();
         while (true) {
             try {
                 tic();
-                if (trouvee == null) {
-                    var affectation = registre.lire();
-                    if (affectation.isPresent() && affectation.get().membres().contains(indice)) {
-                        trouvee = affectation.get();
-                        // un réplica qui démarre ne tient aucun hôte : il peut acquitter tout de suite, sans quoi deux
-                        // réplicas qui démarrent ensemble s'attendraient l'un l'autre
-                        registre.acquitter(trouvee.generation(), indice);
-                        limite = horloge.getAsLong() + reglages.transfert().toMillis();
-                    }
-                }
-                if (trouvee != null && (autresOntAcquitte(trouvee) || horloge.getAsLong() >= limite)) {
-                    return trouvee;
+                var prete = avancer(recherche);
+                if (prete != null) {
+                    return prete;
                 }
             } catch (RuntimeException e) {
                 LOG.warn("Répartition : registre injoignable, nouvel essai : {}", e.getMessage());
             }
-            long maintenant = horloge.getAsLong();
-            if (maintenant - dernierAvis >= 10_000) {
-                LOG.info("Répartition : réplica {} en attente {}", indice,
-                        trouvee == null ? "d'une affectation" : "que les autres réplicas rendent ses hôtes");
-                dernierAvis = maintenant;
-            }
+            dernierAvis = signaler(recherche, dernierAvis);
             pause.accept(reglages.battement());
         }
+    }
+
+    /** L'affectation trouvée et l'heure limite d'attente des acquittements. */
+    private static final class Recherche {
+        Affectation trouvee;
+        long limite;
+    }
+
+    /** Un tour d'attente : cherche l'affectation, puis rend-la quand les autres ont acquitté (ou la limite passée). */
+    private Affectation avancer(Recherche recherche) {
+        if (recherche.trouvee == null) {
+            var affectation = registre.lire();
+            if (affectation.isPresent() && affectation.get().membres().contains(indice)) {
+                recherche.trouvee = affectation.get();
+                // un réplica qui démarre ne tient aucun hôte : il peut acquitter tout de suite, sans quoi deux
+                // réplicas qui démarrent ensemble s'attendraient l'un l'autre
+                registre.acquitter(recherche.trouvee.generation(), indice);
+                recherche.limite = horloge.getAsLong() + reglages.transfert().toMillis();
+            }
+        }
+        if (recherche.trouvee != null && (autresOntAcquitte(recherche.trouvee) || horloge.getAsLong() >= recherche.limite)) {
+            return recherche.trouvee;
+        }
+        return null;
+    }
+
+    /** Dit toutes les 10 s ce qu'on attend ; rend l'instant du dernier avis. */
+    private long signaler(Recherche recherche, long dernierAvis) {
+        long maintenant = horloge.getAsLong();
+        if (maintenant - dernierAvis < AVIS_TOUTES_LES_MS) {
+            return dernierAvis;
+        }
+        LOG.info("Répartition : réplica {} en attente {}", indice,
+                recherche.trouvee == null ? "d'une affectation" : "que les autres réplicas rendent ses hôtes");
+        return maintenant;
     }
 
     private boolean autresOntAcquitte(Affectation affectation) {

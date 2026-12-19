@@ -33,7 +33,7 @@ final class ClientNrpe {
         String interdits = Security.getProperty("jdk.tls.disabledAlgorithms");
         if (interdits != null && interdits.contains("anon")) {
             Security.setProperty("jdk.tls.disabledAlgorithms",
-                    Arrays.stream(interdits.split(",")).map(String::strip).filter(a -> !a.equals("anon"))
+                    Arrays.stream(interdits.split(",")).map(String::strip).filter(a -> !"anon".equals(a))
                             .collect(java.util.stream.Collectors.joining(", ")));
         }
     }

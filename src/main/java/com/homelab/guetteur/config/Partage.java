@@ -92,7 +92,7 @@ public final class Partage {
     public static int indice(String reglage, String nomHote, int total) {
         int indice;
         try {
-            if (reglage.equals("auto")) {
+            if ("auto".equals(reglage)) {
                 indice = Integer.parseInt(nomHote.substring(nomHote.lastIndexOf('-') + 1));
             } else {
                 indice = Integer.parseInt(reglage.strip());

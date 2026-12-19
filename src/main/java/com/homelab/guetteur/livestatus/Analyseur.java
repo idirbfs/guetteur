@@ -18,10 +18,98 @@ public final class Analyseur {
     private static final long DUREE_REGEX_MAX_NS = 2_000_000_000L;
 
     /** En-têtes sans effet sur le contenu des lignes : conservés pour le serveur et l'exécution. */
+    private static final String AND = "And";
     private static final Set<String> ENTETES = Set.of("Sort", "Limit", "Offset", "ResponseHeader", "OutputFormat",
             "ColumnHeaders", "KeepAlive", "AuthUser", "Localtime");
 
     private Analyseur() {
+    }
+
+    /** Ce que les lignes d'en-tête d'une requête construisent, au fur et à mesure. */
+    private static final class Construction {
+        final List<String> colonnes = new ArrayList<>();
+        final List<Predicate<Map<String, Object>>> filtres = new ArrayList<>();
+        final List<Stat> stats = new ArrayList<>();
+        final Set<String> citees = new LinkedHashSet<>();
+        final Map<String, String> entetes = new LinkedHashMap<>();
+        // même pile que les filtres : ce que chacun impose à la colonne « time »
+        final List<Periode> periodes = new ArrayList<>();
+
+        void colonnes(String valeur) {
+            for (String c : valeur.split("\\s+")) {
+                colonnes.add(c);
+                citees.add(c);
+            }
+            if (colonnes.size() > COLONNES_MAX) {
+                throw new ErreurLql(400, "trop de colonnes : " + colonnes.size());
+            }
+        }
+
+        void filtre(String valeur) {
+            filtres.add(Analyseur.filtre(valeur, citees));
+            periodes.add(periode(valeur));
+        }
+
+        void combiner(String nom, String valeur) {
+            int n = entier(nom, valeur);
+            boolean et = AND.equals(nom);
+            Analyseur.combiner(filtres, n, et);
+            Periode p = null;
+            for (int i = 0; i < n; i++) {
+                Periode membre = periodes.removeLast();
+                p = p == null ? membre : et ? p.et(membre) : p.ou(membre);
+            }
+            periodes.add(p == null ? Periode.TOUT : p);
+        }
+
+        void nier(String nom) {
+            filtres.add(depiler(filtres, nom).negate());
+            periodes.removeLast();
+            periodes.add(Periode.TOUT);
+        }
+
+        void nierStat() {
+            if (stats.isEmpty()) {
+                throw new ErreurLql(400, "StatsNegate sans Stats");
+            }
+            stats.add(new Stat(null, null, stats.removeLast().filtre().negate()));
+        }
+
+        void entete(String nom, String valeur) {
+            if (!ENTETES.contains(nom)) {
+                throw new ErreurLql(400, "en-tête inconnu : " + nom);
+            }
+            if ("Sort".equals(nom)) {
+                // plusieurs Sort : conservés dans l'ordre
+                citees.add(valeur.split("\\s+")[0]);
+                entetes.merge(nom, valeur, (a, b) -> a + "\n" + b);
+                return;
+            }
+            if ("Limit".equals(nom) || "Offset".equals(nom)) {
+                entier(nom, valeur);
+            }
+            entetes.put(nom, valeur);
+        }
+
+        void ligne(String ligne) {
+            int deuxPoints = ligne.indexOf(':');
+            if (deuxPoints < 0) {
+                throw new ErreurLql(400, "ligne illisible : " + ligne);
+            }
+            String nom = ligne.substring(0, deuxPoints);
+            String valeur = ligne.substring(deuxPoints + 1).strip();
+            switch (nom) {
+                case "Columns" -> colonnes(valeur);
+                case "Filter" -> filtre(valeur);
+                case AND, "Or" -> combiner(nom, valeur);
+                case "Negate" -> nier(nom);
+                case "Stats" -> stats.add(stat(valeur, citees));
+                case "StatsAnd" -> combinerStats(stats, entier(nom, valeur), true);
+                case "StatsOr" -> combinerStats(stats, entier(nom, valeur), false);
+                case "StatsNegate" -> nierStat();
+                default -> entete(nom, valeur);
+            }
+        }
     }
 
     public static Demande analyser(List<String> lignes) {
@@ -35,79 +123,14 @@ public final class Analyseur {
         if (lignes.size() > LIGNES_MAX) {
             throw new ErreurLql(400, "trop de lignes : " + lignes.size());
         }
-        List<String> colonnes = new ArrayList<>();
-        List<Predicate<Map<String, Object>>> filtres = new ArrayList<>();
-        List<Stat> stats = new ArrayList<>();
-        Set<String> citees = new LinkedHashSet<>();
-        Map<String, String> entetes = new LinkedHashMap<>();
-        // même pile que les filtres : ce que chacun impose à la colonne « time »
-        List<Periode> periodes = new ArrayList<>();
+        var c = new Construction();
         for (String ligne : lignes.subList(1, lignes.size())) {
-            int deuxPoints = ligne.indexOf(':');
-            if (deuxPoints < 0) {
-                throw new ErreurLql(400, "ligne illisible : " + ligne);
-            }
-            String nom = ligne.substring(0, deuxPoints);
-            String valeur = ligne.substring(deuxPoints + 1).strip();
-            switch (nom) {
-                case "Columns" -> {
-                    for (String c : valeur.split("\\s+")) {
-                        colonnes.add(c);
-                        citees.add(c);
-                    }
-                    if (colonnes.size() > COLONNES_MAX) {
-                        throw new ErreurLql(400, "trop de colonnes : " + colonnes.size());
-                    }
-                }
-                case "Filter" -> {
-                    filtres.add(filtre(valeur, citees));
-                    periodes.add(periode(valeur));
-                }
-                case "And", "Or" -> {
-                    int n = entier(nom, valeur);
-                    combiner(filtres, n, nom.equals("And"));
-                    Periode p = null;
-                    for (int i = 0; i < n; i++) {
-                        Periode membre = periodes.removeLast();
-                        p = p == null ? membre : nom.equals("And") ? p.et(membre) : p.ou(membre);
-                    }
-                    periodes.add(p == null ? Periode.TOUT : p);
-                }
-                case "Negate" -> {
-                    filtres.add(depiler(filtres, nom).negate());
-                    periodes.removeLast();
-                    periodes.add(Periode.TOUT);
-                }
-                case "Stats" -> stats.add(stat(valeur, citees));
-                case "StatsAnd" -> combinerStats(stats, entier(nom, valeur), true);
-                case "StatsOr" -> combinerStats(stats, entier(nom, valeur), false);
-                case "StatsNegate" -> {
-                    if (stats.isEmpty()) {
-                        throw new ErreurLql(400, "StatsNegate sans Stats");
-                    }
-                    stats.add(new Stat(null, null, stats.removeLast().filtre().negate()));
-                }
-                default -> {
-                    if (!ENTETES.contains(nom)) {
-                        throw new ErreurLql(400, "en-tête inconnu : " + nom);
-                    }
-                    if (nom.equals("Sort")) {
-                        // plusieurs Sort : conservés dans l'ordre
-                        citees.add(valeur.split("\\s+")[0]);
-                        entetes.merge(nom, valeur, (a, b) -> a + "\n" + b);
-                    } else {
-                        if (nom.equals("Limit") || nom.equals("Offset")) {
-                            entier(nom, valeur);
-                        }
-                        entetes.put(nom, valeur);
-                    }
-                }
-            }
+            c.ligne(ligne);
         }
         // liste parcourue plutôt que prédicats chaînés : pas de débordement de pile
-        Predicate<Map<String, Object>> tout = l -> filtres.stream().allMatch(f -> f.test(l));
-        return new Requete(premiere.substring(4).strip(), colonnes, tout, stats, citees, entetes,
-                periodes.stream().reduce(Periode.TOUT, Periode::et));
+        Predicate<Map<String, Object>> tout = l -> c.filtres.stream().allMatch(f -> f.test(l));
+        return new Requete(premiere.substring(4).strip(), c.colonnes, tout, c.stats, c.citees, c.entetes,
+                c.periodes.stream().reduce(Periode.TOUT, Periode::et));
     }
 
     private static Periode periode(String filtre) {
@@ -229,7 +252,7 @@ public final class Analyseur {
     private static void combiner(List<Predicate<Map<String, Object>>> pile, int n, boolean et) {
         var membres = new ArrayList<Predicate<Map<String, Object>>>();
         for (int i = 0; i < n; i++) {
-            membres.add(depiler(pile, et ? "And" : "Or"));
+            membres.add(depiler(pile, et ? AND : "Or"));
         }
         pile.add(et ? l -> membres.stream().allMatch(f -> f.test(l))
                 : l -> membres.stream().anyMatch(f -> f.test(l)));

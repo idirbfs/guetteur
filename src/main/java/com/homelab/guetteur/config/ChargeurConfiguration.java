@@ -137,34 +137,17 @@ public final class ChargeurConfiguration {
         int numero = 0;
         for (String brute : Files.readAllLines(fichier)) {
             String origine = fichier + ":" + ++numero;
-            String ligne = brute.strip();
-            if (ligne.isEmpty() || ligne.startsWith("#") || ligne.startsWith(";")) {
+            String ligne = nettoyer(brute);
+            if (ligne.isEmpty()) {
                 continue;
             }
-            ligne = ligne.split("(?<!\\\\);", 2)[0].strip();
             if (courant == null) {
-                Matcher definition = DEFINITION.matcher(ligne);
-                Matcher ressource = RESSOURCE.matcher(ligne);
-                if (ressource.matches()) {
-                    ressources.put(ressource.group(1), ressource.group(2).strip());
-                } else if (definition.matches() && DIRECTIVES.containsKey(definition.group(1))) {
-                    courant = new Objet(definition.group(1), origine, new LinkedHashMap<>());
-                } else {
-                    throw new ErreurConfiguration(origine + " : non pris en charge : " + ligne);
-                }
-            } else if (ligne.equals("}")) {
+                courant = ouvrir(ligne, origine);
+            } else if ("}".equals(ligne)) {
                 objets.add(courant);
                 courant = null;
             } else {
-                String[] mots = ligne.split("\\s+", 2);
-                boolean periode = courant.type().equals(TIMEPERIOD);
-                boolean variable = mots[0].startsWith("_")
-                        && Set.of("host", SERVICE, CONTACT).contains(courant.type());
-                if (!periode && !variable && !COMMUNES.contains(mots[0])
-                        && !DIRECTIVES.get(courant.type()).contains(mots[0])) {
-                    throw new ErreurConfiguration(origine + " : directive non prise en charge : " + mots[0]);
-                }
-                courant.directives().put(mots[0], mots.length > 1 ? mots[1].strip() : "");
+                ajouterDirective(courant, ligne, origine);
             }
         }
         if (courant != null) {
@@ -172,9 +155,42 @@ public final class ChargeurConfiguration {
         }
     }
 
+    /** La ligne sans commentaire ; vide pour une ligne vide ou un commentaire. */
+    public static String nettoyer(String brute) {
+        String ligne = brute.strip();
+        if (ligne.isEmpty() || ligne.startsWith("#") || ligne.startsWith(";")) {
+            return "";
+        }
+        return ligne.split("(?<!\\\\);", 2)[0].strip();
+    }
+
+    /** Hors d'un objet : une ressource (rendue : {@code null}) ou le début d'un {@code define}. */
+    private Objet ouvrir(String ligne, String origine) {
+        Matcher ressource = RESSOURCE.matcher(ligne);
+        if (ressource.matches()) {
+            ressources.put(ressource.group(1), ressource.group(2).strip());
+            return null;
+        }
+        Matcher definition = DEFINITION.matcher(ligne);
+        if (definition.matches() && DIRECTIVES.containsKey(definition.group(1))) {
+            return new Objet(definition.group(1), origine, new LinkedHashMap<>());
+        }
+        throw new ErreurConfiguration(origine + " : non pris en charge : " + ligne);
+    }
+
+    private static void ajouterDirective(Objet courant, String ligne, String origine) {
+        String[] mots = ligne.split("\\s+", 2);
+        boolean periode = courant.type().equals(TIMEPERIOD);
+        boolean variable = mots[0].startsWith("_") && Set.of("host", SERVICE, CONTACT).contains(courant.type());
+        if (!periode && !variable && !COMMUNES.contains(mots[0]) && !DIRECTIVES.get(courant.type()).contains(mots[0])) {
+            throw new ErreurConfiguration(origine + " : directive non prise en charge : " + mots[0]);
+        }
+        courant.directives().put(mots[0], mots.length > 1 ? mots[1].strip() : "");
+    }
+
     private Configuration assembler() {
         for (Objet o : objets) {
-            if (o.type().equals("command")) {
+            if ("command".equals(o.type())) {
                 String nom = exiger(o, o.directives(), "command_name");
                 if (commandes.put(nom, decouper(o, exiger(o, o.directives(), "command_line"))) != null) {
                     throw new ErreurConfiguration(o.origine() + " : commande en double : " + nom);
@@ -221,21 +237,7 @@ public final class ChargeurConfiguration {
         if (!vus.add(o)) {
             throw new ErreurConfiguration(o.origine() + " : héritage circulaire");
         }
-        var herite = new LinkedHashMap<String, String>();
-        String use = o.directives().get("use");
-        if (use != null) {
-            for (String nom : liste(use)) {
-                Objet modele = modeles.get(o.type() + ":" + nom);
-                if (modele == null) {
-                    throw new ErreurConfiguration(o.origine() + " : modèle inconnu : " + nom);
-                }
-                heriter(modele, new HashSet<>(vus)).forEach((cle, valeur) -> {
-                    if (!cle.equals("name") && !cle.equals(REGISTER)) {
-                        herite.putIfAbsent(cle, valeur);
-                    }
-                });
-            }
-        }
+        var herite = heriterDesModeles(o, vus);
         var resultat = new LinkedHashMap<>(herite);
         o.directives().forEach((cle, valeur) -> {
             boolean ajout = valeur.startsWith("+");
@@ -245,6 +247,27 @@ public final class ChargeurConfiguration {
         return resultat;
     }
 
+    /** Ce que les modèles cités par « use » apportent, le premier cité l'emportant ; ni le nom ni « register » ne se transmettent. */
+    private Map<String, String> heriterDesModeles(Objet o, Set<Objet> vus) {
+        var herite = new LinkedHashMap<String, String>();
+        String use = o.directives().get("use");
+        if (use == null) {
+            return herite;
+        }
+        for (String nom : liste(use)) {
+            Objet modele = modeles.get(o.type() + ":" + nom);
+            if (modele == null) {
+                throw new ErreurConfiguration(o.origine() + " : modèle inconnu : " + nom);
+            }
+            heriter(modele, new HashSet<>(vus)).forEach((cle, valeur) -> {
+                if (!"name".equals(cle) && !cle.equals(REGISTER)) {
+                    herite.putIfAbsent(cle, valeur);
+                }
+            });
+        }
+        return herite;
+    }
+
     private void periode(Objet o, Map<String, String> d) {
         var jours = new EnumMap<DayOfWeek, List<PeriodeHoraire.Plage>>(DayOfWeek.class);
         var dates = new HashMap<LocalDate, List<PeriodeHoraire.Plage>>();
@@ -252,7 +275,7 @@ public final class ChargeurConfiguration {
         String nom = exiger(o, d, "timeperiod_name");
         for (var e : d.entrySet()) {
             String cle = e.getKey();
-            if (cle.equals("timeperiod_name") || cle.equals(ALIAS) || COMMUNES.contains(cle)) {
+            if ("timeperiod_name".equals(cle) || cle.equals(ALIAS) || COMMUNES.contains(cle)) {
                 continue;
             }
             // « monday 3 09:00-10:00 » : la clé n'est que le premier mot, le reste dit s'il s'agit d'une autre forme
@@ -541,7 +564,7 @@ public final class ChargeurConfiguration {
     }
 
     private static boolean drapeau(Map<String, String> d, String directive, boolean defaut) {
-        return d.containsKey(directive) ? d.get(directive).equals("1") : defaut;
+        return d.containsKey(directive) ? "1".equals(d.get(directive)) : defaut;
     }
 
     private static Map<String, Configuration.Groupe> figer(Map<String, Brouillon> groupes) {
@@ -551,12 +574,27 @@ public final class ChargeurConfiguration {
         return figes;
     }
 
+    /** Découpe une ligne de commande en arguments, sans shell : guillemets permis, tube et redirections refusés. */
     private static List<String> decouper(Objet o, String ligne) {
-        var arguments = new ArrayList<String>();
-        var courant = new StringBuilder();
-        char guillemet = 0;
-        boolean commence = false;
+        var mots = new Mots(o);
         for (char c : ligne.toCharArray()) {
+            mots.accepter(c);
+        }
+        return mots.fin();
+    }
+
+    private static final class Mots {
+        private final Objet objet;
+        private final List<String> arguments = new ArrayList<>();
+        private final StringBuilder courant = new StringBuilder();
+        private char guillemet;
+        private boolean commence;
+
+        Mots(Objet objet) {
+            this.objet = objet;
+        }
+
+        void accepter(char c) {
             if (guillemet != 0) {
                 if (c == guillemet) {
                     guillemet = 0;
@@ -567,26 +605,31 @@ public final class ChargeurConfiguration {
                 guillemet = c;
                 commence = true;
             } else if (Character.isWhitespace(c)) {
-                if (commence) {
-                    arguments.add(courant.toString());
-                    courant.setLength(0);
-                    commence = false;
-                }
+                terminer();
             } else if ("|;&<>`".indexOf(c) >= 0) {
-                throw new ErreurConfiguration(o.origine() + " : syntaxe shell non prise en charge : " + c
+                throw new ErreurConfiguration(objet.origine() + " : syntaxe shell non prise en charge : " + c
                         + " (en faire un script)");
             } else {
                 courant.append(c);
                 commence = true;
             }
         }
-        if (guillemet != 0) {
-            throw new ErreurConfiguration(o.origine() + " : guillemet non fermé");
+
+        private void terminer() {
+            if (commence) {
+                arguments.add(courant.toString());
+                courant.setLength(0);
+                commence = false;
+            }
         }
-        if (commence) {
-            arguments.add(courant.toString());
+
+        List<String> fin() {
+            if (guillemet != 0) {
+                throw new ErreurConfiguration(objet.origine() + " : guillemet non fermé");
+            }
+            terminer();
+            return arguments;
         }
-        return arguments;
     }
 
     private static String exiger(Objet o, Map<String, String> d, String directive) {

@@ -198,9 +198,9 @@ public class ServeurWorkers implements Distant, AutoCloseable {
             LOG.info("Worker {} connecté (zone {}, {} places)", active.nom, active.zone, active.places);
             try {
                 for (var message = Message.lire(entree); message != null; message = Message.lire(entree)) {
-                    if (message.type().equals("resultat") && message.id() != null && message.resultat() != null) {
+                    if ("resultat".equals(message.type()) && message.id() != null && message.resultat() != null) {
                         conclure(active, message.id(), borner(message.resultat()));
-                    } else if (message.type().equals("vivant")) {
+                    } else if ("vivant".equals(message.type())) {
                         active.envois.add(Message.vivant());
                     }
                 }

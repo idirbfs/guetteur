@@ -3,6 +3,7 @@ package com.homelab.guetteur.distant;
 import com.homelab.guetteur.execution.Executant;
 import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.file.Path;
@@ -90,14 +91,8 @@ public class Worker implements AutoCloseable {
             var entree = new BufferedInputStream(socket.getInputStream());
             var sortie = socket.getOutputStream();
             Message.bonjour(nom, jeton, places).ecrire(sortie);
-            var bienvenue = Message.lire(entree);
-            if (bienvenue == null || !bienvenue.type().equals("bienvenue") || bienvenue.delaiMs() == null) {
-                LOG.warn("Refusé par {} : vérifier le nom et le jeton", serveur);
+            if (!accueilli(Message.lire(entree), serveur)) {
                 return false;
-            }
-            if (executant == null || delaiMs != bienvenue.delaiMs()) {
-                delaiMs = bienvenue.delaiMs();
-                executant = new Executant(plugins, Duration.ofMillis(delaiMs));
             }
             var lanceur = executant;
             LOG.info("Connecté à {}", serveur);
@@ -108,24 +103,9 @@ public class Worker implements AutoCloseable {
             var fils = Executors.newVirtualThreadPerTaskExecutor();
             try {
                 for (var message = Message.lire(entree); message != null; message = Message.lire(entree)) {
-                    if (message.type().equals("controle") && message.id() != null && message.arguments() != null
-                            && !message.arguments().isEmpty()) {
+                    if (estUnControle(message)) {
                         var controle = message;
-                        fils.submit(() -> {
-                            try {
-                                libres.acquire();
-                            } catch (InterruptedException e) {
-                                return;
-                            }
-                            try {
-                                var resultat = lanceur.executer(controle.arguments());
-                                if (resultat != null) {
-                                    ecrire(Message.resultat(controle.id(), resultat), sortie, socket);
-                                }
-                            } finally {
-                                libres.release();
-                            }
-                        });
+                        fils.submit(() -> executer(lanceur, controle, sortie, socket));
                     }
                 }
             } finally {
@@ -135,6 +115,41 @@ public class Worker implements AutoCloseable {
                 LOG.info("Déconnecté de {}", serveur);
             }
             return true;
+        }
+    }
+
+    /** Le serveur a-t-il accepté ce worker ? Prend alors son délai de contrôle et prépare l'exécutant. */
+    private boolean accueilli(Message bienvenue, InetSocketAddress serveur) {
+        if (bienvenue == null || !"bienvenue".equals(bienvenue.type()) || bienvenue.delaiMs() == null) {
+            LOG.warn("Refusé par {} : vérifier le nom et le jeton", serveur);
+            return false;
+        }
+        if (executant == null || delaiMs != bienvenue.delaiMs()) {
+            delaiMs = bienvenue.delaiMs();
+            executant = new Executant(plugins, Duration.ofMillis(delaiMs));
+        }
+        return true;
+    }
+
+    private static boolean estUnControle(Message message) {
+        return "controle".equals(message.type()) && message.id() != null && message.arguments() != null
+                && !message.arguments().isEmpty();
+    }
+
+    private void executer(Executant lanceur, Message controle, OutputStream sortie, Socket socket) {
+        try {
+            libres.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        try {
+            var resultat = lanceur.executer(controle.arguments());
+            if (resultat != null) {
+                ecrire(Message.resultat(controle.id(), resultat), sortie, socket);
+            }
+        } finally {
+            libres.release();
         }
     }
 

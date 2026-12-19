@@ -215,7 +215,7 @@ public final class Suivi implements Traitement.Observateur {
                 publier(cible);
                 if (a.actifLe() > 0) {
                     journal.arret(cible, etape);
-                    annonce.accept(cible, etape.equals("STOPPED") ? "DOWNTIMEEND" : "DOWNTIMECANCELLED");
+                    annonce.accept(cible, "STOPPED".equals(etape) ? "DOWNTIMEEND" : "DOWNTIMECANCELLED");
                 }
             });
         }

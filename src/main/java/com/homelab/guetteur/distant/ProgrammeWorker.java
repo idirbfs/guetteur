@@ -39,7 +39,7 @@ public final class ProgrammeWorker {
     static Worker creer(String[] arguments) throws IOException {
         Map<String, String> options = new HashMap<>();
         for (String argument : arguments) {
-            if (argument.equals("--worker")) {
+            if ("--worker".equals(argument)) {
                 continue;
             }
             String[] paire = argument.split("=", 2);

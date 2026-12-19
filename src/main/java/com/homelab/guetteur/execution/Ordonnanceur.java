@@ -197,56 +197,67 @@ public class Ordonnanceur implements Planificateur, AutoCloseable {
             return;
         }
         var definition = tache.cible().definition();
-        var ligne = tache.cible().ligne();
         long retard = Math.max(0, System.currentTimeMillis() - tache.prevu());
-        long intervalle = definition.intervalle().toMillis();
-        String general = definition.service() == null ? "execute_host_checks" : "execute_service_checks";
-        if (!tache.forcee() && (Integer.valueOf(0).equals(ligne.get("active_checks_enabled"))
-                || Integer.valueOf(0).equals(donnees.statut().get(general))
-                || !donnees.dansLaPeriode(definition.options().periodeControle(), LocalDateTime.now())
-                || suspendu.test(tache.cible()))) {
-            planifier(new Tache(tache.cible(), System.currentTimeMillis() + intervalle, false));
+        if (!tache.forcee() && controleSuspendu(tache.cible())) {
+            planifier(new Tache(tache.cible(), System.currentTimeMillis() + definition.intervalle().toMillis(), false));
             return;
         }
         enVol.incrementAndGet();
         String zone = definition.options().zone();
         if (zone.isEmpty()) {
-            var arguments = definition.arguments();
-            var limite = executant.sansProcessus(arguments) ? reseau : processus;
-            try {
-                limite.acquire();
-            } catch (InterruptedException e) {
-                enVol.decrementAndGet();
-                Thread.currentThread().interrupt();
-                return;
-            }
-            // le retard compte l'attente d'une place
-            long retardReel = Math.max(0, System.currentTimeMillis() - tache.prevu());
-            var futur = executant.executerAsync(arguments);
-            enCours.add(futur);
-            // la place revient à la fin du contrôle, pas à celle d'un fil : rien n'attend pendant l'exécution
-            futur.whenCompleteAsync((resultat, erreur) -> {
-                enCours.remove(futur);
-                try {
-                    conclure(tache, retardReel, () -> {
-                        if (erreur != null && !(erreur instanceof java.util.concurrent.CancellationException)) {
-                            throw new IllegalStateException(erreur);
-                        }
-                        return resultat;
-                    });
-                } finally {
-                    limite.release();
-                }
-            }, controles);
+            lancerLocalement(tache, definition.arguments());
         } else {
-            // sans bloquer le fil : un worker lent ne doit pas retarder les contrôles locaux
-            distant.soumettre(zone, definition.arguments()).whenCompleteAsync((resultat, erreur) -> {
-                // le contrôle a pu attendre une place chez un worker : le retard se mesure au retour
-                long reel = resultat == null ? retard
-                        : Math.max(0, System.currentTimeMillis() - tache.prevu() - resultat.dureeMs());
-                conclure(tache, reel, () -> resultat);
-            }, retours);
+            lancerDansLaZone(tache, zone, retard);
         }
+    }
+
+    /** Contrôles actifs coupés (objet ou général), hors période, ou suspendus par une dépendance. */
+    private boolean controleSuspendu(Donnees.Surveille cible) {
+        var definition = cible.definition();
+        String general = definition.service() == null ? "execute_host_checks" : "execute_service_checks";
+        return Integer.valueOf(0).equals(cible.ligne().get("active_checks_enabled"))
+                || Integer.valueOf(0).equals(donnees.statut().get(general))
+                || !donnees.dansLaPeriode(definition.options().periodeControle(), LocalDateTime.now())
+                || suspendu.test(cible);
+    }
+
+    private void lancerLocalement(Tache tache, List<String> arguments) {
+        var limite = executant.sansProcessus(arguments) ? reseau : processus;
+        try {
+            limite.acquire();
+        } catch (InterruptedException e) {
+            enVol.decrementAndGet();
+            Thread.currentThread().interrupt();
+            return;
+        }
+        // le retard compte l'attente d'une place
+        long retardReel = Math.max(0, System.currentTimeMillis() - tache.prevu());
+        var futur = executant.executerAsync(arguments);
+        enCours.add(futur);
+        // la place revient à la fin du contrôle, pas à celle d'un fil : rien n'attend pendant l'exécution
+        futur.whenCompleteAsync((resultat, erreur) -> {
+            enCours.remove(futur);
+            try {
+                conclure(tache, retardReel, () -> {
+                    if (erreur != null && !(erreur instanceof java.util.concurrent.CancellationException)) {
+                        throw new IllegalStateException(erreur);
+                    }
+                    return resultat;
+                });
+            } finally {
+                limite.release();
+            }
+        }, controles);
+    }
+
+    private void lancerDansLaZone(Tache tache, String zone, long retard) {
+        // sans bloquer le fil : un worker lent ne doit pas retarder les contrôles locaux
+        distant.soumettre(zone, tache.cible().definition().arguments()).whenCompleteAsync((resultat, erreur) -> {
+            // le contrôle a pu attendre une place chez un worker : le retard se mesure au retour
+            long reel = resultat == null ? retard
+                    : Math.max(0, System.currentTimeMillis() - tache.prevu() - resultat.dureeMs());
+            conclure(tache, reel, () -> resultat);
+        }, retours);
     }
 
     /** {@code execution} rend {@code null} quand aucun résultat n'est arrivé : l'état ne change pas. */

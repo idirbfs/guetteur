@@ -151,18 +151,33 @@ public class Notificateur implements Traitement.Observateur {
         var ligne = cible.ligne();
         int numero = entier(ligne.get(CURRENT_NOTIFICATION_NUMBER));
         if (t.etat() == 0) {
-            if (numero > 0) {
-                etatsAnnonces.remove(cible);
-                if (permis(cible) && accepte(cible.definition().options().optionsNotification(), 'r')) {
-                    demander(cible, "RECOVERY", numero, "", "");
-                }
-                ligne.maj(Map.of(CURRENT_NOTIFICATION_NUMBER, 0, LAST_NOTIFICATION, 0L));
-            }
+            retablir(cible, numero);
             return;
         }
-        if (t.type() != 1) {
+        if (t.type() != 1 || !aAnnoncer(cible, t, numero)) {
             return;
         }
+        if (demander(cible, "PROBLEM", numero + 1, "", "") > 0) {
+            etatsAnnonces.put(cible, t.etat());
+            ligne.maj(Map.of(CURRENT_NOTIFICATION_NUMBER, numero + 1, LAST_NOTIFICATION, horloge.getAsLong()));
+        }
+    }
+
+    /** Retour à l'état normal après un problème annoncé : prévenir, puis remettre le compteur à zéro. */
+    private void retablir(Donnees.Surveille cible, int numero) {
+        if (numero <= 0) {
+            return;
+        }
+        etatsAnnonces.remove(cible);
+        if (permis(cible) && accepte(cible.definition().options().optionsNotification(), 'r')) {
+            demander(cible, "RECOVERY", numero, "", "");
+        }
+        cible.ligne().maj(Map.of(CURRENT_NOTIFICATION_NUMBER, 0, LAST_NOTIFICATION, 0L));
+    }
+
+    /** Un problème HARD doit-il donner lieu à une notification maintenant (premier avis, nouvel état ou rappel) ? */
+    private boolean aAnnoncer(Donnees.Surveille cible, Traitement.Transition t, int numero) {
+        var ligne = cible.ligne();
         var options = cible.definition().options();
         long maintenant = horloge.getAsLong();
         long derniere = ligne.get(LAST_NOTIFICATION) instanceof Number n ? n.longValue() : 0;
@@ -171,22 +186,20 @@ public class Notificateur implements Traitement.Observateur {
         Integer annonce = etatsAnnonces.getOrDefault(cible, numero > 0 ? t.etatAvant() : -1);
         boolean nouvelEtat = annonce != t.etat();
         boolean rappel = derniere > 0 && intervalle > 0 && maintenant - derniere >= intervalle;
+        if (!(derniere == 0 || nouvelEtat || rappel)) {
+            return false;
+        }
         long depuis = ligne.get("last_hard_state_change") instanceof Number n ? n.longValue() : maintenant;
-        if (!(derniere == 0 || nouvelEtat || rappel) || maintenant - depuis < options.delaiNotification().toSeconds()
-                || maintenant < pasAvant.getOrDefault(cible, 0L) || !permis(cible)
-                || entier(ligne.get("acknowledged")) == 1
-                || !accepte(options.optionsNotification(), lettre(cible, t.etat()))) {
-            return;
-        }
-        if (demander(cible, "PROBLEM", numero + 1, "", "") > 0) {
-            etatsAnnonces.put(cible, t.etat());
-            ligne.maj(Map.of(CURRENT_NOTIFICATION_NUMBER, numero + 1, LAST_NOTIFICATION, maintenant));
-        }
+        return maintenant - depuis >= options.delaiNotification().toSeconds()
+                && maintenant >= pasAvant.getOrDefault(cible, 0L)
+                && permis(cible)
+                && entier(ligne.get("acknowledged")) != 1
+                && accepte(options.optionsNotification(), lettre(cible, t.etat()));
     }
 
     /** Acquittement, downtime, oscillation, message manuel. */
     public void annoncer(Donnees.Surveille cible, String type, String auteur, String commentaire) {
-        boolean pendantUnArret = type.startsWith("DOWNTIME") || type.equals("CUSTOM");
+        boolean pendantUnArret = type.startsWith("DOWNTIME") || "CUSTOM".equals(type);
         if (permisSauf(cible, pendantUnArret, type.startsWith("FLAPPING"))) {
             demander(cible, type, entier(cible.ligne().get(CURRENT_NOTIFICATION_NUMBER)), auteur, commentaire);
         }
@@ -229,9 +242,25 @@ public class Notificateur implements Traitement.Observateur {
     /** Rend le nombre de demandes écrites. */
     private int demander(Donnees.Surveille cible, String type, int numero, String auteur, String commentaire) {
         var configuration = donnees.configuration();
-        var d = cible.definition();
-        boolean service = d.service() != null;
+        boolean service = cible.definition().service() != null;
         int etat = entier(cible.ligne().get(STATE));
+        char lettre = lettreDuType(type, cible, etat);
+        int ecrites = 0;
+        for (String nom : destinataires(cible, numero, configuration)) {
+            var contact = configuration.contacts().get(nom);
+            if (!doitPrevenir(contact, service, lettre)) {
+                continue;
+            }
+            for (String commande : service ? contact.commandesService() : contact.commandesHote()) {
+                ecrireDemande(cible, nom, commande, contact, type, numero, auteur, commentaire);
+                ecrites++;
+            }
+        }
+        return ecrites;
+    }
+
+    /** Les contacts de l'objet, ou ceux de l'escalade qui s'applique à ce rang de notification. */
+    private Set<String> destinataires(Donnees.Surveille cible, int numero, Configuration configuration) {
         var destinataires = new LinkedHashSet<String>();
         var actives = escaladesActives(cible, numero);
         for (var e : actives) {
@@ -243,37 +272,46 @@ public class Notificateur implements Traitement.Observateur {
                 destinataires.add((String) c);
             }
         }
-        char lettre = switch (type) {
+        return destinataires;
+    }
+
+    /** Lettre d'option de notification que ce type d'avis doit respecter ; espace : aucune. */
+    private static char lettreDuType(String type, Donnees.Surveille cible, int etat) {
+        return switch (type) {
             case "RECOVERY" -> 'r';
             case "FLAPPINGSTART", "FLAPPINGSTOP" -> 'f';
             case "DOWNTIMESTART", "DOWNTIMEEND", "DOWNTIMECANCELLED" -> 's';
             case "PROBLEM" -> lettre(cible, etat);
             default -> ' ';
         };
-        int ecrites = 0;
-        for (String nom : destinataires) {
-            var contact = configuration.contacts().get(nom);
-            if (contact == null || !(service ? contact.notificationsService() : contact.notificationsHote())
-                    || !donnees.dansLaPeriode(service ? contact.periodeService() : contact.periodeHote(), heure.get())
-                    || lettre != ' ' && !accepte(service ? contact.optionsService() : contact.optionsHote(), lettre)) {
-                continue;
-            }
-            for (String commande : service ? contact.commandesService() : contact.commandesHote()) {
-                var arguments = arguments(commande, cible, contact, type, numero, auteur, commentaire);
-                String objet = service ? d.hote() + ";" + d.service() : d.hote();
-                String nomEtat = (service ? ETATS_SERVICE : ETATS_HOTE).get(etat);
-                base.sql().sql("insert into notification (cree_le, hote, service, contact, commande, arguments, etat,"
-                                + " resume, sortie, statut, essais, prochain_le, replica) values (?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                                + "'ATTENTE', 0, 0, ?)")
-                        .params(horloge.getAsLong(), d.hote(), service ? d.service() : "", nom, commande,
-                                JsonMapper.shared().writeValueAsString(arguments), etat,
-                                nom + " " + type + " " + numero + " " + objet + " " + nomEtat,
-                                String.valueOf(cible.ligne().get(PLUGIN_OUTPUT)).replace("\0", ""), base.replica())
-                        .update();
-                ecrites++;
-            }
+    }
+
+    private boolean doitPrevenir(Configuration.Contact contact, boolean service, char lettre) {
+        if (contact == null || !(service ? contact.notificationsService() : contact.notificationsHote())) {
+            return false;
         }
-        return ecrites;
+        if (!donnees.dansLaPeriode(service ? contact.periodeService() : contact.periodeHote(), heure.get())) {
+            return false;
+        }
+        return lettre == ' ' || accepte(service ? contact.optionsService() : contact.optionsHote(), lettre);
+    }
+
+    private void ecrireDemande(Donnees.Surveille cible, String nom, String commande, Configuration.Contact contact,
+            String type, int numero, String auteur, String commentaire) {
+        var d = cible.definition();
+        boolean service = d.service() != null;
+        int etat = entier(cible.ligne().get(STATE));
+        var arguments = arguments(commande, cible, contact, type, numero, auteur, commentaire);
+        String objet = service ? d.hote() + ";" + d.service() : d.hote();
+        String nomEtat = (service ? ETATS_SERVICE : ETATS_HOTE).get(etat);
+        base.sql().sql("insert into notification (cree_le, hote, service, contact, commande, arguments, etat,"
+                        + " resume, sortie, statut, essais, prochain_le, replica) values (?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                        + "'ATTENTE', 0, 0, ?)")
+                .params(horloge.getAsLong(), d.hote(), service ? d.service() : "", nom, commande,
+                        JsonMapper.shared().writeValueAsString(arguments), etat,
+                        nom + " " + type + " " + numero + " " + objet + " " + nomEtat,
+                        String.valueOf(cible.ligne().get(PLUGIN_OUTPUT)).replace("\0", ""), base.replica())
+                .update();
     }
 
     private List<String> arguments(String commande, Donnees.Surveille cible, Configuration.Contact contact,
