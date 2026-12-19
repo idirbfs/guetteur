@@ -32,3 +32,17 @@ configMapGenerator:
       disableNameSuffixHash: true
       labels:
         grafana_dashboard: "1"
+  - name: guetteur-dashboard-technique
+    files:
+      - dashboards/technique.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+  - name: guetteur-dashboard-sla
+    files:
+      - dashboards/sla.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"

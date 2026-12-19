@@ -9,6 +9,7 @@ import com.homelab.guetteur.config.Partage;
 import com.homelab.guetteur.export.ExportCsv;
 import com.homelab.guetteur.export.JournalControles;
 import com.homelab.guetteur.export.KafkaControles;
+import com.homelab.guetteur.metriques.Activite;
 import com.homelab.guetteur.metriques.MetriquesPrometheus;
 import com.homelab.guetteur.metriques.ServeurMetriques;
 import com.homelab.guetteur.repartition.DureesMesurees;
@@ -299,13 +300,19 @@ class ConfigurationGuetteur {
                 reglages.kafka().topic(), indice, ConfigurationGuetteur::maintenant);
     }
 
+    /** Cumul de l'activité de l'ordonnanceur, pour les métriques. */
+    @Bean
+    Activite activite() {
+        return new Activite();
+    }
+
     /** État de chaque service pour Prometheus et Grafana (voir {@code guetteur.metriques.*}). */
     @Bean(destroyMethod = "close")
     @ConditionalOnExpression("${guetteur.metriques.port:0} > 0")
     ServeurMetriques serveurMetriques(GuetteurProperties reglages, Donnees donnees,
-            ObjectProvider<KafkaControles> kafka) {
+            ObjectProvider<KafkaControles> kafka, Activite activite) {
         var serveur = new ServeurMetriques(new MetriquesPrometheus(donnees,
-                kafka.getIfAvailable() == null ? null : kafka.getObject()::perdus));
+                kafka.getIfAvailable() == null ? null : kafka.getObject()::perdus, activite));
         serveur.demarrer(new java.net.InetSocketAddress(reglages.metriques().adresse(), reglages.metriques().port()));
         return serveur;
     }
@@ -453,7 +460,8 @@ class ConfigurationGuetteur {
     @Bean(initMethod = "demarrer", destroyMethod = "close")
     @ConditionalOnBooleanProperty("guetteur.execution.active")
     Ordonnanceur ordonnanceur(GuetteurProperties reglages, Donnees donnees, Traitement traitement,
-            Executant executant, Dependances dependances, ObjectProvider<ServeurWorkers> serveurWorkers) {
+            Executant executant, Dependances dependances, ObjectProvider<ServeurWorkers> serveurWorkers,
+            Activite activite) {
         var ordonnanceur = new Ordonnanceur(donnees, executant, traitement, reglages.execution().paralleles(),
                 reglages.execution().parallelesReseau());
         ordonnanceur.suspendreSi(dependances::bloqueControle);
@@ -478,7 +486,11 @@ class ConfigurationGuetteur {
         var fraicheur = new Fraicheur(donnees, ordonnanceur, ConfigurationGuetteur::maintenant);
         repeter("fraicheur", fraicheur::verifier, 15);
         var journal = LoggerFactory.getLogger(Ordonnanceur.class);
-        repeter("bilan", () -> journal.info("30 s : {}", ordonnanceur.bilan()), 30);
+        repeter("bilan", () -> {
+            var bilan = ordonnanceur.bilan();
+            journal.info("30 s : {}", bilan);
+            activite.ajouter(bilan);
+        }, 30);
         return ordonnanceur;
     }
 }

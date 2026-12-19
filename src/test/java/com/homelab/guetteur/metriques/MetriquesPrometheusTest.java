@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.homelab.guetteur.config.ChargeurConfiguration;
+import com.homelab.guetteur.execution.Ordonnanceur;
 import com.homelab.guetteur.livestatus.Donnees;
 import java.io.IOException;
 import java.net.HttpURLConnection;
@@ -130,6 +131,46 @@ class MetriquesPrometheusTest {
             assertTrue(t.contains("# HELP " + nom + " "), nom);
             assertTrue(t.contains("# TYPE " + nom + " gauge\n"), nom);
         }
+    }
+
+    @Test
+    void leNombreDObjetsEstCompteParType() {
+        String t = texte();
+        assertTrue(t.contains("# TYPE guetteur_objets gauge\n"), t);
+        assertTrue(t.contains("guetteur_objets{type=\"hote\"} 1\n"), t);
+        assertTrue(t.contains("guetteur_objets{type=\"service\"} 2\n"), t);
+    }
+
+    @Test
+    void lActiviteDeLOrdonnanceurCumuleLesCompteursEtGardeLeDernierBilan() {
+        var activite = new Activite();
+        activite.ajouter(new Ordonnanceur.Bilan(10, 1, 2, 3, 5, 50, 20));
+        activite.ajouter(new Ordonnanceur.Bilan(4, 0, 1, 7, 6, 80, 30));
+        String t = new MetriquesPrometheus(donnees, null, activite).texte();
+        assertTrue(t.contains("# TYPE guetteur_controles_executes_total counter\n"), t);
+        assertTrue(t.contains("guetteur_controles_executes_total 14\n"), t);
+        assertTrue(t.contains("guetteur_creneaux_sautes_total 1\n"), t);
+        assertTrue(t.contains("guetteur_controles_sans_reponse_total 3\n"), t);
+        assertTrue(t.contains("guetteur_controles_en_vol 7\n"), t);
+        assertTrue(t.contains("guetteur_retard_lancement_secondes{quantile=\"0.5\"} 0.006\n"), t);
+        assertTrue(t.contains("guetteur_retard_lancement_secondes{quantile=\"0.99\"} 0.08\n"), t);
+        assertTrue(t.contains("guetteur_duree_moyenne_controle_secondes 0.03\n"), t);
+    }
+
+    @Test
+    void sansActiviteLesMetriquesDeLOrdonnanceurSontAbsentes() {
+        assertFalse(texte().contains("guetteur_controles_executes_total"));
+    }
+
+    @Test
+    void laJvmExposeMemoireFilsRamasseMiettesEtDuree() {
+        String t = texte();
+        assertTrue(t.matches("(?s).*guetteur_jvm_heap_utilise_octets [1-9][0-9]*\n.*"), t);
+        assertTrue(t.matches("(?s).*guetteur_jvm_heap_max_octets [1-9][0-9]*\n.*"), t);
+        assertTrue(t.matches("(?s).*guetteur_jvm_fils [1-9][0-9]*\n.*"), t);
+        assertTrue(t.contains("# TYPE guetteur_jvm_gc_secondes_total counter\n"), t);
+        assertTrue(t.contains("guetteur_jvm_gc_secondes_total "), t);
+        assertTrue(t.contains("# TYPE guetteur_jvm_demarrage_timestamp_seconds gauge\n"), t);
     }
 
     @Test
