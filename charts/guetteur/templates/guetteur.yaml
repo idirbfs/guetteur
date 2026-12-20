@@ -53,8 +53,18 @@ spec:
                     operator: In
                     values:
                       {{- toYaml . | nindent 22 }}
+          {{- with $.Values.guetteur.noeudsPreferes }}
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      {{- toYaml . | nindent 22 }}
+          {{- end }}
       topologySpreadConstraints:
-        - maxSkew: 1
+        - maxSkew: {{ $.Values.guetteur.ecartMax }}
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: DoNotSchedule
           labelSelector:
