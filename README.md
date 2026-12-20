@@ -5,9 +5,9 @@ Nagios/Shinken, exécute les contrôles (NRPE, HTTP, TCP, SNMP, scripts), calcul
 (OK, WARNING, CRITICAL, UNKNOWN ; SOFT puis HARD), prévient quand cet état change, et s'affiche dans **Thruk** grâce au protocole
 **Livestatus**. Java 25, Spring Boot 4.2, PostgreSQL, Redis.
 
-![Architecture de Guetteur : deux instances, un chef, des données partagées](docs/exploitation/architecture-guetteur.drawio.png)
+![Architecture de Guetteur : quatre instances, un chef, des données partagées](docs/exploitation/architecture-guetteur.drawio.png)
 
-*Deux instances (`guetteur-0`, `guetteur-1`) se partagent les hôtes ; Redis et PostgreSQL sont communs. Le diagramme montre aussi le
+*Quatre instances (`guetteur-0` à `guetteur-3`, trois sur `master` et une sur `mbelfares`) se partagent les hôtes ; Redis et PostgreSQL (trois pods chacun) sont communs. Le diagramme montre aussi le
 chef (verrou Redis) et ce qu'il fait de plus. Source modifiable : [`docs/exploitation/architecture-guetteur.drawio`](docs/exploitation/architecture-guetteur.drawio).*
 
 ## Par où commencer
@@ -45,7 +45,7 @@ Point d'entrée : [`docs/exploitation/README.md`](docs/exploitation/README.md).
 | [`guide-architecture-guetteur.md`](docs/exploitation/guide-architecture-guetteur.md) | lecture du diagramme, parcours d'un contrôle, SOFT et HARD, notifications, workers, comparaison avec Shinken |
 
 Diagrammes (format draw.io, avec export PNG) :
-[`architecture-guetteur`](docs/exploitation/architecture-guetteur.drawio) (deux instances, verrou, données partagées) et
+[`architecture-guetteur`](docs/exploitation/architecture-guetteur.drawio) (quatre instances, verrou, données partagées) et
 [`architecture-shinken`](docs/exploitation/architecture-shinken.drawio) (l'ancien outil, pour comparer).
 
 ### Fonctions détaillées (`docs/`)
