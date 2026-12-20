@@ -87,7 +87,7 @@ mvn verify -Pcouverture       # avec la couverture JaCoCo (voir docs/qualite.md 
 mvn package                   # jar : target/guetteur-0.0.1-SNAPSHOT.jar
 mvn spring-boot:run           # Guetteur de démonstration : un hôte, un service, Livestatus sur 127.0.0.1:6558
 
-java -jar target/guetteur-0.0.1-SNAPSHOT.jar --verifier k8s/configuration        # valide une configuration sans rien lancer
+java -jar target/guetteur-0.0.1-SNAPSHOT.jar --verifier charts/guetteur/files/configuration        # valide une configuration sans rien lancer
 ```
 
 Par défaut rien n'est exécuté (`guetteur.execution.active=false`), la base est en mémoire (H2) et il n'y a pas de Redis : ce sont les
@@ -104,8 +104,7 @@ fictifs), `outils/graphes.sh` (InfluxDB et Grafana), `outils/configtool.sh` et `
 |---|---|
 | `src/main/java/com/homelab/guetteur/` | le code : `config` (lecture des `.cfg`), `execution` (ordonnanceur, plugins, NRPE), `alerte` (notifications, oscillations, dépendances), `livestatus`, `suivi` (états, journal, commentaires), `repartition` (partage de charge), `secours`, `distant` (workers), `versionnee` (configuration versionnée), `export` (CSV, Kafka), `metriques` (Prometheus), `mesures` (InfluxDB) |
 | `src/test/` | les tests (JUnit 5) |
-| `k8s/` | manifestes Kubernetes pour Argo CD (kustomize), `configuration/*.cfg` de la supervision du homelab, `dashboards/*.json` (Grafana), `podmonitor.yaml` |
-| `charts/guetteur/` | chart Helm équivalent aux manifestes de `k8s/` ([`README`](charts/guetteur/README.md)) |
+| `charts/guetteur/` | chart Helm lue par Argo CD : manifestes, `files/configuration/*.cfg` de la supervision du homelab, `files/dashboards/*.json` (Grafana) ([`README`](charts/guetteur/README.md)) |
 | `thruk/` | image de Thruk voisin |
 | `scripts/`, `outils/` | lancement, génération de charge, Secrets, Thruk, workers, graphes |
 | `.gitea/workflows/` | `ci.yaml` (tests par branche), `deploy.yaml` (image et manifestes sur `main`) |

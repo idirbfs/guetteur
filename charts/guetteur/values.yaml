@@ -4,7 +4,7 @@
 
 # Noms des objets (et valeur de l'étiquette « app »). Ne les changer que sur une installation neuve : le Service « postgres » et
 # le Service « guetteur » (noms DNS des pods) sont lus par l'application et par le Thruk frontal.
-# Les ensembles répliqués portent d'autres noms que les pods seuls de k8s/ (postgres, redis) : leurs volumes à eux (donnees-postgres-0,
+# Les ensembles répliqués portent d'autres noms que les pods seuls (postgres, redis ; `postgres.replicas=1`) : leurs volumes à eux (donnees-postgres-0,
 # donnees-redis-0) restent intacts comme sauvegarde quand on passe de l'un à l'autre.
 noms:
   guetteur: guetteur
@@ -58,7 +58,7 @@ configuration:
 
 guetteur:
   # Quatre réplicas (deux par nœud, voir « noeuds ») qui se partagent les hôtes (GUETTEUR_PARTAGE_TOTAL suit ce nombre). Changer ce nombre change le découpage :
-  # les états Redis repartent de zéro (docs/partage-de-charge.md). Valider d'abord : --verifier k8s/configuration <nombre>.
+  # les états Redis repartent de zéro (docs/partage-de-charge.md). Valider d'abord : --verifier charts/guetteur/files/configuration <nombre>.
   replicas: 4
   # « auto » : l'ordinal du nom du pod (guetteur-1 donne 1)
   indicePartage: auto
@@ -118,7 +118,7 @@ export:
 # Base : PostgreSQL du chart, ou une base existante (postgres.enabled: false et baseExterne).
 postgres:
   enabled: true
-  # 1 : un seul pod (image postgres, comme les manifestes de k8s/). Plus : PostgreSQL répliqué sous Patroni (image Spilo), un
+  # 1 : un seul pod (image postgres). Plus : PostgreSQL répliqué sous Patroni (image Spilo), un
   # primaire et des réplicas en réplication continue avec bascule automatique ; compter 3 pour tolérer la perte d'un pod.
   # Passer de 1 à 3 sur une base existante n'est pas une montée de version : sauvegarder (pg_dump) et restaurer dans la nouvelle base.
   replicas: 3
