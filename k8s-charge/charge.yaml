@@ -1,7 +1,7 @@
 # Test de charge de Guetteur (910 applications = 100 100 contrôles par minute : 9 100 hôtes + 91 000 services, intervalle 1 minute ;
 # APPLICATIONS et REPLICAS sont posés par outils/charge-k8s.sh : 1 820 applications et 2 réplicas font 200 200 par minute).
 # Espace de noms jetable, séparé de la supervision réelle ; piloté par outils/charge-k8s.sh (pas par Argo CD).
-# GUETTEUR_IMAGE est remplacé par l'image déployée dans k8s/statefulset.yaml.
+# GUETTEUR_IMAGE est remplacé par l'image déployée (images.guetteur dans charts/guetteur/values.yaml).
 apiVersion: v1
 kind: Namespace
 metadata:

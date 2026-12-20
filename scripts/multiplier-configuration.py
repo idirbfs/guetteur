@@ -51,7 +51,7 @@ def lire(repertoire):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("repertoire", nargs="?", default="k8s/configuration")
+    p.add_argument("repertoire", nargs="?", default="charts/guetteur/files/configuration")
     p.add_argument("--facteur", type=int, required=True, help="nombre total d'exemplaires de chaque hôte, l'original compris")
     p.add_argument("--exclure", default="", help="fichier « hote;service » : services à ne pas cloner")
     p.add_argument("--sortie", required=True)

@@ -1,4 +1,4 @@
-{{/* Étiquettes communes : app = le nom du composant, comme dans les manifestes kustomize. */}}
+{{/* Étiquettes communes : app = le nom du composant. */}}
 {{- define "guetteur.labels" -}}
 app.kubernetes.io/part-of: guetteur
 app.kubernetes.io/managed-by: {{ .Release.Service }}

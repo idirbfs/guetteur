@@ -44,8 +44,8 @@ un parent ou une dépendance entre deux hôtes de réplicas différents (poser l
 
 ## Thruk
 
-Chaque pod a son Thruk voisin (comme avant). Le Thruk frontal (`k8s/thruk-frontal.yaml`, Service `thruk`, Ingress
-`guetteur.homelab.local`) a un backend `http` par Guetteur (`k8s/configuration-thruk/frontal.conf`) et s'authentifie avec la
+Chaque pod a son Thruk voisin (comme avant). Le Thruk frontal (`charts/guetteur/templates/thruk-frontal.yaml`, Service `thruk`, Ingress
+`guetteur.homelab.local`) a un backend `http` par Guetteur (`charts/guetteur/templates/configmap-thruk-frontal.yaml`) et s'authentifie avec la
 clé `thruk-cle` du Secret `guetteur-secrets` (fichier `/var/lib/thruk/secret.key` du Thruk voisin). Mesuré en essai : hôtes et
 services des deux moitiés sans doublon, une commande posée depuis le frontal n'arrive qu'au Guetteur concerné.
 

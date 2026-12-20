@@ -1,43 +1,37 @@
 #!/bin/sh
-# Vérifie le chart : copies à jour, lint strict, rendu, et rendu identique aux manifestes kustomize (même objets, mêmes champs
-# hors étiquettes, ordre des listes et noms de ConfigMap à condensé). Exige helm, kubectl (kustomize) et python3 avec PyYAML.
+# Vérifie la chart : lint strict, puis rendu de trois profils (valeurs par défaut du homelab ; source de configuration « configmap » ;
+# un seul PostgreSQL et un seul Redis sans placement par nœud) et contrôle que chaque rendu est du YAML complet avec les objets attendus.
+# Exige helm et python3 avec PyYAML. Il n'y a plus de kustomize : la chart est la seule source du déploiement.
 set -e
 cd "$(dirname "$0")/.."
-scripts/synchroniser-chart.sh --verifier
 helm lint charts/guetteur --strict
-rendu=$(mktemp); kust=$(mktemp)
-trap 'rm -f "$rendu" "$kust"' EXIT
-# kustomize (k8s/) déploie un PostgreSQL et un Redis seuls : comparer avec les mêmes réglages (les valeurs par défaut du chart répliquent)
-helm template guetteur charts/guetteur -n guetteur --set postgres.replicas=1 --set redis.replicas=1 \
-    --set configuration.source=configmap --set guetteur.noeuds=null --set guetteur.nodeSelector.kubernetes\\.io/hostname=mbelfares --set guetteur.replicas=2 --set frontal.replicas=1 --set 'guetteur.proprietes.partage\.mode=null' --set noms.postgres=postgres --set noms.redis=redis --set postgres.storageClassName= --set redis.storageClassName= > "$rendu"
-kubectl kustomize k8s > "$kust"
-python3 - "$rendu" "$kust" <<'PY'
-import json, re, sys, yaml
-def charger(f):
-    objets = {}
-    for d in yaml.safe_load_all(open(f)):
-        if not d or d["kind"] == "Namespace":
-            continue
-        nom = re.sub(r"-[0-9a-z]{10}$", "", d["metadata"]["name"]) if d["kind"] == "ConfigMap" else d["metadata"]["name"]
-        objets[(d["kind"], nom)] = d
-    return objets
-def norm(x):
-    if isinstance(x, dict):
-        return {k: norm(v) for k, v in x.items() if k not in ("labels", "annotations", "namespace")}
-    if isinstance(x, list):
-        return sorted((norm(i) for i in x), key=lambda i: json.dumps(i, sort_keys=True))
-    if isinstance(x, str):
-        return re.sub(r"(guetteur-configuration|thruk-frontal)-[0-9a-z]{10}", r"\1", x)
-    return x
-chart, kust = charger(sys.argv[1]), charger(sys.argv[2])
-ecarts = sorted(set(chart) ^ set(kust))
-# le modèle du frontal est généré (une entrée par réplica) : mêmes backends, sans les commentaires
-for cle in sorted(set(chart) & set(kust)):
-    if cle == ("ConfigMap", "thruk-frontal"):
-        continue
-    if norm(chart[cle]) != norm(kust[cle]):
-        ecarts.append(cle)
-if ecarts:
-    sys.exit("différences avec kustomize : %s" % ecarts)
-print("chart identique à kustomize (%d objets)" % len(chart))
+rendu=$(mktemp)
+trap 'rm -f "$rendu"' EXIT
+
+verifier() {  # $1 = nom du profil, puis les options de helm
+    nom=$1; shift
+    helm template guetteur charts/guetteur -n guetteur "$@" > "$rendu"
+    python3 - "$rendu" "$nom" <<'PY'
+import sys, yaml
+objets = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+genres = sorted({(d["kind"], d["metadata"]["name"]) for d in objets})
+noms = {n for k, n in genres}
+for attendu in ("guetteur", "thruk-frontal"):
+    if attendu not in noms:
+        sys.exit("profil %s : objet %s absent du rendu" % (sys.argv[2], attendu))
+cm = [d for d in objets if d["kind"] == "ConfigMap" and d["metadata"]["name"].startswith("guetteur-configuration")]
+if sys.argv[2] == "configmap" and not cm:
+    sys.exit("profil configmap : aucun ConfigMap de configuration")
+dashboards = [d for d in objets if d["kind"] == "ConfigMap" and d["metadata"].get("labels", {}).get("grafana_dashboard") == "1"]
+if len(dashboards) != 3:
+    sys.exit("profil %s : %d dashboards au lieu de 3" % (sys.argv[2], len(dashboards)))
+print("profil %-10s : %d objets, dashboards 3" % (sys.argv[2], len(objets)))
 PY
+}
+
+verifier defaut
+verifier configmap --set configuration.source=configmap
+verifier seul --set postgres.replicas=1 --set redis.replicas=1 --set guetteur.noeuds=null --set guetteur.nodeSelector.kubernetes\\.io/hostname=mbelfares \
+    --set guetteur.replicas=2 --set frontal.replicas=1 --set 'guetteur.proprietes.partage\.mode=null' --set noms.postgres=postgres --set noms.redis=redis \
+    --set postgres.storageClassName= --set redis.storageClassName=
+echo "chart valide"

@@ -44,7 +44,7 @@ Toujours utiliser le kubeconfig dédié : `~/.kube/config` pointe vers un autre 
 export KUBECONFIG=~/.kube/config-guetteur
 minikube start -p guetteur
 docker build -t guetteur:local . && minikube -p guetteur image load guetteur:local
-kubectl apply -f k8s/local/deployment.yaml && kubectl rollout restart deploy/guetteur
+kubectl apply -f outils/minikube/deployment.yaml && kubectl rollout restart deploy/guetteur
 kubectl port-forward --address 127.0.0.1 deploy/guetteur 6558:6558   # Thruk lit alors 127.0.0.1:6558
 minikube stop -p guetteur
 ```
@@ -72,12 +72,12 @@ réglages `guetteur.versionnee.*` de `application.properties`.
 ## Configuration sur le NFS
 
 Depuis le 2026-12-19 la chart lit les `.cfg` sur le NFS (`configuration.source: nfs`, configuration versionnée) : `laptop:/mnt/backups/guetteur-config/homelab/`.
-Source de vérité : `k8s/configuration/` ; `scripts/publier-configuration.sh` les publie. `docs/exploitation/configuration-nfs.md`.
+Source de vérité : `charts/guetteur/files/configuration/` ; `scripts/publier-configuration.sh` les publie. `docs/exploitation/configuration-nfs.md`.
 
 ## Chart Helm
 
-`charts/guetteur` : mêmes objets que `k8s/`. Après toute modification des `.cfg` ou des dashboards de `k8s/` : `scripts/synchroniser-chart.sh`,
-puis `scripts/verifier-chart.sh` (lint strict et rendu identique à kustomize). Détail : `charts/guetteur/README.md` (dont la réplication : `--set postgres.replicas=3 --set redis.replicas=3`, PostgreSQL sous Patroni/Spilo, Redis avec sentinelles).
+`charts/guetteur` est la seule source du déploiement (kustomize et `k8s/` retirés le 2026-12-20) ; les `.cfg` sont dans `charts/guetteur/files/configuration/`, les dashboards dans `charts/guetteur/files/dashboards/`.
+Après toute modification de la chart : `scripts/verifier-chart.sh` (lint strict et rendu de trois profils). Détail : `charts/guetteur/README.md` (dont la réplication : `--set postgres.replicas=3 --set redis.replicas=3`, PostgreSQL sous Patroni/Spilo, Redis avec sentinelles).
 
 ## Qualité
 
@@ -97,8 +97,8 @@ Paquets par fonctionnalité sous `com.homelab.guetteur`. Le modèle de données 
 `guetteur.export.dossier` : instantané `services[-N].csv` (`export/ExportCsv`) et journal `controles[-N]-AAAA-MM-JJ.csv`
 (`export/JournalControles`, un observateur de `Traitement`). `guetteur.kafka.serveurs` : un message JSON par contrôle
 (`export/KafkaControles`, envoi asynchrone par une file bornée). `guetteur.metriques.port` : `GET /metrics` Prometheus
-(`metriques/MetriquesPrometheus`, `ServeurMetriques`, `Activite`). Dashboards Grafana dans `k8s/dashboards/*.json` (ConfigMap étiqueté
-`grafana_dashboard`), collecte par `k8s/podmonitor.yaml`. `GET /ready` (même port) est la `readinessProbe` du StatefulSet : `metriques/Disponibilite`,
+(`metriques/MetriquesPrometheus`, `ServeurMetriques`, `Activite`). Dashboards Grafana dans `charts/guetteur/files/dashboards/*.json` (ConfigMap étiqueté
+`grafana_dashboard`), collecte par `charts/guetteur/templates/podmonitor.yaml`. `GET /ready` (même port) est la `readinessProbe` du StatefulSet : `metriques/Disponibilite`,
 prête après `min(objets, 3)` résultats traités, acquise une fois ; avec `minReadySeconds`, elle fait attendre la mise à jour. Une nouvelle métrique : test dans `MetriquesPrometheusTest` d'abord. Vérifier la
 syntaxe PromQL d'un dashboard contre le Prometheus du cluster avant de pousser. Voir `docs/exploitation/` (catalogue :
 `fonctionnalites.md`).
@@ -107,10 +107,9 @@ syntaxe PromQL d'un dashboard contre le Prometheus du cluster avant de pousser. 
 
 Dépôt `https://gitea.homelab.local/spring-boot/guetteur.git`, même chaîne que APP0000 : `ci.yaml` (tests par Kaniko sur
 chaque branche sauf `main`), `deploy.yaml` (push sur `main` : image `registry.homelab.local/spring-boot/guetteur:<sha>`,
-réécriture de `k8s/statefulset.yaml` et `k8s/thruk-frontal.yaml`) ; l'application Argo `guetteur` (namespace `guetteur`) est déclarée dans l'app root,
+réécriture de `charts/guetteur/templates/guetteur.yaml` et `charts/guetteur/templates/thruk-frontal.yaml`) ; l'application Argo `guetteur` (namespace `guetteur`) est déclarée dans l'app root,
 dépôt `homelab/argocd`, fichier `guetteur.yaml`. Argo lit depuis le 2026-12-19 la chart Helm `charts/guetteur` (`values.yaml`, PostgreSQL et Redis répliqués ; `docs/exploitation/migration-ha.md`) ;
-`k8s/` (kustomize : `k8s/kustomization.yaml` liste les fichiers et fabrique le ConfigMap depuis `k8s/configuration/*.cfg`) reste la source des `.cfg` et le retour arrière : le
-manifeste minikube reste dans `k8s/local/`, hors de la liste. L'espace de noms `guetteur` contient PostgreSQL et Redis
+le manifeste minikube est dans `outils/minikube/`. L'espace de noms `guetteur` contient PostgreSQL et Redis
 (StatefulSet), Guetteur et Thruk (deux conteneurs du même pod : Livestatus reste sur `127.0.0.1`, sans Service). `deploy.yaml`
 construit deux images : `guetteur` et `guetteur-thruk` (dossier `thruk/`). Avant la première synchronisation, hors de Git :
 `KUBECONFIG=~/.kube/config-homelab scripts/secrets-k8s.sh` crée le Secret `guetteur-secrets` (mots de passe base, Redis,

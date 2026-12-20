@@ -1,9 +1,8 @@
 # Chart Helm de Guetteur
 
-Déploie Guetteur comme les manifestes de `k8s/` (même objets, mêmes champs : `scripts/verifier-chart.sh` le contrôle) : le
+Déploie Guetteur : le
 StatefulSet `guetteur` (deux réplicas, un Thruk voisin chacun), PostgreSQL, Redis, le Thruk frontal et son Ingress, la NetworkPolicy,
-le `PodMonitor` et les trois dashboards Grafana. Argo CD continue de lire `k8s/` avec kustomize : le chart est une autre voie
-d'installation, pas son remplaçant.
+le `PodMonitor` et les trois dashboards Grafana. Argo CD lit cette chart directement (application `guetteur`, dépôt `homelab/argocd`) ; il n'y a plus de kustomize ni de `k8s/` (retirés le 2026-12-20).
 
 ## Installer
 
@@ -73,9 +72,8 @@ helm upgrade --install guetteur charts/guetteur -n guetteur --set redis.replicas
 
 ## Les fichiers de supervision et les dashboards
 
-Les `.cfg` et les dashboards vivent dans `k8s/` (source de vérité de kustomize). Un chart ne lit que ses propres fichiers : après
-une modification, `scripts/synchroniser-chart.sh` les copie dans `charts/guetteur/files/`. `scripts/verifier-chart.sh` échoue si les
-copies ne sont pas à jour, puis lance `helm lint --strict` et compare le rendu à `kubectl kustomize k8s`.
+Les `.cfg` et les dashboards vivent dans `charts/guetteur/files/` (`configuration/` et `dashboards/`) : c'est la source de vérité, sans copie. `scripts/verifier-chart.sh` lance
+`helm lint --strict` et rend trois profils (valeurs par défaut, source `configmap`, un seul PostgreSQL et un seul Redis).
 Le modèle du Thruk frontal est généré par le chart (un backend par réplica).
 
 ## Limites
