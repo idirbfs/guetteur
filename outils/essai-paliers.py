@@ -207,6 +207,7 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--paliers", default="80000,100000,125000,150000,175000,200000")
     a.add_argument("--sortie", default="essai-paliers.json")
+    a.add_argument("--garder", action="store_true", help="laisse la charge du dernier palier réussi en place (essais de panne ou de mise à jour sous charge) ; sinon elle est retirée")
     a = a.parse_args()
     pf = subprocess.Popen("kubectl -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 19091:9090",
                           shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -233,9 +234,12 @@ def main():
             if m["verdict"] != "REUSSI":
                 break
     finally:
-        retirer_charge()
+        if a.garder and resultats and resultats[-1]["verdict"] == "REUSSI":
+            print("charge gardée (--garder) : la retirer avec « ssh laptop rm -f %s »" % NFS, flush=True)
+        else:
+            retirer_charge()
+            print("charge retirée", flush=True)
         pf.terminate()
-    print("charge retirée", flush=True)
 
 
 if __name__ == "__main__":
