@@ -30,7 +30,7 @@ images:
     etiquette: 17-alpine
   redis:
     depot: redis
-    etiquette: 7-alpine
+    etiquette: 8.12.2-alpine
   # Exporteur de métriques de Redis (sidecar des pods Redis répliqués : redis_up, rôle, mémoire, clients, réplication)
   redisExporter:
     depot: oliver006/redis_exporter
