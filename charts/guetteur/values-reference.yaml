@@ -1,0 +1,432 @@
+# =====================================================================================================================================
+# Chart Helm de Guetteur : TOUTES les values, documentées, avec leurs valeurs par défaut.
+#
+# Ce fichier est la référence ; `values.yaml` porte les mêmes valeurs (c'est lui que Helm et Argo CD chargent). `scripts/verifier-chart.sh`
+# échoue si les deux fichiers diffèrent, si une clé lue par un template manque ici, ou si une clé n'a pas de commentaire juste avant elle.
+# Les étiquettes d'image sont réécrites par `.gitea/workflows/deploy.yaml` dans les deux fichiers.
+#
+# Utiliser : ne copier que ce qui change dans un fichier à soi, puis
+#   helm upgrade --install guetteur charts/guetteur -n guetteur --create-namespace -f mes-valeurs.yaml
+# ou, sans fichier : --set guetteur.replicas=2 --set postgres.replicas=1 …
+#
+# Les valeurs par défaut sont celles du homelab : espace de noms `guetteur`, PostgreSQL et Redis répliqués (trois pods chacun),
+# quatre Guetteur (trois sur `master`, un sur `mbelfares`), configuration lue sur le NFS.
+# Les blocs « exemple » en commentaire montrent d'autres valeurs permises ; ils ne comptent pas dans les valeurs.
+# =====================================================================================================================================
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Noms des objets Kubernetes
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Noms des objets, et valeur de l'étiquette « app » de chacun. À ne changer que sur une installation neuve : le Service « postgres » et
+# le Service « guetteur » (noms DNS des pods) sont lus par l'application et par le Thruk frontal. Un ensemble répliqué (postgresql,
+# redis-ha) porte un autre nom que le pod seul (postgres, redis) : leurs volumes restent intacts comme sauvegarde quand on passe de l'un à l'autre.
+noms:
+  # Nom du StatefulSet Guetteur et du Service sans adresse qui donne leur nom DNS aux pods (guetteur-0.guetteur, guetteur-1.guetteur…).
+  guetteur: guetteur
+  # Nom de PostgreSQL : StatefulSet et Service. « postgresql » pour l'ensemble répliqué (Patroni) ; mettre « postgres » avec postgres.replicas: 1 pour retrouver le pod seul.
+  postgres: postgresql
+  # Nom de Redis : StatefulSet et Service. « redis-ha » pour l'ensemble répliqué (sentinelles) ; mettre « redis » avec redis.replicas: 1 pour le pod seul.
+  redis: redis-ha
+  # Nom du Service et de l'Ingress de Thruk (celui que l'on ouvre dans le navigateur).
+  thruk: thruk
+  # Nom du Deployment du Thruk frontal et de son ConfigMap (un backend HTTP par Guetteur).
+  frontal: thruk-frontal
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Registre et images
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Secrets Kubernetes de type « dockerconfigjson » pour tirer les images (Guetteur, Thruk) du registre privé. Liste d'objets « name: … ».
+# Liste vide ([]) : registre public ou nœuds qui font déjà confiance au registre.
+imagePullSecrets:
+  # Secret du registre `registry.homelab.local`, créé hors de Git dans l'espace de noms.
+  - name: gitea-registry
+
+# Images, sous la forme depot + etiquette. Les images de Guetteur et de Thruk sont construites par `.gitea/workflows/deploy.yaml` ;
+# l'étiquette est alors les 8 premiers caractères du commit, TOUJOURS entre guillemets (un commit tout en chiffres serait lu comme un nombre).
+images:
+  # Image de Guetteur (conteneur « guetteur » de chaque pod).
+  guetteur:
+    # Dépôt de l'image, sans étiquette.
+    depot: registry.homelab.local/spring-boot/guetteur
+    # Étiquette : 8 premiers caractères du commit. Réécrite par la CI à chaque fusion sur main.
+    etiquette: "087b2c9e"
+  # Image de Thruk (voisin dans chaque pod Guetteur et Thruk frontal).
+  thruk:
+    # Dépôt de l'image, sans étiquette.
+    depot: registry.homelab.local/spring-boot/guetteur-thruk
+    # Étiquette : même commit que l'image de Guetteur. Réécrite par la CI.
+    etiquette: "087b2c9e"
+  # Image de PostgreSQL du pod seul (postgres.replicas: 1). Le mode répliqué utilise postgres.patroni.image.
+  postgres:
+    # Dépôt de l'image.
+    depot: postgres
+    # Étiquette de l'image.
+    etiquette: 17-alpine
+  # Image de Redis (pod seul et ensemble répliqué avec sentinelles).
+  redis:
+    # Dépôt de l'image.
+    depot: redis
+    # Étiquette de l'image.
+    etiquette: 7-alpine
+  # Exporteur de métriques de Redis, conteneur en plus des pods Redis répliqués (redis_up, rôle, mémoire, clients, réplication).
+  redisExporter:
+    # Dépôt de l'image.
+    depot: oliver006/redis_exporter
+    # Étiquette de l'image.
+    etiquette: v1.62.0
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Secret des mots de passe
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Secret des mots de passe, créé hors de Git par `scripts/secrets-k8s.sh` : clés base-motdepasse (PostgreSQL), redis-motdepasse et redis-url
+# (Redis), thruk-htpasswd et thruk-cle (Thruk). Ni la chart ni Git ne gardent les mots de passe.
+secrets:
+  # Nom du Secret lu par les pods.
+  nom: guetteur-secrets
+  # false (défaut) : le Secret existe déjà, créé par scripts/secrets-k8s.sh. true : la chart le fabrique à partir de « valeurs »
+  # (essais seulement : les mots de passe passent alors par Helm et restent dans ses archives).
+  creer: false
+  # Contenu du Secret quand « creer » vaut true : une entrée par clé du Secret (clés ci-dessus).
+  # exemple :
+  #   valeurs:
+  #     base-motdepasse: "motdepasse-de-postgres"
+  #     redis-motdepasse: "motdepasse-de-redis"
+  #     redis-url: "redis://:motdepasse-de-redis@redis:6379/0"
+  #     thruk-htpasswd: "thrukadmin:$apr1$…"
+  #     thruk-cle: "clé de signature de Thruk"
+  valeurs: {}
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Configuration de supervision (les fichiers .cfg)
+# ---------------------------------------------------------------------------------------------------------------------------------
+# D'où Guetteur lit ses fichiers .cfg de supervision.
+configuration:
+  # « nfs » (défaut) : un dossier du nœud, monté depuis le NFS, avec un sous-dossier par application. C'est la configuration versionnée
+  # (docs/configuration-versionnee.md) : chaque version est gardée en base, activée à chaud sans redémarrer les pods, avec retour arrière.
+  # Il faut Redis et PostgreSQL, et chaque nœud porteur doit monter le NFS (docs/exploitation/configuration-nfs.md).
+  # « configmap » : les fichiers de `files/configuration/*.cfg` de la chart, dans un ConfigMap ; un fichier modifié redéploie les pods.
+  source: nfs
+  # Réglages de la source « nfs » (ignorés avec « configmap »).
+  nfs:
+    # Chemin de montage dans le pod, passé à Guetteur en --guetteur.versionnee.racine.
+    montage: /nas
+    # Volume Kubernetes monté en lecture seule sur « montage » : n'importe quelle source de volume Kubernetes.
+    # exemple (NFS monté directement par le pod) :
+    #   volume:
+    #     nfs: {server: 192.168.10.201, path: /mnt/backups/guetteur-config}
+    volume:
+      # Dossier du nœud, monté lui-même depuis le NFS (/etc/fstab du nœud).
+      hostPath:
+        # Dossier à monter sur chaque nœud porteur de Guetteur.
+        path: /mnt/guetteur-config
+        # Directory : le dossier doit exister (le pod ne démarre pas si le montage manque, plutôt que d'écrire sur le disque local).
+        type: Directory
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Guetteur (StatefulSet)
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Le StatefulSet Guetteur : un pod par réplica, avec un Thruk voisin dans le même pod.
+guetteur:
+  # Nombre de pods Guetteur, qui se partagent les hôtes (GUETTEUR_PARTAGE_TOTAL suit ce nombre). Changer ce nombre change le découpage :
+  # les états Redis repartent de zéro (docs/partage-de-charge.md). Valider d'abord : --verifier charts/guetteur/files/configuration <nombre>.
+  # Mesuré : 4 pods tiennent 200 000 contrôles par minute (docs/exploitation/limites-de-charge.md).
+  replicas: 4
+  # Indice de partage de ce pod. « auto » : l'ordinal du nom du pod (guetteur-1 donne 1). Un nombre fixe n'a de sens que sans StatefulSet.
+  indicePartage: auto
+  # Nœuds autorisés (nodeAffinity obligatoire), sur lesquels les pods sont répartis avec un écart d'au plus « ecartMax » (topologySpreadConstraints).
+  # Le plan de contrôle est toléré. Chaque nœud doit monter le NFS (export.volume et configuration.nfs.volume) et faire confiance au certificat du registre.
+  # worker-2 (6 cœurs partagés) en est sorti : à 80 000 contrôles par minute son retard p99 montait à 1,9 s.
+  # Liste vide ([]) : ni affinité ni répartition, seul « nodeSelector » s'applique.
+  noeuds: [mbelfares, master]
+  # Écart maximal du nombre de pods entre deux nœuds (maxSkew). 1 : parts égales ; 2 : un nœud peut en porter deux de plus que l'autre.
+  # Avec 4 pods, 2 et noeudsPreferes: [master], on obtient trois pods sur master et un sur mbelfares (WSL, 16 cœurs partagés avec le poste de développement).
+  ecartMax: 2
+  # Nœuds à remplir d'abord (préférence, pas obligation), parmi « noeuds ». Liste vide : le scheduler choisit. La toleration du plan de contrôle
+  # n'a pas d'« effect » : sans cela la taint PreferNoSchedule de master l'emporterait sur cette préférence.
+  noeudsPreferes: [master]
+  # nodeSelector du StatefulSet, étiquette: valeur, quand « noeuds » est vide (un seul nœud, par exemple).
+  # exemple :
+  #   nodeSelector:
+  #     kubernetes.io/hostname: mbelfares
+  nodeSelector: {}
+  # Réglages de Guetteur : chaque entrée devient l'argument « --guetteur.<clé>=<valeur> ». Toute clé de application.properties convient
+  # (docs/exploitation/reference-parametres.md). Mettre une clé à null la retire. Les valeurs numériques et booléennes s'écrivent entre guillemets.
+  # Exemples de clés, avec leur défaut dans l'application (hors cluster) :
+  #   partage.isolement: 10s            durée sans Redis après laquelle un pod cesse de contrôler
+  #   execution.paralleles-reseau: "5000"   contrôles NRPE simultanés (un fil virtuel et une socket chacun)
+  #   export.journal-file-max: "200000"     file du journal des contrôles avant écriture par lots
+  #   kafka.topic: guetteur.controles       topic Kafka des contrôles
+  #   metriques.objets-avec-series: "10000" objets OK récents qui ont des séries Prometheus (les pannes en ont toujours)
+  #   metriques.fenetre-recente: 1h         durée pendant laquelle un objet revenu à OK garde ses séries
+  #   secours.actif: "false"                instance de secours (un seul pod contrôle, l'autre attend un verrou)
+  #   versionnee.scrutation: 1m             fréquence de lecture du NFS par le chef de configuration
+  proprietes:
+    # Dossier de configuration quand « configuration.source » vaut « configmap » (ignoré avec « nfs », où la racine versionnée est donnée à part).
+    configuration: /config
+    # dynamique : un chef (verrou Redis) répartit les hôtes entre les Guetteur vivants selon la charge, et un autre reprend les hôtes
+    # d'un pod tombé (environ 45 s). statique (défaut de l'application) : découpage fixe (_REPLICA ou hash du nom), aucun verrou.
+    partage.mode: dynamique
+    # « true » : les contrôles s'exécutent. Défaut de l'application : false (Guetteur répond sans rien lancer, pour un essai).
+    execution.active: "true"
+    # Dossier des plugins Nagios dans l'image (défaut de l'application : /usr/lib/nagios/plugins).
+    execution.repertoires-plugins: /usr/lib/monitoring-plugins
+    # Processus simultanés (check_tcp, check_http, check_ssh…). Défaut de l'application : 200. À 20, un pod ne lançait que 6 contrôles par seconde :
+    # le retard s'accumulait alors que le CPU restait à 0,1 cœur.
+    execution.paralleles: "150"
+    # Courtiers Kafka (hôte:port, séparés par des virgules) où chaque pod publie un message JSON par contrôle. Vide : pas de Kafka.
+    kafka.serveurs: kafka.kafka.svc.cluster.local:9092
+    # Port de GET /metrics et GET /ready (le PodMonitor et la sonde de disponibilité le lisent). Défaut de l'application : 0 (désactivé).
+    metriques.port: "9102"
+    # Adresse d'écoute des métriques. 0.0.0.0 pour que Prometheus et le kubelet les joignent ; défaut de l'application : 127.0.0.1.
+    metriques.adresse: 0.0.0.0
+  # Variables d'environnement en plus, au format Kubernetes (« name » avec « value » ou « valueFrom »).
+  # exemple :
+  #   env:
+  #     - {name: TZ, value: Europe/Paris}
+  #     - name: MA_CLE
+  #       valueFrom: {secretKeyRef: {name: mon-secret, key: cle}}
+  env: []
+  # Options de la JVM (JAVA_TOOL_OPTIONS). MaxRAMPercentage : part de la limite mémoire donnée au tas ; en-têtes d'objet compacts et
+  # dédoublonnage des chaînes : les lignes Livestatus répètent les mêmes textes, la mémoire par objet baisse.
+  javaOptions: "-XX:MaxRAMPercentage=65 -XX:+UseCompactObjectHeaders -XX:+UseStringDeduplication"
+  # Ressources du conteneur Guetteur. 200 000 contrôles par minute sur 4 pods : 1,8 à 2,4 cœurs et 1,6 à 3,2 Go par pod ; le tas est à 65 % de la limite.
+  # Avec 1 cœur et 768 Mi, /ready dépassait son délai pendant le rechargement et le pod était retiré du service.
+  resources:
+    # Réservé par le scheduler.
+    requests:
+      # Cœurs réservés (« 1 » = un cœur, « 500m » = un demi-cœur).
+      cpu: "1"
+      # Mémoire réservée.
+      memory: 2Gi
+    # Plafond.
+    limits:
+      # Cœurs au plus (au-delà, le pod est ralenti).
+      cpu: "4"
+      # Mémoire au plus (au-delà, le pod est tué : OOMKilled).
+      memory: 6Gi
+  # Secondes pendant lesquelles un pod doit être prêt avant que la mise à jour passe au suivant. Avec la sonde de disponibilité (GET /ready :
+  # le pod a traité ses premiers résultats de contrôle), un pod qui ne contrôle pas arrête la mise à jour.
+  minReadySeconds: 20
+  # Sondes Kubernetes du conteneur Guetteur (Livestatus écoute sur 127.0.0.1 : le démarrage et la vivacité testent le port 6558 dans le pod).
+  sondes:
+    # Sonde de démarrage : le pod a jusqu'à periode × echecs secondes (ici 180 s) pour ouvrir le port.
+    demarrage:
+      # Secondes entre deux essais.
+      periode: 5
+      # Échecs consécutifs avant de tuer le conteneur.
+      echecs: 36
+    # Sonde de vivacité : un conteneur qui n'ouvre plus le port est redémarré.
+    vivacite:
+      # Secondes entre deux essais.
+      periode: 20
+      # Échecs consécutifs avant de redémarrer.
+      echecs: 3
+    # Sonde de disponibilité (GET /ready) : retire le pod du service tant qu'il n'a pas traité ses premiers résultats.
+    disponibilite:
+      # Secondes entre deux essais.
+      periode: 5
+      # Secondes avant de compter un essai comme échoué.
+      delai: 2
+      # Échecs consécutifs avant de retirer le pod du service.
+      echecs: 3
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Export CSV
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Export CSV de l'état des services et journal des contrôles (--guetteur.export.dossier). Le volume est libre : par défaut le dossier du nœud
+# qui monte le NFS des sauvegardes (docs/exploitation/export-et-integrations.md, section 6).
+export:
+  # true : Guetteur écrit services-N.csv et controles-N-AAAA-MM-JJ.csv. false : pas d'export.
+  # À 200 000 contrôles par minute le journal grossit d'environ 48 Go par jour.
+  enabled: true
+  # Dossier d'écriture dans le pod (point de montage du volume).
+  dossier: /export
+  # Volume monté en lecture et écriture sur « dossier » : n'importe quelle source de volume Kubernetes.
+  # exemple :
+  #   volume:
+  #     persistentVolumeClaim: {claimName: export-guetteur}
+  volume:
+    # Dossier du nœud, monté lui-même depuis le NFS des sauvegardes.
+    hostPath:
+      # Dossier à monter sur chaque nœud porteur de Guetteur.
+      path: /mnt/guetteur-export
+      # Directory : le dossier doit exister.
+      type: Directory
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# PostgreSQL
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Base de Guetteur : PostgreSQL de la chart, ou une base existante (postgres.enabled: false et baseExterne). Le mot de passe est la clé
+# « base-motdepasse » du Secret.
+postgres:
+  # true : la chart déploie PostgreSQL. false : base externe, voir « baseExterne ».
+  enabled: true
+  # 1 : un seul pod (image « images.postgres »). Plus : PostgreSQL répliqué sous Patroni (image Spilo), un primaire et des réplicas en
+  # réplication continue avec bascule automatique ; 3 pour tolérer la perte d'un pod. Passer de 1 à 3 sur une base existante n'est pas une
+  # montée de version : sauvegarder (pg_dump) et restaurer dans la nouvelle base.
+  replicas: 3
+  # true : un pod par nœud autant que possible (préférence, pas obligation).
+  antiAffinite: true
+  # Réglages de Patroni (utilisés seulement quand « replicas » dépasse 1).
+  patroni:
+    # Image Spilo (PostgreSQL et Patroni).
+    image:
+      # Dépôt de l'image.
+      depot: ghcr.io/zalando/spilo-17
+      # Étiquette de l'image.
+      etiquette: 4.0-p3
+    # Version majeure de PostgreSQL dans l'image.
+    version: "17"
+    # true : réplication synchrone, une transaction validée est aussi sur un réplica (rien ne se perd à la bascule, mais une écriture attend le
+    # réplica ; sans réplica joignable Patroni repasse en asynchrone). false : asynchrone, les dernières transactions peuvent manquer à la bascule.
+    synchrone: false
+    # Paramètres PostgreSQL (postgresql.conf) en plus de ceux de Spilo, nom: valeur.
+    # exemple :
+    #   parametres:
+    #     max_connections: "200"
+    #     shared_buffers: 256MB
+    parametres: {}
+  # Utilisateur PostgreSQL de Guetteur.
+  utilisateur: guetteur
+  # Nom de la base de Guetteur.
+  base: guetteur
+  # Taille du volume de chaque pod PostgreSQL.
+  stockage: 5Gi
+  # Classe de stockage. Patroni réplique déjà : un seul exemplaire par volume (Longhorn en garde 3 par défaut, ce qui ferait 9 exemplaires).
+  # Vide (chaîne vide) : classe par défaut du cluster.
+  storageClassName: longhorn-1-replica
+  # Ressources de chaque pod PostgreSQL.
+  resources:
+    # Réservé par le scheduler.
+    requests:
+      # Cœurs réservés.
+      cpu: 100m
+      # Mémoire réservée.
+      memory: 256Mi
+    # Plafond.
+    limits:
+      # Mémoire au plus (au-delà, le pod est tué).
+      memory: 512Mi
+
+# Base externe, lue seulement quand postgres.enabled vaut false (la chart refuse de se rendre sans « url » dans ce cas).
+baseExterne:
+  # URL JDBC de la base, par exemple jdbc:postgresql://hôte:5432/base.
+  url: ""
+  # Utilisateur de la base externe (le mot de passe reste la clé base-motdepasse du Secret).
+  utilisateur: guetteur
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Redis
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Redis : états de tous les hôtes, présence des réplicas, verrous du chef. Mot de passe : clé « redis-motdepasse » du Secret (ensemble répliqué)
+# ou adresse complète : clé « redis-url » (pod seul).
+redis:
+  # true : la chart déploie Redis. false : pas de Redis dans la chart ; avec replicas: 1 Guetteur lit l'adresse d'un Redis externe dans la clé « redis-url » du Secret.
+  enabled: true
+  # 1 : un seul pod. Plus (3 conseillé) : Redis répliqué avec une sentinelle par pod ; Guetteur se connecte par les sentinelles et suit le maître.
+  # Réplication asynchrone : à la bascule, les dernières secondes d'états peuvent manquer (ils se refont).
+  replicas: 3
+  # true : un pod par nœud autant que possible (préférence, pas obligation).
+  antiAffinite: true
+  # Sentinelles (une par pod Redis répliqué).
+  sentinel:
+    # Nom du maître dans les sentinelles (sentinelMasterId de l'URL de Guetteur).
+    maitre: guetteur
+    # Sentinelles qui doivent s'accorder pour déclarer le maître en panne : la majorité des réplicas (2 pour 3).
+    quorum: 2
+    # Millisecondes sans réponse avant de déclarer le maître en panne.
+    delaiPanne: 5000
+    # Durée maximale d'une bascule, en millisecondes.
+    delaiBascule: 30000
+  # Taille du volume de chaque pod Redis (journal AOF).
+  stockage: 1Gi
+  # Classe de stockage. Vide (chaîne vide) : classe par défaut du cluster.
+  storageClassName: longhorn-1-replica
+  # Ressources de chaque pod Redis. Les états vivent en mémoire (environ 500 octets par objet) et la réécriture de l'AOF double l'espace un
+  # instant : à 183 000 objets, 256 Mi ne suffisaient pas (OOMKilled). 1 Gi couvre 200 000 contrôles par minute.
+  resources:
+    # Réservé par le scheduler.
+    requests:
+      # Cœurs réservés.
+      cpu: 50m
+      # Mémoire réservée.
+      memory: 256Mi
+    # Plafond.
+    limits:
+      # Mémoire au plus (au-delà, le pod est tué).
+      memory: 1Gi
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Thruk
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Thruk voisin : un par pod Guetteur, il lit Livestatus sur 127.0.0.1.
+thruk:
+  # Ressources du conteneur Thruk de chaque pod Guetteur et du Thruk frontal.
+  resources:
+    # Réservé par le scheduler.
+    requests:
+      # Cœurs réservés.
+      cpu: 50m
+      # Mémoire réservée.
+      memory: 128Mi
+    # Plafond.
+    limits:
+      # Mémoire au plus (au-delà, le pod est tué).
+      memory: 512Mi
+
+# Thruk frontal : sans état local qui compte (l'authentification est celle d'Apache, htpasswd), il agrège un backend HTTP par Guetteur.
+frontal:
+  # true : le frontal, son Service et son Ingress. false : seulement les Thruk voisins (port-forward sur le pod).
+  enabled: true
+  # Nombre de pods du frontal. Les sessions de Thruk vivent dans le pod : l'Ingress colle un navigateur à un pod par cookie.
+  replicas: 3
+  # Étiquettes du nœud qui porte le frontal, étiquette: valeur.
+  nodeSelector:
+    # Nœud porteur du frontal.
+    kubernetes.io/hostname: mbelfares
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Accès et supervision
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Ingress de Thruk (nécessite frontal.enabled).
+ingress:
+  # true : crée l'Ingress.
+  enabled: true
+  # Classe d'Ingress (ingressClassName).
+  className: nginx
+  # Nom d'hôte de l'interface.
+  host: guetteur.homelab.local
+  # Annotations de l'Ingress. Les sessions de Thruk (et le jeton CSRF des formulaires : acquitter, arrêt planifié…) vivent dans le pod qui les a
+  # créées : sans affinité, le POST arrive sur un autre pod du frontal et Thruk répond « CSRF Security Alert ». Le cookie colle un navigateur à un pod.
+  annotations:
+    # Affinité par cookie.
+    nginx.ingress.kubernetes.io/affinity: cookie
+    # persistent : le navigateur reste sur le même pod même si le nombre de pods change.
+    nginx.ingress.kubernetes.io/affinity-mode: persistent
+    # Nom du cookie d'affinité.
+    nginx.ingress.kubernetes.io/session-cookie-name: guetteur-thruk
+    # Durée de vie du cookie, en secondes (8 heures).
+    nginx.ingress.kubernetes.io/session-cookie-max-age: "28800"
+  # TLS, au format Kubernetes : liste de « hosts » et « secretName ». Liste vide : HTTP simple.
+  # exemple :
+  #   tls:
+  #     - hosts: [guetteur.homelab.local]
+  #       secretName: guetteur-tls
+  tls: []
+
+# Politique réseau : seuls les pods Guetteur atteignent PostgreSQL et Redis.
+networkPolicy:
+  # true : crée la NetworkPolicy. À mettre à false si le réseau du cluster n'applique pas les NetworkPolicy ou pour un essai.
+  enabled: true
+
+# PodMonitor Prometheus : l'opérateur collecte GET /metrics de chaque Guetteur (et de PostgreSQL et Redis répliqués). Exige le CRD PodMonitor.
+podMonitor:
+  # true : crée les PodMonitor. false : si le CRD n'existe pas.
+  enabled: true
+  # Intervalle de collecte (durée Prometheus : 30s, 1m…).
+  intervalle: 30s
+
+# Dashboards Grafana : trois ConfigMap étiquetés « grafana_dashboard: 1 », chargés par le conteneur secondaire de Grafana.
+dashboards:
+  # true : crée les trois ConfigMap (en panne maintenant, technique, disponibilité). false : sans Grafana.
+  enabled: true

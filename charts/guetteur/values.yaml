@@ -1,3 +1,4 @@
+# Toutes les valeurs sont documentées, une à une, dans values-reference.yaml (même contenu, vérifié par scripts/verifier-chart.sh).
 # Valeurs par défaut = le déploiement du homelab (espace de noms guetteur), PostgreSQL et Redis répliqués (3 pods chacun). Un autre
 # cluster, ou un essai à un seul pod chacun, surcharge ce qui change :
 #   helm install guetteur charts/guetteur -n guetteur --create-namespace -f mes-valeurs.yaml
@@ -57,12 +58,12 @@ configuration:
         type: Directory
 
 guetteur:
-  # Quatre réplicas (deux par nœud, voir « noeuds ») qui se partagent les hôtes (GUETTEUR_PARTAGE_TOTAL suit ce nombre). Changer ce nombre change le découpage :
+  # Quatre réplicas (trois sur master, un sur mbelfares : voir « noeuds » et « ecartMax ») qui se partagent les hôtes (GUETTEUR_PARTAGE_TOTAL suit ce nombre). Changer ce nombre change le découpage :
   # les états Redis repartent de zéro (docs/partage-de-charge.md). Valider d'abord : --verifier charts/guetteur/files/configuration <nombre>.
   replicas: 4
   # « auto » : l'ordinal du nom du pod (guetteur-1 donne 1)
   indicePartage: auto
-  # Répartis à parts égales sur ces nœuds seulement (topologySpreadConstraints, écart de 1 ; le plan de contrôle est toléré). worker-2 (6 cœurs
+  # Répartis à parts égales sur ces nœuds seulement (topologySpreadConstraints, écart de « ecartMax » ; le plan de contrôle est toléré). worker-2 (6 cœurs
   # partagés) en est sorti : à 80 000 contrôles par minute son retard p99 montait à 1,9 s, voir docs/exploitation/limites-de-charge.md. Chaque nœud doit monter le NFS (export.volume et
   # configuration.nfs.volume : /mnt/guetteur-export et /mnt/guetteur-config, voir docs/exploitation/configuration-nfs.md) et faire confiance
   # au certificat du registre. Liste vide : « nodeSelector ».

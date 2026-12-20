@@ -4,6 +4,14 @@ Déploie Guetteur : le
 StatefulSet `guetteur` (deux réplicas, un Thruk voisin chacun), PostgreSQL, Redis, le Thruk frontal et son Ingress, la NetworkPolicy,
 le `PodMonitor` et les trois dashboards Grafana. Argo CD lit cette chart directement (application `guetteur`, dépôt `homelab/argocd`) ; il n'y a plus de kustomize ni de `k8s/` (retirés le 2026-12-20).
 
+## Toutes les values
+
+[`values-reference.yaml`](values-reference.yaml) liste **toutes** les values de la chart, chacune précédée de sa documentation (rôle, valeurs permises, effet), avec sa valeur par
+défaut ; des blocs « exemple » en commentaire montrent d'autres formes (volume NFS, TLS de l'Ingress, variables d'environnement…). `values.yaml` porte les mêmes valeurs : c'est lui
+que Helm et Argo CD chargent. `scripts/verifier-chart.sh` garde les deux exacts : mêmes valeurs, toutes les clés lues par les templates présentes, un commentaire juste avant chaque
+clé, et un rendu identique avec l'un ou l'autre. Pour changer un réglage, copier la clé voulue dans un fichier à soi (`-f mes-valeurs.yaml`) ; en cas de modification des
+valeurs par défaut, mettre à jour les deux fichiers.
+
 ## Installer
 
 ```bash
