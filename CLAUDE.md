@@ -86,6 +86,12 @@ sous 16, pas de littéral dupliqué trois fois, littéral à gauche des comparai
 Tout réglage va dans `src/main/resources/application.properties` avec son commentaire : `ProprietesCoherenceTest` l'exige et compare
 les valeurs écrites aux défauts du code.
 
+## Architecture du code
+
+Paquets par fonctionnalité sous `com.homelab.guetteur`. Le modèle de données de la supervision (`Donnees`, `Ligne`, `Table`, `Periode`) est dans `modele`, qui ne dépend que de `config` ; `livestatus` est un adaptateur
+(serveur, requêtes, `CommandesExternes`) au-dessus de `execution`, `alerte`, `suivi` et `modele`. La racine (`GuetteurApplication`, `Configuration*`) câble tout et n'est importée par personne.
+`ArchitectureTest` lit les imports du code et refuse : un cycle entre paquets, un `modele` qui dépend d'autre chose que `config`, un import de la racine.
+
 ## Exports, métriques, dashboards
 
 `guetteur.export.dossier` : instantané `services[-N].csv` (`export/ExportCsv`) et journal `controles[-N]-AAAA-MM-JJ.csv`

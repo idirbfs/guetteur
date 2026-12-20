@@ -7,7 +7,7 @@ import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.execution.Traitement;
 import com.homelab.guetteur.modele.Donnees;
 import com.homelab.guetteur.suivi.Base;
-import com.homelab.guetteur.suivi.CommandesExternes;
+import com.homelab.guetteur.livestatus.CommandesExternes;
 import com.homelab.guetteur.suivi.Journal;
 import com.homelab.guetteur.suivi.Suivi;
 import java.io.ByteArrayOutputStream;

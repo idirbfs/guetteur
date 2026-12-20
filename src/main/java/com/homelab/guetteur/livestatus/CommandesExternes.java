@@ -1,4 +1,7 @@
-package com.homelab.guetteur.suivi;
+package com.homelab.guetteur.livestatus;
+
+import com.homelab.guetteur.suivi.Journal;
+import com.homelab.guetteur.suivi.Suivi;
 
 import com.homelab.guetteur.alerte.Notificateur;
 import com.homelab.guetteur.execution.Planificateur;

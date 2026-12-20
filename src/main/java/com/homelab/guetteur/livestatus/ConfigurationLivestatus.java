@@ -2,7 +2,7 @@ package com.homelab.guetteur.livestatus;
 
 import com.homelab.guetteur.modele.Donnees;
 
-import com.homelab.guetteur.suivi.CommandesExternes;
+import com.homelab.guetteur.livestatus.CommandesExternes;
 import java.net.InetSocketAddress;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;

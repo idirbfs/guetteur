@@ -26,7 +26,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import com.homelab.guetteur.execution.Traitement;
 import com.homelab.guetteur.suivi.Base;
-import com.homelab.guetteur.suivi.CommandesExternes;
+import com.homelab.guetteur.livestatus.CommandesExternes;
 import com.homelab.guetteur.suivi.Journal;
 import com.homelab.guetteur.suivi.MagasinRedis;
 import com.homelab.guetteur.suivi.Sauvegarde;
