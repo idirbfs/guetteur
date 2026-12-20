@@ -77,7 +77,7 @@ Source de vérité : `charts/guetteur/files/configuration/` ; `scripts/publier-c
 ## Chart Helm
 
 `charts/guetteur` est la seule source du déploiement (kustomize et `k8s/` retirés le 2026-12-20) ; les `.cfg` sont dans `charts/guetteur/files/configuration/`, les dashboards dans `charts/guetteur/files/dashboards/`.
-Après toute modification de la chart : `scripts/verifier-chart.sh` (lint strict et rendu de trois profils). Détail : `charts/guetteur/README.md` (dont la réplication : `--set postgres.replicas=3 --set redis.replicas=3`, PostgreSQL sous Patroni/Spilo, Redis avec sentinelles).
+Après toute modification de la chart : `scripts/verifier-chart.sh` (lint strict et rendu de trois profils). Toute value est documentée dans `charts/guetteur/values-reference.yaml`, qui doit rester identique à `values.yaml` (même script). Détail : `charts/guetteur/README.md` (dont la réplication : `--set postgres.replicas=3 --set redis.replicas=3`, PostgreSQL sous Patroni/Spilo, Redis avec sentinelles).
 
 ## Qualité
 

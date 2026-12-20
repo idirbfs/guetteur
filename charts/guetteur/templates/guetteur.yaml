@@ -1,4 +1,4 @@
-# Deux Guetteur (guetteur-0 et guetteur-1) se partagent les hôtes (voir docs/partage-de-charge.md). Livestatus reste lié à
+# Plusieurs Guetteur (guetteur-0, guetteur-1…) se partagent les hôtes (voir docs/partage-de-charge.md). Livestatus reste lié à
 # 127.0.0.1 dans chaque pod, sans Service : un Thruk voisin (second conteneur) le lit, le Thruk frontal les agrège par HTTP.
 apiVersion: v1
 kind: Service
