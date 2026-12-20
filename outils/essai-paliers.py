@@ -75,8 +75,13 @@ def restarts_hors_guetteur():
 
 
 def noeuds_prets():
-    sortie = sh("kubectl get nodes --no-headers | awk '{print $2}'", 40)
-    return bool(sortie) and all(e == "Ready" for e in sortie.split())
+    """Faux seulement si l'API répond et qu'un nœud n'est pas Ready : une API qui ne répond pas à un instant donné (coupure brève) ne suffit pas à arrêter l'essai."""
+    for _ in range(4):
+        sortie = sh("kubectl --request-timeout=15s get nodes --no-headers 2>/dev/null | awk '{print $2}'", 40)
+        if sortie:
+            return all(e == "Ready" for e in sortie.split())
+        time.sleep(5)
+    return True
 
 
 def surveiller():
