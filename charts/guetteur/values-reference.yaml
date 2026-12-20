@@ -49,13 +49,13 @@ images:
     # Dépôt de l'image, sans étiquette.
     depot: registry.homelab.local/spring-boot/guetteur
     # Étiquette : 8 premiers caractères du commit. Réécrite par la CI à chaque fusion sur main.
-    etiquette: "087b2c9e"
+    etiquette: "0d7c9d23"
   # Image de Thruk (voisin dans chaque pod Guetteur et Thruk frontal).
   thruk:
     # Dépôt de l'image, sans étiquette.
     depot: registry.homelab.local/spring-boot/guetteur-thruk
     # Étiquette : même commit que l'image de Guetteur. Réécrite par la CI.
-    etiquette: "087b2c9e"
+    etiquette: "0d7c9d23"
   # Image de PostgreSQL du pod seul (postgres.replicas: 1). Le mode répliqué utilise postgres.patroni.image.
   postgres:
     # Dépôt de l'image.
