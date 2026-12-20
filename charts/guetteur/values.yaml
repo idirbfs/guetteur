@@ -89,6 +89,9 @@ guetteur:
     kafka.serveurs: kafka.kafka.svc.cluster.local:9092
     metriques.port: "9102"
     metriques.adresse: 0.0.0.0
+    # Objets OK récents qui ont des séries Prometheus (les pannes en ont toujours). 3 000 par pod : à 30 000 services (8 séries par objet) l'ancien plafond de 10 000 laissait
+    # 270 000 séries à Prometheus, dont la mémoire (limite 5 Gi) frôle déjà 4,4 Gi au repos.
+    metriques.objets-avec-series: "3000"
   # Variables d'environnement en plus (liste « name / value » ou « valueFrom »).
   env: []
   # En-têtes d'objet compacts et dédoublonnage des chaînes : les lignes Livestatus répètent les mêmes textes, la mémoire par objet baisse.
