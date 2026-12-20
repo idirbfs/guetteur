@@ -67,6 +67,11 @@ guetteur:
   # configuration.nfs.volume : /mnt/guetteur-export et /mnt/guetteur-config, voir docs/exploitation/configuration-nfs.md) et faire confiance
   # au certificat du registre. Liste vide : « nodeSelector ».
   noeuds: [mbelfares, master]
+  # Écart maximal de pods entre deux nœuds, et nœuds à remplir d'abord. WSL (mbelfares) partage ses 16 cœurs et sa mémoire avec l'environnement de
+  # développement : à 150 000 contrôles par minute avec deux pods dessus, sa charge dépasse 12 alors que master reste à 5. Avec un écart de 2 et master
+  # préféré, quatre réplicas donnent trois pods sur master et un seul sur mbelfares.
+  ecartMax: 2
+  noeudsPreferes: [master]
   nodeSelector: {}
   # Réglages Guetteur : chaque entrée devient « --guetteur.<clé>=<valeur> ». Toute clé de application.properties convient
   # (docs/exploitation/reference-parametres.md). Mettre une clé à null la retire.
