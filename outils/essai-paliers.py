@@ -7,7 +7,7 @@ Un palier est RÉUSSI si le débit atteint 95 % de la cible, le retard de lancem
 redémarre ni ne sort du service. Le premier palier qui échoue est la limite ; la charge est alors retirée.
 
 Une surveillance des nœuds tourne pendant tout l'essai (WSL, master, worker-2) et retire la charge AVANT que la machine ne fige : charge de WSL au-delà
-de 12 ou moins de 3 Go de mémoire disponible, master au-delà de 14 ou sous 2,5 Go, un nœud qui n'est plus Ready, ou un redémarrage de pod hors de Guetteur (relevé en fin de palier). worker-2 est relevé pour information.
+de 12 ou moins de 3 Go de mémoire disponible, master au-delà de 20 de charge, de 90 % de CPU occupé ou sous 2,5 Go, un nœud qui n'est plus Ready, ou un redémarrage de pod hors de Guetteur (relevé en fin de palier). worker-2 est relevé pour information.
 
 Usage : outils/essai-paliers.py [--paliers 60000,80000,100000] [--sortie rapport.json]
 Prérequis : KUBECONFIG, accès SSH à laptop (NFS), master et worker-2, Prometheus du cluster (port-forward lancé ici).
@@ -25,7 +25,8 @@ NFS = "/mnt/backups/guetteur-config/homelab/charge-dummy.cfg"
 BASE = 4000  # contrôles par minute de la supervision réelle (hôtes et services d'origine, clones TCP/HTTP)
 PROM = "http://127.0.0.1:19091"
 SEUIL_WSL_CHARGE = 12   # 16 cœurs partagés avec l'environnement de développement
-SEUIL_MASTER_CHARGE = 14  # 14 cœurs, plan de contrôle
+SEUIL_MASTER_CHARGE = 20  # 14 cœurs, plan de contrôle. La charge compte aussi les processus bloqués sur le NFS (journal) : 14,2 mesuré avec 70 % de CPU seulement
+SEUIL_CPU = 90  # % de CPU occupé sur master, mesuré sur une seconde : la vraie saturation
 DEPOT = pathlib.Path(__file__).resolve().parent.parent
 
 
@@ -56,11 +57,22 @@ class Seuil(Exception):
 
 
 
+def cpu_occupe(sortie):
+    """Pourcentage de CPU occupé entre deux lectures de /proc/stat (lignes « cpu ... » séparées par une seconde)."""
+    lignes = [list(map(int, l.split()[1:])) for l in sortie.splitlines() if l.startswith("cpu ")]
+    if len(lignes) != 2:
+        return 0.0
+    a, b = lignes
+    total = sum(b) - sum(a)
+    repos = (b[3] + b[4]) - (a[3] + a[4])
+    return round(100 * (total - repos) / total, 1) if total else 0.0
+
+
 def noeud(h):
-    sortie = sh(f"ssh -o ConnectTimeout=6 {h} 'echo $(cut -d\" \" -f1 /proc/loadavg) $(free -m | awk \"NR==2{{print \\$7}}\")'", 30)
+    sortie = sh(f"ssh -o ConnectTimeout=6 {h} 'echo $(cut -d\" \" -f1 /proc/loadavg) $(free -m | awk \"NR==2{{print \\$7}}\"); head -1 /proc/stat; sleep 1; head -1 /proc/stat'", 30)
     try:
-        c, m = sortie.split()
-        return float(c), int(m)
+        c, m = sortie.splitlines()[0].split()
+        return float(c), int(m), cpu_occupe(sortie)
     except ValueError:
         return None
 
@@ -95,8 +107,8 @@ def surveiller():
         raise Seuil(f"WSL : charge {wsl_c}, {wsl_m} Mo disponibles")
     if master is None:
         raise Seuil("master injoignable")
-    if master[0] > SEUIL_MASTER_CHARGE or master[1] < 2500:
-        raise Seuil(f"master : charge {master[0]}, {master[1]} Mo")
+    if master[0] > SEUIL_MASTER_CHARGE or master[1] < 2500 or master[2] > SEUIL_CPU:
+        raise Seuil(f"master : charge {master[0]}, {master[1]} Mo, CPU {master[2]} %")
     if not noeuds_prets():
         raise Seuil("un nœud n'est plus Ready")
     return releve
@@ -164,6 +176,7 @@ def palier(cible, restarts0, objets_reels, hors0):
             "wsl_dispo_mo_min": min(r["wsl"][1] for r in regime),
             "master_charge": max(r["master"][0] for r in regime if r["master"]),
             "master_dispo_mo_min": min(r["master"][1] for r in regime if r["master"]),
+            "master_cpu_pct": max(r["master"][2] for r in regime if r["master"]),
             "worker2_charge_info": max((r["worker-2"][0] for r in regime if r["worker-2"]), default=None),
         },
     }
