@@ -1,6 +1,6 @@
 package com.homelab.guetteur.export;
 
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;

@@ -1,7 +1,7 @@
 package com.homelab.guetteur.execution;
 
 import com.homelab.guetteur.config.ErreurConfiguration;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.util.Map;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;

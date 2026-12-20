@@ -41,7 +41,7 @@ import com.homelab.guetteur.suivi.Suivi;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import com.homelab.guetteur.mesures.Mesures;
 import java.net.URI;
 import java.io.ByteArrayOutputStream;

@@ -1,8 +1,8 @@
 package com.homelab.guetteur.suivi;
 
 import com.homelab.guetteur.execution.Traitement;
-import com.homelab.guetteur.livestatus.Donnees;
-import com.homelab.guetteur.livestatus.Periode;
+import com.homelab.guetteur.modele.Donnees;
+import com.homelab.guetteur.modele.Periode;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;

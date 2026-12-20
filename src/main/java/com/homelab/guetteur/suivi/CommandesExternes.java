@@ -4,7 +4,7 @@ import com.homelab.guetteur.alerte.Notificateur;
 import com.homelab.guetteur.execution.Planificateur;
 import com.homelab.guetteur.execution.ResultatControle;
 import com.homelab.guetteur.execution.Traitement;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;

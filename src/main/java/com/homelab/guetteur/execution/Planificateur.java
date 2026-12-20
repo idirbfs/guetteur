@@ -1,6 +1,6 @@
 package com.homelab.guetteur.execution;
 
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 
 /** Avance le prochain contrôle d'un objet. */
 public interface Planificateur {

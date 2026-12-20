@@ -1,7 +1,7 @@
 package com.homelab.guetteur.alerte;
 
 import com.homelab.guetteur.config.Configuration;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;

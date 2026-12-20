@@ -65,7 +65,7 @@ class ExportDemarrageTest {
     void avecUnDossierChaqueControleEstJournalise() throws Exception {
         configurer();
         try (var contexte = application("guetteur.export.dossier=" + sortie, "guetteur.export.intervalle=1h").run()) {
-            var cible = contexte.getBean(com.homelab.guetteur.livestatus.Donnees.class).trouver("alpha", "Charge")
+            var cible = contexte.getBean(com.homelab.guetteur.modele.Donnees.class).trouver("alpha", "Charge")
                     .orElseThrow();
             var traitement = contexte.getBean(com.homelab.guetteur.execution.Traitement.class);
             traitement.appliquer(cible, new com.homelab.guetteur.execution.ResultatControle(2, "panne", "", "", 10));
@@ -89,7 +89,7 @@ class ExportDemarrageTest {
         configurer();
         try (var contexte = application("guetteur.kafka.serveurs=127.0.0.1:9").run()) {
             var kafka = contexte.getBean(com.homelab.guetteur.export.KafkaControles.class);
-            var cible = contexte.getBean(com.homelab.guetteur.livestatus.Donnees.class).trouver("alpha", "Charge")
+            var cible = contexte.getBean(com.homelab.guetteur.modele.Donnees.class).trouver("alpha", "Charge")
                     .orElseThrow();
             var traitement = contexte.getBean(com.homelab.guetteur.execution.Traitement.class);
             long debut = System.nanoTime();
@@ -103,7 +103,7 @@ class ExportDemarrageTest {
     void unBrokerKafkaIntrouvableNEmpecheJamaisLeDemarrage() throws Exception {
         configurer();
         try (var contexte = application("guetteur.kafka.serveurs=introuvable.invalide:9092").run()) {
-            var cible = contexte.getBean(com.homelab.guetteur.livestatus.Donnees.class).trouver("alpha", "Charge")
+            var cible = contexte.getBean(com.homelab.guetteur.modele.Donnees.class).trouver("alpha", "Charge")
                     .orElseThrow();
             contexte.getBean(com.homelab.guetteur.execution.Traitement.class)
                     .appliquer(cible, new com.homelab.guetteur.execution.ResultatControle(2, "panne", "", "", 10));

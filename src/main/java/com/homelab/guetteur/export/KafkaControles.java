@@ -1,7 +1,7 @@
 package com.homelab.guetteur.export;
 
 import com.homelab.guetteur.execution.Traitement;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;

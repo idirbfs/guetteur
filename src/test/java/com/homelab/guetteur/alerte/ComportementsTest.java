@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.execution.ResultatControle;
 import com.homelab.guetteur.execution.Traitement;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;

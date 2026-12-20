@@ -1,4 +1,4 @@
-package com.homelab.guetteur.livestatus;
+package com.homelab.guetteur.modele;
 
 import com.homelab.guetteur.config.Configuration;
 import java.io.IOException;

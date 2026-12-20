@@ -1,5 +1,8 @@
 package com.homelab.guetteur.livestatus;
 
+import com.homelab.guetteur.modele.Donnees;
+import com.homelab.guetteur.modele.Table;
+
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

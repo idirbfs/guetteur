@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.homelab.guetteur.config.Configuration;
 import com.homelab.guetteur.config.Partage;
 import com.homelab.guetteur.livestatus.Analyseur;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import com.homelab.guetteur.livestatus.Executeur;
 import com.homelab.guetteur.livestatus.Requete;
 import java.time.Duration;
