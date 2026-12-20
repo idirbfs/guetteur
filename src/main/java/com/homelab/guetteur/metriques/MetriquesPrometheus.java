@@ -60,8 +60,10 @@ public class MetriquesPrometheus {
 
     /**
      * Borne le nombre d'objets qui ont des séries : une série par objet et par métrique (huit) ferait tomber Prometheus à
-     * 100 000 services. Au-dessus de {@code plafond} objets contrôlés, seuls en gardent ceux qui ne sont pas OK, qui sont acquittés ou
-     * en arrêt planifié, ou dont l'état a changé depuis {@code recent} (le retour à OK d'une panne reste visible).
+     * 100 000 services. Au-dessus de {@code plafond} objets contrôlés, gardent leurs séries : tous ceux qui ne sont pas OK, qui sont
+     * acquittés ou en arrêt planifié, et au plus {@code plafond} objets OK dont l'état a changé depuis {@code recent} (les plus récents
+     * d'abord : le retour à OK d'une panne reste visible). Après un redémarrage ou un rechargement tous les objets sont récents ;
+     * sans cette borne, chacun aurait des séries pendant {@code recent} (4 millions de séries, Prometheus tué à 200 000 contrôles par minute).
      */
     public MetriquesPrometheus avecPlafond(int plafond, java.time.Duration recent) {
         this.plafond = plafond;
@@ -69,10 +71,14 @@ public class MetriquesPrometheus {
         return this;
     }
 
-    private boolean interessant(Donnees.Surveille s, long limite) {
+    private static boolean enProbleme(Donnees.Surveille s) {
         var l = s.ligne();
         return nombre(l.get("state")) != 0 || nombre(l.get("last_hard_state")) != 0 || nombre(l.get("acknowledged")) > 0
-                || nombre(l.get("scheduled_downtime_depth")) > 0 || nombre(l.get("last_state_change")) >= limite;
+                || nombre(l.get("scheduled_downtime_depth")) > 0;
+    }
+
+    private static double changement(Donnees.Surveille s) {
+        return nombre(s.ligne().get("last_state_change"));
     }
 
     static String typeContenu() {
@@ -86,7 +92,10 @@ public class MetriquesPrometheus {
         int omises = 0;
         if (controles.size() > plafond) {
             long limite = System.currentTimeMillis() / 1000 - recent.toSeconds();
-            var gardes = controles.stream().filter(s -> interessant(s, limite)).toList();
+            var gardes = new java.util.ArrayList<>(controles.stream().filter(MetriquesPrometheus::enProbleme).toList());
+            controles.stream().filter(s -> !enProbleme(s) && changement(s) >= limite)
+                    .sorted(java.util.Comparator.comparingDouble(MetriquesPrometheus::changement).reversed())
+                    .limit(plafond).forEach(gardes::add);
             omises = controles.size() - gardes.size();
             controles = gardes;
         }
