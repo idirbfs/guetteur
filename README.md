@@ -36,6 +36,7 @@ Point d'entrée : [`docs/exploitation/README.md`](docs/exploitation/README.md).
 | [`incidents.md`](docs/exploitation/incidents.md) | un symptôme, une cause probable, une action |
 | [`reference-parametres.md`](docs/exploitation/reference-parametres.md) | tous les paramètres, variables d'environnement, options de lancement, codes de sortie |
 | [`limites-et-manques.md`](docs/exploitation/limites-et-manques.md) | ce qui manque ou est limité, par ordre de traitement |
+| [`limites-de-charge.md`](docs/exploitation/limites-de-charge.md) | jusqu'où monter le nombre de contrôles : 200 000 par minute mesurés sur le cluster, méthode et goulots |
 | [`export-et-integrations.md`](docs/exploitation/export-et-integrations.md) | brancher un hyperviseur : CSV, journal des contrôles (alarmes, contre-alarmes), Kafka, NFS |
 | [`metriques-et-dashboards.md`](docs/exploitation/metriques-et-dashboards.md) | métriques Prometheus, trois dashboards Grafana, alertes à brancher |
 | [`configuration-nfs.md`](docs/exploitation/configuration-nfs.md) | les `.cfg` de supervision sur le NFS : où, comment les modifier et les publier, ce qui se passe si le NFS tombe |
