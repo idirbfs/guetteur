@@ -161,9 +161,11 @@ redis:
     delaiBascule: 30000
   stockage: 1Gi
   storageClassName: longhorn-1-replica
+  # Les états des objets vivent en mémoire (environ 500 octets par objet) et la réécriture de l'AOF double l'espace un instant : à 175 000 contrôles
+  # par minute (183 000 objets) Redis dépassait 256 Mo et était tué (OOMKilled, essai du 2026-12-20). 1 Gi couvre 200 000 contrôles par minute.
   resources:
-    requests: {cpu: 50m, memory: 64Mi}
-    limits: {memory: 256Mi}
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 1Gi}
 
 # Thruk : un Thruk voisin dans chaque pod Guetteur, et un Thruk frontal qui les agrège.
 thruk:
