@@ -67,7 +67,7 @@ images:
     # Dépôt de l'image.
     depot: redis
     # Étiquette de l'image.
-    etiquette: 7-alpine
+    etiquette: 8.12.2-alpine
   # Exporteur de métriques de Redis, conteneur en plus des pods Redis répliqués (redis_up, rôle, mémoire, clients, réplication).
   redisExporter:
     # Dépôt de l'image.
