@@ -1,7 +1,7 @@
 package com.homelab.guetteur.suivi;
 
-import com.homelab.guetteur.livestatus.Donnees;
-import com.homelab.guetteur.livestatus.Ligne;
+import com.homelab.guetteur.modele.Donnees;
+import com.homelab.guetteur.modele.Ligne;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;

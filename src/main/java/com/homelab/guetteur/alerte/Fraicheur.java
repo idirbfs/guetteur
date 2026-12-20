@@ -1,7 +1,7 @@
 package com.homelab.guetteur.alerte;
 
 import com.homelab.guetteur.execution.Planificateur;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.LongSupplier;

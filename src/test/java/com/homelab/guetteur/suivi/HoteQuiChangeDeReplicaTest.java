@@ -10,7 +10,7 @@ import com.homelab.guetteur.execution.Executant;
 import com.homelab.guetteur.execution.ResultatControle;
 import com.homelab.guetteur.execution.Traitement;
 import com.homelab.guetteur.livestatus.Analyseur;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import com.homelab.guetteur.livestatus.Executeur;
 import com.homelab.guetteur.livestatus.Requete;
 import java.io.IOException;

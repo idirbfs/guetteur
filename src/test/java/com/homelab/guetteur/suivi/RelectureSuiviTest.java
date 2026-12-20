@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import com.homelab.guetteur.config.Configuration;
 import com.homelab.guetteur.execution.ResultatControle;
 import com.homelab.guetteur.execution.Traitement;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;

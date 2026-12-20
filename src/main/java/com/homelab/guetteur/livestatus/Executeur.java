@@ -1,5 +1,7 @@
 package com.homelab.guetteur.livestatus;
 
+import com.homelab.guetteur.modele.Table;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;

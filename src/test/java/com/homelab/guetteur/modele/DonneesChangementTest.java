@@ -1,4 +1,4 @@
-package com.homelab.guetteur.livestatus;
+package com.homelab.guetteur.modele;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;

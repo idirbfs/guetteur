@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import com.homelab.guetteur.versionnee.DepotVersions;
 import com.homelab.guetteur.versionnee.Statut;
 import com.homelab.guetteur.versionnee.Suiveur;

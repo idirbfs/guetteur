@@ -1,6 +1,6 @@
 package com.homelab.guetteur.execution;
 
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import com.homelab.guetteur.config.ErreurConfiguration;

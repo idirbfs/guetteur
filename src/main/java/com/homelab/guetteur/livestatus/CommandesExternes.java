@@ -1,10 +1,13 @@
-package com.homelab.guetteur.suivi;
+package com.homelab.guetteur.livestatus;
+
+import com.homelab.guetteur.suivi.Journal;
+import com.homelab.guetteur.suivi.Suivi;
 
 import com.homelab.guetteur.alerte.Notificateur;
 import com.homelab.guetteur.execution.Planificateur;
 import com.homelab.guetteur.execution.ResultatControle;
 import com.homelab.guetteur.execution.Traitement;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;

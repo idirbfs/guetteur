@@ -2,7 +2,7 @@ package com.homelab.guetteur.metriques;
 
 import com.homelab.guetteur.execution.Ordonnanceur;
 import com.homelab.guetteur.execution.Traitement;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.util.function.LongSupplier;
 import java.util.concurrent.atomic.LongAdder;
 

@@ -4,7 +4,7 @@ import com.homelab.guetteur.config.Configuration;
 import com.homelab.guetteur.config.ErreurConfiguration;
 import com.homelab.guetteur.execution.Executant;
 import com.homelab.guetteur.execution.Traitement;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import com.homelab.guetteur.suivi.Base;
 import com.homelab.guetteur.suivi.Journal;
 import java.time.LocalDateTime;

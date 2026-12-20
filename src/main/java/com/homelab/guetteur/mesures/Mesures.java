@@ -1,7 +1,7 @@
 package com.homelab.guetteur.mesures;
 
 import com.homelab.guetteur.execution.Traitement;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;

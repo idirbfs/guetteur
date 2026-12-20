@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.homelab.guetteur.config.ChargeurConfiguration;
 import com.homelab.guetteur.execution.Ordonnanceur;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URI;

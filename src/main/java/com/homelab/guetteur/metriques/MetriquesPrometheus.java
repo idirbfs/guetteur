@@ -1,6 +1,6 @@
 package com.homelab.guetteur.metriques;
 
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;

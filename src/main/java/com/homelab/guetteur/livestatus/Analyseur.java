@@ -1,5 +1,7 @@
 package com.homelab.guetteur.livestatus;
 
+import com.homelab.guetteur.modele.Periode;
+
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;

@@ -1,6 +1,6 @@
 package com.homelab.guetteur.execution;
 
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;

@@ -9,7 +9,7 @@ import com.homelab.guetteur.config.Configuration;
 import com.homelab.guetteur.execution.Executant;
 import com.homelab.guetteur.execution.ResultatControle;
 import com.homelab.guetteur.execution.Traitement;
-import com.homelab.guetteur.livestatus.Donnees;
+import com.homelab.guetteur.modele.Donnees;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Collection;

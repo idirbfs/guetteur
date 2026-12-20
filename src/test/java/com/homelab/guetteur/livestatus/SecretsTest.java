@@ -1,5 +1,7 @@
 package com.homelab.guetteur.livestatus;
 
+import com.homelab.guetteur.modele.Donnees;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
