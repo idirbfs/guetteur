@@ -71,9 +71,10 @@ spec:
             matchLabels:
               app: {{ $.Values.noms.guetteur }}
       tolerations:
+        # Sans « effect » : tolère aussi PreferNoSchedule, que master porte. Sinon son score de taint (poids 3) l'emporte sur la préférence de nœud (poids 2) et le
+        # scheduler remplit mbelfares d'abord.
         - key: node-role.kubernetes.io/control-plane
           operator: Exists
-          effect: NoSchedule
       {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
