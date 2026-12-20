@@ -79,7 +79,9 @@ class Sondes(threading.Thread):
             self.thruk.append((debut, code, time.time() - debut))
             if debut - dernier_pods >= 2:
                 dernier_pods = debut
-                self.pods.append((debut, etat_pods()))
+                etat = etat_pods()
+                if etat:  # un kubectl sans réponse ne vaut pas « tous les pods sont tombés »
+                    self.pods.append((debut, etat))
             time.sleep(max(0, 1 - (time.time() - debut)))
 
 
@@ -220,6 +222,8 @@ def choisir(nom):
         return next(p for p in ("guetteur-2", "guetteur-1", "guetteur-3", "guetteur-0") if p != chef and p != v.get("configuration"))
     if nom == "redis-maitre":
         ip = sh(f"kubectl -n {NS} exec redis-ha-0 -c sentinelle -- redis-cli -p 26379 sentinel get-master-addr-by-name guetteur | head -1")
+        if ip and not ip[0].isdigit():  # les sentinelles annoncent des noms (« redis-ha-0.redis-ha »), pas des adresses
+            return ip.split(".")[0]
         sortie = sh(f"kubectl -n {NS} get pods -o wide --no-headers | awk '$6==\"{ip}\"{{print $1}}'")
         return sortie.split()[0]
     if nom == "postgres-primaire":
