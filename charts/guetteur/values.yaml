@@ -90,7 +90,8 @@ guetteur:
     metriques.adresse: 0.0.0.0
   # Variables d'environnement en plus (liste « name / value » ou « valueFrom »).
   env: []
-  javaOptions: "-XX:MaxRAMPercentage=65"
+  # En-têtes d'objet compacts et dédoublonnage des chaînes : les lignes Livestatus répètent les mêmes textes, la mémoire par objet baisse.
+  javaOptions: "-XX:MaxRAMPercentage=65 -XX:+UseCompactObjectHeaders -XX:+UseStringDeduplication"
   resources:
     # 15 600 services (essai ×100) : jusqu'à 1,5 cœur et 1,5 Gi en régime établi, bien plus au démarrage (tous les premiers contrôles à la fois).
     # Avec 1 cœur et 768 Mi, /ready dépassait son délai et le pod était retiré du service.

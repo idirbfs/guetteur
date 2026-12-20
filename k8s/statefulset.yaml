@@ -68,7 +68,7 @@ spec:
               containerPort: 9102
           env:
             - name: JAVA_TOOL_OPTIONS
-              value: "-XX:MaxRAMPercentage=65"
+              value: "-XX:MaxRAMPercentage=65 -XX:+UseCompactObjectHeaders -XX:+UseStringDeduplication"
             - name: GUETTEUR_PARTAGE_TOTAL
               value: "2"
             # « auto » : l'ordinal du nom du pod (guetteur-1 donne 1)
