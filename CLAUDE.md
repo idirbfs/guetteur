@@ -110,3 +110,10 @@ construit deux images : `guetteur` et `guetteur-thruk` (dossier `thruk/`). Avant
 `KUBECONFIG=~/.kube/config-homelab scripts/secrets-k8s.sh` crée le Secret `guetteur-secrets` (mots de passe base, Redis,
 Thruk). Interface : `kubectl -n guetteur port-forward svc/thruk 8080:80`, utilisateur `thrukadmin`. Livestatus pour un Thruk
 extérieur : `kubectl -n guetteur port-forward --address 127.0.0.1 deploy/guetteur 6558:6558`.
+
+## Tickets et tableau de projet
+
+Suivi sur Gitea : tickets de `spring-boot/guetteur` (jalons 1 à 9, étiquettes `type/`, `zone/`, `priorite/`, `complexite/`, `estimation/`) et tableau d'organisation
+« Guetteur — Supervision » (https://gitea.homelab.local/spring-boot/-/projects/4) : À trier → Prêt → En cours → En revue → Terminé. Même convention que APP0000 : une branche par ticket
+(`type/sujet`), chaque commit cite son ticket (`Refs #n`), la pull request le ferme. Les tickets ouverts viennent de `docs/exploitation/limites-et-manques.md` et des essais de charge.
+
