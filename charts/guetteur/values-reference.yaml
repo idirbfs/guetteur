@@ -156,7 +156,6 @@ guetteur:
   #   execution.paralleles-reseau: "5000"   contrôles NRPE simultanés (un fil virtuel et une socket chacun)
   #   export.journal-file-max: "200000"     file du journal des contrôles avant écriture par lots
   #   kafka.topic: guetteur.controles       topic Kafka des contrôles
-  #   metriques.objets-avec-series: "10000" objets OK récents qui ont des séries Prometheus (les pannes en ont toujours)
   #   metriques.fenetre-recente: 1h         durée pendant laquelle un objet revenu à OK garde ses séries
   #   secours.actif: "false"                instance de secours (un seul pod contrôle, l'autre attend un verrou)
   #   versionnee.scrutation: 1m             fréquence de lecture du NFS par le chef de configuration
@@ -179,6 +178,9 @@ guetteur:
     metriques.port: "9102"
     # Adresse d'écoute des métriques. 0.0.0.0 pour que Prometheus et le kubelet les joignent ; défaut de l'application : 127.0.0.1.
     metriques.adresse: 0.0.0.0
+    # Objets OK récents qui ont des séries Prometheus (les pannes en ont toujours). Défaut de l'application : 10 000 par pod. À 30 000 services (8 séries par objet) 10 000 laissait
+    # 270 000 séries à Prometheus, dont la mémoire (limite 5 Gi) frôle déjà 4,4 Gi au repos : 3 000 par pod sur le cluster.
+    metriques.objets-avec-series: "3000"
   # Variables d'environnement en plus, au format Kubernetes (« name » avec « value » ou « valueFrom »).
   # exemple :
   #   env:

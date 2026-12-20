@@ -7,7 +7,7 @@ Un palier est RÉUSSI si le débit atteint 95 % de la cible, le retard de lancem
 redémarre ni ne sort du service. Le premier palier qui échoue est la limite ; la charge est alors retirée.
 
 Une surveillance des nœuds tourne pendant tout l'essai (WSL, master, worker-2) et retire la charge AVANT que la machine ne fige : charge de WSL au-delà
-de 12 ou moins de 3 Go de mémoire disponible, master au-delà de 20 de charge, de 90 % de CPU occupé ou sous 2,5 Go, un nœud qui n'est plus Ready, Prometheus au-delà de 4,6 Go (limite 5 Go), ou un redémarrage de pod hors de Guetteur (relevé en fin de palier). worker-2 est relevé pour information.
+de 12 ou moins de 3 Go de mémoire disponible, master au-delà de 20 de charge, de 90 % de CPU occupé ou sous 2,5 Go, un nœud qui n'est plus Ready, Prometheus au-delà de 4,8 Go (limite 5 Go), ou un redémarrage de pod hors de Guetteur (relevé en fin de palier). worker-2 est relevé pour information.
 
 Usage : outils/essai-paliers.py [--paliers 60000,80000,100000] [--sortie rapport.json]
 Prérequis : KUBECONFIG, accès SSH à laptop (NFS), master et worker-2, Prometheus du cluster (port-forward lancé ici).
@@ -26,7 +26,7 @@ BASE = 4000  # contrôles par minute de la supervision réelle (hôtes et servic
 PROM = "http://127.0.0.1:19091"
 SEUIL_WSL_CHARGE = 12   # 16 cœurs partagés avec l'environnement de développement
 SEUIL_MASTER_CHARGE = 20  # 14 cœurs, plan de contrôle. La charge compte aussi les processus bloqués sur le NFS (journal) : 14,2 mesuré avec 70 % de CPU seulement
-SEUIL_PROMETHEUS_MO = 4600  # mémoire de Prometheus (limite 5 Gi) : tué (OOMKilled) à 4,1 millions de séries
+SEUIL_PROMETHEUS_MO = 4800  # mémoire de Prometheus (limite 5 Gi = 5120 Mo ; 4,4 Go au repos le 2026-12-20) : tué (OOMKilled) à 4,1 millions de séries
 SEUIL_CPU = 90  # % de CPU occupé sur master, mesuré sur une seconde : la vraie saturation
 DEPOT = pathlib.Path(__file__).resolve().parent.parent
 
